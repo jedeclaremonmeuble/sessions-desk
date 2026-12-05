@@ -19,7 +19,8 @@ node "$HOME/.claude/skills/sessions-desk/sd.ts" <command>
 | `send <session> <message…> [--reopen]` | Types a message into a session and returns at once. |
 | `wait <session> [<session>…] [--all] [--until idle\|blocked\|any] [--timeout <s>]` | Waits until the session stops working; prints its state. With several sessions: returns once one of them is done (all of them with `--all`) and prints one line per session. |
 | `ask <session> <message…> [--timeout <s>] [--reopen]` | Sends, waits for the session's turn to end, prints its reply. |
-| `new <folder> <message…> [--name <title>] [--branch <name>] [--model <model>] [--report]` | Starts a new session in a folder, on that first message; prints its id once it is listed. `--report`: its reply is typed into your session when its turn ends. |
+| `new <folder> <message…> [--name <title>] [--branch <name>] [--model <model>] [--report] [--delegated]` | Starts a new session in a folder, on that first message; prints its id once it is listed. `--report`: its reply is typed into your session when its turn ends. `--delegated`: started on your own initiative, under your delegation mandate (implies `--report`). |
+| `delegation` | Your delegation mandate: how many child sessions you may still start on your own. |
 
 `<session>` is the start of its id (as `list` prints it), its pid, or a piece of its title when only one session
 matches. Sessions of the user's other machines are listed with `@machine`: write to them the same way, or name the
@@ -47,6 +48,14 @@ Exit codes: `0` done · `1` refused or error · `2` bad command · `3` timed out
   number ("three sessions"), or one per item of a list they gave ("one session per pull request"). Splitting a task
   into several sessions is their decision, not yours: when they asked for "a session", start one. Above five, tell
   them how many you are about to start and wait for their answer. Say afterwards which sessions you started.
+- **Under a delegation mandate, you may start child sessions on your own.** The user sets it on one session from the
+  page, and a message `[Sessions Desk] Delegation mandate set…` tells that session; `delegation` prints what is left
+  (3 at most). Use it when part of your work is independent of the rest and gains from running alongside — a review,
+  a separate fix, a check in another folder — not to split a task you can do in one go: each child costs a whole
+  session. Start it with `--delegated` (it always reports back to you), write the whole task in the message, and say
+  in your reply which sessions you started and why. Without the mandate, or once it is used up, Sessions Desk refuses
+  `--delegated`: start a session only when the user asks. Never set or extend the mandate yourself, by any route: it
+  is the user's decision. A session started by another one has no mandate unless the user gives it one.
   Give it `--name`: a short title of its task, in the user's language ("PR 12 review"); without it, the title is
   the start of your message. `<folder>` must be one Sessions Desk offers for a new
   session (`.` is your current folder); a refusal lists them. `--branch <name>` starts it in a fresh worktree on

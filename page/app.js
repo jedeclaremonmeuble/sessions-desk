@@ -6757,6 +6757,8 @@ function kinTags(it, nested, all) {
     const m = all.get(kin.parent), t = el('span', 'tag kin', '↳ ' + name(m)); t.title = T('Session fille de « ' + name(m) + ' » — clic : l’afficher', 'Child session of "' + name(m) + '" — click: show it');
     t.onclick = e => { e.stopPropagation(); select(m.key); }; box.append(' ', t);
   }
+  const dg = ((data && data.delegations) || {})[String(it.key).toLowerCase()];
+  if (dg) { const t = el('span', 'tag kins', '↘ ' + dg.used + '/' + dg.max); t.title = T('Mandat de délégation : ' + dg.used + ' session(s) fille(s) lancée(s) d’elle-même sur ' + dg.max, 'Delegation mandate: ' + dg.used + ' of ' + dg.max + ' child session(s) started on its own'); box.append(' ', t); }
   const kids = kin.kids.map(k => all.get(k)).filter(Boolean);
   if (kids.length) {
     const t = el('span', 'tag kins', '↘ ' + kids.length); t.title = T(kids.length > 1 ? kids.length + ' sessions filles' : '1 session fille', kids.length > 1 ? kids.length + ' child sessions' : '1 child session') + '\n' + kids.map(x => '· ' + name(x) + ' — ' + (x.kind === 'closed' ? T('fermée', 'closed') : stateText(x))).join('\n');
@@ -6830,7 +6832,7 @@ function renderList() {
   // replie (son compteur reste) ; un clic sur son titre le déplie, jusqu'à ce que la mosaïque se ferme.
   const mosaicSeen = mosaicElsewhere(); if (!mosaicSeen) mosaicTodoOpen = false;
   // Filiation : la table des sessions, faite une fois pour les étiquettes « ↳ mère » et « ↘ filles ».
-  const kinAll = data.lineage && Object.keys(data.lineage).length ? new Map(allItems().map(x => [x.key, x])) : null;
+  const kinAll = (data.lineage && Object.keys(data.lineage).length) || (data.delegations && Object.keys(data.delegations).length) ? new Map(allItems().map(x => [x.key, x])) : null;
   for (const g of listGroups(groupList(), mosaicSeen)) {
     const mosaicFold = mosaicSeen && g.key === 'todo';
     // 🤖 et automates : « à toi » (runTodo) tout en haut, puis en cours (runs, passes et autres claude -p), puis du plus
@@ -7788,6 +7790,19 @@ function handoffAsk(sid, out, now, asked = handoffAsked) {
   if (!asked || asked.sid !== sid || now - asked.at > 60000) return false;
   return !out || !out.at || out.at < asked.at - 5000;
 }
+async function toggleDelegation(it) {
+  if (!it || !it.sessionId) return;
+  const id = String(it.sessionId).toLowerCase(), all = data.delegations || (data.delegations = {}), on = !all[id];
+  try {
+    const r = await post('/api/delegation?id=' + id + '&on=' + (on ? 1 : 0));
+    if (r && r.error) return say(T('mandat non posé : ', 'mandate not set: ') + r.error);
+    if (on) all[id] = { max: 3, used: 0 }; else delete all[id];
+    renderDetail();
+    say(!on ? T('mandat de délégation retiré : elle ne lance plus de session d’elle-même', 'delegation mandate removed: it no longer starts sessions on its own')
+      : r && r.told ? T('mandat posé, mais la session n’a pas été prévenue : ' + r.told, 'mandate set, but the session was not told: ' + r.told)
+      : T('mandat de délégation posé : la session en est prévenue, elle peut lancer jusqu’à 3 sessions filles', 'delegation mandate set: the session was told, it may start up to 3 child sessions'));
+  } catch { say(T('échec de la demande', 'request failed')); }
+}
 async function toggleHandoffAuto(it) {
   if (!it || !it.sessionId) return;
   const on = !handoffOf(it.sessionId, data.handoffs).auto, h = data.handoffs || (data.handoffs = { auto: [], jobs: [] }), a = new Set(h.auto || []);
@@ -8717,7 +8732,7 @@ async function sendPrFeedback(it) {
   } catch (e) { say(T('retours de la PR non envoyés : ', 'PR feedback not sent: ') + (e.message || T('échec de la demande', 'request failed'))); }
   finally { prFbBusy = false; }
 }
-const WRITE_ACTIONS = new Set(['prFeedback', 'seen', 'focus', 'interrupt', 'reopen', 'fav', 'hide', 'close', 'relaunch', 'resume', 'handoff', 'handoffAuto', 'detach', 'transfer', 'unread', 'later1h', 'later3h', 'laterDay', 'laterOff']);
+const WRITE_ACTIONS = new Set(['prFeedback', 'seen', 'focus', 'interrupt', 'reopen', 'fav', 'hide', 'close', 'relaunch', 'resume', 'handoff', 'handoffAuto', 'delegation', 'detach', 'transfer', 'unread', 'later1h', 'later3h', 'laterDay', 'laterOff']);
 function actionsFor(it, ctx) {
   const c = ctx || {}, out = [];
   const add = (id, label, title, o) => out.push(Object.assign({ id, label, title: title || '', primary: false, disabled: false, why: null }, o || {}));
@@ -8777,6 +8792,8 @@ function actionsFor(it, ctx) {
     if (c.handing) add('handoff', T('Passation demandée…', 'Handoff requested…'), '', { disabled: true, busy: true, why: T('la session écrit sa note de passation', 'the session is writing its handoff note') });
     else add('handoff', T('⇢ Passer la main à une session neuve', '⇢ Hand over to a fresh session'), T('La session écrit une note de passation (skill /handoff), une session neuve s’ouvre dans le même dossier et reprend à partir de cette note, puis celle-ci se ferme (reprenable depuis « Fermées »)', 'The session writes a handoff note (/handoff skill), a fresh session opens in the same folder and picks up from that note, then this one closes (reopenable from "Closed")'),
       idle ? null : { disabled: true, why: T('possible seulement quand la session est inactive', 'only possible when the session is idle') });
+    { const dg = c.delegation;   // { max, used } de l'état, ou null
+      add('delegation', !dg ? T('↘ Mandat de délégation : non', '↘ Delegation mandate: off') : dg.used >= dg.max ? T('↘ Mandat de délégation : épuisé (' + dg.used + '/' + dg.max + ')', '↘ Delegation mandate: used up (' + dg.used + '/' + dg.max + ')') : T('↘ Mandat de délégation : oui (' + dg.used + '/' + dg.max + ')', '↘ Delegation mandate: on (' + dg.used + '/' + dg.max + ')'), T('Oui : cette session peut lancer d’elle-même jusqu’à 3 sessions filles (sd new … --delegated), quand une partie de son travail gagne à tourner à côté ; chacune lui rend compte et se range sous elle. Posé, un message le lui dit (mis en file si elle travaille). Retiré : elle ne peut plus en lancer, celles qui tournent continuent. Tombe au bout de 7 jours ; suit une passation.', 'On: this session may start up to 3 child sessions on its own (sd new … --delegated), when part of its work gains from running alongside; each reports back to it and sits under it. When set, a message tells it (queued if it is working). Removed: it cannot start more, those running go on. Expires after 7 days; follows a handoff.'), { on: !!c.delegation }); }
     add('handoffAuto', c.handoffAuto ? T('⟳ Passation auto : oui', '⟳ Auto handoff: on') : T('⟳ Passation auto : non', '⟳ Auto handoff: off'), T('Oui : au-delà du seuil rouge du contexte, la passation se fait seule dès que la session est au repos depuis 30 s, sans question en attente ; la case suit la session neuve', 'On: past the red context threshold, the handoff runs by itself once the session has been idle for 30 s with no pending question; the setting follows the fresh session'), { on: !!c.handoffAuto });
     add('detach', T('⑃ Détacher un sujet dans une session neuve', '⑃ Detach a subject into a fresh session'), T('Pour une session qui porte plusieurs sujets : elle écrit une note sur UN sujet que tu nommes (skill /handoff), une session neuve s’ouvre dans le même dossier et le reprend. Cette session reste ouverte avec les autres', 'For a session that carries several subjects: it writes a note on ONE subject you name (/handoff skill), a fresh session opens in the same folder and picks it up. This session stays open with the others'),
       idle ? null : { disabled: true, why: T('possible seulement quand la session est inactive', 'only possible when the session is idle') });
@@ -8808,7 +8825,7 @@ const ACTION_RUN = {
   fork: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags }),
   delegate: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags, note: true, report: true }),
   write: it => writeFrom(it),
-  handoff: it => handoff(it), handoffAuto: it => toggleHandoffAuto(it), detach: it => detach(it), transfer: it => transfer(it),
+  handoff: it => handoff(it), handoffAuto: it => toggleHandoffAuto(it), delegation: it => toggleDelegation(it), detach: it => detach(it), transfer: it => transfer(it),
   prFeedback: it => sendPrFeedback(it),
   freshReview: it => { const p = freshReview(it); if (p) openNew(null, p, (it.git && it.git.top) || it.cwd); else say(T('cette session n’a pas de PR ouverte', 'this session has no open PR')); },
   takeover: it => { const p = runTakeover(it); if (p) openNew(null, takeoverForm(p, it.run.hd)); else say(T('ce run est encore en cours', 'this run is still running')); },
@@ -8870,7 +8887,7 @@ const ACTIONS_IN_VIEW = new Set(['seen', 'focus', 'interrupt', 'fav', 'close', '
 function closeActionMenus() { for (const p of document.querySelectorAll('.ampop')) { p.hidden = true; const t = p.previousElementSibling; if (t) t.setAttribute('aria-expanded', 'false'); } }
 document.addEventListener('click', e => { if (!e.target.closest || !e.target.closest('.amenu')) closeActionMenus(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.querySelector('.ampop:not([hidden])')) { closeActionMenus(); e.stopPropagation(); } }, true);
-const actionCtx = it => ({ noTab: noTab.has(it.key), canWrite, snoozed: !!snoozeOf(it), remote: !!REMOTE, handoffAuto: handoffOf(it.sessionId, data && data.handoffs).auto, team: teamOn(), reopening: it.kind === 'closed' && reopenPending(it.sessionId), closing: closingOf(it), interrupting: interruptingOf(it), handing: handoffAsk(it.sessionId, handoffOf(it.sessionId, data && data.handoffs).out, Date.now()) });
+const actionCtx = it => ({ noTab: noTab.has(it.key), canWrite, snoozed: !!snoozeOf(it), remote: !!REMOTE, handoffAuto: handoffOf(it.sessionId, data && data.handoffs).auto, delegation: ((data && data.delegations) || {})[String(it.sessionId || '').toLowerCase()] || null, team: teamOn(), reopening: it.kind === 'closed' && reopenPending(it.sessionId), closing: closingOf(it), interrupting: interruptingOf(it), handing: handoffAsk(it.sessionId, handoffOf(it.sessionId, data && data.handoffs).out, Date.now()) });
 
 // ── Recherche dans les conversations ──
 // Dès 3 caractères dans la recherche, le panneau de droite liste les passages des conversations (index plein

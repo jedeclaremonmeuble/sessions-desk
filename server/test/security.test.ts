@@ -55,6 +55,13 @@ describe('points d’une session (points.ts)', () => {
   });
 });
 
+describe('mandat de délégation (delegation.ts)', () => {
+  test('poser ou retirer le mandat : une action (écriture), pas une lecture distante', () => {
+    expect(ACTIONS.has('/api/delegation')).toBe(true);
+    expect(REMOTE_OK.has('/api/delegation')).toBe(false);
+  });
+});
+
 describe('connexion d’un outil (connections.ts)', () => {
   test('ouvrir un terminal sur la commande de connexion : une action, jamais à distance', () => {
     expect(ACTIONS.has('/api/connections/login')).toBe(true);

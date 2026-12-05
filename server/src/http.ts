@@ -31,6 +31,7 @@ import { tmpdir } from 'node:os';
 import { Actions } from './actions.ts';
 import { RelaunchLater } from './relaunch-later.ts';
 import { Reports } from './report-back.ts';
+import { DELEGATION_MAX, delegationNotice, delegationRefusal } from './delegation.ts';
 import { Snoozes, snoozeUntil } from './snooze.ts';
 import { AccountLogin } from './account-login.ts';
 import { McpHost, mcpLoginScript } from './mcp-host.ts';
@@ -114,7 +115,7 @@ export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/config/claude', '/
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login', '/api/mcp-host/login']);
 /** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
 export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders', '/api/config/channels', '/api/config/claude', '/api/config/claude/set']);
-export const ACTIONS = new Set(['/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/model', '/api/relaunch', '/api/fav', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/detach', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
+export const ACTIONS = new Set(['/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/model', '/api/relaunch', '/api/fav', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/detach', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/answer', '/api/test-launcher-alerts']);
@@ -364,6 +365,7 @@ export class Server {
     step('relance différée', () => { this.later.drop(from); });
     step('compte rendu', () => { this.reports.move(from, to); });
     step('filiation', () => { this.d.lineage.move(from, to, nowMs()); });
+    step('mandat de délégation', () => { this.d.delegations.move(from, to, nowMs()); });
     step('points', () => { this.d.points.move(from, to); });
     if (this.cfg.modules.environments) step('environnement', () => {
       const dir = join(dirname(this.cfg.configFile), 'environments'), old = join(dir, `${from}.json`), next = join(dir, `${to}.json`);
@@ -1212,6 +1214,19 @@ export class Server {
           body = JSON.stringify(error ? { error } : { error, sessionId });
           break;
         }
+        case '/api/delegation': {                        // mandat de délégation d'une session, posé ou retiré depuis la page (delegation.ts)
+          const id = (q.get('id') ?? '').toLowerCase(), on = q.get('on') === '1';
+          // Posé par la personne, dans un navigateur : une commande lancée par une session n'envoie pas Sec-Fetch-Site.
+          // Ce n'est pas une preuve (l'en-tête s'imite), c'est le garde-fou d'un oubli ; la skill dit de ne jamais le poser.
+          if (!GUID.test(id)) { status = 400; body = '{}'; break; }
+          if (on && header(req, 'sec-fetch-site')?.trim().toLowerCase() !== 'same-origin') { status = 403; body = JSON.stringify({ error: T('le mandat de délégation se pose depuis la page', 'the delegation mandate is set from the page') }); break; }
+          this.d.delegations.set(id, on, nowMs());
+          // La session doit le savoir pour s'en servir : un message lui est tapé (mis en file si elle travaille).
+          let told: string | null = null;
+          if (on) { const s = (await this.d.openSessions()).find((x) => x.sessionId.toLowerCase() === id); told = s ? await this.actions.send(s.pid, delegationNotice(DELEGATION_MAX), false, true) : T('session fermée : rien ne lui a été dit', 'closed session: nothing was told to it'); }
+          body = JSON.stringify({ ok: true, ...(told ? { told } : {}) });
+          break;
+        }
         case '/api/handoff-auto': {                      // case « passation auto » d'une session
           const id = q.get('id') ?? '';
           if (!GUID.test(id)) { status = 400; body = '{}'; } else { this.handoffs.setAuto(id, q.get('on') === '1'); body = '{"ok":true}'; }
@@ -1481,6 +1496,15 @@ export class Server {
           else {
             // Identifiant fixé ici quand l'appelant n'en donne pas : la page le reçoit et sélectionne la session dès qu'elle apparaît.
             const sessionId = psString(pget(j, 'sessionId')).trim() || randomUUID();
+            // `sd new --delegated` : une session lance de son propre chef, sous le mandat de délégation de la page
+            // (delegation.ts) — refusé sans mandat ou sans place libre, toujours avec compte rendu à la mère.
+            const delegated = pget(j, 'delegated') === true, mother = psString(pget(j, 'parent')).trim().toLowerCase();
+            if (delegated) {
+              const refused = !GUID.test(mother) || psString(pget(j, 'reportTo')).trim().toLowerCase() !== mother
+                ? T('--delegated : la session qui lance doit être listée, et recevoir le compte rendu', '--delegated: the starting session must be listed, and get the report')
+                : delegationRefusal(this.d.delegations.get(mother, nowMs()));
+              if (refused) { body = JSON.stringify({ error: refused }); break; }
+            }
             const error = await this.actions.newSession(psString(pget(j, 'cwd')), psString(pget(j, 'prompt')), psString(pget(j, 'model')), psString(pget(j, 'branch')), psString(pget(j, 'forkFrom')), pget(j, 'tags'), sessionId, psString(pget(j, 'name')));
             const draftId = psString(pget(j, 'draftId'));
             if (!error && draftId) this.d.drafts.remove(draftId);   // lancée depuis un brouillon : il a servi
@@ -1490,6 +1514,7 @@ export class Server {
             // Filiation (lineage.ts) : la page range la fille sous sa mère.
             const parent = psString(pget(j, 'parent')).trim() || reportTo;
             if (!error && parent) this.d.lineage.set(sessionId, parent, nowMs());
+            if (!error && delegated) this.d.delegations.use(mother, sessionId, nowMs());
             body = JSON.stringify(error ? { error } : { error, sessionId });
           }
           break;
