@@ -691,3 +691,15 @@ describe('enchaîner sur la session suivante qui attend (chainNext, mosaicViewOf
     expect(mosaicViewOf(null)).toEqual({ kinds: [], sort: 'kind' });
   });
 });
+
+describe('mosaicWhen : ce qui suit l’état dans l’en-tête de la tuile', () => {
+  const src = pageSource().replace(/\r\n/g, '\n');
+  const pick = (re: RegExp): string => { const m = re.exec(src); if (!m) throw new Error(String(re)); return m[0]; };
+  const when = new Function('T', 'ago', `${pick(/\nconst spinDur = [^\n]*\n/)}${pick(/\nfunction mosaicWhen\(t, now\) \{[\s\S]*?\n\}\n/)}; return mosaicWhen;`)(
+    (fr: string) => fr, (ms: number) => Math.round(ms / 60000) + ' min') as (t: any, now: number) => string;
+  test('au travail : la durée du tour et ses tokens, comme sous le verbe du détail', () => {
+    expect(when({ state: 'busy', since: 0, it: { spin: { verb: 'Catapulting', tokens: '↓ 2.4k' } } }, 75_000)).toBe('(1m 15s · ↓ 2.4k tokens)');
+    expect(when({ state: 'busy', since: 0, it: { spin: null } }, 17_000)).toBe('(17s)');
+  });
+  test('autres états : depuis quand', () => { expect(when({ state: 'waiting', since: 0, it: {} }, 180_000)).toBe('depuis 3 min'); });
+});
