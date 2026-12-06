@@ -7482,6 +7482,17 @@ function back() {                                  // revenir à la session cons
 // passe par l'historique de la page (voir « Navigation » plus bas), commun à tous les écrans.
 // Sur grand écran la classe est posée aussi mais sans effet (la CSS ne s'en sert que sous 820 px).
 const NARROW = matchMedia('(max-width: 820px)');   // lu aussi par la vue conversation, le texte d'écran et le survol
+// Téléphone : à l'ouverture d'une session, la page défile jusqu'au bout pour que la conversation (haute comme l'écran,
+// app.css) soit en vue, l'en-tête au-dessus, le bandeau d'état collé en haut. Pas si un dialogue attend sa réponse
+// (il est dans l'en-tête) ni fiche dépliée. Deux images plus tard : l'en-tête est dessiné, setPane a remis le haut.
+function mobileToConv(key) {
+  if (!window.matchMedia || !matchMedia('(max-width: 820px)').matches) return;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const main = $('main'), h = $('head');
+    if (detailKey !== key || !main.querySelector('.split.noprompts') || (h && h.classList.contains('more')) || main.querySelector('#compose.dlgwait')) return;
+    main.scrollTop = main.scrollHeight;
+  }));
+}
 function setPane(detail) {
   if (detail === document.body.classList.contains('mdetail')) return;
   document.body.classList.toggle('mdetail', detail); if (detail) $('main').scrollTop = 0;
@@ -10298,6 +10309,7 @@ function renderDetail(force) {
   if (it.kind === 'run') return renderRunDetail(pickRun(it), force);
   if (it.kind === 'pass') return renderPassDetail(it, force);
   if (detailKey !== it.key || force) {
+    if (detailKey !== it.key) mobileToConv(it.key);
     detailKey = it.key; main.replaceChildren();
     // Bandeau collant (nom de la session + état « au travail ») : enfant direct de main, qui défile — dans #head,
     // il ne collerait que tant que l'en-tête est à l'écran.

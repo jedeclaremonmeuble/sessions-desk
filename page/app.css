@@ -954,7 +954,9 @@ body.filewin #app, body.filewin #offline { display:none; }
   /* Colonne de contexte repliée (le cas par défaut ici) : l'historique remplit la place entre l'en-tête et la zone de
      réponse, et lui seul défile — même règle que sur zone large, plus haut. */
   main:has(> #compose) > #body:has(> .split.noprompts) { flex:1 1 0; display:flex; flex-direction:column; }
-  #body:has(> .split.noprompts) > * { flex:none; } #body > .split.noprompts { flex:1 1 0; min-height:260px; margin-bottom:8px; }
+  /* La conversation a au moins la hauteur de l'écran moins la barre du haut, le bandeau d'état et la zone de réponse :
+     un en-tête chargé (étiquettes, étapes, mandat) défile au-dessus au lieu de l'écraser (mobileToConv y amène la page). */
+  #body:has(> .split.noprompts) > * { flex:none; } #body > .split.noprompts { flex:1 1 0; min-height:max(260px, calc(100dvh / var(--zoom, 1) - 215px)); margin-bottom:8px; }
   .split.noprompts > .cterm { flex:1 1 0; display:flex; flex-direction:column; min-height:0; } .split.noprompts > .cterm > * { flex:none; }
   .split.noprompts > .cterm > pre#screen, .split.noprompts > .cterm > #conv { flex:1 1 0; min-height:0; max-height:none; }
   .split.noprompts > .cterm > #conv:not([hidden]) { display:flex; flex-direction:column; } .split.noprompts #conv > .convlist { flex:1 1 0; min-height:0; max-height:none; }
