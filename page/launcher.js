@@ -315,13 +315,13 @@ function renderLauncher() {
 // ── DEMANDES du lanceur rangées par « qui a la main », en tête de l'écran 🤖 : ce qui t'attend (par geste attendu, la
 // plus ancienne attente d'abord), ce que le lanceur travaille, ce que tu as répondu, et le reste. Les mêmes éléments
 // que la liste (runGroup : un par demande, avec son « à toi ») — l'écran et la liste ne peuvent pas se contredire.
-// inboxOf est PURE (testée : server/test/page-inbox.test.ts) : éléments de la liste → { mine, moving, rest }. Qui a la
+// inboxOf est PURE (testée : server/test/page-inbox.test.ts) : éléments de la liste → { mine, moving, others, rest }. Qui a la
 // main vient de la vue du serveur (run.view.ball) ; la page y ajoute ce qu'elle seule sait : le « à toi » des cartes
 // (it.todo), le sujet repris dans une session (it.carried) et la carte répondue que le lanceur n'a pas encore lue
 // (it.answered) : elle lui rend la main, même sur une demande en production.
 const TODO_ORDER = ['question', 'refused', 'pr', 'go', 'scope', 'close', 'manual', 'other'];
 function inboxOf(items, now) {
-  const mine = [], moving = [], rest = [];
+  const mine = [], moving = [], others = [], rest = [];
   for (const it of items || []) {
     if (!it || it.kind !== 'run' || !it.run) continue;
     const r = it.run, v = r.view || {}, w = it.wait || null;
@@ -330,11 +330,14 @@ function inboxOf(items, now) {
     else if (r.running) moving.push({ ...row, kind: 'running', since: r.at || now });
     else if (it.carried) moving.push({ ...row, kind: 'session', pill: it.carried.text });
     else if (v.ball === 'launcher' || it.answered) moving.push({ ...row, kind: w && w.dropped ? 'ordered' : 'launcher' });
-    else rest.push({ ...row, kind: v.ball === 'done' ? 'done' : v.ball === 'other' ? 'other' : 'none' });
+    // Attendue de quelqu'un d'autre (questions posées au demandeur, collègue interrogé) : une attente, pas une demande
+    // sans suite — elle a sa section, visible, au lieu de se replier avec les livrées et les closes.
+    else if (v.ball === 'other') others.push({ ...row, kind: v.asked ? 'asked' : 'other' });
+    else rest.push({ ...row, kind: v.ball === 'done' ? 'done' : 'none' });
   }
   mine.sort((a, b) => TODO_ORDER.indexOf(a.kind) - TODO_ORDER.indexOf(b.kind) || a.since - b.since);
-  moving.sort((a, b) => b.since - a.since); rest.sort((a, b) => b.since - a.since);
-  return { mine, moving, rest };
+  moving.sort((a, b) => b.since - a.since); others.sort((a, b) => a.since - b.since); rest.sort((a, b) => b.since - a.since);
+  return { mine, moving, others, rest };
 }
 // Ce que tu as RÉPONDU : les ordres et les réponses aux cartes passés par cette page (journal du serveur, `given` de
 // /api/launcher), plus ce qui se lit dans les runs quand l'ordre est venu d'ailleurs (carte du ticket, GitHub) : un
@@ -383,7 +386,7 @@ function openRunWith(it, order) {
   runPick.delete(it.key); select(it.key, true);
   setTimeout(() => { const o = $('orders'); if (o && o.scrollIntoView) o.scrollIntoView({ block:'center' }); }, 80);
 }
-const TODO_GROUP_FR = { question:T('❓ Questions pour toi', '❓ Questions for you'), refused:T('⚠ Livraisons refusées', '⚠ Refused deliveries'), pr:T('🚀 PR à valider', '🚀 PRs to approve'), go:T('▶ Feux verts attendus', '▶ Go-aheads awaited'),
+const TODO_GROUP_FR = { question:T('❓ Questions pour toi', '❓ Questions for you'), refused:T('⚠ Livraisons refusées', '⚠ Refused deliveries'), pr:T('🚀 PR à valider', '🚀 PRs to approve'), go:T('▶ Feux verts attendus', '▶ Go-aheads awaited'), scope:T('📐 Cadrages à faire', '📐 Scoping to do'),
   close:T('✔ Rien à corriger — à clore', '✔ Nothing to fix — to close'), manual:T('🔧 Gestes manuels à faire', '🔧 Manual actions needed'), other:T('👉 Suite à décider', '👉 Next step to decide') };
 const QUICK_FR = { merge:T('🚀 Livrer…', '🚀 Ship…'), go:T('▶ Feu vert…', '▶ Go-ahead…'), close:T('✔ Clore…', '✔ Close…') };
 function inboxRow(x, now, aside) {
@@ -422,6 +425,7 @@ function inboxSection(main) {
   const tiles = el('div', 'tiles');
   const tile = (look, n, text, id) => { const t = el('button', 'tile ' + look + (n ? '' : ' zero')); t.type = 'button'; t.append(el('b', null, n), el('span', null, text)); t.onclick = () => { const s = document.getElementById(id); if (s) { if (s.tagName === 'DETAILS') s.open = true; s.scrollIntoView({ block:'start' }); } }; tiles.append(t); };
   tile('ask', box.mine.length, T('à toi', 'for you'), 'ibx-mine'); tile('busy', box.moving.length, T('chez le lanceur', 'with the launcher'), 'ibx-moving');
+  tile('idle', box.others.length, T('chez quelqu’un d’autre', 'with someone else'), 'ibx-others');
   tile('done', given.length, T('réponses données (7 j)', 'answers given (7 d)'), 'ibx-given'); tile('idle', box.rest.length + aside.length, T('écartées ou sans suite', 'set aside or no follow-up'), 'ibx-rest');
   main.append(tiles);
   const hm = el('h2', 'ibx-h', T('👉 À toi — ', '👉 For you — ') + box.mine.length); hm.id = 'ibx-mine'; main.append(hm);
@@ -434,6 +438,10 @@ function inboxSection(main) {
   const hv = el('h2', 'ibx-h', T('🤖 Chez le lanceur — ', '🤖 With the launcher — ') + box.moving.length); hv.id = 'ibx-moving'; main.append(hv);
   if (!box.moving.length) main.append(el('div', 'empty', T('Aucune demande en cours de traitement.', 'No request being worked on.')));
   for (const x of box.moving) main.append(inboxRow(x, now));
+  if (box.others.length) {
+    const ho = el('h2', 'ibx-h', T('⏳ Chez quelqu’un d’autre — ', '⏳ With someone else — ') + box.others.length); ho.id = 'ibx-others'; main.append(ho);
+    for (const x of box.others) main.append(inboxRow({ ...x, pill: x.kind === 'asked' ? T('❓ questions sans réponse', '❓ unanswered questions') : T('⏳ attend un collègue', '⏳ waiting for a colleague') }, now));
+  }
   const hg = el('h2', 'ibx-h', T('✅ Tes réponses — 7 derniers jours — ', '✅ Your answers — last 7 days — ') + given.length); hg.id = 'ibx-given'; main.append(hg);
   if (!given.length) main.append(el('div', 'empty', T('Aucun ordre ni réponse donnés.', 'No order or answer given.')));
   const grow = x => {
