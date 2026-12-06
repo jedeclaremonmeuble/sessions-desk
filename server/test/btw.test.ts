@@ -124,3 +124,15 @@ describe('mosaicBtwScroll : faire défiler la réponse depuis la tuile', () => {
     expect(r.ok).toBe(false); expect(r.entry).toBeUndefined(); expect(r.notes[0]).toMatch(/non$/);
   });
 });
+
+describe('btwSig : le panneau de l’aparté dans le détail', () => {
+  const btwSig = new Function(`${cut(/\nfunction btwSig\(b, it\) \{[\s\S]*?\n\}\n/)}; return btwSig;`)() as (b: any, it: any) => string;
+  const b = parseBtw(SHORT);
+  test('session au travail : le verbe et le début du tour comptent, pas les tokens', () => {
+    const it = { state: 'busy', since: 5, spin: { verb: 'Mulling', tokens: '↓ 780' } };
+    expect(btwSig(b, it)).toBe(btwSig(b, { ...it, spin: { verb: 'Mulling', tokens: '↓ 939' } }));
+    expect(btwSig(b, it)).not.toBe(btwSig(b, { ...it, spin: { verb: 'Pondering', tokens: '↓ 939' } }));
+    expect(btwSig(b, it)).not.toBe(btwSig(b, { ...it, since: 9 }));
+  });
+  test('session qui attend : l’aparté seul', () => { expect(btwSig(b, { state: 'waiting', since: 5 })).toBe('btw:' + JSON.stringify(b)); });
+});

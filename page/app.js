@@ -11110,9 +11110,18 @@ function parseBtw(text) {
   return { question: qs[qs.length - 1], count: qs.length, answer: pending ? '' : answer, pending, scroll: foot.includes('to scroll'), up, down };
 }
 const BTW_CLOSE = 'Esc to close';   // revérifié à l'écran avant chaque touche (et, session au travail, le cadre entier)
+// Signature du panneau de l'aparté : l'aparté lu, et, session au travail, le verbe et le début du tour. La durée et les
+// tokens changent sans refaire le panneau (la réponse garderait mal son défilement). PURE (testée par btw.test.ts).
+function btwSig(b, it) {
+  return 'btw:' + JSON.stringify(b) + (it && it.state === 'busy' ? '|' + ((it.spin && it.spin.verb) || '') + '|' + it.since : '');
+}
 function renderBtw(it, box, b) {
   box.append(el('h2', null, T('Aparté /btw — la réponse ne reste qu’à l’écran', 'Side question /btw — the answer only lives on screen')));
   const c = el('div', 'dlg btw');
+  if (it.state === 'busy') {   // aparté ouvert par-dessus un tour : le verbe du tour, comme en tête du détail
+    const tr = el('div', 'btwturn busy'); tr.append(el('span', 'dot'), ' ', spinLabel(it), ' ', el('span', 'btwgo', T('— le tour continue pendant l’aparté', '— the turn goes on during the side question')));
+    c.append(tr);
+  }
   c.append(el('div', 'q', '/btw ' + b.question));
   c.append(el('div', 'btwans' + (b.pending ? ' wait' : ''), b.pending ? T('Claude répond…', 'Claude is answering…') : b.answer));
   const row = el('div', 'row keys');
@@ -11137,8 +11146,12 @@ function renderDialog(it, text, draft, parked, asked) {
   const box = $('dialog'); if (!box) return;
   const bt = parseBtw(text);
   if (bt) {
-    const sig = 'btw:' + JSON.stringify(bt);
-    if (sig === lastDialogSig && box.dataset.pid === String(it.pid)) return;
+    const sig = btwSig(bt, it);
+    if (sig === lastDialogSig && box.dataset.pid === String(it.pid)) {
+      const m = box.querySelector('.btwturn .spinm');   // même tour : la durée et les tokens seulement
+      if (m) { m.dataset.tk = (it.spin && it.spin.tokens) || ''; m.textContent = spinMeta(m); }
+      return;
+    }
     lastDialogSig = sig; box.dataset.pid = it.pid; box.replaceChildren(); renderBtw(it, box, bt); return;
   }
   const free = it.status === 'idle' || it.status === 'shell';
