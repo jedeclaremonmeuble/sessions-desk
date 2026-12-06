@@ -182,6 +182,23 @@ function Exit-DeployLock($Lock) {
     $Lock.Dispose()
 }
 
+# ── Skill « sessions-desk » (la commande `sd` des sessions) : suivie quand elle est DÉJÀ installée ──
+# Elle se pose à la main (npm run install-skill) et n'est jamais posée d'office : sans son SKILL.md dans le dossier,
+# rien n'est fait. Installée, ses deux fichiers sont recopiés depuis le clone par le même script, qui n'écrit que ce
+# qui diffère. Rend 'absent', 'same', 'updated', ou 'failed : <raison>' — jamais d'exception : un échec ici ne doit
+# pas retenir un déploiement.
+function Update-InstalledSkill([string]$Repo, [string]$NodeExe, [string]$SkillDir = (Join-Path $env:USERPROFILE '.claude\skills\sessions-desk')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $SkillDir 'SKILL.md'))) { return 'absent' }
+    try {
+        $out = & $NodeExe (Join-Path $Repo 'server\scripts\install-skill.ts') --dir $SkillDir 2>&1
+        if ($LASTEXITCODE) { return "failed : $((@($out) | ForEach-Object { "$_".Trim() } | Where-Object { $_ } | Select-Object -Last 1))" }
+        # « skill « sessions-desk » installée dans … » (écrit) ou « skill déjà à jour dans … » : lu sans accent ni
+        # guillemet, que la console peut abîmer, et sans se fier au chemin du dossier.
+        if ((@($out) | ForEach-Object { "$_" }) -match '^skill \S+ sessions-desk \S+ install') { return 'updated' }
+        return 'same'
+    } catch { return "failed : $($_.Exception.Message)" }
+}
+
 # ── Mise à jour automatique (Auto-Update.ps1) : décisions pures ──
 
 <# Contrôles d'un commit (check-runs de l'API GitHub) → 'ok' (tous terminés et verts), 'pending', 'failed', ou
