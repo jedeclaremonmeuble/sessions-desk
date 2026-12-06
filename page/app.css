@@ -158,6 +158,11 @@ label.nf-mandate { display:flex; align-items:center; gap:6px; cursor:pointer; } 
 .tw.sched, .twaits .tw.sched { color:var(--shell); font-weight:600; } .tag.sched { color:var(--shell); font-weight:600; }
 .twaits.sched { border-left:3px solid var(--shell); padding:4px 8px; background:color-mix(in srgb, var(--shell) 8%, transparent); border-radius:0 6px 6px 0; }
 .twaits.sched .tx.warn { color:var(--ask); font-weight:600; }
+.twaits.sched .schedp { margin:2px 0 6px 1.4em; }
+.twaits.sched .schedp .tx { white-space:pre-wrap; overflow-wrap:anywhere; cursor:pointer; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; line-clamp:3; overflow:hidden; }
+.twaits.sched .schedp.open .tx { display:block; -webkit-line-clamp:unset; line-clamp:none; overflow:visible; cursor:text; }
+.twaits.sched .schedp.short .tx { cursor:text; }
+.twaits.sched .schedtg { font-size:.85em; font-weight:600; }
 .tw.points, .tag.points { color:var(--ask); font-weight:600; } .tw.points.ko, .tag.points.ko { color:var(--waiting); }
 .twaits.points { border-left:3px solid var(--ask); padding:4px 8px; background:color-mix(in srgb, var(--ask) 8%, transparent); border-radius:0 6px 6px 0; } .twaits.points.seen { border-left-color:var(--line); background:none; }
 .twaits.points .vh { font-weight:600; color:var(--ask); } .twaits.points > summary.vh { cursor:pointer; } .twaits.points:not([open]) { padding-bottom:4px; } .twaits.points.seen .vh { color:var(--mute); font-weight:400; }

@@ -31,7 +31,8 @@ const RECURRING_TTL = 7 * 24 * 3600 * 1000;
 /** Une tâche « une fois » dont l'heure est passée depuis plus longtemps que ça sans trace de déclenchement : perdue. */
 const ONE_SHOT_GRACE = 15 * 60 * 1000;
 const WAKEUP_GRACE = 2 * 60 * 1000;
-const PROMPT_MAX = 600;
+// Assez pour la consigne entière : la fiche la montre repliée sur trois lignes, dépliable.
+const PROMPT_MAX = 4000;
 
 type J = Record<string, unknown>;
 const isObj = (v: unknown): v is J => v !== null && typeof v === 'object' && !Array.isArray(v);

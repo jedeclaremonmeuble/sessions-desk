@@ -3958,6 +3958,22 @@ function schedLine(j, now) {
   return '⏰ ' + what + ' ' + schedWhen(j, now);
 }
 const schedList = it => schedOf(it).map(j => schedLine(j, data.now) + (j.prompt ? '\n  « ' + j.prompt.slice(0, 240) + ' »' : '')).join('\n');
+// Consigne d'une tâche programmée dans la fiche : repliée sur trois lignes, un clic la déplie en entier (retours à
+// la ligne gardés) ; l'état survit aux rafraîchissements (`schedOpen`, clé session + tâche).
+const schedOpen = new Set();
+function schedPrompt(it, j) {
+  const key = it.key + '|' + j.id, box = el('div', 'schedp' + (schedOpen.has(key) ? ' open' : ''));
+  const tx = el('div', 'tx', j.prompt), tg = el('a', 'schedtg');
+  tg.href = '#';
+  const paint = () => { const o = box.classList.contains('open'); tg.textContent = o ? T('▴ replier', '▴ fold') : T('▾ tout lire', '▾ read all'); tx.title = o ? '' : T('Cliquer pour lire toute la consigne', 'Click to read the whole prompt'); };
+  const flip = e => { e.preventDefault(); box.classList.toggle('open'); box.classList.contains('open') ? schedOpen.add(key) : schedOpen.delete(key); paint(); };
+  // Dépliée, le texte se sélectionne librement : seul le lien la replie.
+  tx.onclick = e => { if (!box.classList.contains('open')) flip(e); }; tg.onclick = flip; paint();
+  box.append(tx, tg);
+  // Le lien ne sert que si le texte dépasse les trois lignes : mesuré une fois la fiche affichée.
+  requestAnimationFrame(() => { if (!box.classList.contains('open') && tx.scrollHeight <= tx.clientHeight + 2) { tg.hidden = true; tx.onclick = null; tx.title = ''; box.classList.add('short'); } });
+  return box;
+}
 const SCHED_WARN = T('Lié à cette session : la fermer ou la relancer annule la tâche, interrompt le sous-agent.', 'Tied to this session: closing or relaunching it cancels the task, interrupts the subagent.');
 const prMerged = it => !!(it.prInfo && it.prInfo.state === 'MERGED');
 const closable = it => {
@@ -10254,8 +10270,8 @@ function renderDetail(force) {
     const box = el('div', 'twaits sched');
     for (const j of dsch) {
       const l = el('div', 'tw sched', schedLine(j, data.now) + (j.durable ? T(' · enregistrée sur disque', ' · saved on disk') : ''));
-      if (j.prompt) { l.append(el('span', 'tx', ' — « ' + (j.prompt.length > 220 ? j.prompt.slice(0, 220) + '…' : j.prompt) + ' »')); l.title = j.prompt; }
       box.append(l);
+      if (j.prompt) box.append(schedPrompt(it, j));
     }
     if (schedFragile(it).length) box.append(el('div', 'tx warn', '⚠ ' + SCHED_WARN));
     wait.append(box);
