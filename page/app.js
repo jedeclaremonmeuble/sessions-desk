@@ -5010,6 +5010,8 @@ function renderBoard(force) {
   const main = $('main'); const cards = boardCards();
   const sig = cards.map(c => c.key + ':' + c.stage + ':' + c.items.map(i => i.key + i.state).join(',')).join('|');
   if (!force && detailKey === '__board__' && main.dataset.sig === sig) return;
+  // Chaque colonne défile seule (app.css) : redessiner le tableau ne la ramène pas en haut.
+  const keep = detailKey === '__board__' ? [...main.querySelectorAll('.board > .bcol')].map(c => c.scrollTop) : [];
   detailKey = '__board__'; main.dataset.sig = sig; main.replaceChildren();
   main.append(el('div', 'dtitle', T('Tableau par projet', 'Board by project')),
               el('div', 'meta', T('Une carte par PR (à défaut par ticket, sinon par session), dans la colonne la plus avancée de ses sessions. Sessions fermées : seulement celles qui ont une PR ou une recette ; livré : 7 derniers jours. Clic : ouvrir la session.', 'One card per PR (otherwise per ticket, otherwise per session), in the most advanced column of its sessions. Closed sessions: only those with a PR or a review; shipped: last 7 days. Click: open the session.')));
@@ -5035,6 +5037,7 @@ function renderBoard(force) {
     board.append(col);
   }
   main.append(board);
+  board.querySelectorAll(':scope > .bcol').forEach((c, i) => { if (keep[i]) c.scrollTop = keep[i]; });
 }
 
 // ── Mosaïque (⊞, ?view=mosaic) : tout ce qui ATTEND l'utilisateur, en tuiles, sur toute la fenêtre (la colonne de liste
