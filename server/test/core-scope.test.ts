@@ -22,6 +22,8 @@ const TOOL_NAMES: { name: string; re: RegExp; only: string[] }[] = [
   { name: 'claude-mcp-browser-bridge', re: /claude-mcp-browser-bridge/, only: ['server/src/probe-chrome.ts'] },
   // L'API de la messagerie : le veilleur du module « teams ».
   { name: 'graph.microsoft', re: /graph\.microsoft/, only: ['server/src/teams-watcher.ts'] },
+  // L'API de Notion : le veilleur du module « notion ».
+  { name: 'api.notion.com', re: /api\.notion\.com/, only: ['server/src/notion-watcher.ts'] },
   // Le résumé des attentes du veilleur : le veilleur l'écrit, la source d'attentes du module le lit pour le cœur (waits.ts).
   { name: '_summary.json', re: /_summary\.json/, only: ['server/src/teams-waits.ts', 'server/src/teams-watcher.ts'] },
   // La commande des exécutions de workflows : le module « workflows », et la ligne de la page qui la donne à copier.
@@ -50,5 +52,11 @@ describe('noms d\'outil hors du cœur', () => {
     expect(FILES.filter((f) => !own.includes(f) && TEAMS.test(read(f)))).toEqual(['server/src/http.ts']);
     // Et http.ts n'en connaît que les deux portes : la source d'attentes et les routes du module.
     expect([...read('server/src/http.ts').matchAll(/from '\.\/(teams-[a-z]+)\.ts'/g)].map((m) => m[1]).sort()).toEqual(['teams-http', 'teams-waits']);
+  });
+  test('les fichiers du module « notion » ne sont importés que par http.ts, par sa porte', () => {
+    const NOTION = /from '\.\/notion-(?:watcher|http)\.ts'/;
+    const own = ['server/src/notion-watcher.ts', 'server/src/notion-http.ts'];
+    expect(FILES.filter((f) => !own.includes(f) && NOTION.test(read(f)))).toEqual(['server/src/http.ts']);
+    expect([...read('server/src/http.ts').matchAll(/from '\.\/(notion-[a-z]+)\.ts'/g)].map((m) => m[1])).toEqual(['notion-http']);
   });
 });

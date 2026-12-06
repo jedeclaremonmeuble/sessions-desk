@@ -87,6 +87,55 @@
             "root"
           ]
         },
+        "notion": {
+          "description": "Tasks that come from Notion pages, read by notion-watcher.ts with the token of an internal Notion integration.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Turns the Notion module on."
+            },
+            "me": {
+              "type": "string",
+              "description": "Your Notion user id (`notion-watcher.ts whoami <your address>` prints it): a row is kept when the `person` property of its base names you."
+            },
+            "everyMinutes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 60,
+              "description": "Minutes between two reads of a base. 5 when absent."
+            },
+            "bases": {
+              "type": "array",
+              "maxItems": 10,
+              "description": "The Notion databases to follow, each shared with the integration (`notion-watcher.ts bases` lists the ones it sees).",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id"],
+                "properties": {
+                  "id": { "type": "string", "description": "Id of the database (32 hexadecimal digits, with or without dashes), or its address." },
+                  "label": { "type": "string", "description": "Its name in the page." },
+                  "person": { "type": "string", "description": "Name of the people property that must name `me`. Absent: every row." },
+                  "status": { "type": "string", "description": "Name of the status (or select) property. Absent: the first status property." },
+                  "todo": { "type": "array", "items": { "type": "string" }, "maxItems": 20, "description": "Values of the status that mean \"to do\". Absent or empty: every value." },
+                  "cwd": { "type": "string", "description": "Folder where a session opened on a row of this base starts." },
+                  "model": { "type": "string", "description": "Model of that session. Absent: the default one." }
+                }
+              }
+            },
+            "logo": {
+              "type": "string",
+              "maxLength": 65536,
+              "description": "Logo shown before every Notion link of the page: an image address (https:, or a data:image/ URI without spaces) or a short text."
+            },
+            "serverUrl": {
+              "type": "string",
+              "description": "Address of the Sessions Desk server the watcher talks to. http://localhost:8765 when absent."
+            }
+          }
+        },
         "teams": {
           "description": "Teams reply waits, held by teams-watcher.ts.",
           "type": "object",

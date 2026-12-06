@@ -159,7 +159,7 @@ function stageWord(v) {
   return b && b.look === 'dark' ? w + T(', flag éteint', ', flag off') : w;
 }
 const PHASE_FR = { diagnostic:T('diagnostic', 'diagnosis'), go:'go', dev:'dev', recette:T('recette', 'testing'), relecture:T('relecture', 'code review'), reprise:T('reprise', 'rework'), conflit:T('conflit', 'conflict'), merge:'merge', flag:T('flag en prod', 'flag in prod'), script:T('script à publier', 'script to publish') };
-function openLauncher() { if (launcherOff()) return; deployMode = false; wtMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); launchMode = true; setPane(true);
+function openLauncher() { if (launcherOff()) return; deployMode = false; wtMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); launchMode = true; setPane(true);
   clearInterval(launchTimer); launchTimer = setInterval(loadLauncher, 10000); renderList(); renderDetail(true); loadLauncher(); }
 function closeLauncher() { launchMode = false; deployMode = false; setPane(false); clearInterval(launchTimer); renderDetail(true); }
 async function loadLauncher() {

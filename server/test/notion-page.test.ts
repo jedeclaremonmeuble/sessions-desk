@@ -1,0 +1,48 @@
+// Page : le module « notion » — les groupes de l'écran (notionGroups), ce qu'on dit d'une page (notionFacts), son
+// adresse (notionUrl), et la page d'une session (notionPagesOf, notionHeadText). Fonctions pures, découpées dans
+// page/notion.js.
+import { describe, expect, test } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const js = readFileSync(join(import.meta.dirname, '..', '..', 'page', 'notion.js'), 'utf8').replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
+const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
+const line = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{.*\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
+type Page = { pageId?: string; title?: string; url?: string; status?: string; base?: string; baseLabel?: string; people?: string[]; editedAt?: number; gone?: boolean; rank?: string };
+const page = new Function(`const T = (fr) => fr; const ago = (ms) => Math.round(ms / 60000) + ' min';${cut('notionGroups')}${cut('notionFacts')}${line('notionUrl')}${cut('notionPagesOf')}${cut('notionHeadText')}; return { notionGroups, notionFacts, notionUrl, notionPagesOf, notionHeadText };`)() as {
+  notionGroups: (rows: unknown) => { todo: Page[]; held: Page[]; seen: Page[] };
+  notionFacts: (p: Page, now: number) => string;
+  notionUrl: (u: unknown) => string;
+  notionPagesOf: (it: unknown, host: unknown) => Page[] | null;
+  notionHeadText: (pages: Page[]) => string;
+};
+const NOW = 1_800_000_000_000;
+
+describe('écran des tâches Notion', () => {
+  test('trois groupes, dans l\'ordre du serveur ; un rang inconnu n\'est pas montré', () => {
+    const g = page.notionGroups([{ pageId: 'a', rank: 'todo' }, { pageId: 'b', rank: 'held' }, { pageId: 'c', rank: 'todo' }, { pageId: 'd', rank: 'seen' }, { pageId: 'e', rank: 'off' }]);
+    expect(g.todo.map((r) => r.pageId)).toEqual(['a', 'c']); expect(g.held.map((r) => r.pageId)).toEqual(['b']); expect(g.seen.map((r) => r.pageId)).toEqual(['d']);
+    expect(page.notionGroups(null)).toEqual({ todo: [], held: [], seen: [] });
+  });
+  test('ce qu\'on dit d\'une page : base, état, personnes, dernière modification', () => {
+    expect(page.notionFacts({ baseLabel: 'Tâches', status: 'À faire', people: ['Alex Martin', 'Camille Durand'], editedAt: NOW - 600_000 }, NOW)).toBe('Tâches · À faire · Alex Martin, Camille Durand · modifiée il y a 10 min');
+    expect(page.notionFacts({ base: 'Tâches', gone: true }, 0)).toBe('Tâches · supprimée dans Notion');
+    expect(page.notionFacts({}, NOW)).toBe('');
+  });
+  test('une adresse qui n\'est pas https n\'est pas un lien', () => {
+    expect(page.notionUrl('https://www.notion.so/x')).toBe('https://www.notion.so/x');
+    for (const u of ['javascript:alert(1)', 'http://www.notion.so/x', '', null, 3]) expect(page.notionUrl(u)).toBe('');
+  });
+});
+
+describe('la page d\'une session', () => {
+  const host = { notion: { sessions: { s1: [{ pageId: 'a', title: 'Corriger l\'export' }, { pageId: 'b', title: 'Autre' }], s2: [] } } };
+  test('lue dans l\'état du poste de la session ; aucune : null', () => {
+    expect(page.notionPagesOf({ sessionId: 's1' }, host)!.map((p) => p.pageId)).toEqual(['a', 'b']);
+    for (const [it, h] of [[{ sessionId: 's2' }, host], [{ sessionId: 'x' }, host], [{ sessionId: 's1' }, {}], [{ sessionId: 's1' }, null], [{}, host]] as const) expect(page.notionPagesOf(it, h)).toBeNull();
+  });
+  test('en-tête : le titre de la première, coupé à 48 caractères, et le nombre des autres', () => {
+    expect(page.notionHeadText([{ title: 'Corriger l\'export' }, { title: 'Autre' }])).toBe('📄 Corriger l\'export +1');
+    expect(page.notionHeadText([{ title: 'x'.repeat(60) }])).toBe('📄 ' + 'x'.repeat(47) + '…');
+  });
+});

@@ -13,6 +13,21 @@
       "takeoverNote": "Rends compte de l’avancement sur la demande {ref}, par étapes : python C:\\path\\to\\tickets.py note {id} <fichier> --step <étape>.",
       "python": "python"
     },
+    "notion": {
+      "enabled": true,
+      "me": "11111111-1111-1111-1111-111111111111",
+      "everyMinutes": 5,
+      "bases": [
+        {
+          "id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+          "label": "Tasks",
+          "person": "Assignee",
+          "status": "Status",
+          "todo": ["To do"],
+          "cwd": "C:\\code\\my-repo"
+        }
+      ]
+    },
     "teams": {
       "enabled": true,
       "logo": "https://example.com/teams-logo.png",

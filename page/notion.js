@@ -1,0 +1,166 @@
+// NOTION — la partie de la page propre au module « notion » : l'écran des tâches qui viennent de pages Notion, et la
+// page que tient une session (puce sur sa ligne, en-tête du détail, bloc « Page Notion » de sa fiche). Chargé après
+// le cœur (app.js) et avant le démarrage (start.js), dans la même portée ; le serveur ne l'envoie que si le module
+// est allumé — sinon la même adresse sert notion-off.js, qui définit à vide ce que le reste de la page en appelle
+// (server/src/page-modules.ts, server/test/page-syntax.test.ts).
+
+// ── Tâches Notion (module « notion », notion-watcher.ts) : une ligne par page. Le veilleur lit les bases désignées
+// avec le jeton d'une intégration interne ; la page range leurs lignes en « à traiter » (retenue par le filtre de sa
+// base, pas pointée « Vu » depuis sa dernière modification, aucune session ne la tient), « en cours » (une session la
+// tient) et « vues ». Lue par /api/notion-tasks, relue toutes les 30 s et dès que le veilleur a refait sa liste ; le
+// compteur du bouton vient de l'état (data.notion.todo).
+let notionMode = false, notionData = null, notionTimer = null, notionPicking = null;
+const notionOff = () => !(data && data.notion);
+function notionBadge() {
+  const n = data && data.notion, b = $('notionbtn'); b.hidden = !n; if (!n) return;
+  $('notionn').textContent = badgeText(n.todo || 0);
+  if (notionMode && notionData && n.at > notionData.loaded) loadNotion();   // le veilleur vient de refaire sa liste
+}
+function openNotion() { if (notionOff()) return; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); notionMode = true; setPane(true);
+  clearInterval(notionTimer); notionTimer = setInterval(loadNotion, 30000); renderList(); renderDetail(true); loadNotion(); }
+function closeNotion() { notionMode = false; notionPicking = null; setPane(false); clearInterval(notionTimer); renderDetail(true); }
+async function loadNotion() {
+  if (!notionMode) { clearInterval(notionTimer); return; }
+  try { const r = await fetch('/api/notion-tasks', { cache:'no-store' }); notionData = r.ok ? { ...(await r.json()), loaded: data ? data.now : 0 } : null; if (notionMode && !notionPicking) renderNotion(); } catch { say(T('tâches Notion illisibles', 'could not read the Notion tasks')); }
+}
+// notionGroups est PURE (testée par server/test/notion-page.test.ts) : lignes du serveur → les trois groupes de l'écran.
+function notionGroups(rows) {
+  const g = { todo: [], held: [], seen: [] };
+  for (const r of rows || []) if (g[r.rank]) g[r.rank].push(r);
+  return g;
+}
+// Ce qu'on sait d'une page, en une ligne : sa base, son état, les personnes, sa dernière modification. Pure.
+function notionFacts(p, now) {
+  const out = [];
+  if (p.base || p.baseLabel) out.push(p.baseLabel || p.base);
+  if (p.status) out.push(p.status);
+  if (p.people && p.people.length) out.push(p.people.join(', '));
+  if (p.editedAt && now) out.push(T('modifiée il y a ' + ago(Math.max(0, now - p.editedAt)), 'edited ' + ago(Math.max(0, now - p.editedAt)) + ' ago'));
+  if (p.gone) out.push(T('supprimée dans Notion', 'deleted in Notion'));
+  return out.join(' · ');
+}
+// Une adresse de page Notion telle que le veilleur l'a lue : https seulement (le relevé d'un autre poste n'est pas
+// celui de ce serveur). Pure.
+function notionUrl(u) { return typeof u === 'string' && /^https:\/\//.test(u) ? u : ''; }
+function notionA(p, text) {
+  const u = notionUrl(p.url), a = el(u ? 'a' : 'span', null, text);
+  if (u) { a.href = u; a.target = '_blank'; a.rel = 'noopener'; a.onclick = e => e.stopPropagation(); }
+  return a;
+}
+async function notionPost(path, body, done) {
+  if (!canWrite) return;
+  try {
+    const r = await (await fetch(path, { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(body) })).json();
+    if (r.error) say(T('refusé : ', 'refused: ') + r.error); else if (done) say(done);
+  } catch { say(T('échec de la demande', 'request failed')); }
+  notionPicking = null; if (notionMode) loadNotion(); else renderDetail(true);
+}
+const notionSeen = (pageId, action) => notionPost('/api/notion-seen', { pageId, action });
+const notionLink = (pageId, action, sessionId, note) => notionPost('/api/notion-link', { pageId, action, sessionId, note: note || '' },
+  action === 'detach' ? T('page détachée', 'page detached') : sessionId === 'new' ? T('une nouvelle session s’ouvre sur cette page', 'a new session is opening on this page') : T('page confiée : la session la reçoit dès qu’elle est au repos', 'page handed over: the session gets it as soon as it is idle'));
+// Le choix de la session à qui confier une page : une nouvelle, ou une session ouverte de ce poste ; consigne facultative.
+function notionPickBox(r) {
+  const box = el('div', 'cpick'), sel = el('select'), note = el('input'), go = el('button', null, T('Confier', 'Hand over')), no = el('button', null, T('Annuler', 'Cancel'));
+  const o0 = el('option', null, T('＋ Nouvelle session', '＋ New session')); o0.value = 'new'; sel.append(o0);
+  for (const it of allItems()) if (it.kind === 'open' && it.sessionId) { const o = el('option', null, label(it)); o.value = it.sessionId; sel.append(o); }
+  note.type = 'text'; note.placeholder = T('Consigne (facultative) : ce que tu attends de la session', 'Instruction (optional): what you expect from the session'); note.maxLength = 2000;
+  go.onclick = () => notionLink(r.pageId, 'attach', sel.value, note.value); no.onclick = () => { notionPicking = null; renderNotion(); };
+  box.append(sel, note, go, no);
+  return box;
+}
+function notionRow(r, bySession) {
+  const row = el('div', 'crow ' + (r.rank === 'todo' ? 'g-unseen' : r.rank === 'held' ? 'g-reply' : 'g-ok')), t = el('div', 'ct');
+  t.append(withLogo(notionA(r, r.title + (notionUrl(r.url) ? ' ↗' : '')), 'notion'));
+  const cb = el('div', 'cb');
+  if (canWrite && r.rank !== 'held') {
+    const b = el('button', null, T('Ouvrir une session', 'Open a session')); b.title = T('Confier cette page à une nouvelle session, ou à une session ouverte', 'Hand this page over to a new session, or to an open one');
+    b.onclick = () => { notionPicking = r.pageId; renderNotion(); }; cb.append(b);
+    const s = el('button', null, r.rank === 'seen' ? T('Non vu', 'Unseen') : T('Vu', 'Seen')); s.onclick = () => notionSeen(r.pageId, r.rank === 'seen' ? 'unseen' : 'seen'); cb.append(s);
+  }
+  if (canWrite && r.rank === 'held') { const d = el('button', null, T('Détacher', 'Detach')); d.title = T('La session ne tient plus cette page ; rien n’est changé dans Notion', 'The session no longer holds this page; nothing changes in Notion'); d.onclick = () => notionLink(r.pageId, 'detach', ''); cb.append(d); }
+  row.append(t, cb, el('div', 'cm', notionFacts(r, data ? data.now : 0)));
+  if (r.rank === 'held') {
+    const s = el('div', 'cs'), it = bySession.get(r.sessionId);
+    if (it) { const b = el('button', 'chip', label(it)); b.title = T('Ouvrir la session qui tient cette page', 'Open the session that holds this page'); b.onclick = () => select(it.key, true); s.append(b); }
+    else s.append(el('span', 'tag', r.fresh ? T('session en cours d’ouverture', 'session opening') : T('session fermée', 'session closed')));
+    if (r.error) s.append(el('span', 'tag toreply', r.error));
+    row.append(s);
+  }
+  if (notionPicking === r.pageId) row.append(notionPickBox(r));
+  return row;
+}
+function renderNotion() {
+  const main = $('main'), keep = detailKey === '__notion__' ? main.scrollTop : 0;
+  detailKey = '__notion__'; main.replaceChildren();
+  main.append(el('div', 'dtitle', T('Tâches Notion', 'Notion tasks')));
+  const D = notionData;
+  if (!D) { main.append(loader(null, true)); return; }
+  if (!D.connected) { main.append(el('div', 'meta', T('Le veilleur n’est pas connecté à Notion : `node notion-watcher.ts login`, le jeton de l’intégration sur l’entrée standard.', 'The watcher is not signed in to Notion: `node notion-watcher.ts login`, with the integration token on standard input.'))); return; }
+  const g = notionGroups(D.rows), bases = D.bases || [];
+  main.append(el('div', 'meta', T(bases.length + ' base(s) suivie(s)' + (D.at ? ' · liste d’il y a ' + ago(Math.max(0, data.now - D.at)) : ' · pas encore lue') + ' · ' + (g.todo.length ? g.todo.length + ' à traiter' : 'rien à traiter') + '. « Vu » vaut jusqu’à la prochaine modification de la page.',
+    bases.length + ' base(s) followed' + (D.at ? ' · list from ' + ago(Math.max(0, data.now - D.at)) + ' ago' : ' · not read yet') + ' · ' + (g.todo.length ? g.todo.length + ' to handle' : 'nothing to handle') + '. "Seen" holds until the page is edited again.')));
+  const box = el('div', 'chats'), bySession = chatSessionIndexOf(allItems());
+  for (const b of bases) if (b.error) box.append(el('div', 'lerr', T('Base « ' + (b.label || b.id) + ' » non lue : ', 'Base "' + (b.label || b.id) + '" not read: ') + b.error));
+  if (!bases.length) box.append(el('div', 'lerr', T('Aucune base suivie : `bases` dans modules.notion de config.json (`node notion-watcher.ts bases` liste celles que l’intégration voit).', 'No base followed: `bases` in modules.notion of config.json (`node notion-watcher.ts bases` lists the ones the integration sees).')));
+  const group = (rows, title, hint) => {
+    if (!rows.length) return;
+    const h = el('div', 'chead', title + ' · ' + rows.length); if (hint) h.append(el('span', 'tx', hint)); box.append(h);
+    for (const r of rows) box.append(notionRow(r, bySession));
+  };
+  group(g.todo, T('À traiter', 'To handle'), '');
+  if (canWrite && g.todo.length > 1) { const b = el('button', 'cmore', T('Tout marquer vu', 'Mark all seen')); b.onclick = () => notionSeen('*', 'seen'); box.append(b); }
+  group(g.held, T('En cours', 'In progress'), T('une session tient la page', 'a session holds the page'));
+  group(g.seen, T('Vues', 'Seen'), '');
+  main.append(box); main.scrollTop = keep;
+}
+// Sessions par identifiant (la première de chaque : une session, pas un run du lanceur). Pure.
+function chatSessionIndexOf(items) {
+  const m = new Map();
+  for (const i of items) if (i.kind !== 'run' && i.kind !== 'pass' && i.sessionId && !m.has(i.sessionId)) m.set(i.sessionId, i);
+  return m;
+}
+
+// ── La page d'une session ── Les pages qu'une session tient arrivent dans l'état (`notion.sessions`, par session, la
+// plus récemment modifiée d'abord) ; celles d'une session d'un autre poste viennent de son poste (hostOf). La première
+// est rappelée dans l'en-tête du détail (notionHead) et sur la ligne de la session (notionChip) ; toutes sont dans sa
+// fiche (notionBlock), avec ce que le veilleur en sait : base, état, personnes, dernière modification.
+// notionPagesOf est PURE : les pages d'une session d'après l'état de son poste.
+function notionPagesOf(it, host) {
+  const n = host && host.notion, l = n && n.sessions && it && it.sessionId ? n.sessions[it.sessionId] : null;
+  return Array.isArray(l) && l.length ? l : null;
+}
+// Le texte de l'en-tête : le titre de la première page (coupé à 48 caractères) et le nombre des autres. Pure.
+function notionHeadText(pages) {
+  const t = String(pages[0].title || '');
+  return '📄 ' + (t.length > 48 ? t.slice(0, 47) + '…' : t) + (pages.length > 1 ? ' +' + (pages.length - 1) : '');
+}
+function notionChip(it) {
+  const pages = notionPagesOf(it, hostOf(it, data)); if (!pages) return null;
+  const a = notionA(pages[0], '📄'); a.className = 'roomchip';
+  a.title = T('Page Notion de cette session — ouvrir dans Notion', 'Notion page of this session — open in Notion') + '\n' + pages.map(p => p.title).join('\n');
+  return a;
+}
+function notionHead(it) {
+  const pages = notionPagesOf(it, hostOf(it, data)); if (!pages) return null;
+  const box = el('span', 'hroom'), a = withLogo(notionA(pages[0], notionHeadText(pages) + (notionUrl(pages[0].url) ? ' ↗' : '')), 'notion');
+  a.title = T('Ouvrir dans Notion la page de cette session', 'Open this session’s page in Notion') + '\n' + pages.map(p => p.title + (p.status ? ' — ' + p.status : '')).join('\n');
+  box.append(a);
+  return box;
+}
+function notionBlock(it) {
+  const pages = notionPagesOf(it, hostOf(it, data)); if (!pages) return null;
+  const box = el('div', 'twaits rooms'), here = !it.machine;
+  for (const p of pages) {
+    const l = el('div', 'tw room', T('Page Notion : ', 'Notion page: ')), a = withLogo(notionA(p, p.title), 'notion');
+    a.title = T('Ouvrir cette page dans Notion', 'Open this page in Notion'); l.append(a);
+    const facts = notionFacts(p, data ? data.now : 0); if (facts) l.append(el('span', 'tx', ' · ' + facts));
+    if (p.error) l.append(el('span', 'tx', ' · ' + p.error));
+    if (canWrite && here) {
+      const bs = el('span', 'twb'), b = el('button', null, T('Détacher', 'Detach'));
+      b.title = T('La session ne tient plus cette page ; rien n’est changé dans Notion', 'The session no longer holds this page; nothing changes in Notion');
+      b.onclick = () => notionLink(p.pageId, 'detach', ''); bs.append(b); l.append(bs);
+    }
+    box.append(l);
+  }
+  return box;
+}
