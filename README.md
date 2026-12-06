@@ -1716,7 +1716,8 @@ The output (`tickets` is optional, same shape as `sessions`):
       "state": "live",
       "kpis": [ { "name": "Reminders sent per day", "why": "none sent = the feature is not running",
                   "target": "at least 5 per working day" } ],
-      "since": "2026-12-01T10:15:00Z", "pr": 42 } ],
+      "since": "2026-12-01T10:15:00Z", "pr": 42,
+      "next": { "text": "Board script PR #57 to review and merge", "url": "https://github.com/acme/app/pull/57" } } ],
   "sessions": [ { "id": "…", "boards": ["612"] } ],
   "tickets": [ { "id": "111111", "boards": ["612"] } ] }
 ```
@@ -1728,11 +1729,15 @@ The output (`tickets` is optional, same shape as `sessions`):
 - `kpis`: 12 at most; `name` is required (160 characters), `why` (what the indicator tells, 300) and `target` (160)
   are optional.
 - `since` (ISO date, or epoch seconds) and `pr` (a number) are optional.
+- `next` is optional: what is left to do for the board to move on, and where — a board being prepared that waits
+  for its pull request to be merged, for instance. `text` is required (200 characters); `url` must be http(s), or
+  it is dropped and the step is shown without a link.
 - `sessions` and `tickets` name boards by `id`: an id that is not in `boards` is ignored. 8 boards at most per
   session or request, 200 boards in all. A badly written entry is ignored without dropping the others.
 
 The sheet of a session shows a "📊 Tracking" block (under its feature flags): each board with its title (a link when
-it has a `url`), its state, since when, and its indicators with their target — `why` shows on hover. Its line
+it has a `url`), its state, since when, its next step (👉, a link when it has a `url`; also in the tag's tooltip) and
+its indicators with their target — `why` shows on hover. Its line
 carries a 📊 tag as soon as a board is tied to it: a direct link to the board when exactly one is `live` and has a
 `url`, greyed while none is `live`. The detail of a launcher request shows the same block, and its row (list,
 inbox, tile) the same tag — for a delivered request, the one place where the board is a click away. A command that fails or

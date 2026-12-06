@@ -19,7 +19,8 @@
 //                   "state": "live",
 //                   "kpis": [ { "name": "Relances envoyées par jour", "why": "zéro envoi = la fonctionnalité ne tourne pas",
 //                               "target": "au moins 5 par jour ouvré" } ],
-//                   "since": "2026-12-01T10:15:00Z", "pr": 42 } ],
+//                   "since": "2026-12-01T10:15:00Z", "pr": 42,
+//                   "next": { "text": "PR #57 du tableau à relire et merger", "url": "https://github.com/acme/app/pull/57" } } ],
 //     "sessions": [ { "id": "…", "boards": ["612"] } ],
 //     "tickets":  [ { "id": "111111", "boards": ["612"] } ] }
 // - boards[].id et title : obligatoires ; url : http(s) seulement, sinon vide (le tableau est montré sans lien) ;
@@ -27,6 +28,8 @@
 //   (en relecture) ; toute autre valeur est gardée telle quelle et montrée en gris ;
 // - kpis : MAX_KPIS au plus, `name` obligatoire, `why` (ce que l'indicateur dit) et `target` (la cible) facultatifs ;
 // - since : depuis quand le tableau est dans cet état — date ISO ou secondes epoch, facultative ; pr : entier, facultatif ;
+// - next : facultatif, ce qui reste à faire pour que le tableau avance (un tableau en préparation qui attend le merge
+//   de sa PR, par exemple) — `text` obligatoire, `url` http(s) seulement, sinon vide (montré sans lien) ;
 // - sessions[] / tickets[] : `boards` est une liste d'ids ; un id qui ne figure pas dans `boards` est ignoré.
 //
 // Une passe toutes les `everyMinutes` (10 par défaut), détachée : la boucle d'état n'attend rien. Une commande qui
@@ -44,8 +47,10 @@ const SESSION_ID = /^[A-Za-z0-9-]{8,64}$/, TICKET_ID = /^[A-Za-z0-9-]{1,40}$/;
 const HTTP_URL = /^https?:\/\/[^\s"'<>]+$/i;
 
 export interface TrackingKpi { name: string; why: string; target: string }
+/** Ce qui reste à faire pour que le tableau avance, et où le faire ; `url` vide : montré sans lien. */
+export interface TrackingNext { text: string; url: string }
 /** Un tableau de suivi, tel que la fiche le montre ; `since` en millisecondes, null sans date. */
-export interface TrackingBoard { id: string; title: string; url: string; state: string; kpis: TrackingKpi[]; since: number | null; pr: number | null }
+export interface TrackingBoard { id: string; title: string; url: string; state: string; kpis: TrackingKpi[]; since: number | null; pr: number | null; next: TrackingNext | null }
 /** Ce qu'une session porte dans l'état (`sessions[].tracking`) : ses tableaux, l'heure du relevé, et s'il a échoué depuis. */
 export interface SessionTracking { at: number; error: boolean; list: TrackingBoard[] }
 export interface TrackingModule { command: string[]; everyMinutes: number }
@@ -84,6 +89,14 @@ function readKpis(v: unknown): TrackingKpi[] {
   return kpis;
 }
 
+/** `next` d'un tableau → { text, url } ; null sans texte. */
+function readNext(v: unknown): TrackingNext | null {
+  const n = obj(v); const t = n ? text(n.text, 200) : '';
+  if (!n || !t) return null;
+  const url = text(n.url, 300);
+  return { text: t, url: HTTP_URL.test(url) ? url : '' };
+}
+
 /** Ce que la commande a rendu, par session et par demande du lanceur. */
 export interface TrackingRead { sessions: Map<string, TrackingBoard[]>; tickets: Map<string, TrackingBoard[]> }
 
@@ -98,7 +111,7 @@ export function readTracking(out: string, asked: ReadonlySet<string>, askedTicke
     if (!b || !id || !title || boards.has(id)) continue;
     const url = text(b.url, 300), pr = b.pr;
     boards.set(id, { id, title, url: HTTP_URL.test(url) ? url : '', state: text(b.state, 20).toLowerCase(), kpis: readKpis(b.kpis),
-      since: when(b.since), pr: typeof pr === 'number' && Number.isInteger(pr) && pr > 0 ? pr : null });
+      since: when(b.since), pr: typeof pr === 'number' && Number.isInteger(pr) && pr > 0 ? pr : null, next: readNext(b.next) });
     if (boards.size >= MAX_BOARDS) break;
   }
   return { sessions: readOwners(root.sessions, boards, SESSION_ID, asked), tickets: readOwners(root.tickets, boards, TICKET_ID, askedTickets) };
