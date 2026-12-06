@@ -2208,6 +2208,7 @@ script of your machine that calls it and prints this:
   "status": "New", "priority": "Medium", "kind": "Idea", "domain": "Calendar", "severity": null,
   "clients": 1,
   "teamsUrl": "https://teams.microsoft.com/l/message/1",
+  "questionsUrl": "https://teams.microsoft.com/l/chat/1",
   "prs": ["https://github.com/example/repo/pull/42"],
   "people": [
     { "name": "MARTIN Camille", "role": "requester" },
@@ -2225,7 +2226,8 @@ Only `id` is required; a missing or `null` field is not shown. `status`, `priori
 an exchange's `type` are your tool's own labels, shown as written. `people` names who the ticket concerns, each with a `role`: `requester` (opened it), `owner`
 (answers for its domain) or `follower` (any other role reads as `follower`); the form that hands a session's questions
 to a colleague offers them as recipients. `clients` is the number of customers the ticket is
-linked to, `teamsUrl` the chat thread of the ticket when it has one. `prs` lists the GitHub pull requests linked to the
+linked to, `teamsUrl` the chat thread of the ticket when it has one, `questionsUrl` the chat where its pending questions are asked
+(the request detail links to both). `prs` lists the GitHub pull requests linked to the
 ticket: when the launcher delivered nothing itself on a request and one of them is merged (asked to `gh`, by the main
 server, every 10 minutes at most), the request reads "shipped outside the launcher", with no go-ahead awaited. Of `exchanges`, in any order: `requester` marks
 what the requester wrote, `teams` what came through the chat thread, `files` counts attachments, and a `draft` is
