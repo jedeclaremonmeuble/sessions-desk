@@ -15,9 +15,10 @@ const konst = (name: string): string => { const m = js.match(new RegExp('\\ncons
 type Row = { hd: string; kind: string; since: number; why: string; pill?: string };
 type Given = { at: number; hd: string; order: string; value: string; text: string; adopt: boolean; answers: unknown; said: string; src: string };
 type Fns = { inboxOf: (items: unknown[] | null, now: number) => { mine: Row[]; moving: Row[]; others: Row[]; rest: Row[] };
-  givenRows: (given: unknown[] | null, runs: unknown[] | null, now: number) => Given[]; givenLine: (x: unknown) => { head: string; more: string } };
-const fns = new Function(konst('TODO_ORDER') + konst('GIVEN_RUN') + konst('GIVEN_FR') + ['inboxOf', 'givenRows', 'givenLine'].map(grab).join('\n')
-  + '\nreturn { inboxOf, givenRows, givenLine };')() as Fns;
+  givenRows: (given: unknown[] | null, runs: unknown[] | null, now: number) => Given[]; givenLine: (x: unknown) => { head: string; more: string };
+  originText: (r: unknown, now: number) => string };
+const fns = new Function(konst('ago') + konst('TODO_ORDER') + konst('GIVEN_RUN') + konst('GIVEN_FR') + ['inboxOf', 'givenRows', 'givenLine', 'originText'].map(grab).join('\n')
+  + '\nreturn { inboxOf, givenRows, givenLine, originText };')() as Fns;
 
 const NOW = Date.UTC(2026, 10, 25, 9, 0, 0), MIN = 60000, HOUR = 60 * MIN;
 const item = (hd: string, o: Record<string, unknown> = {}, run: Record<string, unknown> = {}) => ({ kind: 'run', key: 'hd:' + hd, since: NOW - HOUR, run: { hd, at: NOW - 2 * HOUR, view: { ball: 'none' }, ...run }, ...o });
@@ -97,5 +98,14 @@ describe('givenRows : ce que l’utilisateur a répondu', () => {
     expect(fns.givenLine({ order: 'answer', answers: [{ q: 'decision', picked: ['go'], other: 'vas-y' }, { q: 'date', picked: [], other: 'lundi' }] }))
       .toEqual({ head: '💬 Carte répondue', more: 'decision → go — « vas-y » ; date → « lundi »' });
     expect(fns.givenLine({ order: 'ordre-neuf' })).toEqual({ head: 'ordre-neuf', more: '' });
+  });
+});
+
+describe('originText : qui a fait la demande, et depuis quand', () => {
+  test('demandeur et ancienneté ; l’un sans l’autre ; rien tant que le ticket n’est pas lu', () => {
+    expect(fns.originText({ requester: 'MARTIN Camille', askedAt: NOW - 12 * 24 * HOUR }, NOW)).toBe('demandée par MARTIN Camille il y a 12 j');
+    expect(fns.originText({ requester: 'MARTIN Camille', askedAt: null }, NOW)).toBe('demandée par MARTIN Camille');
+    expect(fns.originText({ requester: null, askedAt: NOW - 3 * HOUR }, NOW)).toBe('demandée il y a 3 h 00');
+    for (const r of [{}, null, { requester: '', askedAt: 0 }]) expect(fns.originText(r, NOW)).toBe('');
   });
 });
