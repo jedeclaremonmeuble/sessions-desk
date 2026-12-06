@@ -14,7 +14,7 @@ function grab(name: string): string {
 const konst = (name: string): string => { const m = js.match(new RegExp('\\nconst ' + name + ' = [\\s\\S]*?;\\n')); if (!m) throw new Error(name + ' introuvable'); return m[0]; };
 type Row = { hd: string; kind: string; since: number; why: string; pill?: string };
 type Given = { at: number; hd: string; order: string; value: string; text: string; adopt: boolean; answers: unknown; said: string; src: string };
-type Fns = { inboxOf: (items: unknown[] | null, now: number) => { mine: Row[]; moving: Row[]; rest: Row[] };
+type Fns = { inboxOf: (items: unknown[] | null, now: number) => { mine: Row[]; moving: Row[]; others: Row[]; rest: Row[] };
   givenRows: (given: unknown[] | null, runs: unknown[] | null, now: number) => Given[]; givenLine: (x: unknown) => { head: string; more: string } };
 const fns = new Function(konst('TODO_ORDER') + konst('GIVEN_RUN') + konst('GIVEN_FR') + ['inboxOf', 'givenRows', 'givenLine'].map(grab).join('\n')
   + '\nreturn { inboxOf, givenRows, givenLine };')() as Fns;
@@ -45,10 +45,12 @@ describe('inboxOf : les demandes rangées par qui a la main', () => {
     expect(moving.map((x) => [x.hd, x.kind])).toEqual([['2', 'ordered'], ['1', 'running'], ['3', 'launcher'], ['4', 'session']]);
     expect(moving.find((x) => x.hd === '1')!.since).toBe(NOW - 5 * MIN);
   });
-  test('le reste : livrée ou close, attendue d’un autre, ou rien d’attendu ; un « à toi » l’emporte sur un run en cours absent', () => {
-    const { rest, mine } = fns.inboxOf([item('1', {}, { view: { ball: 'done' } }), item('2', {}, { view: { ball: 'other' } }), item('3'), item('4', {}, { view: null }),
+  test('le reste : livrée ou close, ou rien d’attendu ; attendue d’un autre : à part ; un « à toi » l’emporte sur un run en cours absent', () => {
+    const { rest, mine, others } = fns.inboxOf([item('1', {}, { view: { ball: 'done' } }), item('2', {}, { view: { ball: 'other' } }), item('6', { since: NOW - 3 * HOUR }, { view: { ball: 'other', asked: true } }), item('3'), item('4', {}, { view: null }),
       item('5', { todo: { kind: 'go', text: '▶' } }, { view: { ball: 'done' } })], NOW);
-    expect(rest.map((x) => [x.hd, x.kind]).sort()).toEqual([['1', 'done'], ['2', 'other'], ['3', 'none'], ['4', 'none']]);
+    expect(rest.map((x) => [x.hd, x.kind]).sort()).toEqual([['1', 'done'], ['3', 'none'], ['4', 'none']]);
+    // La plus ancienne attente d'abord ; les questions posées au demandeur se distinguent d'un collègue interrogé.
+    expect(others.map((x) => [x.hd, x.kind])).toEqual([['6', 'asked'], ['2', 'other']]);
     expect(mine.map((x) => x.hd)).toEqual(['5']);
   });
   test('carte répondue que le lanceur n’a pas encore lue : la demande repasse chez lui, même en production', () => {
@@ -57,8 +59,8 @@ describe('inboxOf : les demandes rangées par qui a la main', () => {
     expect(rest.map((x) => [x.hd, x.kind])).toEqual([['2', 'done']]);
   });
   test('ni session ni passe d’automate, et une liste absente ne casse rien', () => {
-    expect(fns.inboxOf([{ kind: 'open', key: 's' }, { kind: 'pass' }, null], NOW)).toEqual({ mine: [], moving: [], rest: [] });
-    expect(fns.inboxOf(null, NOW)).toEqual({ mine: [], moving: [], rest: [] });
+    expect(fns.inboxOf([{ kind: 'open', key: 's' }, { kind: 'pass' }, null], NOW)).toEqual({ mine: [], moving: [], others: [], rest: [] });
+    expect(fns.inboxOf(null, NOW)).toEqual({ mine: [], moving: [], others: [], rest: [] });
   });
 });
 
