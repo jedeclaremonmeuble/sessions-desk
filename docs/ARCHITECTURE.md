@@ -112,7 +112,7 @@ returns once one is done, or all with `--all`; a session that is done stays so, 
 ones (`/api/closed`, `pickClosed`): `read` prints its last reply; `send` and `ask` name it and stop, unless `--reopen`
 is given — they then post `/api/reopen` (the page's button), wait until the session is listed and has stayed idle for
 8 s (`waitOpen`: it shows up before it has finished loading its conversation), and send. `new` posts `/api/new`
-with a session id it chose, `parent` (its own session id, for `lineage.ts`; with `--report`, also `reportTo` — see `report-back.ts`), a name (`--name`, else `taskName`: the start of the task — without one, Claude Code would title
+with a session id it chose, `parent` (its own session id, for `lineage.ts`; with `--report`, also `reportTo` — see `report-back.ts`; with `--plan`, the prompt is sent behind `/plan`, in front of the mark, as the form's "Start in plan mode" box does), a name (`--name`, else `taskName`: the start of the task — without one, Claude Code would title
 the session from the mark, that is from the title of the session that started it) and a first message wrapped like any other (so `Actions.newSession` applies the form's
 refusals, and the page shows the conversation as started by that session), then returns once that id is listed
 (`waitListed`, 90 s); on a refusal it prints the folders of `/api/folders` when the one asked is not among them.

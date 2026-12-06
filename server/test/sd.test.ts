@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { allSessions, lastReply, NO_OPEN, parseArgs, peersPending, pick, pickClosed, routeOf, row, splitRef, SESSION_MARK, stateOf, taskName, waitFor, waitListed, waitMany, waitOpen, wrap, type Sess } from '../src/sd.ts';
+import { allSessions, firstPrompt, lastReply, NO_OPEN, parseArgs, peersPending, pick, pickClosed, routeOf, row, splitRef, SESSION_MARK, stateOf, taskName, waitFor, waitListed, waitMany, waitOpen, wrap, type Sess } from '../src/sd.ts';
 import { FROM_SESSION_MARK, isFromSession, isRelance } from '../src/quiet.ts';
 import { FILES, installSkill, uninstallSkill } from '../scripts/install-skill.ts';
 
@@ -95,6 +95,19 @@ describe('session neuve', () => {
   });
   test('son premier message est marqué comme tout message d’une session', () => {
     expect(isFromSession(wrap(A, 'relis la PR 12'))).toBe(true);
+  });
+});
+
+describe('session neuve en mode plan (--plan)', () => {
+  test('l’option, avec new seulement', () => {
+    expect(parseArgs(['new', '.', 'propose', 'un', 'plan', '--plan'])).toMatchObject({ cmd: 'new', plan: true, text: 'propose un plan' });
+    expect(parseArgs(['new', '.', 'sans', 'plan'])).toMatchObject({ plan: false });
+    expect(parseArgs(['send', 'aaaa', 'x', '--plan'])).toMatch(/--plan/);
+  });
+  test('le premier message part derrière /plan, devant la marque ; sans l’option, la marque d’abord', () => {
+    const plain = firstPrompt(null, 'relis la PR\net propose', false);
+    expect(plain).toBe(wrap(null, 'relis la PR\net propose'));
+    expect(firstPrompt(null, 'relis la PR\net propose', true)).toBe('/plan ' + plain);
   });
 });
 
