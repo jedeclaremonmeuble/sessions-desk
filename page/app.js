@@ -9507,7 +9507,8 @@ function renderFind() {
     const c = el('div', 'fhit ' + st + (it ? ' go' : ''));
     const t = el('div', 'ft'); t.append(el('span', 'dot'), el('span', null, (it ? label(it) : h.title) || h.sessionId.slice(0, 8)),
       el('span', 'n', (byTags ? (h.last ? new Date(h.last).toLocaleDateString(LOCALE, { day:'2-digit', month:'2-digit', year:'numeric' }) + ' · ' : '') : h.count + ' message' + (h.count > 1 ? 's' : '') + ' · ') + LABEL[st] + (it ? '' : T(', hors liste', ', not in the list'))));
-    if (!it && !h.title) t.children[1].textContent = T('session sans titre (lancement automatique) · ', 'untitled session (automatic launch) · ') + h.sessionId.slice(0, 8);
+    if (!it && !h.title) t.children[1].textContent = (h.autoTitle ? '⚙ ' + h.autoTitle + T(' (lancement automatique) · ', ' (automatic launch) · ') : T('session sans titre (lancement automatique) · ', 'untitled session (automatic launch) · ')) + h.sessionId.slice(0, 8);
+    if (h.worksOn) t.children[1].append(el('span', 'tag', T('a travaillé sur ce ticket', 'worked on this ticket')));
     if (it && it.hidden) t.children[1].append(el('span', 'tag hid', T('masquée', 'hidden')));
     c.append(t);
     if (h.cwd) c.append(el('div', 'meta', short(h.cwd)));

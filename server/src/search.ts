@@ -49,6 +49,32 @@ export function tagsMatch(tags: { axis: string; v: string }[] | null, toks: stri
   return toks.every((k) => have.has(k));
 }
 
+/** Le mot cherché nomme-t-il un ticket de la session (tag « hd ») ? « HD-111111 » ou son numéro seul (« 111111 »). */
+export function worksOn(tags: { axis: string; v: string }[] | null, tokens: string[]): boolean {
+  if (!tags) return false;
+  const toks = tokens.map(tagSlug).filter(Boolean);
+  for (const t of tags) {
+    if (t.axis !== 'hd') continue;
+    const s = tagSlug(t.v);
+    if (toks.some((k) => k === s || (/^\d{3,}$/.test(k) && s.endsWith('-' + k)))) return true;
+  }
+  return false;
+}
+
+/** Titre d'une session sans titre (lancée par un script, Claude Code ne lui en donne pas) : le rôle que dit le nom de
+ *  son worktree (« auto-dev-hd-111111 » → « dev », « auto-analyse » → « analyse »), puis ses tickets. null s'il
+ *  n'y a ni l'un ni l'autre. */
+export function autoTitle(cwd: string | null | undefined, tickets: string[]): string | null {
+  const seg = String(cwd ?? '').split(/[\\/]+/).find((x) => /^auto-./i.test(x));
+  let role = seg ? seg.slice(5) : '';
+  const low = role.toLowerCase();
+  for (const t of tickets) { const i = low.indexOf(tagSlug(t)); if (i >= 0 && i < role.length) role = role.slice(0, i); }
+  role = role.replace(/^-+|-+$/g, '');
+  const out = [role, [...new Set(tickets)].join(', ')].filter(Boolean).join(' · ');
+  return out || null;
+}
+const ticketsOf = (tags: { axis: string; v: string }[] | null): string[] => (tags ?? []).filter((t) => t.axis === 'hd').map((t) => t.v);
+
 /** Format de l'index, noté par transcript dans le manifeste. À augmenter quand l'indexeur retient autre chose d'une
  *  même ligne (2 : les messages pris en cours de tour) : chaque poste relit alors ses transcripts, une fois. */
 export const INDEX_FORMAT = 2;
@@ -138,6 +164,7 @@ export class Search {
   async warm(): Promise<number> {
     const before = new Set(this.#cache.keys());
     try { await this.sync(); } catch { /* idem */ }
+    try { await this.scanTags(); } catch { /* idem : la première recherche les lira */ }
     let n = 0; for (const k of this.#cache.keys()) if (!before.has(k)) n++;
     return n;
   }
@@ -168,6 +195,9 @@ export class Search {
     for (const id of this.#tags.keys()) if (!seen.has(id)) this.#tags.delete(id);
     this.#tagsAt = mt;
   }
+  /** Tags d'une session, de la mémoire de `scanTags` (aucune lecture), corrigés à la main. */
+  #tagsOf(id: string): SessionTag[] | null { return applyManual(this.#tags.get(id)?.tags ?? null, this.d.tagsManual.get(id)); }
+
   /** Des filtres de tags SEULS (« demandeur:martin-camille ») : les sessions indexées qui portent chacun d'eux, dernière
    *  activité d'abord, sans passage (`byTags`, `count` 0). La liste de la page ne montre que les sessions ouvertes ou
    *  récentes : c'est ici qu'une session passée se retrouve par son demandeur, son domaine, son ticket. */
@@ -186,7 +216,7 @@ export class Search {
     res.hits = sorted.slice(0, 40).map((h) => {
       const known = this.d.metaCache?.get(h.id);
       const meta = known && known.len >= 0 ? known : this.d.meta(h.id, paths[h.id] ?? null);
-      return { sessionId: h.id, title: meta.title, cwd: meta.cwd, count: 0, last: h.at ? new Date(h.at).toISOString() : '', snippets: [] };
+      return { sessionId: h.id, title: meta.title, cwd: meta.cwd, autoTitle: meta.title ? null : autoTitle(meta.cwd, ticketsOf(this.#tagsOf(h.id))), count: 0, last: h.at ? new Date(h.at).toISOString() : '', snippets: [] };
     });
     res.byTags = true; res.sessions = sorted.length; res.ms = Math.round(performance.now() - t0);
     return res;
@@ -209,9 +239,14 @@ export class Search {
     const paths = this.#paths;
     if (tagToks.length) found = found.filter((h) => tagsMatch(this.d.sessionTags(h.id), tagToks));
     res.total = found.reduce((t, h) => t + h.m.length / 3, 0);
-    // Tes sessions avant les lancements automatiques (worktrees auto-…, dossiers sous AppData).
+    // D'abord les sessions qui ont travaillé sur le ticket cherché (tag « hd »), puis celles qui ne font que le citer ;
+    // dans chaque groupe, tes sessions avant les lancements automatiques (worktrees auto-…, dossiers sous AppData).
+    await this.scanTags(); this.d.reloadTagsManual();
     const isAuto = (h: Hit): boolean => !!imatch(leaf(parent(paths[h.id] ?? '')), /-worktrees-auto-|AppData/);
-    found = [...found.filter((h) => !isAuto(h)), ...found.filter(isAuto)];
+    const on = new Set(found.filter((h) => worksOn(this.#tagsOf(h.id), tokens)).map((h) => h.id));
+    const rank = (h: Hit): number => (on.has(h.id) ? 0 : 2) + (isAuto(h) ? 1 : 0);
+    found = found.map((h, i) => ({ h, i })).sort((a, b) => rank(a.h) - rank(b.h) || a.i - b.i).map((x) => x.h);
+    if (on.size) res.worksOn = on.size;
     const top = found.slice(0, 40);
     const texts = await Promise.all(top.map((h) => readFile(join(this.dir, h.id + '.txt'), 'utf8').catch(() => null)));
     const hits: Record<string, unknown>[] = [];
@@ -233,7 +268,7 @@ export class Search {
       // synchrone) que pour une session qu'elle n'a jamais lue.
       const known = this.d.metaCache?.get(h.id);
       const meta = known && known.len >= 0 ? known : this.d.meta(h.id, paths[h.id] ?? null);
-      hits.push({ sessionId: h.id, title: meta.title, cwd: meta.cwd, count: h.m.length / 3, last: snips[0]!.at, snippets: snips });
+      hits.push({ sessionId: h.id, title: meta.title, cwd: meta.cwd, autoTitle: meta.title ? null : autoTitle(meta.cwd, ticketsOf(this.#tagsOf(h.id))), worksOn: on.has(h.id), count: h.m.length / 3, last: snips[0]!.at, snippets: snips });
     });
     res.hits = hits;
     res.sessions = found.length; res.ms = Math.round(performance.now() - t0);

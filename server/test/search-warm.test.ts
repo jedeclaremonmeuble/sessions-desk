@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { INDEX_FORMAT, Search } from '../src/search.ts';
+import { autoTitle, INDEX_FORMAT, Search, worksOn } from '../src/search.ts';
 import type { Dashboard } from '../src/state.ts';
 
 let dir = '';
@@ -60,7 +60,7 @@ describe('préchauffage de l\'index de recherche', () => {
   it('find : passages et compte, sans relire le transcript d\'une session déjà connue', async () => {
     put('a.norm', 'bonjour le monde\r\nau revoir\r\n'); put('a.txt', 'T1\tuser\tBonjour le monde\r\nT2\tassistant\tAu revoir\r\n');
     put('manifest.json', JSON.stringify({ 'p/a.jsonl': { id: 'a', offset: 10 } }));
-    const d = { sf: () => dir, metaCache: new Map([['a', { len: 10, title: 'Titre', cwd: 'dossier' }]]), meta: () => { throw new Error('transcript relu'); }, sessionTags: () => null };
+    const d = { sf: () => dir, metaCache: new Map([['a', { len: 10, title: 'Titre', cwd: 'dossier' }]]), meta: () => { throw new Error('transcript relu'); }, sessionTags: () => null, reloadTagsManual: () => undefined, tagsManual: new Map() };
     const r = await new Search(d as unknown as Dashboard).find('Bonjour');
     expect(r).toMatchObject({ indexed: 1, total: 1, sessions: 1, hits: [{ sessionId: 'a', title: 'Titre', cwd: 'dossier', count: 1, last: 'T1', snippets: [{ at: 'T1', role: 'user', text: 'Bonjour le monde' }] }] });
   });
@@ -176,5 +176,54 @@ describe('indexation des transcripts', () => {
     appendFileSync(file, said('deuxième message'), 'utf8');
     await s.index();
     expect((await s.searchDir(['deuxieme'])).map((h) => h.id)).toEqual(['abc']);
+  });
+});
+
+describe('recherche d\'un ticket', () => {
+  it('find : les sessions qui y ont travaillé d\'abord, titrées d\'après leur worktree', async () => {
+    const tags = mkdtempSync(join(tmpdir(), 'sd-find-hd-'));
+    try {
+      const hd = { axis: 'hd', v: 'HD-111111', src: 'prompt' };
+      // a : ta session, la plus récente, qui ne fait que citer le ticket ; b : la session automatique qui l'a traité.
+      put('a.norm', 'revue de hd-111111\r\n'); put('a.txt', 'T1\tuser\tRevue de HD-111111\r\n');
+      put('b.norm', 'correctif hd-111111\r\n'); put('b.txt', 'T2\tassistant\tCorrectif HD-111111\r\n');
+      utimesSync(join(dir, 'b.norm'), new Date(1000000), new Date(1000000)); utimesSync(join(dir, 'a.norm'), new Date(2000000), new Date(2000000));
+      put('manifest.json', JSON.stringify({ 'C:/p/C--x/a.jsonl': { id: 'a', offset: 1 }, 'C:/p/C--x-worktrees-auto-dev/b.jsonl': { id: 'b', offset: 1 } }));
+      writeFileSync(join(tags, 'b.json'), JSON.stringify({ tags: [hd] }));
+      const d = { sf: (n: string) => (n === 'session-tags' ? tags : dir), meta: () => { throw new Error('transcript relu'); }, sessionTags: () => null, reloadTagsManual: () => undefined, tagsManual: new Map(),
+        metaCache: new Map([['a', { len: 1, title: 'Revue', cwd: 'C:/x' }], ['b', { len: 1, title: null, cwd: 'C:/x/.claude/worktrees/auto-dev-hd-111111/app' }]]) };
+      const s = new Search(d as unknown as Dashboard);
+      for (const q of ['HD-111111', '111111']) {
+        const r = await s.find(q);
+        expect(r.worksOn).toBe(1);
+        expect((r.hits as { sessionId: string; worksOn: boolean; autoTitle: string | null }[]).map((h) => [h.sessionId, h.worksOn, h.autoTitle])).toEqual([['b', true, 'dev · HD-111111'], ['a', false, null]]);
+      }
+      // Un mot qui n'est pas le ticket : l'ordre d'avant, rien n'est marqué.
+      const r = await s.find('hd');
+      expect(r.worksOn).toBeUndefined();
+      expect((r.hits as { sessionId: string }[]).map((h) => h.sessionId)).toEqual(['a', 'b']);
+      // Par filtre de tag seul aussi, la session automatique porte un titre.
+      expect(((await s.find('hd:hd-111111')).hits as { autoTitle: string }[])[0]!.autoTitle).toBe('dev · HD-111111');
+    } finally { rmSync(tags, { recursive: true, force: true }); }
+  });
+
+  it('worksOn : le ticket entier ou son numéro, jamais un autre axe ni un numéro partiel', () => {
+    const tags = [{ axis: 'hd', v: 'HD-111111' }, { axis: 'domaine', v: '222222' }];
+    expect(worksOn(tags, ['hd-111111'])).toBe(true);
+    expect(worksOn(tags, ['111111'])).toBe(true);
+    expect(worksOn(tags, ['hd-111111,'])).toBe(true);
+    expect(worksOn(tags, ['11111'])).toBe(false);
+    expect(worksOn(tags, ['222222'])).toBe(false);
+    expect(worksOn(null, ['111111'])).toBe(false);
+  });
+
+  it('autoTitle : le rôle que dit le worktree, puis les tickets', () => {
+    expect(autoTitle('C:\\s\\.claude\\worktrees\\auto-dev-hd-111111\\app\\backend', ['HD-111111'])).toBe('dev · HD-111111');
+    expect(autoTitle('C:/s/.claude/worktrees/auto-kpi-hd-111111-pr42/app', ['HD-111111'])).toBe('kpi · HD-111111');
+    expect(autoTitle('C:/s/.claude/worktrees/auto-analyse/app', ['HD-111111', 'HD-222222'])).toBe('analyse · HD-111111, HD-222222');
+    expect(autoTitle('C:/s/.claude/worktrees/auto-analyse/app', [])).toBe('analyse');
+    expect(autoTitle('C:/Users/x/AppData/Local/outil', ['HD-111111'])).toBe('HD-111111');
+    expect(autoTitle('C:/s/projet', [])).toBeNull();
+    expect(autoTitle(null, [])).toBeNull();
   });
 });
