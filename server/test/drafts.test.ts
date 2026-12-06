@@ -47,6 +47,14 @@ describe('Drafts', () => {
     expect([d.id, d.prompt, d.createdAt, d.updatedAt]).toEqual([ID1, 'modifié', 1000, 3000]);
     expect(a.list()).toHaveLength(2);
   });
+  test('« démarrer en mode plan » : gardé quand la case est cochée, retiré quand elle ne l’est plus', () => {
+    expect(cleanDraft({ prompt: 'a', plan: true })).toMatchObject({ plan: true });
+    expect(cleanDraft({ prompt: 'a', plan: 'oui' })).not.toHaveProperty('plan');
+    const a = store(); a.save({ ...FORM, plan: true });
+    expect(store().list()[0]!.plan).toBe(true);
+    t = 2000; a.save({ ...FORM, id: ID1 });
+    expect(a.list()[0]).not.toHaveProperty('plan');
+  });
   test('id inconnu (lancé ou supprimé ailleurs) : un brouillon neuf, rien de perdu', () => {
     const a = store(); expect(a.save({ id: ID2, prompt: 'texte tapé' })).toEqual({ id: ID1 });
   });

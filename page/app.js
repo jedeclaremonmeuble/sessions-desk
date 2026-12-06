@@ -7870,6 +7870,16 @@ function modeName(mode) {
   return ({ default: T('mode normal', 'normal mode'), acceptEdits: T('✎ modifications acceptées', '✎ edits accepted'), plan: T('📋 mode plan', '📋 plan mode'),
     bypassPermissions: T('⚠ sans permissions', '⚠ no permissions'), auto: T('🤖 mode auto', '🤖 auto mode'), dontAsk: T('🚫 sans question', '🚫 no questions') })[mode] || String(mode);
 }
+// MODE PLAN EN UN GESTE : « /plan <message> » fait entrer la session en mode plan et lui donne le message, quel que
+// soit son mode courant (Maj+Tab, lui, fait tourner les modes un par un). Sert au bouton « 📋 Plan » de la zone de
+// réponse (Alt+Entrée) et à la case « Démarrer en mode plan » du formulaire Nouvelle session. Message vide : la
+// commande seule, qui ne fait que changer de mode. Null quand le message est déjà une commande : « /plan /autre »
+// ne lancerait pas l'autre. PURE (testée).
+function planLine(text) {
+  const t = String(text || '').trim();
+  if (t.startsWith('/')) return null;
+  return t ? '/plan ' + t : '/plan';
+}
 // Interruption demandée (clé → heure) : vraie tant que la session est encore lue au travail, 20 s au plus.
 const interrupting = new Map();
 const interruptingOf = it => { const at = it && interrupting.get(it.key); if (!at) return false;
@@ -8871,13 +8881,18 @@ function modelPicker(live) {
   if (modelBusy) { s.disabled = true; s.classList.add('sending'); first.textContent = T('Passage sur ' + modelBusy + '…', 'Switching to ' + modelBusy + '…'); }
   return s;
 }
-async function sendReply(force = false) {
+// plan (bouton « 📋 Plan », Alt+Entrée) : le message part derrière « /plan » (planLine) ; zone vide, la commande seule.
+async function sendReply(force = false, plan = false) {
   const it = selected && byKey(selected), inp = $('sendtext');
   if (!isLive(it) || !inp || sending) return;
   if (link.down) return say(T('serveur injoignable — le message reste dans la zone, à renvoyer une fois reconnecté', 'server unreachable — the message stays in the box, send it again once reconnected'));
   const akey = 'reply:' + it.key;
   if (attBusy(akey)) return say(T('pièce jointe en cours d’envoi — un instant', 'attachment still uploading — one moment'));
-  const text = withAttachments(akey, inp.value);
+  let text = withAttachments(akey, inp.value);
+  if (plan) {
+    text = planLine(text);
+    if (text === null) return say(T('mode plan : le message est déjà une commande — envoie-la telle quelle, ou retire-la', 'plan mode: the message is already a command — send it as it is, or remove it'));
+  }
   if (!text) {
     const sg = suggestShown(it, inp);
     if (sg) {
@@ -8894,7 +8909,7 @@ async function sendReply(force = false) {
   sending = true; inp.disabled = $('sendbtn').disabled = true; say(T((queued ? 'mise en file pour « ' : 'envoi à « ') + label(it) + ' »…', (queued ? 'queueing for "' : 'sending to "') + label(it) + '"…'));
   try {
     const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(force ? { text, force: true } : { text }) })).json();
-    if (r.unknownCommand && !force && await unknownAsk(r.unknownCommand)) { sending = false; return sendReply(true); }
+    if (r.unknownCommand && !force && await unknownAsk(r.unknownCommand)) { sending = false; return sendReply(true, plan); }
     if (r.error) say(T('non envoyé : ', 'not sent: ') + r.error); else { recallCache.delete(it.key); draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); inp.value = ''; growArea(inp); clearAttachments(akey); chainFails.delete(it.key); sent = T('envoyé à « ' + label(it) + ' »', 'sent to "' + label(it) + '"'); say(queued ? T('mis en file pour « ' + label(it) + ' » — Claude Code le prendra dès qu’il peut', 'queued for "' + label(it) + '" — Claude Code will take it as soon as it can') : sent); }
   } catch { say(T('échec de la demande', 'request failed')); }
   sending = false; if (sent) chainGo(it, cur, sent); tick();
@@ -9411,7 +9426,7 @@ async function saveDraft() {
   if (!addNewTag()) return;
   const draft = newPrefill && newPrefill.draft;
   const body = { id: draft ? draft.id : '', cwd: cwd && !cwd.disabled && !newHost ? cwd.value : draft ? draft.cwd : '', prompt: pr.value, model: mo.value.trim(), branch: br.value.trim(),
-    forkFrom: newFork ? newFork.sessionId : '', forkTitle: newFork ? newFork.title || '' : '', forkNote: !!(newFork && newFork.note), forkReport: !!(newFork && newFork.report), tags: newTags,
+    forkFrom: newFork ? newFork.sessionId : '', forkTitle: newFork ? newFork.title || '' : '', forkNote: !!(newFork && newFork.note), forkReport: !!(newFork && newFork.report), plan: !!($('nf-plan-on') && $('nf-plan-on').checked), tags: newTags,
     attachments: attList('new').filter(a => a.path).map(a => ({ name: a.name, path: a.path, img: !!a.img, size: a.size || 0, pasted: a.pasted || 0 })) };
   launching = true; say(T('enregistrement du brouillon…', 'saving the draft…'));
   try {
@@ -9970,13 +9985,18 @@ function renderNew() {
   { const c = el('input'); c.type = 'checkbox'; c.id = 'nf-mandate-on'; mdt.append(c, el('span'));
     mdt.title = T('Sur ce ticket, une validation métier vaudra ton go : la session code ce que la réponse demande, répond dans le fil et livre par la chaîne du dépôt. Elle te rend la main dès que la suite sort du cadre. Se retire à tout moment dans le détail de la session.', 'On this ticket, a business validation will count as your go: the session codes what the reply asks for, answers in the thread and ships through the repository’s chain. It hands back as soon as what follows leaves that frame. Can be withdrawn at any time in the session’s detail.'); }
   pr.addEventListener('input', () => newMandateHint());
+  // Démarrer en mode plan : au lancement, le premier message part derrière « /plan » (planLine). Gardé dans le brouillon.
+  const pln = el('label', 'hint nf-plan');
+  { const c = el('input'); c.type = 'checkbox'; c.id = 'nf-plan-on'; c.checked = !!(draft && draft.plan);
+    pln.append(c, el('span', null, T(' 📋 Démarrer en mode plan', ' 📋 Start in plan mode')));
+    pln.title = T('Le premier message part derrière /plan : la session lit et propose un plan, elle ne modifie rien avant ton accord — tu approuves le plan dans son dialogue. Sans premier message, elle s’ouvre simplement en mode plan. Pas avec un message qui commence par une commande (/…).', 'The first message is sent behind /plan: the session reads and proposes a plan, it changes nothing before you agree — you approve the plan in its dialog. With no first message, it simply opens in plan mode. Not with a message that starts with a command (/…).'); }
   const acctWarn = el('div', 'hint warn'); acctWarn.id = 'nf-acct'; acctWarn.hidden = true;
   br.addEventListener('input', () => trustHint());
   if (hosts.length) f.append(el('label', null, T('Poste', 'Machine')), host, hostHint);
   const fhint = el('div', 'hint', T('Dossiers où une session a tourné récemment, plus ceux déclarés (★) dans newSession.folders de ~/.claude/sessions-desk/config.json. ', 'Folders where a session ran recently, plus those declared (★) in newSession.folders of ~/.claude/sessions-desk/config.json. '));
   if (canWrite) { const fl = el('button', 'linkbtn', T('Modifier les dossiers déclarés de ce poste…', 'Edit the declared folders of this machine…')); fl.type = 'button'; fl.title = T('Dans un nouvel onglet du navigateur : ce formulaire reste tel quel', 'In a new browser tab: this form stays as it is'); fl.onclick = () => { window.open(location.pathname + routeUrl({ view: 'config', tab: 'folders' }), '_blank'); }; fhint.append(fl); }
   f.append(el('label', null, T('Dossier', 'Folder')), cwd, trust, acctWarn, fhint,
-           el('label', null, T('Premier message', 'First message')), pr, startBox, optBox, mdt,
+           el('label', null, T('Premier message', 'First message')), pr, startBox, optBox, pln, mdt,
            el('div', 'hint', T('Envoyé tel quel à la session dès son démarrage. Vide : la session attend ta première demande.', 'Sent as is to the session as soon as it starts. Empty: the session waits for your first request.')),
            el('label', null, T('Pièces jointes', 'Attachments')), attachBar('new'),
            el('label', null, 'Tags'), tbox, tdl,
@@ -10083,6 +10103,9 @@ async function launchNew(quiet = false) {
   { const m = newMismatch();                               // mauvais compte : on le dit avant, rien ne part sans un oui
     if (m.text && !await ask(T('Lancer sous un autre compte que celui attendu ?', 'Launch under another account than the expected one?') + '\n\n' + m.text.replace(/^⚠ /, '')
       + T('\nLa session consommera le quota du compte connecté.', '\nThe session will use the quota of the signed-in account.'), T('Lancer quand même', 'Launch anyway'))) return; }
+  // Mode plan demandé sur un message qui est déjà une commande : dit avant de lancer, rien ne part.
+  const plan = !!($('nf-plan-on') && $('nf-plan-on').checked);
+  if (plan && planLine(pr.value) === null) { pr.focus(); return say(T('mode plan : le premier message commence déjà par une commande — décoche « Démarrer en mode plan », ou retire la commande', 'plan mode: the first message already starts with a command — untick "Start in plan mode", or remove the command')); }
   launching = true; $('nf-go').disabled = true; $('nf-bg').disabled = true; say(T('lancement d’une nouvelle session…', 'starting a new session…'));
   try {
     // Autre poste : les pièces jointes y sont d'abord recopiées par le serveur, et le message cite leur chemin là-bas.
@@ -10094,7 +10117,7 @@ async function launchNew(quiet = false) {
     }
     const prompt = [pr.value.trim(), refs].filter(Boolean).join('\n\n');
     if (newFork && newFork.note && !prompt) { say(T('une session fille sans la conversation part de ton message : écris la tâche', 'a child session without the conversation starts from your message: write the task')); launching = false; $('nf-go').disabled = false; $('nf-bg').disabled = false; pr.focus(); return; }
-    const r = await (await fetch(hx('/api/new'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(newBody(far, { cwd: cwd.value, prompt, model: mo.value.trim(), branch: br.value.trim(), ...newSource(newFork, data && data.sessions), tags: newTags, draftId: draft ? draft.id : '' })) })).json();
+    const r = await (await fetch(hx('/api/new'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(newBody(far, { cwd: cwd.value, prompt: plan ? planLine(prompt) : prompt, model: mo.value.trim(), branch: br.value.trim(), ...newSource(newFork, data && data.sessions), tags: newTags, draftId: draft ? draft.id : '' })) })).json();
     if (r.error) say(T('non lancée : ', 'not launched: ') + r.error);
     else { clearAttachments('new'); sharedSet('cc.newcwd' + (far ? ':' + far : ''), cwd.value); sharedSet('cc.newmodel', mo.value.trim());
       // Mandat coché : posé une fois la session partie, jamais pour un lancement refusé.
@@ -10220,7 +10243,10 @@ function renderDetail(force) {
       ed.title = T('Recopie la proposition dans la zone de réponse pour l’ajuster  ( Tab ou p )', 'Copies the suggestion into the reply box to adjust it  ( Tab or p )'); ed.onclick = () => fillSuggestion();
       // ⏭ : enchaîner sur la session suivante qui attend après une réponse (chainGo).
       const ch = el('button', 'quick chaintg', '⏭'); ch.id = 'chainbtn'; ch.type = 'button'; ch.setAttribute('aria-label', T('Enchaîner sur la session suivante qui attend', 'Chain to the next waiting session')); ch.onclick = () => chainSet(!chainOn);
-      box.append(inp, btn, ed, ch); chainBtn(ch);
+      // 📋 Plan : le message part en mode plan (« /plan <message> », planLine) ; zone vide, la session change seulement de mode.
+      const pl = el('button', 'quick', '📋 Plan'); pl.id = 'planbtn'; pl.type = 'button'; pl.onclick = () => sendReply(false, true);
+      pl.title = T('Envoie le message en mode plan (/plan) : la session lit et propose un plan, elle ne modifie rien avant ton accord. Zone vide : passe seulement la session en mode plan.  ( Alt+Entrée )', 'Sends the message in plan mode (/plan): the session reads and proposes a plan, it changes nothing before you agree. Empty box: only switches the session to plan mode.  ( Alt+Enter )');
+      box.append(inp, btn, pl, ed, ch); chainBtn(ch);
       for (const q of ['go', T('oui', 'yes'), T('non', 'no'), 'continue']) { const b = el('button', 'quick', q); b.title = T('Pré-remplit la réponse (n\'envoie pas)', 'Prefills the reply (does not send)'); b.onclick = () => { inp.value = q; growArea(inp); syncSendBtn(live()); inp.focus(); }; box.append(b); }
       // Commandes « / » : menu sous la zone, et boutons de raccourci (une commande toute faite, en un clic).
       const live = () => byKey(inp.dataset.key) || it;
@@ -13105,7 +13131,7 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (document.activeElement && document.activeElement.id === 'sendtext') {       // dans la zone de réponse : rien d'autre que Entrée / Échap
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendReply(); }
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendReply(false, e.altKey); }   // Alt+Entrée : en mode plan
     else if (e.key === 'Escape') { const it = selected && byKey(selected); if (escInReply(it, document.activeElement.value, canWrite) === 'interrupt') { e.preventDefault(); interrupt(it); } else document.activeElement.blur(); }
     else if (e.key === 'Tab' && !e.shiftKey && !document.activeElement.value && suggestion && suggestKey === selected) { if (fillSuggestion()) e.preventDefault(); }
     else if (e.key === 'Tab' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) { const it = selected && byKey(selected); if (canWrite && it && it.kind === 'open') { e.preventDefault(); cycleMode(it); } }

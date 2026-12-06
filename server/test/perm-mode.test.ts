@@ -24,6 +24,26 @@ const m = /\nfunction modeName\(mode\) \{[\s\S]*?\n\}\n/.exec(js);
 if (!m) throw new Error('modeName introuvable dans la page');
 const modeName = new Function('T', `${m[0]}; return modeName;`)((fr: string) => fr) as (mode: string | null) => string;
 
+const p = /\nfunction planLine\(text\) \{[\s\S]*?\n\}\n/.exec(js);
+if (!p) throw new Error('planLine introuvable dans la page');
+const planLine = new Function(`${p[0]}; return planLine;`)() as (text: unknown) => string | null;
+
+describe('planLine (page) : le message qui part en mode plan', () => {
+  test('le message derrière /plan, sur plusieurs lignes aussi', () => {
+    expect(planLine('  regarde pourquoi HD-111111 échoue ')).toBe('/plan regarde pourquoi HD-111111 échoue');
+    expect(planLine('première ligne\nseconde ligne')).toBe('/plan première ligne\nseconde ligne');
+  });
+  test('rien à dire : la commande seule, qui ne fait que changer de mode', () => {
+    expect(planLine('')).toBe('/plan');
+    expect(planLine('   \n')).toBe('/plan');
+    expect(planLine(null)).toBe('/plan');
+  });
+  test('déjà une commande : refusé, « /plan /autre » ne lancerait pas l’autre', () => {
+    expect(planLine('/cadrage HD-111111')).toBeNull();
+    expect(planLine('  /plan déjà')).toBeNull();
+  });
+});
+
 describe('modeName (page)', () => {
   test('nom de chaque mode, mode inconnu tel quel, écran non relu dit', () => {
     expect(modeName('plan')).toBe('📋 mode plan');
