@@ -455,6 +455,14 @@ describe('mosaicReplyText : ce qui part de la zone de réponse', () => {
     expect(mosaicReplyText('/ship', [])).toEqual({ refuse: 'nolist' });
     expect(mosaicReplyText('regarde src/app.ts', [])).toEqual({ text: 'regarde src/app.ts' });
   });
+  test('« 📋 Plan » de la tuile : le message derrière /plan part comme une commande ; zone vide, /plan seul', () => {
+    const planLine = extract('planLine', 'text') as (t: unknown) => string | null;
+    const withPlan = [...cmds, { name: '/plan', dialog: '' }];
+    expect(mosaicReplyText(planLine(' corrige le tri\npuis teste '), withPlan)).toEqual({ text: '/plan corrige le tri\npuis teste' });
+    expect(mosaicReplyText(planLine(''), withPlan)).toEqual({ text: '/plan' });
+    expect(planLine('/ship')).toBeNull();                                            // déjà une commande : rien ne part
+    expect(mosaicReplyText(planLine('corrige'), [])).toEqual({ refuse: 'nolist' });   // liste illisible : depuis le détail
+  });
 });
 
 describe('draftEntries : les brouillons à redire à une fenêtre qui s’ouvre', () => {
