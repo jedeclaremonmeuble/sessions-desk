@@ -11483,12 +11483,12 @@ function convPane() {
   const bar = el('div', 'convbar');
   const lb = el('label'), cb = el('input'); cb.type = 'checkbox'; cb.checked = convTools();
   cb.onchange = () => { localStorage.setItem('cc.convtools', cb.checked ? '1' : '0'); drawConv(); };
-  lb.append(cb, T(' outils et résultats', ' tools and results'));
+  lb.append(cb, T(' outils', ' tools'), el('span', 'wl', T(' et résultats', ' and results')));
   const end = el('button', 'quick', T('↓ fin', '↓ end')); end.title = T('Aller au dernier message', 'Go to the last message'); lb.title = T('Cochée : chaque appel d’outil et son résultat, entre les messages. Décochée : une ligne par suite d’appels (« 3 commandes · 1 modification »), à déplier.', 'Ticked: every tool call and its result, between the messages. Unticked: one line per series of calls ("3 commands · 1 edit"), to unfold.'); end.onclick = () => { const l = $('convlist'); if (l) { l.scrollTop = l.scrollHeight; revealPaneEnd(l); } };
   const st = el('span', 'meta'); st.id = 'convstat';
   const ls = el('label'), cs = el('input'); cs.type = 'checkbox'; cs.checked = convStepsOn();
   cs.onchange = () => { localStorage.setItem('cc.convsteps', cs.checked ? '1' : '0'); drawConv(); };
-  ls.append(cs, T(' étapes courtes', ' short steps'));
+  ls.append(cs, el('span', 'wl', T('', ' short')), T(' étapes', ' steps'), el('span', 'wl', T(' courtes', '')));   // téléphone : « étapes » seul (.wl)
   ls.title = T('Les phrases que Claude écrit avant de continuer son travail (« Je lance les tests. »). Cochée : en petit, entre les messages complets. Décochée : masquées ; restent les messages qui closent un tour et les messages longs.', 'The sentences Claude writes before going on with its work ("Running the tests."). Ticked: in small print, between the full messages. Unticked: hidden; the messages that end a turn and the long ones remain.');
   bar.append(lb, ls, end, st);
   const list = el('div', 'convlist'); list.id = 'convlist'; list.append(loader(T('lecture de la conversation…', 'reading the conversation…'), true));

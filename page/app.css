@@ -111,7 +111,7 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 .row-s .sigs > .sug { flex:none; margin-top:0; } .row-s .sigs > .sug:last-child { flex:1 1 0; }
 .tw.rep { color:var(--done); font-weight:600; }
 .tw.inb, .twaits .tw.inb { color:var(--done); font-weight:600; }
-.twaits { margin-top:6px; font-size:calc(12px * var(--subk, 1)); display:flex; flex-direction:column; gap:2px; }
+.twaits { margin-top:6px; font-size:calc(12px * var(--subk, 1)); display:flex; flex-direction:column; gap:2px; } .twaits[hidden] { display:none; }   /* display:flex l'emportait : les blocs vides (Étapes, Déploiement) s'affichaient en « Détails » */
 .twaits .tw { color:var(--ask); } .twaits .tw.rep { color:var(--done); } .twaits .tx { color:var(--mute); font-weight:400; }
 .tw.alert, .twaits .tw.alert { color:var(--waiting); font-weight:600; }
 /* Validations métier (lot 5) : ✅ tranchées, refus et « à préciser » distingués, retirées barrées. */
@@ -935,6 +935,17 @@ body.filewin #app, body.filewin #offline { display:none; }
      en file, réveils, Teams, validations) reste visible. */
   #head:not(.more) :is(#indic, #mcpbox, #whybox, .gitbox, .envbox, #recap, #outs, #aidlc) { display:none; }
   #head .hmore { padding:8px 6px; font-size:14px; } .twaits.indic > summary.vh { padding:6px 0; }
+  /* Même pli pour la ligne d'état : dossier, modèle et contexte ne s'affichent qu'avec « fiche et détails » ; le bandeau
+     ne garde que l'état et les actions. Le lien d'un sous-agent d'arrière-plan perd son avertissement, qui revient déplié. */
+  #dstick:has(~ #head:not(.more)) .sline > :is(.hcwd, .mdl, .tok, .ctx) { display:none; }
+  #head:not(.more) .twaits.sched > .tx.warn { display:none; }
+  /* Conversation : la place va aux messages. Barre d'options sur une ligne (libellés courts, sans le compte), la ligne
+     qui tourne au-dessus de la saisie retirée (le bandeau du haut dit déjà la même chose), sous-agents et outils en
+     cours sur deux lignes au plus, qui défilent. */
+  h2.viewtabs { margin:6px 0 6px; }
+  .convbar { flex-wrap:nowrap; gap:8px; margin-bottom:4px; } .convbar > label { white-space:nowrap; } #convstat { display:none; } .convbar > button.quick { margin-left:auto; }
+  #compose .cbusy { display:none; }
+  .convagents, .convagents.cards { max-height:5.6em; padding:4px 8px; }
   /* Onglets de vue sur une ligne. */
   h2.viewtabs { flex-wrap:nowrap; margin:12px 0 8px; text-transform:none; letter-spacing:0; font-size:14px; } .viewtabs .vtab, .viewtabs .ptoggle { white-space:nowrap; padding:2px 12px; }
   /* Hauteur des panneaux qui défilent quand la page défile aussi (colonne de contexte dépliée, session fermée) :
