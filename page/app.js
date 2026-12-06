@@ -4412,13 +4412,15 @@ function trackStateView(state) {
   return { level: 'draft', text: typeof state === 'string' && state ? state : T('inconnu', 'unknown') };
 }
 // Les lignes du bloc, dans l'ordre reçu : le tableau (titre, adresse http(s) seulement, état, depuis quand, PR) et
-// ses indicateurs (nom, cible, ce qu'il dit). PURE (testée).
+// ses indicateurs (nom, cible, ce qu'il dit), et ce qui reste à faire pour qu'il avance (`next` : un tableau en
+// préparation qui attend le merge de sa PR — sans lui, « en préparation » ne disait ni quoi faire ni où). PURE (testée).
 function trackRows(tr) {
   const list = tr && Array.isArray(tr.list) ? tr.list.filter(b => b && typeof b.id === 'string' && typeof b.title === 'string' && b.title) : [];
   return list.map(b => ({
     id: b.id, title: b.title, url: typeof b.url === 'string' && /^https?:\/\//i.test(b.url) ? b.url : '', live: b.state === 'live', ...trackStateView(b.state),
     since: typeof b.since === 'number' && b.since > 0 ? b.since : null, pr: Number.isInteger(b.pr) && b.pr > 0 ? b.pr : null,
     kpis: (Array.isArray(b.kpis) ? b.kpis : []).filter(k => k && typeof k.name === 'string' && k.name).map(k => ({ name: k.name, target: typeof k.target === 'string' ? k.target : '', why: typeof k.why === 'string' ? k.why : '' })),
+    next: b.next && typeof b.next.text === 'string' && b.next.text ? { text: b.next.text, url: typeof b.next.url === 'string' && /^https?:\/\//i.test(b.next.url) ? b.next.url : '' } : null,
   }));
 }
 // La pastille de la ligne : présente dès qu'un tableau est rattaché ; grisée (draft) quand aucun n'est publié ; elle
@@ -4427,7 +4429,7 @@ function trackTag(tr) {
   const rows = trackRows(tr); if (!rows.length) return null;
   const live = rows.filter(r => r.live);
   return { level: live.length ? 'ok' : 'draft', url: live.length === 1 ? live[0].url : '', text: T('suivi', 'tracking'),
-    tip: (live.length ? T('Tableau de suivi de ce que la session a livré :\n', 'Tracking board of what the session delivered:\n') : T('Suivi pas encore publié :\n', 'Tracking not published yet:\n')) + rows.map(r => r.title + ' — ' + r.text).join('\n') };
+    tip: (live.length ? T('Tableau de suivi de ce que la session a livré :\n', 'Tracking board of what the session delivered:\n') : T('Suivi pas encore publié :\n', 'Tracking not published yet:\n')) + rows.map(r => r.title + ' — ' + r.text + (r.next ? ' — ' + r.next.text : '')).join('\n') };
 }
 function trackTagEl(it, cls) { return isLive(it) ? trackPill(it.tracking, cls) : null; }
 // La même pastille pour une demande du lanceur (it.run.view.tracking) : pour une demande livrée, c'est le seul endroit
@@ -4450,6 +4452,11 @@ function trackBlock(it) {
     if (r.since) line.append(' · ' + T('depuis ' + ago(data.now - r.since), 'for ' + ago(data.now - r.since)));
     if (r.pr) line.append(' · PR #' + r.pr);
     box.append(line);
+    if (r.next) {
+      const nl = el('div', 'gl tk'); nl.append('👉 ');
+      const a = el(r.next.url ? 'a' : 'span', 'tkn', r.next.text); if (r.next.url) { a.href = r.next.url; a.target = '_blank'; a.rel = 'noopener'; }
+      nl.append(a); box.append(nl);
+    }
     for (const k of r.kpis) {
       const kl = el('div', 'gl tk'); kl.append(el('span', 'tkn', k.name));
       if (k.target) kl.append(' — ' + T('cible : ', 'target: ') + k.target);

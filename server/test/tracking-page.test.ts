@@ -8,7 +8,7 @@ const read = (name: string): string => readFileSync(join(import.meta.dirname, '.
 const js = read('app.js');
 const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 type Tag = { level: string; url: string; text: string; tip: string } | null;
-type Row = { id: string; title: string; url: string; live: boolean; level: string; text: string; since: number | null; pr: number | null; kpis: { name: string; target: string; why: string }[] };
+type Row = { id: string; title: string; url: string; live: boolean; level: string; text: string; since: number | null; pr: number | null; kpis: { name: string; target: string; why: string }[]; next: { text: string; url: string } | null };
 const page = new Function(`const T = (fr) => fr;${cut('trackStateView')}${cut('trackRows')}${cut('trackTag')}; return { trackStateView, trackRows, trackTag };`)() as {
   trackStateView: (state: unknown) => { level: string; text: string };
   trackRows: (tr: unknown) => Row[];
@@ -56,13 +56,22 @@ describe('lignes du bloc', () => {
       board('7', 'review', { url: '' })));
     expect(rows).toEqual([
       { id: '612', title: 'Tableau 612', url: 'https://tableaux.example.com/dashboard/612', live: true, level: 'ok', text: 'publié', since: 5000, pr: 42,
-        kpis: [{ name: 'Envois par jour', target: 'au moins 5', why: 'zéro = rien ne tourne' }, { name: 'Taux de réponse', target: '', why: '' }] },
-      { id: '7', title: 'Tableau 7', url: '', live: false, level: 'pending', text: 'en relecture', since: null, pr: null, kpis: [] },
+        kpis: [{ name: 'Envois par jour', target: 'au moins 5', why: 'zéro = rien ne tourne' }, { name: 'Taux de réponse', target: '', why: '' }], next: null },
+      { id: '7', title: 'Tableau 7', url: '', live: false, level: 'pending', text: 'en relecture', since: null, pr: null, kpis: [], next: null },
     ]);
   });
   test('une adresse qui n\'est pas http n\'est jamais un lien (relevé d\'un autre poste)', () => {
     expect(page.trackRows(tr(board('a', 'live', { url: 'javascript:alert(1)' })))[0]!.url).toBe('');
     expect(page.trackTag(tr(board('a', 'live', { url: 'javascript:alert(1)' })))!.url).toBe('');
+  });
+  test("l'étape suivante d'un tableau en préparation : sa ligne, et l'infobulle de la pastille", () => {
+    const next = { text: 'PR #57 du tableau à relire et merger', url: 'https://github.com/acme/app/pull/57' };
+    expect(page.trackRows(tr(board('a', 'drafting', { next })))[0]!.next).toEqual(next);
+    expect(page.trackRows(tr(board('a', 'drafting', { next: { text: 'x', url: 'javascript:alert(1)' } })))[0]!.next).toEqual({ text: 'x', url: '' });
+    for (const n of [null, {}, { text: '' }, { url: 'https://example.com' }, 'x']) expect(page.trackRows(tr(board('a', 'drafting', { next: n })))[0]!.next).toBeNull();
+    const t = page.trackTag(tr(board('a', 'drafting', { next })))!;
+    expect(t).toMatchObject({ level: 'draft', url: '' });
+    expect(t.tip).toContain('Tableau a — en préparation — PR #57 du tableau à relire et merger');
   });
   test('relevé absent ou mal formé : aucune ligne', () => {
     expect(page.trackRows(null)).toEqual([]); expect(page.trackRows({})).toEqual([]); expect(page.trackRows(tr(null, { id: 3, title: 'x' }, { id: 'a' }, { id: 'a', title: '' }))).toEqual([]);

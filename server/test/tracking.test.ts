@@ -34,7 +34,7 @@ describe('sortie de la commande', () => {
     }), asked)!.sessions;
     expect(r.get(S1)).toEqual([{ id: '612', title: 'Relances — suivi', url: 'https://tableaux.example.com/dashboard/612', state: 'live',
       kpis: [{ name: 'Relances envoyées par jour', why: 'zéro envoi = la fonctionnalité ne tourne pas', target: 'au moins 5 par jour ouvré' }, { name: 'Taux de réponse', why: '', target: '' }],
-      since: Date.parse('2026-12-01T10:15:00Z'), pr: 42 }]);
+      since: Date.parse('2026-12-01T10:15:00Z'), pr: 42, next: null }]);
     expect(r.has(S2)).toBe(false);
   });
   test('une date en secondes epoch ; sans date, sans PR, sans indicateur', () => {
@@ -45,6 +45,15 @@ describe('sortie de la commande', () => {
   test('un état inconnu est gardé tel quel, une adresse qui n\'est pas http est retirée', () => {
     const r = readTracking(out({ boards: [board('a', { url: 'javascript:alert(1)', state: 'Archivé' }), board('b', { url: 'http://tableaux.example.com/b', state: undefined })], sessions: [{ id: S1, boards: ['a', 'b'] }] }), asked)!.sessions;
     expect(r.get(S1)!.map((b) => [b.url, b.state])).toEqual([['', 'archivé'], ['http://tableaux.example.com/b', '']]);
+  });
+  test("l'étape suivante : texte obligatoire, adresse http(s) seulement, bornée", () => {
+    const r = readTracking(out({ boards: [
+      board('a', { state: 'drafting', next: { text: 'PR #57 du tableau à relire et merger', url: 'https://github.com/acme/app/pull/57' } }),
+      board('b', { next: { text: 'à relire', url: 'javascript:alert(1)' } }), board('c', { next: { url: 'https://example.com' } }),
+      board('d', { next: 'texte seul' }), board('e', { next: { text: 'n'.repeat(400) } })],
+      sessions: [{ id: S1, boards: ['a', 'b', 'c', 'd', 'e'] }] }), asked)!.sessions.get(S1)!;
+    expect(r.map((b) => b.next)).toEqual([{ text: 'PR #57 du tableau à relire et merger', url: 'https://github.com/acme/app/pull/57' },
+      { text: 'à relire', url: '' }, null, null, { text: 'n'.repeat(200), url: '' }]);
   });
   test('ignorés : session non demandée, tableau non décrit, sans titre, doublon, entrée mal écrite', () => {
     const r = readTracking(out({
