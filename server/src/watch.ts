@@ -388,12 +388,24 @@ export class Watch {
       if (!this.#seeded) { this.#notified.set(s.sessionId, s.statusSince); continue; }
       if (cfg.notifyAfterSeconds <= 0 || st.now - s.statusSince < cfg.notifyAfterSeconds * 1000) continue;
       this.#notified.set(s.sessionId, s.statusSince);
-      this.notify('waiting', s, `${label} attend une réponse`, detail);
+      const n = waitingNote(s, label, detail);
+      this.notify('waiting', s, n.title, n.text);
     }
     this.#seeded = true;
   }
 }
 
+
+/** Notification d'une session qui attend. Un aparté « /btw » ouvert (`btw`, vu à l'écran par le serveur) la fait
+ *  attendre à lui seul (`waitingFor` « dialog open ») : aucun message ne lui parvient tant qu'il est ouvert. Une question
+ *  posée par le tour pendant l'aparté reste cachée sous son cadre (`waitingFor` autre). Pure. */
+export function waitingNote(s: Record<string, unknown>, label: string, detail: string): { title: string; text: string } {
+  if (!s.btw) return { title: `${label} attend une réponse`, text: detail };
+  if (psString(s.waitingFor) && psString(s.waitingFor) !== 'dialog open') {
+    return { title: `${label} attend une réponse, sous l'aparté /btw`, text: `Une question attend sous l'aparté ouvert : ferme-le pour y répondre. — ${detail}` };
+  }
+  return { title: `${label} : aparté /btw ouvert`, text: `Tant qu'il est ouvert, aucun message ne parvient à la session : ferme-le une fois lu. — ${detail}` };
+}
 
 /** Ce qu'ouvre le clic sur un toast : la page (passe, run, lanceur, accueil), ou l'onglet de la session par
  *  `cc-focus://<pid>/<id de session>` — l'identifiant sert quand la session s'est fermée depuis : focus-session.ps1
