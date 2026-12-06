@@ -27,7 +27,7 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 /* Santé du relais d'accès distant : discret quand il va, voyant (et cliquable pour le relancer) quand il manque. */
 .relaybtn { flex:none; font-size:calc(11px * var(--subk, 1)); padding:1px 6px; line-height:18px; align-self:center; margin-left:6px; color:var(--waiting); border-color:var(--waiting); font-weight:600; }
 /* La recherche prend toute sa ligne, les boutons dessous : à côté de 8 boutons, elle était écrasée en carré vide. */
-.qrow { position:relative; display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+.qrow { position:relative; display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
 /* ── Barre d'outils ── Une grille de boutons tous de la même taille, alignés en colonnes d'une ligne à l'autre : la
    barre passe à la ligne sans étirer personne, quelle que soit la largeur de la colonne et le nombre de boutons
    affichés. Les compteurs sont des pastilles posées sur le coin du bouton, pas du texte qui l'élargit. */
@@ -72,7 +72,8 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 .notif { display:grid; grid-template-columns:14px 150px minmax(0, 1fr); gap:2px 8px; padding:8px 12px; background:var(--card); border:1px solid var(--line); border-radius:6px; cursor:pointer; }
 .notif:hover { border-color:var(--mute); } .notif .when { color:var(--mute); font-size:calc(12px * var(--subk, 1)); } .notif .nt { font-weight:600; } .notif .nx { grid-column:3; color:var(--mute); font-size:calc(12px * var(--subk, 1)); overflow-wrap:anywhere; }
 .notifs { display:flex; flex-direction:column; gap:6px; } .tok { font-variant-numeric:tabular-nums; } .tools > #favonly.on { color:var(--fav); border-color:var(--fav); background:color-mix(in srgb, var(--fav) 14%, var(--card)); } .star { color:var(--fav); }
-#q { flex:1 1 100%; min-width:0; padding:7px 10px; font:inherit; color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:6px; }
+/* Recherche compacte : la hauteur d'un bouton de la barre, pas plus — elle prenait une ligne haute pour un seul champ. */
+#q { flex:1 1 100%; min-width:0; height:var(--tbh, 32px); box-sizing:border-box; padding:2px 10px; font:inherit; font-size:calc(13px * var(--subk, 1)); color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:6px; }
 #q:focus { outline:2px solid var(--shell); outline-offset:-1px; }
 #list { overflow-y:auto; flex:1; padding:0 6px 16px; }
 /* Survol d'une ligne : dernier message de Claude (carte hors de la liste, jamais cliquable : elle ne vole pas le survol) */
@@ -547,8 +548,9 @@ mark { background:#fde68a; color:inherit; border-radius:2px; padding:0 1px; } @m
 @container (max-width: 760px) { .board { grid-template-columns:repeat(5, minmax(180px, 1fr)); } }
 .bcol { min-width:0; background:var(--side); border:1px solid var(--line); border-radius:8px; padding:8px; display:flex; flex-direction:column; gap:8px; min-height:120px; }
 .bhead { font-size:calc(11px * var(--subk, 1)); font-weight:600; color:var(--mute); text-transform:uppercase; letter-spacing:.05em; padding:2px 4px 4px; }
-.bcard { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--c); border-radius:6px; padding:8px 10px; cursor:pointer; }
-.bcard:hover { border-color:var(--mute); border-left-color:var(--c); }
+/* Pas de liseré d'état à gauche : la pastille du titre dit déjà l'état, et le liseré gris-brun barrait chaque carte. */
+.bcard { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:8px 10px; cursor:pointer; }
+.bcard:hover { border-color:var(--mute); }
 .bcard .bt { font-weight:600; overflow-wrap:anywhere; } .bcard .bm { margin-top:4px; font-size:calc(12px * var(--subk, 1)); display:flex; flex-wrap:wrap; gap:4px; align-items:baseline; }
 .bcard .bm .tag { margin-left:0; white-space:normal; overflow-wrap:anywhere; max-width:100%; border-radius:10px; }   /* une étiquette longue revient à la ligne dans sa carte */
 .bcard .bs { margin-top:4px; color:var(--mute); font-size:calc(11px * var(--subk, 1)); }
