@@ -841,8 +841,8 @@ page does, and a click opens the session there.
   its weekly quota, its vitals (in colour past a threshold), its server version, flagged when it differs from this
   machine's. On top, the totals over the machines that answer: how many answer, sessions that wait for you, working,
   idle. A machine that does not answer shows its last successful reading instead, dated ("read 3 h ago"): the
-  number of sessions it had, its quota, vitals and version — kept in the state folder, so a restart of the server
-  does not lose it. From a line: filter the list on that machine, or open its own page. Nothing is commanded from
+  number of sessions it had — with, folded, their titles and the state each one was in then —, its quota, vitals and
+  version, kept in the state folder, so a restart of the server does not lose it. From a line: filter the list on that machine, or open its own page. Nothing is commanded from
   this screen.
 - The "New session" form has a **Machine** list while another machine answers, each machine with the share of the
   weekly quota already used by the account signed in there, and an **Auto** entry that names the machine where that

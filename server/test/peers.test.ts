@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { uploadedName } from '../src/upload.ts';
 import { PEER_LOCAL, peerRelayed } from '../src/http.ts';
-import { MAX_ATTACH, PEER_ATTACH, PEER_HEADER, Peers, attachToPeer, lastHost, parseLast, parsePeers, peerHost, peerOrigin, peerRoute, peerSessions } from '../src/peers.ts';
+import { MAX_ATTACH, PEER_ATTACH, PEER_HEADER, Peers, attachToPeer, lastHost, lastSessions, parseLast, parsePeers, peerHost, peerOrigin, peerRoute, peerSessions } from '../src/peers.ts';
 
 const SELF = 'https://bureau.example.ts.net';
 type Call = { url: string; init: RequestInit };
@@ -241,7 +241,7 @@ describe('lecture de l’état des pairs', () => {
     expect(calls).toEqual([]);
     expect(peers.view(Date.now())[0]!.error).toBe('identité Tailscale de ce poste inconnue');
   });
-  test('dernier relevé : tu quand le poste répond, montré quand il ne répond plus — le poste seul, rien par session', async () => {
+  test('dernier relevé : tu quand le poste répond, montré quand il ne répond plus — le poste, et ses sessions réduites à de quoi les reconnaître', async () => {
     let up = true; const sid = session().sessionId;
     const { peers } = make(['portable'], () => { if (!up) throw Object.assign(new Error('fetch failed'), { cause: { code: 'ENOTFOUND' } });
       return answer({ now: Date.now(), sessions: [session()], quota: [{ alias: 'moi@example.com', weeklyPct: 12 }], vitals: { at: Date.now(), ram: { freeGb: 4, totalGb: 16 } }, server: { version: '0.1.300', commit: 'abc' }, autoClose: { [sid]: { why: 'x' } } }); });
@@ -252,7 +252,8 @@ describe('lecture de l’état des pairs', () => {
     await Promise.all(peers.tick(t + 2100));
     const v = peers.view(Date.now())[0]!;
     expect(v).toMatchObject({ ok: false, error: 'ENOTFOUND', sessions: [], host: null });
-    expect(v.last).toEqual({ at: expect.any(Number), n: 1, host: { quota: [{ alias: 'moi@example.com', weeklyPct: 12 }], vitals: expect.objectContaining({ ram: { freeGb: 4, totalGb: 16 } }), server: { version: '0.1.300', commit: 'abc' } } });
+    expect(v.last).toEqual({ at: expect.any(Number), n: 1, host: { quota: [{ alias: 'moi@example.com', weeklyPct: 12 }], vitals: expect.objectContaining({ ram: { freeGb: 4, totalGb: 16 } }), server: { version: '0.1.300', commit: 'abc' } },
+      sessions: [{ id: sid, title: expect.any(String), status: expect.any(String), done: expect.any(Boolean), since: expect.any(Number) }] });
     expect(v.last!.at).toBe(v.at);
     // Plus aucune page ouverte, relevé trop vieux : le dernier relevé reste dit.
     expect(peers.view(Date.now() + 60_000)[0]).toMatchObject({ ok: false, error: null, last: { n: 1 } });
@@ -281,7 +282,15 @@ describe('lecture de l’état des pairs', () => {
     await Promise.all(peers.tick(t));
     expect(peers.view(Date.now())[0]).toMatchObject({ ok: true, last: null });
     for (const raw of [null, 'x', [], {}, { peers: [] }, { peers: { portable: null } }, { peers: { portable: { at: 'hier' } } }, { peers: { portable: { at: -1 } } }]) expect(parseLast(raw, ['portable']).size).toBe(0);
-    expect(parseLast({ peers: { portable: { at: 9, n: -3, host: { quota: 'x', teams: { sessions: {} }, server: { version: '1' } } } } }, ['portable']).get('portable')).toEqual({ at: 9, n: 0, host: { server: { version: '1' } } });
+    expect(parseLast({ peers: { portable: { at: 9, n: -3, host: { quota: 'x', teams: { sessions: {} }, server: { version: '1' } } } } }, ['portable']).get('portable')).toEqual({ at: 9, n: 0, host: { server: { version: '1' } }, sessions: [] });
+    // Ses sessions d'alors : de quoi les reconnaître — titre (ou nom), état, depuis quand — et rien de leurs tables.
+    const long = 'x'.repeat(300), A = 'aaaaaaaa-0000-4000-8000-000000000001', B = 'bbbbbbbb-0000-4000-8000-000000000002';
+    expect(lastSessions([{ sessionId: A, title: '  Export  ', status: 'idle', done: true, statusSince: 5, cwd: 'C:\\privé', reply: 'privé', pid: 4 }, { sessionId: B, name: long, status: 'busy' }, { title: 'sans identifiant' }, null, 'x', { sessionId: 7 }]))
+      .toEqual([{ id: A, title: 'Export', status: 'idle', done: true, since: 5 }, { id: B, title: long.slice(0, 200), status: 'busy', done: false, since: 0 }]);
+    // Relues du dossier d'état : la même forme, par le même filtre.
+    expect(parseLast({ peers: { portable: { at: 9, n: 1, host: {}, sessions: [{ id: A, title: 'Export', status: 'idle', done: true, since: 5, autre: 'x' }, { id: '' }] } } }, ['portable']).get('portable')!.sessions).toEqual([{ id: A, title: 'Export', status: 'idle', done: true, since: 5 }]);
+    for (const s of [null, undefined, 'x', {}]) expect(lastSessions(s)).toEqual([]);
+    expect(lastSessions(Array.from({ length: 150 }, (_, i) => ({ sessionId: 's' + i })))).toHaveLength(100);
     expect(lastHost({ quota: [{ alias: 'a@example.com' }, null], vitals: { at: 1 }, vitalsLevels: { diskWarnGb: 20 }, server: { version: '1' }, pairedBrowser: { deviceId: 'd' }, teams: {}, autoClose: {}, handoffs: {} }))
       .toEqual({ quota: [{ alias: 'a@example.com' }], vitals: { at: 1 }, vitalsLevels: { diskWarnGb: 20 }, server: { version: '1' } });
     for (const h of [null, undefined, 'x', []]) expect(lastHost(h)).toEqual({});

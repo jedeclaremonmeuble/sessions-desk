@@ -25,7 +25,8 @@
 // qui se commande passe par le relais.
 //
 // Du DERNIER relevé réussi d'un poste, on garde de quoi le dire quand il ne répond plus (`last`, vue « Postes » de la
-// page) : le poste seul — quota, signes vitaux, version — et le nombre de ses sessions, sans aucune table par session.
+// page) : le poste — quota, signes vitaux, version —, le nombre de ses sessions et, pour chacune, de quoi la reconnaître
+// (`lastSessions` : son titre et son état d'alors), sans aucune de ses tables.
 // Gardé dans le dossier d'état (`sessions-dashboard-peers-last.json`) pour survivre à un redémarrage du serveur.
 //
 // Rien d'autre n'est recopié : favoris, tags, transcripts restent sur le poste qui porte la session (ses dossiers aussi,
@@ -158,7 +159,24 @@ export function peerHost(state: unknown, ids: Set<string>, now: number): Record<
 }
 
 /** Dernier relevé réussi d'un poste : quand (horloge de ce poste), combien de sessions, et le poste lui-même. */
-export interface PeerLast { at: number; n: number; host: Record<string, unknown> }
+export interface PeerLast { at: number; n: number; host: Record<string, unknown>; sessions: LastSession[] }
+/** Une session au dernier relevé de son poste : de quoi la reconnaître, rien de plus. */
+export interface LastSession { id: string; title: string; status: string; done: boolean; since: number }
+const MAX_LAST_SESSIONS = 100;
+/** Ce qu'on garde des sessions d'un poste pour les dire quand il ne répond plus : liste fermée de champs, textes bornés.
+ *  Vaut pour les sessions lues (`peerSessions`) comme pour celles relues du dossier d'état. */
+export function lastSessions(sessions: unknown): LastSession[] {
+  const out: LastSession[] = [];
+  for (const s of Array.isArray(sessions) ? sessions : []) {
+    const r = obj(s), id = r && (typeof r.sessionId === 'string' ? r.sessionId : typeof r.id === 'string' ? r.id : '');
+    if (!r || !id || id.length > 64) continue;
+    const title = [r.title, r.name].find((t) => typeof t === 'string' && t.trim()) as string | undefined;
+    const since = typeof r.statusSince === 'number' ? r.statusSince : typeof r.since === 'number' ? r.since : 0;
+    out.push({ id, title: (title ?? '').trim().slice(0, 200), status: typeof r.status === 'string' ? r.status.slice(0, 20) : '', done: r.done === true, since: Number.isFinite(since) && since > 0 ? since : 0 });
+    if (out.length >= MAX_LAST_SESSIONS) break;
+  }
+  return out;
+}
 /** Ce qu'on garde d'un poste (`peerHost`) pour le dire quand il ne répond plus : liste fermée, rien par session. */
 export function lastHost(host: unknown): Record<string, unknown> {
   const h = obj(host), out: Record<string, unknown> = {};
@@ -173,7 +191,7 @@ export function parseLast(raw: unknown, names: readonly string[]): Map<string, P
   if (all) for (const name of names) {
     const l = obj(all[name]);
     if (!l || typeof l.at !== 'number' || !Number.isFinite(l.at) || l.at <= 0) continue;
-    out.set(name, { at: l.at, n: typeof l.n === 'number' && Number.isInteger(l.n) && l.n >= 0 ? l.n : 0, host: lastHost(l.host) });
+    out.set(name, { at: l.at, n: typeof l.n === 'number' && Number.isInteger(l.n) && l.n >= 0 ? l.n : 0, host: lastHost(l.host), sessions: lastSessions(l.sessions) });
   }
   return out;
 }
@@ -251,7 +269,7 @@ export class Peers {
       const now = Date.now(), st: unknown = await r.json();
       s.sessions = peerSessions(name, st, now); s.host = peerHost(st, new Set(s.sessions.map((x) => x.sessionId as string)), now);
       s.at = now; s.error = null; s.downAt = 0;
-      s.last = { at: now, n: s.sessions.length, host: lastHost(s.host) };
+      s.last = { at: now, n: s.sessions.length, host: lastHost(s.host), sessions: lastSessions(s.sessions) };
       if (now - this.#savedAt > SAVE_MS) this.#save(now);
     } catch (e) { down(unreachable(e)); }
   }

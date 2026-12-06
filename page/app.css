@@ -1377,7 +1377,7 @@ textarea.dflash { animation:sd-dictflash 1s ease-out; } @keyframes sd-dictflash 
 .wtrow .wtacts { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; margin-top:6px; } .wtrow .wtacts button { padding:2px 10px; font-size:calc(12px * var(--subk, 1)); }
 .wtbulk { margin:4px 0 10px; }
 /* Écran « Postes » : une ligne par poste, sur le gabarit des lignes de worktree. */
-.hosts { margin-top:12px; } .hostrow.up { --c:var(--busy); } .hostrow .hl { margin-top:3px; } .hostrow.old .hl { opacity:.7; } .hostnone { margin:10px 0 0; }
+.hosts { margin-top:12px; } .hostrow .hlast summary { cursor:pointer; } .hostrow .hlrow { margin:2px 0 0 14px; overflow-wrap:anywhere; } .hostrow .hlrow .hst { color:var(--c); } .hostrow.up { --c:var(--busy); } .hostrow .hl { margin-top:3px; } .hostrow.old .hl { opacity:.7; } .hostnone { margin:10px 0 0; }
 .hostrow .hsess { display:flex; flex-wrap:wrap; gap:2px 14px; } .hostrow .hst b { color:var(--c); font-variant-numeric:tabular-nums; }
 .hostrow .hst.auto, .hostrow .hst.idle, .hostrow .hst.teams, .hostrow .hst.sched, .hostrow .hst.later { --c:var(--ink); }
 .hostrow .hvit { display:flex; flex-wrap:wrap; gap:2px 14px; } .hostrow .hvit.stale { opacity:.6; } .hostrow .vcell b { color:var(--ink); font-variant-numeric:tabular-nums; }

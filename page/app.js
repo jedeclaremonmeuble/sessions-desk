@@ -1879,6 +1879,14 @@ function hostBlock(it) {
 // { name, self, level, status, tip, n, counts: [{ state, n }], old (date du dernier relevé montré, 0 : en direct),
 // oldText, version, differs (autre version que ce poste), claude (version de Claude Code installée là-bas, '' : pas lue) } ; `total` ne compte que ce qui est lu en direct.
 const HOST_STATES = ['waiting', 'ask', 'done', 'draft', 'blocked', 'teams', 'sched', 'later', 'busy', 'shell', 'idle', 'auto'];
+// Sessions d'un poste qui ne répond plus, telles qu'à son dernier relevé (serveur : lastSessions) : son titre et l'état
+// qu'elle avait — « à relire » pour un tour fini pas encore lu. Celles qui attendaient quelque chose d'abord. PURE (testée).
+function lastRows(sessions) {
+  const ORDER = ['waiting', 'done', 'busy', 'shell', 'idle'];
+  const rows = (sessions || []).filter(s => s && s.id).map(s => { const state = s.status === 'idle' && s.done ? 'done' : s.status || 'idle'; return { id: s.id, title: s.title || s.id.slice(0, 8), state, since: s.since || 0 }; });
+  const rank = st => { const i = ORDER.indexOf(st); return i < 0 ? ORDER.length : i; };
+  return rows.sort((a, b) => rank(a.state) - rank(b.state) || a.title.localeCompare(b.title));
+}
 function hostsView(ms, now) {
   const dur = t => { const m = Math.max(0, Math.round(t / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + T(' j', ' d'); };
   const rank = st => { const i = HOST_STATES.indexOf(st); return i < 0 ? HOST_STATES.length : i; };
@@ -1889,12 +1897,12 @@ function hostsView(ms, now) {
     if (!m || (!m.name && !m.self)) continue;
     const live = !!(m.self || m.ok), down = !live && !!m.error, last = !live && m.last && m.last.at ? m.last : null;
     const r = { name: m.name || '', self: !!m.self, level: live ? 'busy' : down ? 'ask' : 'idle', status: '', tip: '', n: live ? (m.states || []).length : last ? last.n || 0 : 0,
-      counts: live ? tally(m.states) : [], old: last ? last.at : 0, oldText: '', version: m.version || '', differs: !!(m.version && here && m.version !== here), claude: m.claude || '' };
+      counts: live ? tally(m.states) : [], sessions: last ? lastRows(last.sessions) : [], old: last ? last.at : 0, oldText: '', version: m.version || '', differs: !!(m.version && here && m.version !== here), claude: m.claude || '' };
     if (m.self) { r.status = T('ce poste', 'this machine'); r.tip = T('Le poste dont tu lis la page', 'The machine whose page you are reading'); }
     else if (m.ok) { r.status = T('joignable', 'reachable'); r.tip = T('Lu à l’instant : ses sessions sont dans la liste', 'Just read: its sessions are in the list'); }
     else if (down) {
       r.status = T('injoignable', 'unreachable') + (m.since ? T(' depuis ', ' for ') + dur(now - m.since) : '');
-      r.tip = m.error + '\n' + T('Éteint ou en veille : c’est attendu. Ses sessions reviennent dans la liste dès qu’il répond.', 'Powered off or asleep: that is expected. Its sessions come back in the list as soon as it answers.');
+      r.tip = m.error + '\n' + T('Éteint ou en veille : c’est attendu. Ses sessions reviennent dans la liste dès qu’il répond ; d’ici là, cet écran les montre telles qu’au dernier relevé.', 'Powered off or asleep: that is expected. Its sessions come back in the list as soon as it answers; until then, this screen shows them as they were at the last reading.');
     } else { r.status = T('pas encore lu', 'not read yet'); r.tip = T('Lecture en cours', 'Reading in progress'); }
     if (last) r.oldText = T('relevé il y a ', 'read ') + dur(now - last.at) + T('', ' ago');
     else if (down) r.oldText = T('jamais lu', 'never read');
@@ -1906,6 +1914,7 @@ function hostsView(ms, now) {
   return { rows, total: { machines: rows.length, up: rows.filter(r => r.level === 'busy').length, n: all.length, counts,
     todo: sum(['waiting', 'ask', 'done', 'draft', 'blocked']), work: sum(['busy', 'shell']), idle: sum(['idle', 'teams', 'sched', 'later']) } };
 }
+const hostsOpen = new Set();   // postes dont la liste « au dernier relevé » est dépliée (l'écran est redessiné à chaque changement)
 let hostsMode = false, pointsMode = false, cfgMode = false, cfgTab = 'file';   // cfgMode : écran « Configuration du poste », cfgTab son onglet
 const hostsOff = () => !(data && Array.isArray(data.peers) && data.peers.length);
 // Nom de ce poste sur le tailnet (relais), sinon celui de l'adresse quand la page est lue à distance ; '' : inconnu.
@@ -1958,6 +1967,15 @@ function renderHosts(force) {
     // Sessions : par état, en direct ; ou le seul nombre du dernier relevé.
     const ls = el('div', 'hl hsess');
     if (r.old) ls.append(T(plural(r.n, 'session ouverte', 'sessions ouvertes') + ' au dernier relevé', plural(r.n, 'open session', 'open sessions') + ' at the last reading'));
+    // Poste qui ne répond plus : ses sessions telles qu'au dernier relevé, repliées. Rien ne s'y lit ni ne s'y commande d'ici.
+    if (r.old && r.sessions.length) {
+      const dt = el('details', 'hl hlast'), sm = el('summary', null, T('Les voir, telles qu’elles étaient', 'See them, as they were')); dt.open = hostsOpen.has(r.name);
+      dt.ontoggle = () => { if (dt.open) hostsOpen.add(r.name); else hostsOpen.delete(r.name); };
+      dt.title = T('État au dernier relevé de ce poste, pas l’état actuel : une session a pu finir, se fermer ou avancer depuis. Elles reviennent dans la liste dès que le poste répond.', 'State at the last reading of that machine, not the current one: a session may have finished, closed or moved on since. They come back in the list as soon as the machine answers.');
+      dt.append(sm);
+      for (const s of r.sessions) { const li = el('div', 'hlrow'); li.append(el('span', 'hst ' + s.state, LABEL[s.state] || s.state), ' — ' + s.title); dt.append(li); }
+      nx.append(dt);
+    }
     else if (r.level !== 'busy') ls.append(T('sessions inconnues', 'sessions unknown'));
     else if (!r.counts.length) ls.append(T('aucune session ouverte', 'no open session'));
     else for (const c of r.counts) { const s = el('span', 'hst ' + c.state); s.append(el('b', null, c.n), ' ' + (LABEL[c.state] || c.state)); ls.append(s); }
