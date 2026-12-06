@@ -19,7 +19,7 @@ node "$HOME/.claude/skills/sessions-desk/sd.ts" <command>
 | `send <session> <message…> [--reopen]` | Types a message into a session and returns at once. |
 | `wait <session> [<session>…] [--all] [--until idle\|blocked\|any] [--timeout <s>]` | Waits until the session stops working; prints its state. With several sessions: returns once one of them is done (all of them with `--all`) and prints one line per session. |
 | `ask <session> <message…> [--timeout <s>] [--reopen]` | Sends, waits for the session's turn to end, prints its reply. |
-| `new <folder> <message…> [--name <title>] [--branch <name>] [--model <model>] [--report] [--delegated]` | Starts a new session in a folder, on that first message; prints its id once it is listed. `--report`: its reply is typed into your session when its turn ends. `--delegated`: started on your own initiative, under your delegation mandate (implies `--report`). |
+| `new <folder> <message…> [--name <title>] [--branch <name>] [--model <model>] [--report] [--delegated] [--plan]` | Starts a new session in a folder, on that first message; prints its id once it is listed. `--report`: its reply is typed into your session when its turn ends. `--delegated`: started on your own initiative, under your delegation mandate (implies `--report`). `--plan`: it starts in plan mode — it proposes a plan, then waits in its dialog for the user's approval, which only the user gives. Use it only when the user asks for a plan first. |
 | `delegation` | Your delegation mandate: how many child sessions you may still start on your own. |
 
 `<session>` is the start of its id (as `list` prints it), its pid, or a piece of its title when only one session
