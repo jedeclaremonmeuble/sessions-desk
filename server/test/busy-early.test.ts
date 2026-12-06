@@ -44,12 +44,10 @@ describe('busyFix : les 30 premières secondes du tour', () => {
 
 describe('waitBtw : l’aparté d’une session qui attend', () => {
   const wait = { pid: 7, sessionId: 's', status: 'waiting', statusUpdatedAt: T0 };
-  test('lu 1 s après le changement de statut, puis plus relu', async () => {
+  test('rien avant 1 s, puis lu : l’aparté est vu', async () => {
     const { d, reads } = board([BTW]);
     expect(await d.waitBtw(wait, T0 + 500)).toBe(false); expect(reads()).toBe(0);
     expect(await d.waitBtw(wait, T0 + 1500)).toBe(true);
-    for (let t = 5000; t < 60000; t += 5000) expect(await d.waitBtw(wait, T0 + t)).toBe(true);
-    expect(reads()).toBe(1);
   });
   test('cadre pas encore dessiné : une seconde lecture 3 s plus tard, pas de troisième', async () => {
     const { d, reads } = board([CALM, BTW]);
@@ -59,6 +57,15 @@ describe('waitBtw : l’aparté d’une session qui attend', () => {
     const other = board([CALM]);
     for (let t = 1000; t < 30000; t += 3000) await other.d.waitBtw(wait, T0 + t);
     expect(other.reads()).toBe(2); expect(reads()).toBe(2);
+  });
+  test('aparté vu : relu toutes les 3 s, et sa fermeture se voit sans changement de statut (question cachée dessous)', async () => {
+    const { d, reads } = board([BTW, BTW, CALM]);
+    expect(await d.waitBtw(wait, T0 + 1000)).toBe(true);
+    expect(await d.waitBtw(wait, T0 + 2000)).toBe(true); expect(reads()).toBe(1);
+    expect(await d.waitBtw(wait, T0 + 4000)).toBe(true);
+    expect(await d.waitBtw(wait, T0 + 7000)).toBe(false);
+    for (let t = 10_000; t < 40_000; t += 3000) await d.waitBtw(wait, T0 + t);
+    expect(reads()).toBe(3);
   });
   test('nouveau statut : relu ; plus en attente : oublié', async () => {
     const { d, reads } = board([BTW, CALM]);

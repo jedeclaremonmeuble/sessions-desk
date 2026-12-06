@@ -3389,8 +3389,11 @@ function waitsOnTicket(waits) {
   return open.length > 0 && open.every(w => w.channel === 'ticket');
 }
 // L'état d'une session, en mots : celui de LABEL, sauf pour une attente qui n'est faite que de notes sur un ticket.
+// Une question posée par le tour pendant l'aparté reste cachée sous son cadre : la session dit alors attendre autre
+// chose que le seul dialogue de l'aparté (« dialog open »). PURE (testée par btw.test.ts).
+function btwOverDialog(it) { return !!(it && it.btw && it.state === 'waiting' && it.waitingFor && it.waitingFor !== 'dialog open'); }
 // Aparté « /btw » ouvert (it.btw, vu par le serveur) : c'est lui qui « bloque » la session, ou il s'ouvre par-dessus son tour.
-const stateText = it => (it.btw && it.state === 'waiting' ? T('aparté /btw ouvert', '/btw side question open') : it.btw && it.state === 'busy' ? T('travaille · aparté /btw ouvert', 'working · /btw side question open') : it.state === 'teams' && waitsOnTicket(teamsWaitsOf(it)) ? T('attend une note sur un ticket', 'waiting for a note on a ticket') : LABEL[it.state]);
+const stateText = it => (it.btw && it.state === 'waiting' ? T('aparté /btw ouvert', '/btw side question open') + (btwOverDialog(it) ? T(' · une question attend dessous', ' · a question waits under it') : '') : it.btw && it.state === 'busy' ? T('travaille · aparté /btw ouvert', 'working · /btw side question open') : it.state === 'teams' && waitsOnTicket(teamsWaitsOf(it)) ? T('attend une note sur un ticket', 'waiting for a note on a ticket') : LABEL[it.state]);
 // Demande Teams ENTRANTE : la session a été ouverte par le veilleur pour un message reçu en direct. Elle
 // propose une réponse ; l'envoi au collègue est un geste de l'utilisateur, en deux clics (le rendu repart toutes les 2 s :
 // l'armement vit ici, pas dans le bouton).
@@ -5686,6 +5689,7 @@ function mosaicBtwBox(it, dlg) {
   const b = dlg.btw, box = el('div', 'dlg mdlg btw');
   box.append(el('div', 'q', '/btw ' + b.question));
   box.append(el('div', 'btwans' + (b.pending ? ' wait' : ''), b.pending ? T('Claude répond…', 'Claude is answering…') : b.answer));
+  if (btwOverDialog(it)) box.append(el('div', 'hint btwunder', T('Une question attend sous l’aparté : ferme-le pour y répondre.', 'A question waits under the side question: close it to answer.')));
   if ((b.up || b.down) && !canWrite) box.append(el('div', 'hint', T('La réponse dépasse le cadre du terminal : la suite est dans le terminal.', 'The answer is longer than the terminal frame: the rest is in the terminal.')));
   const row = el('div', 'row keys');
   if (canWrite && b.scroll) {
@@ -11114,7 +11118,7 @@ const BTW_CLOSE = 'Esc to close';   // revérifié à l'écran avant chaque touc
 // Signature du panneau de l'aparté : l'aparté lu, et, session au travail, le verbe et le début du tour. La durée et les
 // tokens changent sans refaire le panneau (la réponse garderait mal son défilement). PURE (testée par btw.test.ts).
 function btwSig(b, it) {
-  return 'btw:' + JSON.stringify(b) + (it && it.state === 'busy' ? '|' + ((it.spin && it.spin.verb) || '') + '|' + it.since : '');
+  return 'btw:' + JSON.stringify(b) + (btwOverDialog(it) ? '|dessous' : '') + (it && it.state === 'busy' ? '|' + ((it.spin && it.spin.verb) || '') + '|' + it.since : '');
 }
 function renderBtw(it, box, b) {
   box.append(el('h2', null, T('Aparté /btw — la réponse ne reste qu’à l’écran', 'Side question /btw — the answer only lives on screen')));
@@ -11139,6 +11143,7 @@ function renderBtw(it, box, b) {
   }
   key('Esc', 1, T('Fermer', 'Close'), T('Ferme l’aparté dans le terminal  ( touche Échap )', 'Closes the side question in the terminal  ( Esc key )'));
   c.append(row);
+  if (btwOverDialog(it)) c.append(el('div', 'hint btwunder', T('Une question de Claude attend sous l’aparté : ferme-le pour y répondre.', 'A question from Claude waits under the side question: close it to answer.')));
   c.append(el('div', 'hint', (b.down || b.up ? T('La réponse dépasse le cadre du terminal : ↑ et ↓ la font défiler. ', 'The answer is longer than the terminal frame: ↑ and ↓ scroll it. ') : '')
     + T('Claude Code n’écrit pas l’aparté dans la conversation. Tant qu’il est ouvert, aucun message ne part vers la session : ferme-le une fois lu.', 'Claude Code does not write the side question into the conversation. While it is open, no message reaches the session: close it once read.')));
   box.append(c);
