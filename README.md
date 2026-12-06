@@ -761,6 +761,7 @@ Each line gives the value set in the file and the documented default; saving an 
 | `env.CLAUDE_CODE_WEBFETCH_SILENCE_MS` | How long a page read (WebFetch) waits with no data before it fails. |
 | `env.CLAUDE_CODE_RETRY_WATCHDOG`, `env.CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS`, `env.CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS`, `env.CLAUDE_CODE_RETRY_WATCHDOG_MAX_SUBAGENT_MODEL_LIMIT_WAIT_MS`, `env.CLAUDE_CODE_RETRY_WATCHDOG_USAGE_LIMIT_RECHECK_MS` | Unattended retries: whether a session keeps retrying a request refused for overload or rate limit, and how long it waits on those errors or on a usage limit. |
 | `env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` | How long a `claude -p` run waits for its background tasks before it exits. |
+| `env.CLAUDE_CODE_SUBAGENT_EFFORT`, `env.CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES` | Subagents: the effort level they run at when nothing else names one, and whether they write progress summaries. |
 | `autoMemoryEnabled`, `autoUpdatesChannel`, `env.DISABLE_AUTOUPDATER` | Project memory and automatic updates. |
 
 The server writes one key at a time, re-reads the file just before, keeps everything else in it, and keeps the

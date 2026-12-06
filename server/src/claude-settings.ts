@@ -32,6 +32,7 @@ const MAX_MS = 2_147_483_647;
 const G_KEEP = (): string => T('Conversations gardées', 'Conversations kept');
 const G_CTX = (): string => T('Contexte et compaction', 'Context and compaction');
 const G_LIMITS = (): string => T('Limites et délais', 'Limits and timeouts');
+const G_AGENTS = (): string => T('Sous-agents', 'Subagents');
 const G_UPDATE = (): string => T('Mémoire et mise à jour', 'Memory and updates');
 
 export const CATALOG: readonly Def[] = [
@@ -92,6 +93,12 @@ export const CATALOG: readonly Def[] = [
   { key: 'env.CLAUDE_CODE_RETRY_WATCHDOG_USAGE_LIMIT_RECHECK_MS', kind: 'int', min: 60000, max: 10800000, unit: 'ms', def: null, group: G_LIMITS,
     label: () => T('Revérification d’une limite d’usage', 'Usage limit recheck'),
     help: () => T('Intervalle minimal entre deux vérifications qu’une limite d’usage a été levée avant l’heure, pendant qu’une requête l’attend ; la requête part dès qu’elle l’est. Sous abonnement seulement. Sans réglage : aucune vérification. Claude Code 2.1.305 ou plus récent.', 'Shortest interval between two checks that a usage limit was lifted early, while a request waits for it; the request goes out as soon as it is. On a subscription only. Unset: no checks. Claude Code 2.1.305 or later.') },
+  { key: 'env.CLAUDE_CODE_SUBAGENT_EFFORT', kind: 'enum', values: ['low', 'medium', 'high', 'xhigh', 'max'], def: null, group: G_AGENTS,
+    label: () => T('Effort des sous-agents', 'Subagent effort'),
+    help: () => T('Niveau d’effort des sous-agents et des agents de workflow quand rien d’autre n’en nomme un. Ne vaut pas pour les forks, les skills en fork ni les coéquipiers. Sans réglage : celui de la session. Claude Code 2.1.315 ou plus récent.', 'Effort level of subagents and workflow agents when nothing else names one. Does not apply to forks, forked skills or teammates. Unset: the session’s. Claude Code 2.1.315 or later.') },
+  { key: 'env.CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES', kind: 'flag', def: false, group: G_AGENTS,
+    label: () => T('Couper les résumés d’avancement', 'Turn off progress summaries'),
+    help: () => T('Les sous-agents n’écrivent plus de résumé de leur avancement, et les requêtes qui les rédigent ne partent plus. Claude Code 2.1.318 ou plus récent.', 'Subagents no longer write a summary of their progress, and the requests that write them are no longer sent. Claude Code 2.1.318 or later.') },
   { key: 'autoMemoryEnabled', kind: 'bool', def: true, group: G_UPDATE,
     label: () => T('Mémoire automatique', 'Automatic memory'),
     help: () => T('Les sessions tiennent leur mémoire de projet.', 'Sessions keep their project memory.') },
