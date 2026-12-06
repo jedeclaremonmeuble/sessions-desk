@@ -794,7 +794,7 @@ async function openMandates() {
           r.append(' · ', sess(x.sessionId));
           to.append(r);
           if (x.question) to.append(el('div', 'tx mlq', x.question));
-          if (x.reserve) to.append(el('div', 'tx mlq', T('Réserve : ', 'Reservation: ') + x.reserve));
+          if (x.reserve) to.append(el('div', 'tx mlq', (x.decision === 'a-preciser' ? T('Demande : ', 'Asks: ') : T('Réserve : ', 'Reservation: ')) + x.reserve));
           if (x.quote) to.append(el('div', 'tx mlq q', T('« ' + x.quote + ' »', '"' + x.quote + '"')));
         };
         // Ce que le ticket portait déjà quand le mandat a été donné : replié, pour laisser voir ce qui s'est passé depuis.

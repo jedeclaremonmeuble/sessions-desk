@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
-  appendValEvent, buildValEvent, exportTarget, foldValidations, nameTicket, parseHd, runExports, ticketOverrides, validationNoteHtml, validationSummaries, injectionText, inboundPrompt, linkedWait, loadValEvents, mailInjectionText, normDecision, openQuestions, parseFlags, reminderQuestions, samePerson, sameQuestion, saveEvidence, saveWait,
+  appendValEvent, buildValEvent, clarifyNext, exportTarget, foldValidations, nameTicket, parseHd, runExports, ticketOverrides, validationNoteHtml, validationSummaries, injectionText, inboundPrompt, linkedWait, loadValEvents, mailInjectionText, normDecision, openQuestions, parseFlags, reminderQuestions, samePerson, sameQuestion, saveEvidence, saveWait,
   setOwner, validationCommand, validationHint, validationsDir, waitFromHook, TOOL, type Evidence, type Reply, type ValDecision, type ValEvent, type Wait,
 } from '../src/teams-watcher.ts';
 
@@ -409,6 +409,37 @@ describe('un identifiant, plusieurs questions ; une question, plusieurs personne
     const ev = [exp('x1', 1, CAM, null), dec('e1', 2, CAM, 'a-preciser', A, 'Le client, on le sort ?'), exp('x2', 3, CAM, null, 'On sort le client des salves jusqu’au 15 ?')];
     expect(foldValidations(ev).items.map((i) => [i.key, i.state, i.question, i.chatId])).toEqual([['Q1', 'a-preciser', 'On sort le client des salves jusqu’au 15 ?', A]]);
     expect(rows([...ev, dec('e2', 4, CAM, 'valide', A, 'On sort le client des salves jusqu’au 15 ?')])).toEqual([['Q1', 'tranchee', CAM, 'valide', 1]]);
+  });
+  test('« à préciser » : la balle est à nous, puis au collègue dès que la question est redéclarée ou qu’un message repart dans le fil', () => {
+    const ask = [exp('x1', 1, CAM, A), dec('e1', 10, CAM, 'a-preciser', A, 'On sort le client ?', { reserve: 'combien de clients ?' })];
+    const wait = (sentAt: number, more: Partial<Wait> = {}): Wait => ({ v: 1, sessionId: SID, chatId: A, messageId: 'w' + sentAt, sentAt, excerpt: '', cwd: null, status: 'open', ...more });
+    const s = foldValidations(ask);
+    expect(s).toMatchObject({ pending: 1, expected: 0, items: [{ state: 'a-preciser', ball: 'ours' }] });
+    expect(s.items[0]!.clarifiedAt).toBeUndefined();
+    // la relance tait la précision que le collègue attend de nous ; l'injection continue de la nommer
+    expect(openQuestions(s, { chatId: A }).map((i) => i.q)).toEqual(['Q1']);
+    expect(reminderQuestions(openQuestions(s, { chatId: A }))).toBe('');
+    // redéclarée : la réponse est de nouveau attendue de lui
+    const again = foldValidations([...ask, exp('x2', 20, CAM, A, 'On sort les 12 clients ?')]);
+    expect(again).toMatchObject({ pending: 0, expected: 1, items: [{ state: 'a-preciser', ball: 'theirs', clarifiedAt: 20 }] });
+    expect(reminderQuestions(openQuestions(again, { chatId: A }))).toContain('Q1 « On sort les 12 clients ? »');
+    // un message de la session dans ce fil, après la demande — pas avant, pas ailleurs, pas un message sans réponse attendue
+    expect(foldValidations(ask, [wait(15)]).items[0]).toMatchObject({ ball: 'theirs', clarifiedAt: 15 });
+    expect(foldValidations(ask, [wait(5), wait(15, { chatId: B }), wait(16, { status: 'noreply' }), wait(17, { sessionId: 'autre' })]).items[0]).toMatchObject({ ball: 'ours' });
+    // une nouvelle demande de précision reprend la balle ; la décision la rend
+    expect(foldValidations([...ask, exp('x2', 20, CAM, A), dec('e2', 30, CAM, 'a-preciser', A)], [wait(15)]).items[0]).toMatchObject({ ball: 'ours' });
+    expect(foldValidations([...ask, dec('e2', 30, CAM, 'valide', A)]).items[0]!.ball).toBeUndefined();
+  });
+  test('une demande de précision dit ce qui est demandé, et la session lit la suite', () => {
+    const f = { q: 'Q1', question: 'On sort le client ?', decision: 'a-preciser', channel: 'relayed', validator: CAM, quote: 'Camille veut d’abord le nombre', hd: 'aucun' };
+    expect(buildValEvent('record', f, SID, [], NOW, 'e')).toMatchObject({ error: expect.stringContaining('--reserve') });
+    expect(buildValEvent('record', { ...f, reserve: 'combien de clients ?' }, SID, [], NOW, 'e')).toMatchObject({ event: { decision: 'a-preciser', reserve: 'combien de clients ?' } });
+    const next = clarifyNext({ q: 'Q1', validator: CAM, reserve: 'combien de clients ?' }, 'node tw.ts');
+    expect(next).toContain('↩ Q1 n\'est pas tranchée : Camille Martin attend une précision de notre part (« combien de clients ? »)');
+    expect(next).toContain('établis-le');
+    expect(next).toContain('node tw.ts validation expect --q Q1 --question "<la question, précisée>" --to "Camille Martin"');
+    expect(next).toContain('rends la main à Alex');
+    expect(validationNoteHtml({ ...dec('e1', NOW, CAM, 'a-preciser', A), reserve: 'combien de clients ?' })).toContain('<strong>Demande</strong> : combien de clients ?');
   });
   test('fil de la déclaration inconnu : la réponse arrivée dans un fil la retrouve par son texte, sans doublon', () => {
     // tranchée dans un fil, puis l'identifiant est repris : déclaré deux fois (sans fil, puis avec), répondu dans le fil

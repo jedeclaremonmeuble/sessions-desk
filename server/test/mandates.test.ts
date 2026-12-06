@@ -195,7 +195,12 @@ describe('ce que la session lit (remise d’une réponse, enregistrement d’une
   test('refus ou précision demandée sous mandat : la session rend la main', () => {
     setMandate(dir, 'HD-111111', true, NOW - 5);
     expect(rec('refuse')[1]).toContain('il ne couvre pas un refus — rends-lui la main');
-    expect(rec('a-preciser', [], NOW + 1)[1]).toContain('il ne couvre pas une demande de précision');
+    const ask = rec('a-preciser', ['--reserve', 'combien de clients sont concernés ?'], NOW + 1)[1];
+    expect(ask).toContain('il ne couvre pas une demande de précision');
+    // la balle est dite, sans consigne de répondre soi-même : le mandat vient de dire de rendre la main
+    expect(ask).toContain('↩ Q1 n\'est pas tranchée');
+    expect(ask).toContain('Quand la précision est repartie dans ce fil, redéclare la question');
+    expect(ask).not.toContain('établis-le');
     expect(rec('refuse')[1]).not.toContain('vaut son go');
   });
   test('avis divergents : pas de go, même sur un accord', () => {

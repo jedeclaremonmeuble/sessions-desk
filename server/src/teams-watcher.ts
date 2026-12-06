@@ -2627,8 +2627,9 @@ export interface ValEvent {
   refs?: string[];
 }
 /** attendue : posée, rien de tranché · non-qualifiee : une réponse a été transmise il y a plus de 2 h et la session n'a rien
- *  enregistré · sans-reponse : l'attente du fil a expiré · tranchee / a-preciser : décision enregistrée · divergente :
- *  une personne a validé, une autre refusé · retiree. */
+ *  enregistré · sans-reponse : l'attente du fil a expiré · tranchee : décision enregistrée · a-preciser : le collègue a
+ *  répondu par une demande, la balle est à nous puis de nouveau à lui (`ball`) · divergente : une personne a validé,
+ *  une autre refusé · retiree. */
 export type ValState = 'attendue' | 'non-qualifiee' | 'sans-reponse' | 'tranchee' | 'a-preciser' | 'divergente' | 'retiree';
 /** La décision en cours d'une personne sur une question (sa dernière), et sa recopie sur le ticket. */
 export interface ValAnswer {
@@ -2646,8 +2647,12 @@ export interface ValItem {
   /** « aucun ticket » dit explicitement (`--hd aucun`) : rien à recopier, et ce n'est pas un oubli. */ noTicket?: boolean;
   /** qui a vu la question dans son fil (trace du veilleur) — une vue n'est pas une réponse. */ seenBy?: Seen[];
   /** non-qualifiee : auteurs des messages transmis, qui ne sont pas forcément la personne à qui la question est posée. */ repliedBy?: string[];
+  /** a-preciser : à qui est la balle. ours : le collègue attend notre précision · theirs : la session a redéclaré la
+   *  question, ou réécrit dans son fil, depuis la demande (`clarifiedAt`) — la réponse est de nouveau attendue de lui. */
+  ball?: 'ours' | 'theirs'; clarifiedAt?: number;
   /** dernière décision et sa recopie sur le ticket ('ok', 'skip:<raison>', 'echec', 'attente' ; 'a-venir' : ticket nommé après coup, pas encore recopiée). */ evt: string | null; exported?: string;
 }
+/** `pending` : précisions que le collègue attend de nous · `expected` : réponses attendues de lui, précision donnée comprise. */
 export interface ValSummary { total: number; settled: number; refused: number; pending: number; expected: number; unqualified: number; unanswered: number; /** questions aux avis divergents */ diverging: number; items: ValItem[] }
 /** Une réponse transmise sans validation enregistrée depuis ce délai : la session a oublié de qualifier. */
 export const UNQUALIFIED_MS = 2 * 3_600_000;
@@ -2721,6 +2726,7 @@ export function buildValEvent(kind: string, f: Record<string, string>, sessionId
   if (!hd) return { error: `--hd requis : ${HD_HELP}` };
   const reserve = (f.reserve ?? '').trim() || null;
   if (decision === 'valide-reserve' && !reserve) return { error: '--reserve : une validation sous réserve dit laquelle' };
+  if (decision === 'a-preciser' && !reserve) return { error: '--reserve : une demande de précision dit ce qui est demandé (--reserve "<ce que la personne veut savoir>")' };
   const quote = (f.quote ?? '').trim();
   if (!quote) return { error: '--quote : la citation exacte est requise (la preuve)' };
   if (quote.length > 500) return { error: '--quote : 500 caractères au plus — citer le passage qui tranche, pas tout le message' };
@@ -2773,7 +2779,7 @@ export function sameQuestion(a: string, b: string): boolean {
 /** Une question en cours de lecture : sa ligne, les événements qu'elle a absorbés, ses destinataires, la décision en
  *  cours de chaque personne (la plus récente en dernier). `soft` : son fil n'est que deviné (le message envoyé au plus
  *  près de sa déclaration, linkedWait) — ni dit par la session (`--chat`, `--ticket`), ni prouvé par une réponse. */
-interface Quest { item: ValItem; evts: Set<string>; tos: string[]; by: Map<string, ValAnswer>; touched: number; soft: boolean }
+interface Quest { item: ValItem; evts: Set<string>; tos: string[]; by: Map<string, ValAnswer>; touched: number; soft: boolean; /** « à préciser », redéclarée à cette date */ again?: number }
 const ACCEPTS: ReadonlySet<ValDecision> = new Set<ValDecision>(['valide', 'valide-reserve']);
 /** État d'une question d'après les décisions en cours : un accord et un refus ensemble sont des avis divergents. Pur. */
 function answersState(live: ValAnswer[]): ValState {
@@ -2840,7 +2846,7 @@ function foldQuestions(events: ValEvent[], waits: Wait[] = [], now = Date.now())
       const unclear = !!x && x.by.size > 0 && !x.item.withdrawn && answersState([...x.by.values()]) === 'a-preciser';
       if (x && x.by.size && (unclear || sameQuestion(x.item.question, e.question ?? ''))) {   // déjà tranchée : la déclaration tardive ne la rouvre pas
         if (!x.tos.length && e.to) { x.tos.push(e.to); x.item.expectedAt = e.at; }
-        if (unclear) Object.assign(x.item, { question: e.question || x.item.question, expectedAt: e.at });
+        if (unclear) { Object.assign(x.item, { question: e.question || x.item.question, expectedAt: e.at }); x.again = e.at; }
         x.evts.add(e.evt);
         continue;
       }
@@ -2882,6 +2888,14 @@ function foldQuestions(events: ValEvent[], waits: Wait[] = [], now = Date.now())
     if (last) Object.assign(it, { decision: last.decision, reserve: last.reserve, validator: last.validator, channel: last.channel, quote: last.quote, evt: last.evt, hd: last.hd, noTicket: last.noTicket });
     it.state = it.withdrawn ? 'retiree' : live.length ? answersState(live) : 'attendue';
     if (live.length > 1) it.answers = live;
+    if (it.state === 'a-preciser') {
+      // La balle : à nous tant que rien n'est reparti vers le collègue depuis sa demande — ni la question redéclarée,
+      // ni un message de la session dans ce fil (un message qui n'attend pas de réponse n'est pas la précision).
+      const asked = Math.max(...live.filter((a) => a.decision === 'a-preciser').map((a) => a.at));
+      const sent = waits.filter((w) => w.sessionId === events[0]!.sessionId && !!it.chatId && w.chatId === it.chatId && w.status !== 'noreply' && w.sentAt > asked).map((w) => w.sentAt);
+      const back = [...(x.again && x.again > asked ? [x.again] : []), ...sent];
+      if (back.length) Object.assign(it, { ball: 'theirs', clarifiedAt: Math.min(...back) }); else it.ball = 'ours';
+    }
     if (it.state !== 'attendue') continue;
     // Déclarée sans décision : l'attente de son fil dit si la réponse est venue, a été oubliée, ou n'est jamais venue.
     const w = linkedWait({ sessionId: events[0]!.sessionId, at: it.expectedAt ?? it.at, chat: it.chatId }, waits);
@@ -2901,8 +2915,8 @@ export function foldValidations(events: ValEvent[], waits: Wait[] = [], now = Da
   const live = items.filter((i) => !i.withdrawn);
   const n = (s: ValState) => live.filter((i) => i.state === s).length;
   return {
-    total: live.length, settled: n('tranchee'), refused: live.filter((i) => i.decision === 'refuse' && i.state !== 'divergente').length, pending: n('a-preciser'),
-    expected: n('attendue'), unqualified: n('non-qualifiee'), unanswered: n('sans-reponse'), diverging: n('divergente'), items: items.slice(-20),
+    total: live.length, settled: n('tranchee'), refused: live.filter((i) => i.decision === 'refuse' && i.state !== 'divergente').length, pending: live.filter((i) => i.state === 'a-preciser' && i.ball !== 'theirs').length,
+    expected: n('attendue') + live.filter((i) => i.state === 'a-preciser' && i.ball === 'theirs').length, unqualified: n('non-qualifiee'), unanswered: n('sans-reponse'), diverging: n('divergente'), items: items.slice(-20),
   };
 }
 /** Une question, dite en clair, pour le refus qui demande laquelle. */
@@ -2927,10 +2941,25 @@ const questionList = (qs: ValItem[]) => qs.map((i) => `${i.q} « ${clip(i.questi
 export function validationHint(cmd: string, sessionId: string, channel: 'teams' | 'mail' | 'inbound' | 'ticket', replies: Reply[], open: ValItem[] = [], mandated = false): string {
   const ids = replies.map((r) => `${r.id} (${r.from})`).join(', ');
   const qs = open.length ? ` Questions attendues dans ce fil (reprends ces ids) : ${questionList(open)}.` : '';
-  return ` Si un de ces messages tranche une question métier (accord, refus, réserve, demande de précision), enregistre CHAQUE décision, une commande par question : ${cmd} validation record --session ${sessionId} --channel ${channel} --message <id> --q <Q1…> --question "<la question posée>" --decision valide|valide-reserve|refuse|a-preciser [--reserve "…"] --quote "<extrait exact>" --hd <ticket de CETTE question | aucun> — ids : ${ids}.${qs} Sinon n'enregistre rien. ${mandated ? 'Une validation métier ne vaut go que sous mandat, dans les limites que la commande rappelle.' : 'Une validation métier n\'est pas un go.'}`;
+  return ` Si un de ces messages tranche une question métier (accord, refus, réserve, demande de précision), enregistre CHAQUE décision, une commande par question : ${cmd} validation record --session ${sessionId} --channel ${channel} --message <id> --q <Q1…> --question "<la question posée>" --decision valide|valide-reserve|refuse|a-preciser [--reserve "<la réserve, ou ce que la personne demande de préciser>"] --quote "<extrait exact>" --hd <ticket de CETTE question | aucun> — ids : ${ids}.${qs} Sinon n'enregistre rien. ${mandated ? 'Une validation métier ne vaut go que sous mandat, dans les limites que la commande rappelle.' : 'Une validation métier n\'est pas un go.'}`;
 }
 /** Relance : rappeler les questions encore ouvertes, pour une relance ciblée plutôt que générique. */
-export const reminderQuestions = (open: ValItem[]): string => (open.length ? ` Questions encore sans réponse dans ce fil : ${questionList(open)} — cite-les dans la relance.` : '');
+export function reminderQuestions(open: ValItem[]): string {
+  // Une précision que le collègue attend de nous n'est pas une question sans réponse de sa part : la relance la tait.
+  const theirs = open.filter((i) => !(i.state === 'a-preciser' && i.ball !== 'theirs'));
+  return theirs.length ? ` Questions encore sans réponse dans ce fil : ${questionList(theirs)} — cite-les dans la relance.` : '';
+}
+/** Ce que la session lit après avoir enregistré une demande de précision : la balle est chez nous, et quoi en faire.
+ *  `handBack` : un mandat vient de dire de rendre la main — reste à redéclarer la question une fois la précision
+ *  repartie. Pur. */
+export function clarifyNext(e: Pick<ValEvent, 'q' | 'validator' | 'reserve'>, cmd: string, handBack = false): string {
+  const again = `${cmd} validation expect --q ${e.q} --question "<la question, précisée>" --to "${e.validator ?? '<Prénom Nom>'}"`;
+  return `↩ ${e.q} n'est pas tranchée : ${e.validator ?? 'la personne'} attend une précision de notre part${e.reserve ? ` (« ${clip(e.reserve, 160)} »)` : ''}.`
+    + (handBack ? ` Quand la précision est repartie dans ce fil, redéclare la question : ${again}.`
+      : ` Si c'est un fait que tu peux établir (une mesure, une lecture du code ou des données), établis-le, réponds dans le même fil par la voie habituelle de tes messages, puis redéclare la question : ${again}.`
+        + ` Si la précision ouvre un choix qui n'est pas le tien, rends la main à ${OWNER} en lui posant la question.`)
+    + ` Tant que rien n'est reparti dans ce fil, la page montre ${e.q} « à nous de répondre ».`;
+}
 
 export const validationsDir = (waitsDir: string): string => process.env.SD_VALIDATIONS_DIR ?? join(dirname(waitsDir), 'session-validations');
 const safeSid = (sid: string) => /^[\w-]{1,80}$/.test(sid);
@@ -3479,8 +3508,9 @@ export function validationCommand(dir: string, argv: string[], env: Record<strin
     const st = m ? foldQuestions(loadValEvents(vdir, sid), loadWaits(dir), now).find(e.q, e.evidence?.chatId ?? null, e.validator, e.question ?? '')?.item.state ?? null : null;
     if (m) mandate = '\n' + mandateOutcome(m.hd, e.decision, st, self);
   }
-  if (mandate) return [0, `${e.q} : ${DECISION_LABEL[e.decision!]} par ${e.validator} (${e.channel}) — enregistré, sera recopiée sur ${e.scope!.hd}${inherited}` + mandate];
-  return [0, e.kind === 'withdraw' ? (partial ? `${e.q} : décision de ${partial} retirée` : `${e.q} retirée`) :`${e.q} : ${DECISION_LABEL[e.decision!]} par ${e.validator} (${e.channel}) — enregistré` + (e.scope?.hd ? `, sera recopiée sur ${e.scope.hd}${inherited}` : `, aucun ticket${inherited} : recopiée nulle part`)];
+  const next = e.kind === 'answer' && e.decision === 'a-preciser' ? '\n' + clarifyNext(e, self, !!mandate) : '';
+  if (mandate) return [0, `${e.q} : ${DECISION_LABEL[e.decision!]} par ${e.validator} (${e.channel}) — enregistré, sera recopiée sur ${e.scope!.hd}${inherited}` + next + mandate];
+  return [0, e.kind === 'withdraw' ? (partial ? `${e.q} : décision de ${partial} retirée` : `${e.q} retirée`) :`${e.q} : ${DECISION_LABEL[e.decision!]} par ${e.validator} (${e.channel}) — enregistré` + (e.scope?.hd ? `, sera recopiée sur ${e.scope.hd}${inherited}` : `, aucun ticket${inherited} : recopiée nulle part`) + next];
 }
 
 /** Nomme après coup le ticket d'une décision déjà enregistrée (`validation ticket`, bouton de la page) : un événement
@@ -3646,7 +3676,7 @@ export function validationNoteHtml(e: ValEvent): string {
     `<p><strong>✅ Validation métier — ${esc(e.q)} : ${esc(DECISION_LABEL[e.decision ?? 'valide'])}</strong></p>`,
     `<p><strong>Question</strong> : ${esc(e.question ?? '')}</p>`,
     `<p><strong>Par</strong> : ${esc(e.validator ?? '?')} · ${esc(channel)} · ${when}</p>`,
-    e.reserve ? `<p><strong>Réserve</strong> : ${esc(e.reserve)}</p>` : '',
+    e.reserve ? `<p><strong>${e.decision === 'a-preciser' ? 'Demande' : 'Réserve'}</strong> : ${esc(e.reserve)}</p>` : '',
     e.quote ? `<blockquote><p>« ${esc(e.quote)} »</p></blockquote>` : '',
     `<p><sub>Tracée par une session · réf. validation ${esc(e.evt)} · session ${esc(e.sessionId)} · une validation métier n'est pas un go</sub></p>`,
   ].filter(Boolean).join('\n');

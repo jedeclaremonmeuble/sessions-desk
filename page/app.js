@@ -2167,11 +2167,14 @@ const VAL_CH = { teams:'Teams', mail:'email', inbound:T('demande Teams', 'Teams 
 function validationBadge(v) {
   if (!v || !v.total) return null;
   const ok = v.settled - v.refused, pl = (n, one, many) => n + ' ' + (n > 1 ? many : one);
-  const parts = [ok ? pl(ok, T('validée', 'approved'), T('validées', 'approved')) : null, v.refused ? v.refused + T(' refus', ' refused') : null, v.pending ? v.pending + T(' à préciser', ' to clarify') : null,
+  // Une précision que le collègue attend de nous passe en tête, hors du ✅ : c'est la seule ligne où le geste est le nôtre.
+  const ours = v.pending ? '↩ ' + v.pending + T(' à nous de répondre', ' our turn to reply') : null;
+  const parts = [ok ? pl(ok, T('validée', 'approved'), T('validées', 'approved')) : null, v.refused ? v.refused + T(' refus', ' refused') : null,
     v.expected ? '⏳ ' + pl(v.expected, T('attendue', 'expected'), T('attendues', 'expected')) : null, v.unqualified ? '⚠️ ' + pl(v.unqualified, T('réponse non qualifiée', 'unqualified reply'), T('réponses non qualifiées', 'unqualified replies')) : null,
     v.unanswered ? pl(v.unanswered, T('sans réponse', 'unanswered'), T('sans réponse', 'unanswered')) : null,
     v.diverging ? '⚠️ ' + pl(v.diverging, T('aux avis divergents', 'with diverging answers'), T('aux avis divergents', 'with diverging answers')) : null].filter(Boolean);
-  return (ok || v.refused || v.pending ? '✅ ' : '') + (parts.join(' · ') || pl(v.total, 'question', 'questions'));
+  const rest = parts.join(' · ');
+  return [ours, rest ? (ok || v.refused ? '✅ ' : '') + rest : null].filter(Boolean).join(' · ') || pl(v.total, 'question', 'questions');
 }
 // Âge court (comme teamsWaitLine) : « 40 min », « 3 h », « 2 j ».
 const valAge = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + T(' j', ' d'); };
@@ -2211,10 +2214,17 @@ function validationLine(i, now) {
         ? T('⚠️ message de ' + i.repliedBy.join(', ') + ' transmis, la session n’a rien enregistré', '⚠️ message from ' + i.repliedBy.join(', ') + ' passed on, the session recorded nothing')
         : T('⚠️ une réponse a été transmise, la session n’a rien enregistré', '⚠️ a reply was passed on, the session recorded nothing'))
       : T('sans réponse de ' + (i.to || '?') + ' (attente expirée)', 'no reply from ' + (i.to || '?') + ' (wait expired)') + seen);
+  // « À préciser » n'est pas un verdict : la personne a répondu par une demande. La ligne dit à qui est la balle — à
+  // nous tant que rien n'est reparti dans le fil, de nouveau à elle ensuite (`ball`, `clarifiedAt` du serveur).
+  if (!i.withdrawn && i.state === 'a-preciser' && !valMany(i))
+    return i.q + ' · ' + (i.ball === 'theirs'
+      ? T('⏳ précision donnée, réponse attendue de ', '⏳ clarification given, reply expected from ') + (i.validator || '?') + (i.clarifiedAt ? T(' depuis ', ' for ') + valAge((now || Date.now()) - i.clarifiedAt) : '')
+      : T('↩ précision demandée par ', '↩ clarification asked by ') + (i.validator || '?') + T(' · à nous de répondre depuis ', ' · our turn to reply for ') + valAge((now || Date.now()) - i.at))
+      + ' · ' + at + ' (' + (VAL_CH[i.channel] || i.channel) + ')' + valChanged(i.changes) + valCopyNote(i);
   // Plusieurs personnes : qui a dit quoi, et l'alerte quand un accord et un refus se font face. Le détail de chacune
   // (date, canal, recopie) est dans la question dépliée.
   if (valMany(i))
-    return i.q + ' · ' + (i.state === 'divergente' ? T('⚠️ avis divergents', '⚠️ diverging answers') : i.state === 'a-preciser' ? VAL_FR['a-preciser'] : T(i.answers.length + ' avis', i.answers.length + ' answers'))
+    return i.q + ' · ' + (i.state === 'divergente' ? T('⚠️ avis divergents', '⚠️ diverging answers') : i.state === 'a-preciser' ? (i.ball === 'theirs' ? T('⏳ précision donnée', '⏳ clarification given') : T('↩ à nous de répondre', '↩ our turn to reply')) : T(i.answers.length + ' avis', i.answers.length + ' answers'))
       + ' · ' + i.answers.map(a => (a.validator || '?') + T(' : ', ': ') + (VAL_FR[a.decision] || a.decision)).join(' · ') + valChanged(i.changes);
   return i.q + ' · ' + (i.withdrawn ? T('retirée', 'withdrawn') : VAL_FR[i.decision] || i.decision) + ' · ' + (i.validator || '?') + ' · ' + at + ' (' + (VAL_CH[i.channel] || i.channel) + ')'
     + valChanged(i.changes) + valCopyNote(i);
@@ -2251,10 +2261,47 @@ async function nameValTicket(i, sid, a) {
   const r = await postJson('/api/teams-validation-ticket', { sessionId: i.sessionId || sid, q: i.q, hd, evt: d0.evt });
   say(r && r.error ? r.error : hd === 'aucun' ? T(i.q + ' : aucun ticket', i.q + ': no ticket') : T(i.q + ' : note à venir sur ' + hd, i.q + ': note coming on ' + hd));
 }
+// Une précision que le collègue attend de nous : la balle n'est pas repartie. Pure (testée : server/test/page-pure.test.ts).
+function valOurTurn(i) {
+  return !!i && !i.withdrawn && i.state === 'a-preciser' && i.ball !== 'theirs';
+}
+// La ligne tapée dans la session par « Répondre » : qui demande quoi, la précision de l'utilisateur s'il en donne une,
+// et la suite. Sans précision, la session l'établit elle-même si c'est un fait, ou pose la question si c'est un choix.
+// L'envoi au collègue reste celui de la session, avec ses règles. Pure (testée : server/test/page-pure.test.ts).
+function clarifyOrder(i, answer) {
+  const asks = (valMany(i) ? i.answers.filter(a => a.decision === 'a-preciser') : [i]).filter(a => a && a.validator);
+  const who = asks.map(a => a.validator).join(', ') || '?', what = asks.map(a => a.reserve).filter(Boolean).join(' ; ');
+  const mine = String(answer || '').replace(/\s+/g, ' ').trim();
+  return who + ' attend une précision sur ' + i.q + ' (« ' + i.question + ' »)' + (what ? ' — sa demande : « ' + what + ' »' : '') + '. '
+    + (mine ? 'Ma précision : « ' + mine + ' ». Prépare le message qui la lui donne'
+      : 'Si c’est un fait que tu peux établir (mesure, lecture du code ou des données), établis-le et prépare le message qui le lui donne ; si la précision ouvre un choix, pose-moi la question au lieu de répondre. Le message part')
+    + ' dans le fil de la question, par la voie habituelle de tes messages, puis redéclare la question (validation expect, même --q ' + i.q + ').';
+}
+// « Répondre » sur une précision attendue de nous : l'utilisateur donne la précision, ou laisse la session l'établir.
+async function answerClarify(i, sid) {
+  if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
+  const it = data.sessions.find(x => x.sessionId === (i.sessionId || sid));
+  if (!it || it.kind !== 'open' || !it.pid) return say(T('La session de cette question n’est plus ouverte : rouvre-la pour répondre', 'The session of this question is no longer open: reopen it to reply'));
+  const asks = (valMany(i) ? i.answers.filter(a => a.decision === 'a-preciser') : [i]).filter(a => a && a.reserve);
+  const text = await formDialog('teamdlg', (d, end) => {
+    d.append(el('div', 'askq', T('Répondre à la demande de précision · ' + i.q, 'Reply to the request for clarification · ' + i.q)), el('div', 'askbody', i.question));
+    for (const a of asks) d.append(el('div', 'askbody', (a.validator || '?') + T(' demande : ', ' asks: ') + a.reserve));
+    const ta = el('textarea'); ta.rows = 4; ta.maxLength = 2000; ta.placeholder = T('Ta précision — vide : la session l’établit elle-même si c’est un fait, sinon elle te pose la question', 'Your clarification — empty: the session establishes it itself when it is a fact, otherwise it asks you');
+    d.append(ta, el('div', 'askbody', T('La session prépare le message pour le fil de la question ; son envoi suit ses règles habituelles.', 'The session prepares the message for the thread of the question; sending it follows its usual rules.')));
+    const no = el('button', '', T('Annuler', 'Cancel')), ok = el('button', 'primary', T('Envoyer à la session', 'Send to the session'));
+    no.onclick = () => end(null); ok.onclick = () => end(clarifyOrder(i, ta.value));
+    const btns = el('div', 'askbtns'); btns.append(no, ok); d.append(btns); setTimeout(() => ta.focus(), 0);
+  });
+  if (!text) return;
+  try {
+    const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ text }) })).json();
+    say(r && r.error ? r.error : T(i.q + ' : la session prépare la précision', i.q + ': the session is preparing the clarification')); tick();
+  } catch { say(T('envoi impossible', 'could not send')); }
+}
 // Bloc des validations repliable. Replié, il le reste tant que ses décisions ne changent pas : une décision
 // nouvelle, modifiée ou retirée change sa signature et le rouvre. Pure (testée : server/test/page-pure.test.ts).
 function valsFoldSig(items) {
-  return (Array.isArray(items) ? items : []).map(i => [i.sessionId || '', i.key || i.q, i.state, i.decision, i.at, i.withdrawn ? 'w' : ''].join(':')).join('|');
+  return (Array.isArray(items) ? items : []).map(i => [i.sessionId || '', i.key || i.q, i.state + (i.ball ? '/' + i.ball : ''), i.decision, i.at, i.withdrawn ? 'w' : ''].join(':')).join('|');
 }
 const VALS_FOLD_KEY = 'sd.valsFolded';
 let valsFolded = (() => { try { const o = JSON.parse(localStorage.getItem(VALS_FOLD_KEY) || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; } })();
@@ -2273,7 +2320,7 @@ function valGroups(items) {
 const valsOpen = new Set();
 function valRow(i, full, sess, sid) {
   const id = (i.sessionId || '') + ':' + (i.key || i.q), many = valMany(i);
-  const l = el('div', 'tw val' + (i.withdrawn ? ' wd' : i.state === 'divergente' || (!many && i.decision === 'refuse') || i.state === 'non-qualifiee' ? ' ref' : i.state === 'tranchee' ? '' : ' pre') + (full ? '' : ' fold' + (valsOpen.has(id) ? ' open' : '')));
+  const l = el('div', 'tw val' + (i.withdrawn ? ' wd' : i.state === 'divergente' || (!many && i.decision === 'refuse') || i.state === 'non-qualifiee' || (i.state === 'a-preciser' && i.ball !== 'theirs') ? ' ref' : i.state === 'tranchee' ? '' : ' pre') + (full ? '' : ' fold' + (valsOpen.has(id) ? ' open' : '')));
   // Une carte par question : son numéro et son texte en tête, son état juste dessous, dans la couleur du liseré.
   const p = valLineParts(validationLine(i, data.now), i.q), ico = i.withdrawn || many ? '' : i.decision === 'refuse' ? '⛔ ' : i.decision === 'valide' || i.decision === 'valide-reserve' ? '✅ ' : '';
   const vt = el('div', 'vt'), vs = el('div', 'vs');
@@ -2293,12 +2340,18 @@ function valRow(i, full, sess, sid) {
   // Une décision par personne : sa ligne, sa réserve, sa citation, sa note sur le ticket.
   for (const d of many ? i.answers : [i]) {
     if (many) { const r = el('div', 'tx vx va', valAnswerLine(d)), a = d.messageId ? teamsOpenLink(i.chatId, d.messageId) : null; if (a) r.append(' · ', a); l.append(r); }
-    if (d.reserve) l.append(el('div', 'tx vx', T('Réserve : ', 'Reservation: ') + d.reserve));
+    if (d.reserve) l.append(el('div', 'tx vx', (d.decision === 'a-preciser' ? T('Demande : ', 'Asks: ') : T('Réserve : ', 'Reservation: ')) + d.reserve));
     if (d.quote) l.append(el('div', 'tx vx q', T('« ' + d.quote + ' »', '"' + d.quote + '"')));
     if (many && tkOk && valNeedsTicket(d)) l.append(tkBtn(d));
   }
   if (sess) { const s = data.sessions.find(x => x.sessionId === i.sessionId); l.append(el('div', 'tx vx', T('Session : ', 'Session: ') + (s ? label(s) : String(i.sessionId || '?').slice(0, 8)))); }
   if (!many && tkOk && valNeedsTicket(i)) l.append(tkBtn(i));
+  if (tkOk && valOurTurn(i)) {
+    const b = el('button', 'vtk', T('Répondre', 'Reply'));
+    b.title = T('Donner la précision demandée, ou laisser la session l’établir : elle prépare le message pour le fil de la question', 'Give the clarification asked for, or let the session establish it: it prepares the message for the thread of the question');
+    b.onclick = e => { e.stopPropagation(); void answerClarify(i, sid); };
+    l.append(b);
+  }
   if (!full) {
     l.title = T('Cliquer pour déplier ou replier cette question', 'Click to unfold or fold this question');
     l.onclick = () => {
@@ -7088,7 +7141,7 @@ function renderList() {
       { const x = trackTagEl(it, 'tw'); if (x) sig(x); }
       { const x = accountTagEl(it, 'tw'); if (x) sig(x); }
       const vals = validationsOf(it), vb = validationBadge(vals);
-      if (vb) { const x = el('span', 'tw val' + (vals.refused || vals.unqualified ? ' ref' : vals.expected ? ' pre' : ''), vb); x.title = vals.items.filter(i => !i.withdrawn).map(i => validationLine(i, data.now) + '\n  ' + i.question).join('\n'); sig(x); }
+      if (vb) { const x = el('span', 'tw val' + (vals.refused || vals.unqualified || vals.pending ? ' ref' : vals.expected ? ' pre' : ''), vb); x.title = vals.items.filter(i => !i.withdrawn).map(i => validationLine(i, data.now) + '\n  ' + i.question).join('\n'); sig(x); }
       if (canWrite && closable(it)) {                    // « peut se fermer » (inactive, tout est mergé) : ✕ la ferme sans ouvrir la session
         const line = el('span', 'sug'), bx = el('button', 'sgo', T('✕ Fermer', '✕ Close'));
         bx.title = T('Inactive et tout est mergé : quitter la session (/exit, après confirmation) — la conversation reste reprenable depuis « Fermées »', 'Idle and everything is merged: quit the session (/exit, after confirmation) — the conversation stays reopenable from "Closed"');

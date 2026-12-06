@@ -1225,6 +1225,16 @@ A question is an id **in a thread**, and each person has their own decision on i
 - **Several people on one question.** The last decision wins for the same person only ("modifiée n fois" counts
   those changes). When one person approves and another refuses, the question is flagged "⚠️ avis divergents" and
   leaves the settled count; unfolded, it shows each person's decision, quote and note on the ticket.
+- **"To clarify" is not a verdict: it says whose turn it is.** The person answered with a request, which
+  `validation record --decision a-preciser` must state (`--reserve "<what they want to know>"`, shown as "Demande :").
+  The line reads "↩ précision demandée par … · à nous de répondre depuis 2 j", in the alert colour, and the session's
+  badge puts it first, outside the ✅ ("↩ 1 à nous de répondre"). Once the session has declared the question again
+  (`validation expect`, same id) or written in that thread after the request, the line becomes "⏳ précision donnée,
+  réponse attendue de …" and counts with the expected questions. The command's output tells the session what comes
+  next: establish the fact and reply when the clarification is a fact it can establish, hand back when it opens a
+  choice. A reminder in that thread does not cite a question whose clarification is still ours to give. While it
+  is ours, the line carries a "Répondre" button: type the clarification, or leave the box empty to let the session
+  establish it, and the session prepares the message for that thread — sending it follows the session's usual rules.
 - **When an id names several questions**, `validation withdraw` and `validation ticket` refuse and list them: add
   `--validator "<First Last>"` (or `--chat <thread>`). On a question several people settled,
   `validation withdraw --validator …` takes back that person's decision only.
