@@ -9639,10 +9639,13 @@ function renderBc() {
   slashAttach(tx, () => ({ pid: '', busy: false, many: true }));
   const scb = el('span', 'shortcuts'); quick.append(scb); shortcutBar(scb, '', c => { tx.value = c; growArea(tx); tx.focus(); });
   const go = el('button', 'primary', T('Envoyer', 'Send')); go.id = 'bc-go'; go.onclick = () => sendBc();
+  // 📋 Plan : comme dans la zone de réponse d'une session — le message part en mode plan dans chaque session choisie.
+  const pl = el('button', null, '📋 Plan'); pl.id = 'bc-plan'; pl.onclick = () => sendBc(false, true);
+  pl.title = T('Envoie le message en mode plan (/plan) à chaque session choisie : elle lit et propose un plan, elle ne modifie rien avant ton accord. Message vide : les passe seulement en mode plan.  ( Ctrl+Alt+Entrée )', 'Sends the message in plan mode (/plan) to each chosen session: it reads and proposes a plan, it changes nothing before you agree. Empty message: only switches them to plan mode.  ( Ctrl+Alt+Enter )');
   const cancel = el('button', null, T('Fermer', 'Close')); cancel.onclick = () => closeBc();
-  const acts = el('div', 'actions'); acts.append(go, cancel);
+  const acts = el('div', 'actions'); acts.append(go, pl, cancel);
   const pick = el('div'); pick.append(chips, q, quick, list);
-  f.append(el('label', null, 'Message'), tx, el('label', null, T('Pièces jointes', 'Attachments')), attachBar('bc'), el('label', null, 'Sessions'), pick, acts, el('div', 'hint', T('Ctrl+Entrée envoie · Échap ferme', 'Ctrl+Enter sends · Esc closes')));
+  f.append(el('label', null, 'Message'), tx, el('label', null, T('Pièces jointes', 'Attachments')), attachBar('bc'), el('label', null, 'Sessions'), pick, acts, el('div', 'hint', T('Ctrl+Entrée envoie · Ctrl+Alt+Entrée envoie en mode plan · Échap ferme', 'Ctrl+Enter sends · Ctrl+Alt+Enter sends in plan mode · Esc closes')));
   main.append(f);
   // Ouverture adressée : la session demandée est choisie d'office ; si elle ne peut rien recevoir, la saisie la montre, grisée.
   if (seed && seed.text) { tx.value = seed.text; growArea(tx); }
@@ -9698,24 +9701,27 @@ async function bcFar(machine, its, text, force) {
   }
   return out;
 }
-async function sendBc(force = false) {
+// plan (bouton « 📋 Plan », Ctrl+Alt+Entrée) : le message part derrière « /plan » (planLine) dans chaque session
+// choisie ; message vide, la commande seule, qui ne fait que les passer en mode plan.
+async function sendBc(force = false, plan = false) {
   const tx = $('bc-text'); if (!tx || bcSending) return;
   if (attBusy('bc')) return say(T('pièce jointe en cours d’envoi — un instant', 'attachment still uploading — one moment'));
-  const text = withAttachments('bc', tx.value); const targets = bcEligible().filter(it => bcPick.has(it.key));
+  const typed = withAttachments('bc', tx.value), text = plan ? planLine(typed) : typed; const targets = bcEligible().filter(it => bcPick.has(it.key));
+  if (text === null) return say(T('mode plan : le message est déjà une commande — envoie-la telle quelle, ou retire-la', 'plan mode: the message is already a command — send it as it is, or remove it'));
   if (!text) return say(T('message vide', 'empty message')); if (!targets.length) return say(T('aucune session choisie', 'no session chosen'));
   if (!force && !await ask(T('Taper « ' + text + ' » dans ' + plural(targets.length, 'session', 'sessions') + ' ?\n\n', 'Type "' + text + '" into ' + plural(targets.length, 'session', 'sessions') + '?\n\n') + targets.map(it => '• ' + label(it) + (it.machine ? '  🖧 ' + it.machine : '')).join('\n'), T('Taper', 'Type'))) return;
-  bcSending = true; $('bc-go').disabled = true; say(T('envoi à ' + plural(targets.length, 'session', 'sessions') + '…', 'sending to ' + plural(targets.length, 'session', 'sessions') + '…'));
+  bcSending = true; $('bc-go').disabled = true; if ($('bc-plan')) $('bc-plan').disabled = true; say(T('envoi à ' + plural(targets.length, 'session', 'sessions') + '…', 'sending to ' + plural(targets.length, 'session', 'sessions') + '…'));
   try {
     const plan = bcPlan(targets), head = { method:'POST', headers:{ 'Content-Type':'application/json' } };
     const results = plan.here.length ? (await (await fetch('/api/send-many', { ...head, body: JSON.stringify({ pids: plan.here, text, force }) })).json()).results.map(x => ({ ...x, key: (targets.find(it => !it.machine && it.pid === x.pid) || {}).key })) : [];
     results.push(...(await Promise.all(Object.entries(plan.far).map(([m, its]) => bcFar(m, its, text, force)))).flat());
     const ok = results.filter(x => !x.error), ko = results.filter(x => x.error), unk = results.find(x => x.unknownCommand);
     for (const x of ok) bcPick.delete(x.key);   // déjà servie : un second essai ne la sert pas deux fois
-    if (unk && !force && await unknownAsk(unk.unknownCommand)) { bcSending = false; return sendBc(true); }
+    if (unk && !force && await unknownAsk(unk.unknownCommand)) { bcSending = false; return sendBc(true, plan); }
     say(T(plural(ok.length, 'envoi', 'envois'), plural(ok.length, 'send', 'sends')) + (ko.length ? T(' · ' + ko.length + ' sauté(s) : ', ' · ' + ko.length + ' skipped: ') + ko.map(x => (x.title || x.pid) + ' (' + x.error + ')').join(', ') : ''));
     if (!ko.length) { tx.value = ''; growArea(tx); bcPick.clear(); clearAttachments('bc'); if (bcFrom) closeBc(); }
   } catch { say(T('échec de la demande', 'request failed')); }
-  bcSending = false; if ($('bc-go')) $('bc-go').disabled = false; tick();
+  bcSending = false; if ($('bc-go')) $('bc-go').disabled = false; if ($('bc-plan')) $('bc-plan').disabled = false; tick();
 }
 // ── Tags choisis à la création : posés comme une correction à la main, avant le démarrage de la session ──
 // Domaine et outil : listes fermées (/api/tag-vocab) ; sinon le mot devient une fonction (« Power Dial » → power-dial).
@@ -13248,7 +13254,7 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#bcform')) {    // message groupé : Ctrl+Entrée / Échap seulement
-    if (e.key === 'Escape') { e.preventDefault(); closeBc(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendBc(); }
+    if (e.key === 'Escape') { e.preventDefault(); closeBc(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendBc(false, e.altKey); }   // Ctrl+Alt+Entrée : en mode plan
     return;
   }
   if (document.activeElement && document.activeElement.closest && document.activeElement.closest('.cpick')) {   // choix de la session d'un fil : Entrée / Échap seulement
