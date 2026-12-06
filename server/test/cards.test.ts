@@ -6,6 +6,18 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test, vi } from 'vitest';
 import { answerBody, answerCard, CardsFeed, failureLine, lookupCards, withoutDropped } from '../src/cards.ts';
 
+describe('answerBody : répondre à la place du destinataire', () => {
+  const ok = { hd: '42', card: '7', answers: [{ questionId: 'q', selected: ['a'] }] };
+  test('`override: true` seul est gardé ; absent ou faux, la clé n’existe pas', () => {
+    expect(answerBody({ ...ok, override: true })).toEqual({ hd: '42', card: '7', answers: [{ questionId: 'q', selected: ['a'], other: null }], override: true });
+    expect(answerBody({ ...ok, override: false })).not.toHaveProperty('override');
+    expect(answerBody(ok)).not.toHaveProperty('override');
+  });
+  test('une autre forme est refusée', () => {
+    for (const v of ['true', 1, {}, null]) expect(answerBody({ ...ok, override: v })).toBeNull();
+  });
+});
+
 describe('answerBody : ce que la commande reçoit', () => {
   test('choix, texte libre, réponses vides retirées, numéros acceptés', () => {
     expect(answerBody({ hd: 42, card: 7, answers: [{ questionId: 'q1', selected: ['a'] }, { questionId: 'date', other: '  27/11 ' }, { questionId: 'vide', selected: [], other: ' ' }] }))
@@ -78,6 +90,13 @@ describe('contre une fausse commande des cartes', () => {
     expect(argv.slice(0, 4)).toEqual(['answer', '42', '7', '--answers-file']);
     expect(JSON.parse(readFileSync(seenAnswers, 'utf8'))).toEqual({ answers: [{ questionId: 'q', selected: ['a'], other: 'a "b" & é' }] });
     expect(() => readFileSync(argv[4]!, 'utf8')).toThrow();   // le fichier temporaire est retiré
+    expect(argv).toHaveLength(5);                              // pas de `--override` sans que la page le demande
+  });
+  test('answerCard : `override` demandé par la page ⇒ `--override` passé à la commande, en dernier', async () => {
+    const r = await answerCard({ hd: '42', card: '7', override: true, answers: [{ questionId: 'q', selected: ['a'] }] }, env);
+    expect(r).toEqual({ ok: true, note: 4242 });
+    const argv = JSON.parse(readFileSync(log, 'utf8')) as string[];
+    expect([argv.slice(0, 4), argv[5], argv.length]).toEqual([['answer', '42', '7', '--answers-file'], '--override', 6]);
   });
   test('answerCard : carte qui n’attend plus, commande en panne, corps invalide', async () => {
     const body = (hd: string) => ({ hd, card: '7', answers: [{ questionId: 'q', selected: ['a'] }] });

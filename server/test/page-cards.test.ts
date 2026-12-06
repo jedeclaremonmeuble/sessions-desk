@@ -26,10 +26,36 @@ type Fns = { cardDraft: (ui: { hd: string | null; drafts: Record<string, Draft>;
   decidedHolds: (kind: string | null, dec: unknown) => string | null;
   decisionRefs: (d: unknown, hd: string) => string[];
   decisionElsewhere: (at: number, refs: string[], runs: unknown[] | null) => { hd: string; run: { dir: string } | null }[];
-  cardsStillOpen: (cards: unknown[] | null, sent: Map<string, number>, started: number) => { hd: string; id: number }[] };
+  cardsStillOpen: (cards: unknown[] | null, sent: Map<string, number>, started: number) => { hd: string; id: number }[];
+  othersOpen: (cards: unknown[] | null, now: number) => { n: number; who: string[]; answerable: boolean; head: string; go: string } | null };
+// Les mots de la page dont `othersOpen` se sert, en français et sans horloge.
+const PAGE_WORDS = "\nconst T = (fr, en) => fr;\nconst plural = (n, one, many) => n + ' ' + (n > 1 ? many : one);\nconst ago = ms => Math.round(ms / 60000) + ' min';\n";
 const decidedFr = js.match(/\nconst DECIDED_FR = \{.*\};\n/)![0];
-const fns = new Function(PAGE_TICKETS + cardFr + decidedFr + ['shownRuns', 'withCards', 'cardForm', 'cardAnswers', 'cardAnsweredText', 'cardDecision', 'afterDecision', 'decisionRuns', 'decisionsShown', 'decisionSuite', 'decisionTodo', 'decidedHolds', 'decisionRefs', 'decisionElsewhere', 'cardDraft', 'cardsStillOpen'].map(grab).join('\n')
-  + '\nreturn { cardDraft, shownRuns, withCards, cardForm, cardAnswers, cardAnsweredText, cardDecision, afterDecision, decisionRuns, decisionsShown, decisionSuite, decisionTodo, decidedHolds, decisionRefs, decisionElsewhere, cardsStillOpen };')() as Fns;
+const fns = new Function(PAGE_TICKETS + PAGE_WORDS + cardFr + decidedFr + ['shownRuns', 'withCards', 'cardForm', 'cardAnswers', 'cardAnsweredText', 'cardDecision', 'afterDecision', 'decisionRuns', 'decisionsShown', 'decisionSuite', 'decisionTodo', 'decidedHolds', 'decisionRefs', 'decisionElsewhere', 'cardDraft', 'cardsStillOpen', 'othersOpen'].map(grab).join('\n')
+  + '\nreturn { cardDraft, shownRuns, withCards, cardForm, cardAnswers, cardAnsweredText, cardDecision, afterDecision, decisionRuns, decisionsShown, decisionSuite, decisionTodo, decidedHolds, decisionRefs, decisionElsewhere, cardsStillOpen, othersOpen };')() as Fns;
+
+describe('cartes posées à quelqu’un d’autre', () => {
+  const q = (id: string) => ({ id, header: id, question: '?', options: [{ id: 'a', label: 'A' }] });
+  const at = '2026-01-10T10:00:00';
+  test('othersOpen : aucune carte, rien à dire', () => {
+    expect(fns.othersOpen([], 0)).toBeNull();
+    expect(fns.othersOpen(null, 0)).toBeNull();
+  });
+  test('othersOpen : compte les QUESTIONS, nomme qui est attendu et depuis quand', () => {
+    const o = fns.othersOpen([{ id: 7, addressee: 'Alice', postedAt: at, questions: [q('a'), q('b'), q('c')] }, { id: 8, addressee: 'Alice', postedAt: '2026-01-10T10:20:00', questions: [q('d')] }], Date.parse(at + 'Z') + 30 * 60000)!;
+    expect([o.n, o.who, o.answerable]).toEqual([4, ['Alice'], true]);
+    expect(o.head).toBe('❓ 4 questions sans réponse — posées à Alice, il y a 30 min');
+    expect(o.go).toContain('sans les 4 réponses attendues de Alice');
+  });
+  test('othersOpen : une seule question, plusieurs destinataires, une validation seule ne se répond pas à sa place', () => {
+    const one = fns.othersOpen([{ id: 7, addressee: 'Alice', questions: [q('a')] }], 0)!;
+    expect(one.head).toBe('❓ 1 question sans réponse — posée à Alice');
+    expect(one.go).toContain('sans la réponse attendue de Alice');
+    const two = fns.othersOpen([{ id: 7, addressee: 'Alice', questions: [q('a')] }, { id: 8, addressee: 'Partenariats', answerable: false, questions: [q('b')] }], 0)!;
+    expect([two.n, two.who, two.answerable]).toEqual([2, ['Alice', 'Partenariats'], true]);
+    expect(fns.othersOpen([{ id: 8, answerable: false, questions: [q('b')] }], 0)).toMatchObject({ answerable: false, who: [] });
+  });
+});
 
 describe('carte répondue pendant une lecture', () => {
   test('cardsStillOpen : une lecture partie avant la réponse ne repropose pas la carte ; une lecture partie après fait foi', () => {

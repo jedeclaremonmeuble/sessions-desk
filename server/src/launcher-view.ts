@@ -195,6 +195,9 @@ export type RequestView = {
   fixFlags: string[];
   /** La demande attend la réponse d'un collègue, seulement à une étape qui porte une conclusion ; null : personne. */
   ask: Ask | null;
+  /** Le diagnostic a posé ses questions au DEMANDEUR, et le lanceur attend sa réponse (`waitingOn: requester` sur une
+   *  étape qui conclut) : le feu vert reste offert, il n'est plus ce que la demande attend. */
+  asked: boolean;
   /** Un cadrage a été ouvert depuis la demande (numéro de la demande de cadrage), seulement à une étape qui porte une
    *  conclusion : c'est lui qui est attendu, pas un feu vert. null : aucun. */
   scoping: string | null;
@@ -336,9 +339,13 @@ export function requestView(i: ViewInput): RequestView {
   // OFFERT (la décision peut être revue), ce qui est attendu est le cadrage — que personne ne mène à la place de
   // l'utilisateur. La page dit s'il est déjà en cours dans une session.
   const scoping = spec?.concludes && SCOPING_RE.test(str(i.scoping)) ? str(i.scoping) : null;
+  // Le lanceur dit attendre le DEMANDEUR (questions posées dans sa note) : annoncer « feu vert attendu » invitait à
+  // lancer un correctif sans ses réponses. Rien n'est « à toi » ; le feu vert reste offert, et la page dit ce qui attend.
+  const asked = !!spec?.concludes && !closed && str(i.waitingOn) === 'requester';
   let todo: Todo | null = null;
   if (run === 'settled' && stage && !closed && str(i.waitingOn) !== 'recap') {
     if (spec?.todo === 'pr') todo = { kind: w && w.refusalKind ? 'refused' : 'pr', stage };
+    else if (spec?.todo === 'go' && asked && !ask && !scoping && base.includes('go')) todo = null;
     else if (spec?.todo === 'go' && ask && base.includes('go')) todo = ask.channel === 'teams' ? { kind: 'send', stage } : null;
     else if (spec?.todo === 'go' && scoping && base.includes('go')) todo = { kind: 'scope', stage };
     // Feu vert : seulement si le détail PROPOSE l'ordre — une demande restée « diagnostic posé » après une étape
@@ -356,7 +363,7 @@ export function requestView(i: ViewInput): RequestView {
   const on = str(w?.waitingOn) || str(i.waitingOn);
   const ball: Ball = held || (w && w.dropped) ? 'launcher' : todo ? 'user' : closed || bandLook === 'prod' ? 'done'
     : bandLook === 'dark' ? 'other' : on === 'runner' ? 'launcher' : on === 'recap' ? 'done' : ask || (on && on !== 'actor') ? 'other' : 'none';
-  return { stage, known, run, held, orders, abandon, rediag, todo, look: runLook(i, run, spec), band: kind ? { look: bandLook!, kind, ...(kind === 'merged-outside' ? { pr: shipped! } : {}), ...(flagsOff.length ? { flagsOff } : {}), ...(flagsOn.length ? { flagsOn } : {}) } : null, conclusion, fixKinds, fixFlags, ask, scoping, ball,
+  return { stage, known, run, held, orders, abandon, rediag, todo, look: runLook(i, run, spec), band: kind ? { look: bandLook!, kind, ...(kind === 'merged-outside' ? { pr: shipped! } : {}), ...(flagsOff.length ? { flagsOff } : {}), ...(flagsOn.length ? { flagsOn } : {}) } : null, conclusion, fixKinds, fixFlags, ask, asked, scoping, ball,
     standing: standingOffered(i.stage, w) && !closed && str(i.waitingOn) !== 'recap', closed };
 }
 

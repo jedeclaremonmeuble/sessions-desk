@@ -4,6 +4,10 @@
 //   <cardsApi> pending                                  → { token, cards: [...], errors, more }
 //   <cardsApi> cards <ticket>                           → { token, cards: [...], answered?: [...] }
 //   <cardsApi> answer <ticket> <carte> --answers-file f → { ok, note } | { ok: false, error, gone? }
+// `others` (facultatif, rendu par `cards`) : les cartes ouvertes du ticket qui attendent QUELQU'UN D'AUTRE que
+// l'opérateur — même forme qu'une carte, plus `answerable`. La page les montre en lecture, dit près du feu vert que
+// des questions restent sans réponse, et peut y répondre à la place du destinataire : `answer … --override`, que ce
+// serveur n'ajoute que si la page le demande (`override: true`). Une commande qui ne connaît pas `--override` refuse.
 // `answered` (facultatif) : les cartes déjà répondues du ticket, de la plus récente à la plus ancienne — une carte, plus
 // `answers` (celles de `answer`), `answeredAt` et `answeredBy`. La page y lit la décision rendue ; sans lui, elle ne
 // montre que la réponse envoyée d'ici, jusqu'au rechargement.
@@ -33,7 +37,7 @@ const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 export const MAX_OTHER = 2000;
 
 /** Corps de POST /api/launcher/answer, réduit à ce que la commande reçoit — PURE. null = demande invalide. */
-export function answerBody(j: unknown): { hd: string; card: string; answers: Obj[] } | null {
+export function answerBody(j: unknown): { hd: string; card: string; answers: Obj[]; override?: true } | null {
   if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
   const b = j as Obj;
   const hd = typeof b.hd === 'number' ? String(b.hd) : b.hd, card = typeof b.card === 'number' ? String(b.card) : b.card;
@@ -51,7 +55,8 @@ export function answerBody(j: unknown): { hd: string; card: string; answers: Obj
     if (other.length > MAX_OTHER) return null;
     if (selected.length || other) answers.push({ questionId: x.questionId, selected, other: other || null });
   }
-  return answers.length ? { hd, card, answers } : null;
+  if (b.override !== undefined && typeof b.override !== 'boolean') return null;
+  return answers.length ? { hd, card, answers, ...(b.override === true ? { override: true as const } : {}) } : null;
 }
 
 function resolveApi(env: NodeJS.ProcessEnv, mod: CardsModule | null): { api: string } | { error: string } {
@@ -105,7 +110,7 @@ export async function answerCard(j: unknown, env: NodeJS.ProcessEnv = process.en
   try {
     const file = join(dir, 'answers.json');
     writeFileSync(file, JSON.stringify({ answers: b.answers }), 'utf8');
-    const r = await run(['answer', b.hd, b.card, '--answers-file', file], 60000, env, mod);
+    const r = await run(['answer', b.hd, b.card, '--answers-file', file, ...(b.override ? ['--override'] : [])], 60000, env, mod);
     if (r.ok === true) return r;
     return { ok: false, error: typeof r.error === 'string' && r.error ? r.error : T('réponse refusée', 'answer refused'), ...(r.gone ? { gone: true } : {}) };
   } finally { try { rmSync(dir, { recursive: true, force: true }); } catch { /* fichier temporaire */ } }
