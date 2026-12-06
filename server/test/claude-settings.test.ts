@@ -140,3 +140,16 @@ describe('réessais sans surveillance', () => {
     expect(item(env({ CLAUDE_CODE_RETRY_WATCHDOG_USAGE_LIMIT_RECHECK_MS: '10800001' }), id).invalid).toBe(true);
   });
 });
+
+describe('sous-agents', () => {
+  const env = (o: Record<string, string>): string => JSON.stringify({ env: o });
+  test('l’effort est un choix dans la liste documentée, sans défaut inventé', () => {
+    const id = 'env.CLAUDE_CODE_SUBAGENT_EFFORT';
+    expect(item(env({ CLAUDE_CODE_SUBAGENT_EFFORT: 'xhigh' }), id).value).toBe('xhigh');
+    expect(item(env({ CLAUDE_CODE_SUBAGENT_EFFORT: 'extreme' }), id).invalid).toBe(true);
+    expect(item(null, id).def).toBeNull();
+  });
+  test('les résumés d’avancement se coupent par un interrupteur', () => {
+    expect(item(env({ CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES: '1' }), 'env.CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES').value).toBe(true);
+  });
+});
