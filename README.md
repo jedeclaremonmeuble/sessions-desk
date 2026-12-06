@@ -2083,6 +2083,14 @@ holds it (**in progress**). The page a session holds shows on its line (📄), i
 "Notion page" block of its sheet: title, database, status, people, last edit, a link to Notion, and **Detach**. A
 context handoff moves the page to the fresh session.
 
+**A page by its address.** "Hand over a page by its address…" at the top of the screen takes any page the
+integration sees — a specification, a row of a database you do not follow: paste its address, pick the session (a
+new one, in a folder you choose, or an open one), add an instruction if you want. While the session holds the page,
+it is told in one line when the page is edited, once per edit and when it is idle; it reads the page again itself.
+An edit seen while the session is working is taken to be its own and is not reported — a session writes to Notion
+under your name, so nothing else tells its edits from a colleague's. Untick "tell it when the page is edited" for a
+one-time delivery: the link drops once the page is delivered. A page deleted in Notion is reported once.
+
 Nothing is written to Notion, and the server itself never calls Notion: a watcher does, with the token of an
 **internal integration** you create in your workspace. The integration only sees the databases and pages you share
 with it (menu "…" of the database, "Connections"), which is what bounds the module.

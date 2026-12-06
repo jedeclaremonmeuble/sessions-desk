@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { T } from './i18n.ts';
 import { boardFile, linkPage, markSeen, moveLinks, notionId, parseNotionConfig, tasksView, unlinkPage } from './notion-watcher.ts';
-import { exists, fileStamp, isObjBody, nowMs, pget, psString, readJson } from './util.ts';
+import { exists, fileStamp, isObjBody, nowMs, pget, psString, psTruthy, readJson } from './util.ts';
 
 /** Les routes du module : refusées par le serveur quand il est éteint (404), servies par `NotionHttp.handle` sinon. */
 export const NOTION_ROUTES = new Set(['/api/notion-tasks', '/api/notion-seen', '/api/notion-link']);
@@ -87,7 +87,7 @@ export class NotionHttp {
     case '/api/notion-link': {                       // « Ouvrir une session » / « Confier » / « Détacher » : lien page → session, remise par le veilleur
       const j = await payload();
       if (!isObjBody(j)) { status = 400; break; }
-      const action = psString(pget(j, 'action')), pageId = notionId(psString(pget(j, 'pageId'))), sid = psString(pget(j, 'sessionId')), note = psString(pget(j, 'note')).slice(0, 2000);
+      const action = psString(pget(j, 'action')), pageId = notionId(psString(pget(j, 'pageId'))), sid = psString(pget(j, 'sessionId')), note = psString(pget(j, 'note')).slice(0, 2000), once = psTruthy(pget(j, 'once'));
       // Nouvelle session : dossier (parmi ceux proposés, comme /api/new) et modèle choisis dans la page ; vides : ceux de la base.
       const cwd = psString(pget(j, 'cwd')).replace(/\\+$/, ''), model = psString(pget(j, 'model')).trim();
       const dirOk = action !== 'attach' || sid !== 'new' || !cwd ? null : (await this.#c.folders()).find((f) => f.path.toLowerCase() === cwd.toLowerCase()) ?? false;
@@ -99,10 +99,10 @@ export class NotionHttp {
           // Sans dossier choisi, la base de la page doit en donner un : sinon la session ne s'ouvrirait jamais.
           const conf = parseNotionConfig((readJson(this.#c.configFile) as { modules?: { notion?: unknown } } | undefined)?.modules?.notion);
           const base = tasksView(this.#dir()).rows.find((r) => r.pageId === pageId)?.base, known = conf.bases.find((b) => b.id === base);
-          err = dirOk || known?.cwd ? linkPage(this.#dir(), pageId, randomUUID(), nowMs(), { fresh: true, ...(dirOk ? { cwd: dirOk.path } : {}), ...(model ? { model } : {}), ...(note ? { note } : {}) })
+          err = dirOk || known?.cwd ? linkPage(this.#dir(), pageId, randomUUID(), nowMs(), { fresh: true, ...(dirOk ? { cwd: dirOk.path } : {}), ...(model ? { model } : {}), ...(note ? { note } : {}), ...(once ? { once } : {}) })
             : T('aucun dossier pour la session : en choisir un, ou donner `cwd` à la base dans modules.notion', 'no folder for the session: pick one, or give the base a `cwd` in modules.notion');
         }
-        else if (action === 'attach' && /^[\w-]{1,80}$/.test(sid)) err = linkPage(this.#dir(), pageId, sid, nowMs(), note ? { note } : {});
+        else if (action === 'attach' && /^[\w-]{1,80}$/.test(sid)) err = linkPage(this.#dir(), pageId, sid, nowMs(), { ...(note ? { note } : {}), ...(once ? { once } : {}) });
       }
       // Une passe tout de suite : la session reçoit la page sans attendre la tâche planifiée.
       if (!err && action === 'attach') this.#pass();
