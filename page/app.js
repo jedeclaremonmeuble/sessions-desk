@@ -1753,7 +1753,7 @@ function peerPage(selfUrl, it) {
 function peerNote(machine, hasPage) {
   return {
     text: T('🖧 sur ' + machine, '🖧 on ' + machine) + (hasPage ? ' ↗' : ''),
-    tip: T('Cette session tourne sur le poste « ' + machine + ' ».\n\nD’ici : la lire, lui répondre, l’interrompre, la fermer, la relancer, lui faire passer la main. Son état git, ses attentes et le quota affichés sont ceux lus sur ce poste.\n\nSur la page de ce poste seulement : afficher son onglet, joindre un fichier, en dériver une session.', 'This session runs on machine "' + machine + '".\n\nFrom here: read it, reply to it, interrupt it, close it, restart it, hand it over. Its git state, what it waits for and the quota shown are those read on that machine.\n\nOn that machine’s page only: show its tab, attach a file, fork a session from it.') + (hasPage ? T('\n\nClic : ouvrir cette session sur la page de ce poste.', '\n\nClick: open this session on that machine’s page.') : ''),
+    tip: T('Cette session tourne sur le poste « ' + machine + ' ».\n\nD’ici : la lire, lui répondre avec des pièces jointes, l’interrompre, la fermer, la relancer, lui faire passer la main. Son état git, ses attentes et le quota affichés sont ceux lus sur ce poste.\n\nSur la page de ce poste seulement : afficher son onglet, en dériver une session ou une session fille.', 'This session runs on machine "' + machine + '".\n\nFrom here: read it, reply to it with attachments, interrupt it, close it, restart it, hand it over. Its git state, what it waits for and the quota shown are those read on that machine.\n\nOn that machine’s page only: show its tab, fork a session or a child session from it.') + (hasPage ? T('\n\nClic : ouvrir cette session sur la page de ce poste.', '\n\nClick: open this session on that machine’s page.') : ''),
   };
 }
 // Page d'un autre poste (sa liste), ou '' : identité Tailscale de ce poste inconnue. PURE (testée).
@@ -7988,10 +7988,10 @@ function detachChatLine(c) {
   return (c.label || '?') + (what ? ' — ' + what : '') + (c.excerpt ? ' : « ' + c.excerpt + ' »' : '');
 }
 async function detach(it) {
-  if (!it || it.kind !== 'open') return;
+  if (!isLive(it)) return;
   if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
   // Les fils de discussion que la session tient : ceux qu'on coche suivent le sujet. Lecture ratée ou module éteint : aucun.
-  let chats = []; try { const r = await (await fetch('/api/detach-options?id=' + encodeURIComponent(it.sessionId))).json(); if (Array.isArray(r.chats)) chats = r.chats; } catch { /* la boîte s'ouvre sans eux */ }
+  let chats = []; try { const r = await (await fetch(sx(it, '/api/detach-options?id=' + encodeURIComponent(it.sessionId)))).json(); if (Array.isArray(r.chats)) chats = r.chats; } catch { /* la boîte s'ouvre sans eux */ }
   const picked = new Set();
   const subject = await formDialog('teamdlg', (d, end) => {
     d.append(el('div', 'askq', T('Détacher un sujet de « ' + label(it) + ' »', 'Detach a subject from "' + label(it) + '"')));
@@ -8015,7 +8015,7 @@ async function detach(it) {
     setTimeout(() => x.focus(), 0);
   });
   if (!subject) return;
-  try { const r = await postJson('/api/detach?pid=' + it.pid, { subject, chats: [...picked] }); say(r.error ? T('sujet non détaché : ', 'subject not detached: ') + r.error : T('détachement lancé — la session écrit la note de ce sujet', 'detaching — the session is writing the note of that subject')); }
+  try { const r = await postJson(sx(it, '/api/detach?pid=' + it.pid), { subject, chats: [...picked] }); say(r.error ? T('sujet non détaché : ', 'subject not detached: ') + r.error : T('détachement lancé — la session écrit la note de ce sujet', 'detaching — the session is writing the note of that subject')); }
   catch { say(T('échec de la demande', 'request failed')); }
   renderDetail(true); tick();
 }
@@ -8898,6 +8898,18 @@ function modelPicker(live) {
   return s;
 }
 // plan (bouton « 📋 Plan », Alt+Entrée) : le message part derrière « /plan » (planLine) ; zone vide, la commande seule.
+// Pièces jointes d'un message pour une session d'un autre poste : le serveur les y recopie (/api/peer/<poste>/attach), et
+// le message cite leur chemin LÀ-BAS (farRefs). Rend le message à envoyer ; null si la recopie a échoué (c'est dit).
+async function farAttach(it, paths, text) {
+  if (!it || !it.machine || !paths.length) return text;
+  say(T('pièces jointes recopiées sur ' + it.machine + '…', 'copying the attachments to ' + it.machine + '…'));
+  try {
+    const a = await (await fetch(sx(it, '/api/attach'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ paths }) })).json();
+    if (Array.isArray(a.files)) return farRefs(text, a.files);
+    say(T('non envoyé : ', 'not sent: ') + (a.error || T('pièces jointes non recopiées', 'attachments not copied')));
+  } catch { say(T('non envoyé : poste injoignable', 'not sent: machine unreachable')); }
+  return null;
+}
 async function sendReply(force = false, plan = false) {
   const it = selected && byKey(selected), inp = $('sendtext');
   if (!isLive(it) || !inp || sending) return;
@@ -8918,6 +8930,7 @@ async function sendReply(force = false, plan = false) {
     return;
   }
   if (!force && !await slashConfirm(text, cmdKey(it), '« ' + label(it) + ' »')) return;
+  if (it.machine) { sending = true; const far = await farAttach(it, attList(akey).filter(a => a.path).map(a => a.path), text); sending = false; if (far === null) return; text = far; }
   const queued = it.status === 'busy', cur = queued ? null : chainCur;
   // Enchaînement : la page passe à la suivante sans attendre l'envoi (chainAhead), qui se fait derrière.
   if (!queued && chainAhead(it, cur, { post: chainPost(it, force ? { text, force: true } : { text }), draft: text, clear: () => { draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); inp.value = ''; clearAttachments(akey); } })) return;
@@ -9168,7 +9181,7 @@ async function sendPrFeedback(it) {
   if (!it || !it.pr) return say(T('cette session n’a pas de pull request', 'this session has no pull request'));
   prFbBusy = true; say(T('lecture des retours de la PR #' + it.pr + ' sur GitHub…', 'reading the feedback on PR #' + it.pr + ' from GitHub…'));
   try {
-    const rr = await fetch('/api/pr-feedback?id=' + encodeURIComponent(it.sessionId), { cache:'no-store' }), fb = await rr.json().catch(() => ({}));
+    const rr = await fetch(sx(it, '/api/pr-feedback?id=' + encodeURIComponent(it.sessionId)), { cache:'no-store' }), fb = await rr.json().catch(() => ({}));
     if (!rr.ok) throw new Error(fb.error || 'code ' + rr.status);
     const sum = prFeedbackSummary(fb);
     if (!sum) { say((fb.errors || []).length ? T('retours de la PR illisibles sur GitHub (gh connecté ?)', 'feedback unreadable from GitHub (is gh signed in?)') : T('rien à renvoyer : aucun check en échec, aucun fil de revue non résolu' + (fb.pending ? ' (' + plural(fb.pending, 'check tourne', 'checks tournent') + ' encore)' : ''), 'nothing to send back: no failed check, no unresolved review thread' + (fb.pending ? ' (' + plural(fb.pending, 'check', 'checks') + ' still running)' : ''))); return; }
@@ -9176,6 +9189,9 @@ async function sendPrFeedback(it) {
     const up = await fetch('/api/upload', { method:'POST', headers:{ 'Content-Type': 'text/markdown', 'X-File-Name': encodeURIComponent('retours-pr-' + fb.pr + '.md') }, body: new Blob([prFeedbackMarkdown(fb, PRFB_WORDS())], { type: 'text/markdown' }) });
     const uj = await up.json().catch(() => ({}));
     if (!up.ok || !uj.path) throw new Error(uj.error || 'code ' + up.status);
+    // Session d'un autre poste : le fichier y est recopié, le message cite son chemin là-bas.
+    const far = await farAttach(it, [uj.path], '"' + uj.path + '"'); if (far === null) return;
+    uj.path = far.slice(1, -1);
     const text = T('Retours sur ta pull request #' + fb.pr + ' (' + sum + ') : lis en entier le fichier "' + uj.path + '" et traite chaque point.',
                    'Feedback on your pull request #' + fb.pr + ' (' + sum + '): read the whole file "' + uj.path + '" and address each item.');
     const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ text }) })).json();
@@ -9206,7 +9222,8 @@ function actionsFor(it, ctx) {
     fav(); folder();                           // automate sans terminal : ni onglet, ni réponse, ni fermeture
   } else if (it.kind === 'open' || it.kind === 'peer') {
     // Session d'un autre poste (far) : les mêmes gestes, par le relais. Restent sur la page de son poste : son onglet, et ce
-    // qui part de SA conversation ou d'un fichier de CE poste-ci (dérivation, session fille, retours de PR, sujet détaché, transfert).
+    // qui ouvre le formulaire « Nouvelle session » sur SA conversation ou tient à une table de ce poste-ci (dérivation, session
+    // fille, relecture de PR, mandat de délégation, transfert à un collègue).
     const idle = it.status === 'idle', far = it.kind === 'peer';
     if (!c.remote && !far) add('focus', T('Afficher l\'onglet', 'Show the tab'), T('Met l’onglet de la session au premier plan  ( Entrée )', 'Brings the session tab to the front  ( Enter )'));
     // Au travail seulement : Échap dans son terminal arrête le tour, la session reste ouverte et attend un message.
@@ -9226,7 +9243,7 @@ function actionsFor(it, ctx) {
     if (!far && it.pr && !(it.prInfo && it.prInfo.state !== 'OPEN')) add('freshReview', T('🔎 Faire relire la PR par une session neuve', '🔎 Have the PR reviewed by a fresh session'), T('Ouvre le formulaire « Nouvelle session » prérempli : une session vierge, dans le même dossier, relit la PR #' + it.pr + ' sans avoir vu cette conversation. Rien n’est lancé avant « Lancer ».', 'Opens the "New session" form prefilled: a blank session, in the same folder, reviews PR #' + it.pr + ' without having seen this conversation. Nothing is launched before "Launch".'));
     // PR ouverte : lui renvoyer ce que GitHub en dit (checks en échec, fils de revue non résolus). Mise en avant par son
     // libellé quand l'état déjà lu le dit (CI rouge, modifications demandées) ; les fils non résolus ne sont lus qu'au clic.
-    if (!far && it.pr && it.prInfo && it.prInfo.state === 'OPEN') add('prFeedback', (it.prInfo.checks === 'ko' ? T('↩ Renvoyer la CI rouge et les retours de la PR', '↩ Send the red CI and the PR feedback back') : it.prInfo.review === 'changes' ? T('↩ Renvoyer les modifications demandées sur la PR', '↩ Send the changes requested on the PR back') : T('↩ Renvoyer les retours de la PR à la session', '↩ Send the PR feedback back to the session')),
+    if (it.pr && it.prInfo && it.prInfo.state === 'OPEN') add('prFeedback', (it.prInfo.checks === 'ko' ? T('↩ Renvoyer la CI rouge et les retours de la PR', '↩ Send the red CI and the PR feedback back') : it.prInfo.review === 'changes' ? T('↩ Renvoyer les modifications demandées sur la PR', '↩ Send the changes requested on the PR back') : T('↩ Renvoyer les retours de la PR à la session', '↩ Send the PR feedback back to the session')),
       T('Lit sur GitHub les checks en échec de la PR #' + it.pr + ' (avec la fin du journal du job) et ses fils de revue non résolus, te dit ce qu’il a trouvé, puis les envoie à cette session dans un fichier. Rien n’est écrit sur GitHub.', 'Reads from GitHub the failed checks of PR #' + it.pr + ' (with the end of the job’s log) and its unresolved review threads, tells you what it found, then sends them to this session in a file. Nothing is written on GitHub.'));
     write();
     // Tour fini et déjà vu : le remettre « à relire » (l'inverse de « vu »), pour y revenir depuis « À traiter ».
@@ -9245,7 +9262,7 @@ function actionsFor(it, ctx) {
     if (!far) { const dg = c.delegation;   // { max, used } de l'état, ou null
       add('delegation', !dg ? T('↘ Mandat de délégation : non', '↘ Delegation mandate: off') : dg.used >= dg.max ? T('↘ Mandat de délégation : épuisé (' + dg.used + '/' + dg.max + ')', '↘ Delegation mandate: used up (' + dg.used + '/' + dg.max + ')') : T('↘ Mandat de délégation : oui (' + dg.used + '/' + dg.max + ')', '↘ Delegation mandate: on (' + dg.used + '/' + dg.max + ')'), T('Oui : cette session peut lancer d’elle-même jusqu’à 3 sessions filles (sd new … --delegated), quand une partie de son travail gagne à tourner à côté ; chacune lui rend compte et se range sous elle. Posé, un message le lui dit (mis en file si elle travaille). Retiré : elle ne peut plus en lancer, celles qui tournent continuent. Tombe au bout de 7 jours ; suit une passation.', 'On: this session may start up to 3 child sessions on its own (sd new … --delegated), when part of its work gains from running alongside; each reports back to it and sits under it. When set, a message tells it (queued if it is working). Removed: it cannot start more, those running go on. Expires after 7 days; follows a handoff.'), { on: !!c.delegation }); }
     add('handoffAuto', c.handoffAuto ? T('⟳ Passation auto : oui', '⟳ Auto handoff: on') : T('⟳ Passation auto : non', '⟳ Auto handoff: off'), T('Oui : au-delà du seuil rouge du contexte, la passation se fait seule dès que la session est au repos depuis 30 s, sans question en attente ; la case suit la session neuve', 'On: past the red context threshold, the handoff runs by itself once the session has been idle for 30 s with no pending question; the setting follows the fresh session'), { on: !!c.handoffAuto });
-    if (!far) add('detach', T('⑃ Détacher un sujet dans une session neuve', '⑃ Detach a subject into a fresh session'), T('Pour une session qui porte plusieurs sujets : elle écrit une note sur UN sujet que tu nommes (skill /handoff), une session neuve s’ouvre dans le même dossier et le reprend. Cette session reste ouverte avec les autres', 'For a session that carries several subjects: it writes a note on ONE subject you name (/handoff skill), a fresh session opens in the same folder and picks it up. This session stays open with the others'),
+    add('detach', T('⑃ Détacher un sujet dans une session neuve', '⑃ Detach a subject into a fresh session'), T('Pour une session qui porte plusieurs sujets : elle écrit une note sur UN sujet que tu nommes (skill /handoff), une session neuve s’ouvre dans le même dossier et le reprend. Cette session reste ouverte avec les autres', 'For a session that carries several subjects: it writes a note on ONE subject you name (/handoff skill), a fresh session opens in the same folder and picks it up. This session stays open with the others'),
       idle ? null : { disabled: true, why: T('possible seulement quand la session est inactive', 'only possible when the session is idle') });
     if (c.team && !far) add('transfer', T('📨 Transférer à un collègue', '📨 Hand over to a colleague'), T('La session écrit une note de passation (skill /handoff), envoyée au poste d’un collègue de l’équipe avec le dépôt, la branche et le commit — et la conversation complète si tu la joins ; il la lit puis ouvre une session dessus. Cette session reste ouverte', 'The session writes a handoff note (/handoff skill), sent to a team colleague’s machine with the repository, branch and commit — and the full conversation if you attach it; they read it, then open a session on it. This session stays open'),
       idle ? null : { disabled: true, why: T('possible seulement quand la session est inactive', 'only possible when the session is idle') });
@@ -10251,7 +10268,7 @@ function renderDetail(force) {
       inp.dataset.key = it.key; inp.value = draftLoad(sessionStorage, it.key); inp.addEventListener('input', () => { keepDraft(); draftTell(it.key, inp.value); syncSendBtn(byKey(it.key) || it); });
       const btn = el('button', 'primary', T('Envoyer', 'Send')); btn.id = 'sendbtn'; btn.onclick = () => sendReply();
       // Autre poste : pas de pièce jointe (le fichier serait posé ici, pas là-bas).
-      if (it.kind === 'open') box.append(attachBar('reply:' + it.key));
+      if (isLive(it)) box.append(attachBar('reply:' + it.key));   // d'un autre poste : recopiées là-bas à l'envoi (farAttach)
       // ✎ : recopie la proposition dans la zone (comme Tab), là où il n'y a pas de clavier ; visible seulement zone vide.
       const ed = el('button', 'quick', '✎'); ed.id = 'sugedit'; ed.hidden = true; ed.type = 'button'; ed.setAttribute('aria-label', T('Modifier la proposition', 'Edit the suggestion'));
       ed.title = T('Recopie la proposition dans la zone de réponse pour l’ajuster  ( Tab ou p )', 'Copies the suggestion into the reply box to adjust it  ( Tab or p )'); ed.onclick = () => fillSuggestion();

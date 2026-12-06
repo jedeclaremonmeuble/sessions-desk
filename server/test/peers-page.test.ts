@@ -101,7 +101,7 @@ describe('chemins d’API', () => {
     const avec = page.peerNote('portable', true), sans = page.peerNote('portable', false);
     expect(avec.text).toBe('🖧 sur portable ↗');
     expect(sans.text).toBe('🖧 sur portable');
-    for (const n of [avec, sans]) { expect(n.tip).toContain('« portable »'); expect(n.tip).toContain('lui répondre'); expect(n.tip).toContain('joindre un fichier'); }
+    for (const n of [avec, sans]) { expect(n.tip).toContain('« portable »'); expect(n.tip).toContain('lui répondre'); expect(n.tip).toContain('pièces jointes'); expect(n.tip).toContain('afficher son onglet'); }
     expect(avec.tip).toContain('Clic :');
     expect(sans.tip).not.toContain('Clic :');
   });
@@ -219,14 +219,38 @@ describe('gestes', () => {
     expect(js).toContain("relaunchAsked.set((it.machine || '') + '|' + r.id, it.key)");
     expect(js).toContain('closeRunningFor(hostOf(it, data).closes, it.pid)');
   });
+  test('pièces jointes d’une réponse à une session d’ailleurs : recopiées là-bas, le message cite leur chemin là-bas ; échec dit, rien n’est envoyé', async () => {
+    const grabFn = (name: string) => js.match(new RegExp('\\n(?:async )?function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n'))![0];
+    const make = (answer: unknown) => { const said: string[] = [], calls: [string, unknown][] = [];
+      const fetch = async (url: string, init: { body: string }) => { calls.push([url, JSON.parse(init.body)]); if (answer === 'boom') throw new Error('x'); return { json: async () => answer }; };
+      const farAttach = new Function('T', 'say', 'fetch', 'sx', grabFn('farRefs') + grabFn('farAttach') + '\nreturn farAttach;')((fr: string) => fr, (t: string) => { said.push(t); }, fetch, page.sx) as (it: unknown, paths: string[], text: string) => Promise<string | null>;
+      return { farAttach, said, calls }; };
+    const far = { machine: 'portable', pid: 7 }, text = 'Regarde Capture : "C:\\d\\a.png"';
+    const ok = make({ files: [{ from: 'C:\\d\\a.png', to: '/home/u/up/a.png' }] });
+    expect(await ok.farAttach(far, ['C:\\d\\a.png'], text)).toBe('Regarde Capture : "/home/u/up/a.png"');
+    expect(ok.calls).toEqual([['/api/peer/portable/attach', { paths: ['C:\\d\\a.png'] }]]);
+    // Session d'ici, ou rien de joint : le message tel quel, aucun appel.
+    expect(await ok.farAttach({ pid: 7 }, ['C:\\d\\a.png'], text)).toBe(text);
+    expect(await ok.farAttach(far, [], text)).toBe(text);
+    expect(ok.calls).toHaveLength(1);
+    const refused = make({ error: 'pièce jointe inconnue de ce poste' });
+    expect(await refused.farAttach(far, ['x'], text)).toBeNull();
+    expect(refused.said.at(-1)).toBe('non envoyé : pièce jointe inconnue de ce poste');
+    const down = make('boom');
+    expect(await down.farAttach(far, ['x'], text)).toBeNull();
+    expect(down.said.at(-1)).toBe('non envoyé : poste injoignable');
+    // La zone de pièces jointes est offerte à toute session vivante, et la réponse passe par la recopie avant l'envoi.
+    expect(js).toContain("if (isLive(it)) box.append(attachBar('reply:' + it.key));");
+    expect(js).toContain('const far = await farAttach(it, attList(akey).filter(a => a.path).map(a => a.path), text); sending = false; if (far === null) return; text = far;');
+  });
   test('barre d’actions : les gestes d’une session ouverte, par le relais — sauf son onglet et ce qui part de sa conversation ou d’un fichier d’ici', () => {
     const far = { kind: 'peer', key: A, machine: 'portable', status: 'idle', state: 'idle', pr: 12, prInfo: { state: 'OPEN' } };
     const l = page.actionsFor(far, { canWrite: true, team: true });
-    expect(l.map((a) => a.id)).toEqual(['copy', 'fav', 'folder', 'write', 'unread', 'later1h', 'later3h', 'laterDay', 'close', 'relaunch', 'handoff', 'handoffAuto']);
+    expect(l.map((a) => a.id)).toEqual(['copy', 'fav', 'folder', 'prFeedback', 'write', 'unread', 'later1h', 'later3h', 'laterDay', 'close', 'relaunch', 'handoff', 'handoffAuto', 'detach']);
     expect(l.some((a) => a.primary)).toBe(false);
     // Les mêmes, moins ce qui reste sur la page de son poste.
     const here = page.actionsFor({ ...far, kind: 'open' }, { canWrite: true, team: true }).map((a) => a.id);
-    expect(here.filter((id) => !l.some((a) => a.id === id))).toEqual(['focus', 'delegate', 'fork', 'freshReview', 'prFeedback', 'delegation', 'detach', 'transfer']);
+    expect(here.filter((id) => !l.some((a) => a.id === id))).toEqual(['focus', 'delegate', 'fork', 'freshReview', 'delegation', 'transfer']);
     expect(page.actionsFor({ ...far, status: 'busy', state: 'busy' }, { canWrite: true }).map((a) => a.id)).toContain('interrupt');
     expect(page.actionsFor({ ...far, done: true }, { canWrite: true }).map((a) => a.id)).toContain('seen');
     // Onglet introuvable : jamais dit d'une session d'ailleurs, et l'onglet n'y est pas le geste principal.
