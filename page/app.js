@@ -1222,12 +1222,15 @@ function renderQuota() {
     const txt = el('span', 'qt');
     if (v.color) txt.append(acctDot(v.color));
     txt.append(el('b', null, Math.round(v.pct) + ' %'), (named(v) ? ' ' + v.name : T(' semaine', ' week')));   // plusieurs comptes, ou pas le compte connecté : le nom prend la place de « semaine » (dit par l'infobulle)
-    { const hs = liveHosts(v); if (hs.length && (named(v) || (data.peers || []).length)) {   // les postes où ce compte est connecté en ce moment
-      const m = el('span', 'qh', ' · 🖧 ' + hs.map(signedName).join(', ')); txt.append(m);
-      d.title += T('\nConnecté sur : ', '\nSigned in on: ') + hs.map(signedName).join(', '); } }
     // Bandeau étroit : toujours le compte à rebours jusqu'à la remise, orange si le quota sera plein avant ; les dates en infobulle.
     const info = v.expired ? T('relevé d\'avant la remise', 'reading from before the reset') : v.reset ? '↻ ' + leftFr(v.reset - Date.now()) : '';
-    const qx = el('span', 'qx' + (v.fullAt ? ' warn' : ''), info);
+    const qx = el('span', 'qx' + (v.fullAt ? ' warn' : ''));
+    // Les postes où ce compte est connecté en ce moment : à droite, devant le compte à rebours — cette colonne ne se
+    // tronque pas, c'est le nom du compte qui cède la place (il est dans l'infobulle).
+    { const hs = liveHosts(v); if (hs.length && (named(v) || (data.peers || []).length)) {
+      qx.append(el('span', 'qh', '🖧 ' + hs.map(signedName).join(', ') + (info ? ' · ' : '')));
+      d.title += T('\nConnecté sur : ', '\nSigned in on: ') + hs.map(signedName).join(', '); } }
+    qx.append(info);
     if (v.reset && !v.expired) qx.title = T('Remise du quota ', 'Quota reset ') + atFr(v.reset) + (v.fullAt ? T(' · 100 % atteint ', ' · 100% reached ') + atFr(v.fullAt) : '');
     const main = el('div', 'qcell'); main.append(txt, qx, quotaBar(v)); d.append(main);
     for (const m of v.models) {                                                 // même ligne : une barre par modèle limité à part
