@@ -26,6 +26,8 @@
           "person": "Assignee",
           "status": "Status",
           "todo": ["To do"],
+          "tag": "Tags",
+          "tags": ["Website"],
           "cwd": "C:\\code\\my-repo",
           "open": false,
           "openMax": 5,
