@@ -10,15 +10,17 @@ const escInReply = new Function(`${m[0]}; return escInReply;`)() as (it: unknown
 
 describe('escInReply', () => {
   const busy = { kind: 'open', status: 'busy' };
-  test('zone vide, session de ce poste au travail : Échap interrompt', () => {
+  test('zone vide, session au travail — de ce poste ou d’un autre, par le relais : Échap interrompt', () => {
     expect(escInReply(busy, '', true)).toBe('interrupt');
+    expect(escInReply({ kind: 'peer', status: 'busy' }, '', true)).toBe('interrupt');
     expect(escInReply(busy, '  \n ', true)).toBe('interrupt');
   });
-  test('brouillon commencé, session inactive, autre poste, lecture seule ou rien de sélectionné : Échap sort de la zone', () => {
+  test('brouillon commencé, session inactive, session fermée, lecture seule ou rien de sélectionné : Échap sort de la zone', () => {
     expect(escInReply(busy, 'un début', true)).toBe('blur');
     expect(escInReply({ kind: 'open', status: 'idle' }, '', true)).toBe('blur');
     expect(escInReply({ kind: 'open', status: 'waiting' }, '', true)).toBe('blur');
-    expect(escInReply({ kind: 'peer', status: 'busy' }, '', true)).toBe('blur');
+    expect(escInReply({ kind: 'peer', status: 'idle' }, '', true)).toBe('blur');
+    expect(escInReply({ kind: 'closed', status: 'busy' }, '', true)).toBe('blur');
     expect(escInReply(busy, '', false)).toBe('blur');
     expect(escInReply(null, '', true)).toBe('blur');
   });

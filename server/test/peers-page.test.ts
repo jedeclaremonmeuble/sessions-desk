@@ -207,10 +207,31 @@ describe('gestes', () => {
     expect(page.isLive({ kind: 'open' })).toBe(true);
     for (const it of [{ kind: 'closed' }, { kind: 'run' }, { kind: 'pass' }, null, undefined]) expect(page.isLive(it)).toBe(false);
   });
-  test('barre d’actions : copier, écrire à une autre session, favori et dossier seulement — ni onglet, ni fermeture, ni relance, ni dérivation', () => {
-    const l = page.actionsFor({ kind: 'peer', key: A, machine: 'portable', status: 'idle', state: 'idle' }, { canWrite: true });
-    expect(l.map((a) => a.id)).toEqual(['copy', 'write', 'fav', 'folder']);
+  test('tâches de fond : celles de ce poste et de chaque autre poste, sous « poste|numéro » — deux postes donnent les mêmes numéros', () => {
+    const src2 = js.match(/\nfunction hostJobs\([^)]*\) \{[\s\S]*?\n\}\n/)![0];
+    const hostJobs = new Function(src2 + '\nreturn hostJobs;')() as (d: unknown, field: string) => { key: string; job: { id: number } }[];
+    const d = { closes: [{ id: 1, pid: 10 }], peers: [{ name: 'portable', host: { closes: [{ id: 1, pid: 20 }, { id: 2, pid: 21 }] } }, { name: 'eteint', host: null }, null] };
+    expect(hostJobs(d, 'closes').map((x) => x.key)).toEqual(['|1', 'portable|1', 'portable|2']);
+    expect(hostJobs(d, 'relaunches')).toEqual([]);
+    expect(hostJobs(null, 'closes')).toEqual([]);
+    // La page note sa demande sous la même clé, et suit la fermeture d'une session là où elle tourne.
+    expect(js).toContain("closeAsked.set((it.machine || '') + '|' + r.id, label(it))");
+    expect(js).toContain("relaunchAsked.set((it.machine || '') + '|' + r.id, it.key)");
+    expect(js).toContain('closeRunningFor(hostOf(it, data).closes, it.pid)');
+  });
+  test('barre d’actions : les gestes d’une session ouverte, par le relais — sauf son onglet et ce qui part de sa conversation ou d’un fichier d’ici', () => {
+    const far = { kind: 'peer', key: A, machine: 'portable', status: 'idle', state: 'idle', pr: 12, prInfo: { state: 'OPEN' } };
+    const l = page.actionsFor(far, { canWrite: true, team: true });
+    expect(l.map((a) => a.id)).toEqual(['copy', 'fav', 'folder', 'write', 'unread', 'later1h', 'later3h', 'laterDay', 'close', 'relaunch', 'handoff', 'handoffAuto']);
     expect(l.some((a) => a.primary)).toBe(false);
+    // Les mêmes, moins ce qui reste sur la page de son poste.
+    const here = page.actionsFor({ ...far, kind: 'open' }, { canWrite: true, team: true }).map((a) => a.id);
+    expect(here.filter((id) => !l.some((a) => a.id === id))).toEqual(['focus', 'delegate', 'fork', 'freshReview', 'prFeedback', 'delegation', 'detach', 'transfer']);
+    expect(page.actionsFor({ ...far, status: 'busy', state: 'busy' }, { canWrite: true }).map((a) => a.id)).toContain('interrupt');
+    expect(page.actionsFor({ ...far, done: true }, { canWrite: true }).map((a) => a.id)).toContain('seen');
+    // Onglet introuvable : jamais dit d'une session d'ailleurs, et l'onglet n'y est pas le geste principal.
+    expect(page.actionsFor(far, { canWrite: true, remote: false }).some((a) => a.primary)).toBe(false);
+    for (const a of page.actionsFor(far, { canWrite: false })) if (['close', 'relaunch', 'handoff', 'handoffAuto', 'unread'].includes(a.id)) expect(a, a.id).toMatchObject({ disabled: true });
   });
   test('garde-fou : tout ce qui agit par pid sur le poste d’ici ne retient que le genre « open »', () => {
     // Envoi groupé, fermeture groupée, relance groupée, sessions inactives : leurs listes ; onglet, fermeture, relance : leur garde.
@@ -223,7 +244,10 @@ describe('gestes', () => {
     expect(js).toMatch(/\nconst idleList = \(\) => allItems\(\)\.filter\(it => it\.kind === 'open' &&/);
     expect(js).toMatch(/\nconst closable = it => \{\n  const g = it\.git; if \(it\.kind !== 'open' \|\|/);
     expect(js).toMatch(/\nfunction restartPlan\(items\) \{[\s\S]{0,120}?if \(it\.kind !== 'open' \|\|/);
-    for (const f of ['openTab', 'interrupt', 'relaunch', 'closeSession']) expect(js, f).toMatch(new RegExp(`\\nasync function ${f}\\(it\\) \\{\\n  if \\(!it \\|\\| it\\.kind !== 'open'\\) return;`));
+    expect(js).toMatch(/\nasync function openTab\(it\) \{\n  if \(!it \|\| it\.kind !== 'open'\) return;/);
+    // Interrompre, relancer, fermer, passer la main, changer de mode : admis pour un autre poste, toujours par le relais (sx) — son pid ne part jamais vers l'API d'ici.
+    for (const f of ['interrupt', 'relaunch', 'closeSession', 'handoff']) expect(js, f).toMatch(new RegExp(`\\nasync function ${f}\\(it\\) \\{\\n  if \\(!isLive\\(it\\)\\) return;`));
+    for (const r of ['interrupt', 'relaunch', 'close', 'handoff', 'mode']) { const all = [...js.matchAll(new RegExp(`'/api/${r}\\?`, 'g'))]; expect(all.length, r).toBeGreaterThan(0); expect([...js.matchAll(new RegExp(`post\\(sx\\(it, '/api/${r}\\?`, 'g'))], r).toHaveLength(all.length); }
     // Modèle de la session : admis pour un autre poste, mais toujours par le relais (sx) — son pid ne part jamais vers l'API d'ici.
     expect(js).toMatch(/fetch\(sx\(it, '\/api\/model\?pid=' \+ it\.pid\)/);
     expect([...js.matchAll(/\/api\/model\?/g)]).toHaveLength(1);

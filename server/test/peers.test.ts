@@ -4,7 +4,8 @@ import { loadSettings } from '../src/modules.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { uploadedName } from '../src/upload.ts';
-import { MAX_ATTACH, PEER_ATTACH, PEER_GET, PEER_HEADER, PEER_POST, Peers, attachToPeer, lastHost, parseLast, parsePeers, peerHost, peerOrigin, peerRoute, peerSessions } from '../src/peers.ts';
+import { PEER_LOCAL, peerRelayed } from '../src/http.ts';
+import { MAX_ATTACH, PEER_ATTACH, PEER_HEADER, Peers, attachToPeer, lastHost, parseLast, parsePeers, peerHost, peerOrigin, peerRoute, peerSessions } from '../src/peers.ts';
 
 const SELF = 'https://bureau.example.ts.net';
 type Call = { url: string; init: RequestInit };
@@ -36,6 +37,18 @@ describe('configuration', () => {
   });
 });
 
+describe('tâches de fond d’un pair', () => {
+  test('fermetures et relances gardées telles quelles, même pour une session qui n’est plus listée ; le reste est écarté', () => {
+    const jobs = [{ id: 3, pid: 10, sessionId: 'aaaaaaaa-0000-0000-0000-000000000001', running: false, result: { error: null } }, { id: 'x', sessionId: 'b' }, null, 'texte', { id: 4 }];
+    const h = peerHost({ now: 1, sessions: [], closes: jobs, relaunches: [jobs[0]] }, new Set<string>(), 1)!;
+    expect(h.closes).toEqual([jobs[0]]);
+    expect(h.relaunches).toEqual([jobs[0]]);
+    const none = peerHost({ now: 1, sessions: [] }, new Set<string>(), 1)!;
+    expect(none).not.toHaveProperty('closes'); expect(none).not.toHaveProperty('relaunches');
+    expect((peerHost({ now: 1, closes: Array.from({ length: 80 }, (_, i) => ({ id: i, sessionId: 's' })) }, new Set<string>(), 1)!.closes as unknown[]).length).toBe(50);
+  });
+});
+
 describe('routes relayées', () => {
   test('forme du chemin', () => {
     expect(peerRoute('/api/peer/Portable/screen')).toEqual({ name: 'portable', op: 'screen' });
@@ -43,10 +56,22 @@ describe('routes relayées', () => {
     for (const p of ['/api/peer/portable/-x', '/api/peer/portable/x-', '/api/peer/portable/a--b']) expect(peerRoute(p), p).toBeNull();
     for (const p of ['/api/peer/portable', '/api/peer/portable/', '/api/peer//screen', '/api/peer/portable/screen/x', '/api/peer/portable/launcher/order', '/api/screen', '/peer/portable/screen']) expect(peerRoute(p), p).toBeNull();
   });
-  test('liste fermée : lire, répondre, changer le modèle d’une session, lancer une session neuve, agir sur un point d’une session — ni fermer, ni relancer, ni arrêter', () => {
-    expect([...PEER_GET].sort()).toEqual(['commands', 'explain', 'file', 'files', 'folders', 'image', 'indicators', 'prompt-history', 'screen', 'teams-conversations', 'teams-share', 'teams-thread', 'transcript']);
-    expect([...PEER_POST].sort()).toEqual(['ack', 'keys', 'model', 'new', 'point', 'send', 'session-folder', 'teams-digest', 'teams-graph', 'teams-link', 'teams-reply', 'teams-room', 'teams-room-icon', 'teams-seen', 'teams-wait']);
-    for (const op of ['close', 'relaunch', 'handoff', 'close-many', 'stop', 'focus', 'upload', 'hook', 'state', 'peer']) { expect(PEER_GET.has(op), op).toBe(false); expect(PEER_POST.has(op), op).toBe(false); }
+  test('se relaie ce que le pair admet de son propriétaire à distance : les lectures de REMOTE_OK, les écritures hors de REMOTE_NEVER', () => {
+    // Ce qui se relayait déjà, route par route.
+    for (const op of ['commands', 'explain', 'file', 'files', 'folders', 'image', 'indicators', 'prompt-history', 'screen', 'teams-conversations', 'teams-share', 'teams-thread', 'transcript']) expect(peerRelayed('GET', op), op).toBe(true);
+    for (const op of ['ack', 'keys', 'model', 'new', 'point', 'send', 'session-folder', 'teams-digest', 'teams-graph', 'teams-link', 'teams-reply', 'teams-room', 'teams-room-icon', 'teams-seen', 'teams-wait']) expect(peerRelayed('POST', op), op).toBe(true);
+    // Ce que la règle ajoute : les gestes d'une session, comme sur la page de son poste.
+    for (const op of ['interrupt', 'mode', 'close', 'relaunch', 'handoff', 'handoff-auto', 'snooze', 'close-many', 'relaunch-many', 'send-many', 'detach', 'tags']) expect(peerRelayed('POST', op), op).toBe(true);
+    for (const op of ['closed', 'find', 'detach-options', 'worktrees', 'review']) expect(peerRelayed('GET', op), op).toBe(true);
+  });
+  test('ne se relaie jamais : ce que le pair refuse à distance, l’état, la configuration, l’onglet, le dépôt de fichier, un relais', () => {
+    for (const op of ['stop', 'hook', 'reveal', 'edit', 'worktree-remove', 'test-busy']) expect(peerRelayed('POST', op), op).toBe(false);
+    for (const op of PEER_LOCAL) { expect(peerRelayed('GET', op), op).toBe(false); expect(peerRelayed('POST', op), op).toBe(false); }
+    expect([...PEER_LOCAL].sort()).toEqual(['attach', 'focus', 'peer', 'ping', 'push', 'state', 'upload']);
+    for (const m of ['GET', 'POST']) expect(peerRelayed(m, 'config'), m).toBe(false);
+    // Une lecture hors de REMOTE_OK, une écriture demandée en GET, une autre méthode.
+    for (const op of ['close', 'send', 'new', 'hook', 'inconnue']) expect(peerRelayed('GET', op), op).toBe(false);
+    for (const m of ['PUT', 'DELETE', 'OPTIONS', 'HEAD']) expect(peerRelayed(m, 'send'), m).toBe(false);
   });
 });
 
@@ -343,8 +368,8 @@ describe('relais', () => {
   });
   test('`attach` n’est pas une route relayée telle quelle', () => {
     expect(PEER_ATTACH).toBe('attach');
-    expect(PEER_POST.has(PEER_ATTACH)).toBe(false);
-    expect(PEER_GET.has(PEER_ATTACH)).toBe(false);
+    expect(peerRelayed('POST', PEER_ATTACH)).toBe(false);
+    expect(peerRelayed('GET', PEER_ATTACH)).toBe(false);
   });
   test('le refus du pair est rendu tel quel (code et corps)', async () => {
     const { peers } = make(['portable'], () => answer({ error: 'action refusée à distance' }, 403));

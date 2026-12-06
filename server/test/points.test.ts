@@ -8,8 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { closes, DECLARED_MAX, DECLARED_TEXT_MAX, declarePoint, foldPoints, lastMessageOf, migrateLegacy, notAPoint, OPEN_MAX, openOf, Points, parsePointsAnswer, pointsPrompt, reopenPoint, SEEN_KEEP_MS, setPoint, todosOf, viewPoints, type OpenPoint } from '../src/points.ts';
-import { ACTIONS, REMOTE_NEVER, REMOTE_OK } from '../src/http.ts';
-import { PEER_POST } from '../src/peers.ts';
+import { ACTIONS, REMOTE_NEVER, REMOTE_OK, peerRelayed } from '../src/http.ts';
 import { caveatRow, caveatsOf, parseArgs } from '../src/sd.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-points-'));
@@ -259,8 +258,8 @@ describe('route et commande des sessions', () => {
     expect(ACTIONS.has('/api/point')).toBe(true);
     expect(REMOTE_OK.has('/api/point')).toBe(false);
     expect(REMOTE_NEVER.has('/api/point')).toBe(false);
-    expect(PEER_POST.has('point')).toBe(true);
-    expect(ACTIONS.has('/api/attention')).toBe(false); expect(PEER_POST.has('attention')).toBe(false);
+    expect(peerRelayed('POST', 'point')).toBe(true);
+    expect(ACTIONS.has('/api/attention')).toBe(false);
   });
   test('sd caveat : le texte, la nature et le ticket ; les options se lisent où qu\'elles soient', () => {
     expect(parseArgs(['caveat', 'le', 'formulaire', 'ne', 'garantit', 'rien'])).toMatchObject({ cmd: 'caveat', text: 'le formulaire ne garantit rien', byDefault: false, ticket: '' });

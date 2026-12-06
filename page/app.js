@@ -1753,7 +1753,7 @@ function peerPage(selfUrl, it) {
 function peerNote(machine, hasPage) {
   return {
     text: T('🖧 sur ' + machine, '🖧 on ' + machine) + (hasPage ? ' ↗' : ''),
-    tip: T('Cette session tourne sur le poste « ' + machine + ' ».\n\nD’ici : la lire et lui répondre. Son état git, ses attentes et le quota affichés sont ceux lus sur ce poste.\n\nSur la page de ce poste seulement : afficher son onglet, la fermer, la relancer, joindre un fichier.', 'This session runs on machine "' + machine + '".\n\nFrom here: read it and reply to it. Its git state, what it waits for and the quota shown are those read on that machine.\n\nOn that machine’s page only: show its tab, close it, restart it, attach a file.') + (hasPage ? T('\n\nClic : ouvrir cette session sur la page de ce poste.', '\n\nClick: open this session on that machine’s page.') : ''),
+    tip: T('Cette session tourne sur le poste « ' + machine + ' ».\n\nD’ici : la lire, lui répondre, l’interrompre, la fermer, la relancer, lui faire passer la main. Son état git, ses attentes et le quota affichés sont ceux lus sur ce poste.\n\nSur la page de ce poste seulement : afficher son onglet, joindre un fichier, en dériver une session.', 'This session runs on machine "' + machine + '".\n\nFrom here: read it, reply to it, interrupt it, close it, restart it, hand it over. Its git state, what it waits for and the quota shown are those read on that machine.\n\nOn that machine’s page only: show its tab, attach a file, fork a session from it.') + (hasPage ? T('\n\nClic : ouvrir cette session sur la page de ce poste.', '\n\nClick: open this session on that machine’s page.') : ''),
   };
 }
 // Page d'un autre poste (sa liste), ou '' : identité Tailscale de ce poste inconnue. PURE (testée).
@@ -3439,7 +3439,7 @@ const snoozeOf = it => { const z = hostOf(it, data).snoozed, e = z && it.session
 // « 💤 Plus tard » : la session quitte « À traiter » jusqu'à l'heure choisie ; `choice` nul annule la remise. Rend vrai si c'est fait.
 async function snooze(it, choice) {
   try {
-    const r = await postJson('/api/snooze', { id: it.sessionId, until: choice ? laterUntil(choice, Date.now() - skew) : 0 });
+    const r = await postJson(sx(it, '/api/snooze'), { id: it.sessionId, until: choice ? laterUntil(choice, Date.now() - skew) : 0 });
     if (!r || r.error) { say((r && r.error) || T('action refusée', 'action refused')); return false; }
     say(choice ? T('remise à plus tard : elle reviendra ' + schedWhen({ at: r.until }, Date.now() - skew), 'put off: it comes back ' + schedWhen({ at: r.until }, Date.now() - skew)) : T('remise à plus tard annulée', 'no longer put off'));
     tick(); return true;
@@ -4555,9 +4555,9 @@ function restartSummary(r) {
 // À chaque état : adopte une relance de fond en cours (page rechargée entre-temps), annonce celle qui vient de finir,
 // et le résultat des relances d'une session demandées par cette page (`relaunches`).
 function followRestart() {
-  for (const c of data.relaunches || []) {
-    if (c.running || !c.result || !relaunchAsked.has(c.id)) continue;
-    const key = relaunchAsked.get(c.id); relaunchAsked.delete(c.id);
+  for (const { key: jk, job: c } of hostJobs(data, 'relaunches')) {
+    if (c.running || !c.result || !relaunchAsked.has(jk)) continue;
+    const key = relaunchAsked.get(jk); relaunchAsked.delete(jk);
     if (c.result.error) { if (relaunching && relaunching.key === key) relaunching = null; } else noTab.delete(key);
     say(relaunchSummary(c.result));
   }
@@ -7822,15 +7822,15 @@ async function openTab(it) {
 }
 const noTab = new Set();     // sessions dont l'onglet n'a pas pu être affiché : on propose la relance
 async function relaunch(it) {
-  if (!it || it.kind !== 'open') return;
+  if (!isLive(it)) return;
   // Sans confirmation : rien ne se perd (session inactive, invite vide exigées par le serveur ; conversation reprise).
   say(T('relance de « ' + label(it) + ' »…', 'restarting "' + label(it) + '"…'));
   relaunching = { key: it.key, until: Date.now() + 90000, at: Date.now() };
   // La relance tourne EN FOND sur le serveur : la demande répond dès que /exit est tapé ; la sortie du process (jusqu'à
   // 20 s) et le nouvel onglet ne retiennent pas les autres actions, et l'état publie le résultat (followRestart).
-  try { const r = await post('/api/relaunch?async=1&pid=' + it.pid);
+  try { const r = await post(sx(it, '/api/relaunch?async=1&pid=' + it.pid));
     if (r.error) relaunching = null;
-    if (r.started) relaunchAsked.set(r.id, it.key);
+    if (r.started) relaunchAsked.set((it.machine || '') + '|' + r.id, it.key);
     else { if (!r.error) noTab.delete(it.key); say(relaunchSummary(r)); } }
   catch { relaunching = null; say(T('échec de la demande', 'request failed')); }
   tick();
@@ -7843,11 +7843,11 @@ function relaunchSummary(r) {
 const relaunchAsked = new Map();
 // Interrompre : sans confirmation, rien ne se perd (le serveur ne tape Échap que si l'écran montre le tour en cours).
 async function interrupt(it) {
-  if (!it || it.kind !== 'open') return;
+  if (!isLive(it)) return;
   if (interruptingOf(it)) return;   // second clic : Échap est déjà parti
   // Le tour continue d'afficher « au travail » jusqu'à la relecture : le bouton dit que l'interruption est en route.
   interrupting.set(it.key, Date.now()); renderDetail();
-  try { const r = await post('/api/interrupt?pid=' + it.pid);
+  try { const r = await post(sx(it, '/api/interrupt?pid=' + it.pid));
     if (r.error) interrupting.delete(it.key);
     say(r.error ? T('non interrompue : ', 'not interrupted: ') + r.error : T('tour interrompu — « ' + label(it) + ' » attend ton message', 'turn interrupted — "' + label(it) + '" waits for your message')); }
   catch { interrupting.delete(it.key); say(T('échec de la demande', 'request failed')); }
@@ -7857,9 +7857,9 @@ async function interrupt(it) {
 // relit le pied de l'écran). Le mode affiché dans l'en-tête vient du dernier tour : il ne change qu'au tour suivant.
 let modeBusy = false;
 async function cycleMode(it) {
-  if (!it || it.kind !== 'open' || modeBusy) return;
+  if (!isLive(it) || modeBusy) return;
   modeBusy = true;
-  try { const r = await post('/api/mode?pid=' + it.pid);
+  try { const r = await post(sx(it, '/api/mode?pid=' + it.pid));
     say(r.error ? T('mode non changé : ', 'mode not changed: ') + r.error : T('« ' + label(it) + ' » : ', '"' + label(it) + '": ') + modeName(r.mode)); }
   catch { say(T('échec de la demande', 'request failed')); }
   modeBusy = false; refreshScreen();
@@ -7879,7 +7879,7 @@ const interruptingOf = it => { const at = it && interrupting.get(it.key); if (!a
 let relaunching = null;
 const awaitingRelaunch = key => !!relaunching && relaunching.key === key && Date.now() < relaunching.until;
 async function closeSession(it) {
-  if (!it || it.kind !== 'open') return;
+  if (!isLive(it)) return;
   if (!await ask(T('Fermer « ' + label(it) + ' » ?\n\nLa conversation est conservée : elle passe dans « Fermées, reprenables ». L’onglet du terminal reste ouvert sur une invite PowerShell.', 'Close "' + label(it) + '"?\n\nThe conversation is kept: it moves to "Closed, reopenable". The terminal tab stays open on a PowerShell prompt.'), T('Fermer', 'Close'))) return;
   // La fermeture tourne EN FOND sur le serveur : la demande répond dès que /exit est tapé, la sortie du process (jusqu'à
   // 15 s) est attendue sans retenir les autres actions, et l'état publie le résultat (`closes`, followCloseOne).
@@ -7888,17 +7888,17 @@ async function closeSession(it) {
   const busy = on => { if (on) closing.set(it.key, Date.now()); else closing.delete(it.key); renderList(); renderDetail(); };
   busy(true);
   try {
-    let r = await post('/api/close?async=1&pid=' + it.pid);
+    let r = await post(sx(it, '/api/close?async=1&pid=' + it.pid));
     if (r.needForce) busy(false);
     if (r.needForce && r.jobs) {
       if (!await ask(T(r.error + '.\n\n' + schedList(it) + '\n\nFermer quand même ? Elle ne s’exécutera pas.', r.error + '.\n\n' + schedList(it) + '\n\nClose anyway? It will not run.'), T('Fermer quand même', 'Close anyway'))) { say(T('fermeture annulée', 'close cancelled')); return; }
-      busy(true); r = await post('/api/close?async=1&pid=' + it.pid + '&force=1');
+      busy(true); r = await post(sx(it, '/api/close?async=1&pid=' + it.pid + '&force=1'));
     } else if (r.needForce) {
       if (!await ask(T(r.error + '.\n\nL’arrêter de force ? Le travail en cours dans ce tour sera perdu ; la conversation reste reprenable.', r.error + '.\n\nForce it to stop? The work in progress in this turn will be lost; the conversation stays reopenable.'), T('Arrêter de force', 'Force stop'), true)) { say(T('fermeture annulée', 'close cancelled')); return; }
-      busy(true); r = await post('/api/close?async=1&pid=' + it.pid + '&force=1');
+      busy(true); r = await post(sx(it, '/api/close?async=1&pid=' + it.pid + '&force=1'));
     }
     if (r.error) busy(false);
-    if (r.started) closeAsked.set(r.id, label(it));      // le résultat viendra par l'état
+    if (r.started) closeAsked.set((it.machine || '') + '|' + r.id, label(it));      // le résultat viendra par l'état
     else say(closeOneSummary(r, label(it)));
   } catch { busy(false); say(T('échec de la demande', 'request failed')); }
   tick(); loadClosed();
@@ -7912,13 +7912,22 @@ function closeOneSummary(r, name) {
 function closeRunningFor(closes, pid) {
   return (closes || []).some(c => c.running && c.pid === pid);
 }
-// Fermetures de fond demandées par CETTE page (id → nom de la session) : leur résultat est annoncé quand l'état le publie.
+// Tâches de fond (`closes`, `relaunches`) que publie l'état : celles de ce poste et celles de chaque autre poste (son
+// `host`), chacune sous la clé où cette page l'a notée en la demandant — « <poste>|<numéro> », '' pour ce poste-ci : les
+// numéros de deux postes se recoupent. PURE (testée).
+function hostJobs(d, field) {
+  const out = [];
+  for (const c of (d && d[field]) || []) out.push({ key: '|' + c.id, job: c });
+  for (const p of (d && d.peers) || []) for (const c of (p && p.host && p.host[field]) || []) out.push({ key: p.name + '|' + c.id, job: c });
+  return out;
+}
+// Fermetures de fond demandées par CETTE page (poste|id → nom de la session) : leur résultat est annoncé quand l'état le publie.
 const closeAsked = new Map();
 function followCloseOne() {
   let ended = false;
-  for (const c of data.closes || []) {
-    if (c.running || !c.result || !closeAsked.has(c.id)) continue;
-    const name = closeAsked.get(c.id); closeAsked.delete(c.id); ended = true;
+  for (const { key: jk, job: c } of hostJobs(data, 'closes')) {
+    if (c.running || !c.result || !closeAsked.has(jk)) continue;
+    const name = closeAsked.get(jk); closeAsked.delete(jk); ended = true;
     if (c.result.error) { closing.delete(c.sessionId); renderList(); renderDetail(); }   // pas fermée : sa ligne et son bouton reviennent
     say(closeOneSummary(c.result, name));
   }
@@ -7926,9 +7935,9 @@ function followCloseOne() {
 }
 // Sessions dont la fermeture est demandée (clé → heure) : vraie tant qu'elles sont encore listées ouvertes, une minute au plus.
 const closing = new Map();
-const closingOf = it => { if (it && it.kind === 'open' && closeRunningFor(data && data.closes, it.pid)) return true;   // dit par le serveur : vaut pour toutes les pages
+const closingOf = it => { if (isLive(it) && closeRunningFor(hostOf(it, data).closes, it.pid)) return true;   // dit par le serveur : vaut pour toutes les pages
   const at = it && closing.get(it.key); if (!at) return false;
-  if (it.kind !== 'open' || Date.now() - at > 60000) { closing.delete(it.key); return false; } return true; };
+  if (!isLive(it) || Date.now() - at > 60000) { closing.delete(it.key); return false; } return true; };
 // Masquer des sessions FERMÉES : elles sortent de la liste, des consultées et des compteurs ; la recherche les retrouve.
 let hiddenSet = new Set();
 async function setHidden(list, on) {
@@ -7944,12 +7953,12 @@ async function setHidden(list, on) {
 }
 // ── PASSATION DE CONTEXTE (handoff.ts) : le serveur fait écrire une note, ouvre la session neuve, ferme l'ancienne.
 async function handoff(it) {
-  if (!it || it.kind !== 'open') return;
+  if (!isLive(it)) return;
   if (!await ask(T('Passer la main à une session neuve ?\n\n1. « ' + label(it) + ' » écrit une note de passation avec le skill /handoff.\n2. Une session neuve s’ouvre dans le même dossier et reprend à partir de cette note.\n3. Celle-ci se ferme ; sa conversation reste reprenable depuis « Fermées ».',
     'Hand over to a fresh session?\n\n1. "' + label(it) + '" writes a handoff note with the /handoff skill.\n2. A fresh session opens in the same folder and picks up from that note.\n3. This one closes; its conversation stays reopenable from "Closed".'), T('Passer la main', 'Hand over'))) return;
   say(T('passation de « ' + label(it) + ' »…', 'handing over "' + label(it) + '"…'));
   handoffAsked = { sid: it.sessionId, at: Date.now() }; renderDetail(true);
-  try { const r = await post('/api/handoff?pid=' + it.pid); if (r.error) handoffAsked = null; say(r.error ? T('passation non lancée : ', 'handoff not started: ') + r.error : T('passation lancée — la session écrit sa note', 'handoff started — the session is writing its note')); }
+  try { const r = await post(sx(it, '/api/handoff?pid=' + it.pid)); if (r.error) handoffAsked = null; say(r.error ? T('passation non lancée : ', 'handoff not started: ') + r.error : T('passation lancée — la session écrit sa note', 'handoff started — the session is writing its note')); }
   catch { handoffAsked = null; say(T('échec de la demande', 'request failed')); }
   renderDetail(true); tick();
 }
@@ -8016,10 +8025,10 @@ async function toggleDelegation(it) {
 }
 async function toggleHandoffAuto(it) {
   if (!it || !it.sessionId) return;
-  const on = !handoffOf(it.sessionId, data.handoffs).auto, h = data.handoffs || (data.handoffs = { auto: [], jobs: [] }), a = new Set(h.auto || []);
+  const host = hostOf(it, data), on = !handoffOf(it.sessionId, host.handoffs).auto, h = host.handoffs || (host.handoffs = { auto: [], jobs: [] }), a = new Set(h.auto || []);
   if (on) a.add(it.sessionId); else a.delete(it.sessionId);
   h.auto = [...a]; renderDetail();
-  try { await post('/api/handoff-auto?id=' + it.sessionId + '&on=' + (on ? 1 : 0));
+  try { await post(sx(it, '/api/handoff-auto?id=' + it.sessionId + '&on=' + (on ? 1 : 0)));
     say(on ? T('passation automatique : dès ' + ktok(ctxLevels().alert) + ' de contexte, quand la session est au repos', 'auto handoff: from ' + ktok(ctxLevels().alert) + ' of context, once the session is idle') : T('passation automatique coupée', 'auto handoff off')); }
   catch { say(T('échec de la demande', 'request failed')); }
 }
@@ -8184,7 +8193,7 @@ async function markSeen(it) {
   try { const r = await post(sx(it, '/api/ack?id=' + it.sessionId)); if (r && r.error) say(T('non marquée vue : ', 'not marked seen: ') + r.error); else { say(T('session marquée vue', 'session marked seen')); tick(); } } catch { say(T('échec de la demande', 'request failed')); }
 }
 async function markUnread(it) {
-  try { await post('/api/ack?id=' + it.sessionId + '&unseen=1'); say(T('session remise en non lue', 'session marked as unread')); tick(); } catch { say(T('échec de la demande', 'request failed')); }
+  try { await post(sx(it, '/api/ack?id=' + it.sessionId + '&unseen=1')); say(T('session remise en non lue', 'session marked as unread')); tick(); } catch { say(T('échec de la demande', 'request failed')); }
 }
 async function toggleFav(it) {
   const on = !favs.has(it.key); on ? favs.add(it.key) : favs.delete(it.key);
@@ -9171,15 +9180,13 @@ function actionsFor(it, ctx) {
     // « Nouvelle session » et ses amorces. Il n'écrit rien : jouable à distance en lecture seule, comme « freshReview ».
     if (!r.running && r.hd) add('takeover', T('🧑‍💻 Reprendre dans une session neuve', '🧑‍💻 Take over in a fresh session'), T('Ouvre le formulaire « Nouvelle session » prérempli avec la demande ' + refOf(r.hd) + ' et le dossier de ce run : une session vierge reprend le sujet, et les amorces du formulaire (cadrage, flux de travail du dépôt et ses options) s’y appliquent. Rien n’est lancé avant « Lancer » ; le lanceur n’en est pas informé.', 'Opens the "New session" form prefilled with request ' + refOf(r.hd) + ' and the folder of this run: a blank session takes the subject over, and the starters of the form (scoping, the repository’s workflow and its options) apply. Nothing is launched before "Launch"; the launcher is not told.'));
     add('launcher', T('Vue 🤖 Lanceur', '🤖 Launcher view'));
-  } else if (it.kind === 'peer') {
-    add('copy', T('Copier la commande de reprise', 'Copy the resume command'), it.resumeCmd || '');   // session d'un autre poste : ni onglet, ni fermeture, ni relance d'ici
-    write();
-    fav(); folder();
   } else if (it.headless) {
     fav(); folder();                           // automate sans terminal : ni onglet, ni réponse, ni fermeture
-  } else if (it.kind === 'open') {
-    const idle = it.status === 'idle';
-    if (!c.remote) add('focus', T('Afficher l\'onglet', 'Show the tab'), T('Met l’onglet de la session au premier plan  ( Entrée )', 'Brings the session tab to the front  ( Enter )'));
+  } else if (it.kind === 'open' || it.kind === 'peer') {
+    // Session d'un autre poste (far) : les mêmes gestes, par le relais. Restent sur la page de son poste : son onglet, et ce
+    // qui part de SA conversation ou d'un fichier de CE poste-ci (dérivation, session fille, retours de PR, sujet détaché, transfert).
+    const idle = it.status === 'idle', far = it.kind === 'peer';
+    if (!c.remote && !far) add('focus', T('Afficher l\'onglet', 'Show the tab'), T('Met l’onglet de la session au premier plan  ( Entrée )', 'Brings the session tab to the front  ( Enter )'));
     // Au travail seulement : Échap dans son terminal arrête le tour, la session reste ouverte et attend un message.
     if (it.status === 'busy' && c.interrupting) add('interrupt', T('Interruption…', 'Interrupting…'), '', { disabled: true, busy: true, why: T('Échap envoyé — la session s’arrête à la fin de l’action en cours', 'Esc sent — the session stops at the end of the current action') });
     else if (it.status === 'busy') add('interrupt', T('⏹ Interrompre', '⏹ Interrupt'), T('Arrête le tour en cours, comme Échap dans le terminal ; la session reste ouverte et attend ton message  ( Échap dans la zone de réponse vide )', 'Stops the current turn, like Esc in the terminal; the session stays open and waits for your message  ( Esc in the empty reply box )'));
@@ -9191,13 +9198,13 @@ function actionsFor(it, ctx) {
       : T('Rien à répondre : retire la pastille « réponse attendue » sans rien envoyer. Elle reviendra si la session redemande quelque chose.', 'Nothing to answer: removes the "reply awaited" pill without sending anything. It comes back if the session asks again.'));
     add('copy', T('Copier la commande de reprise', 'Copy the resume command'), it.resumeCmd || '');
     fav(); folder();
-    add('delegate', T('↘ Déléguer à une session fille', '↘ Delegate to a child session'), T('Ouvre le formulaire « Nouvelle session » pour confier une tâche à une session fille : elle part de ton seul message (ou de toute cette conversation, au choix), et sa réponse est tapée dans cette session-ci à la fin de son premier tour. Dans la liste, elle se range sous celle-ci.', 'Opens the "New session" form to hand a task to a child session: it starts from your message alone (or from this whole conversation, if you choose), and its reply is typed into this session when its first turn ends. In the list, it sits under this one.'));
-    add('fork', T('⑂ Nouvelle session à partir de celle-ci', '⑂ New session from this one'), T('Ouvre une NOUVELLE session qui reprend toute cette conversation (claude --resume … --fork-session) ; celle-ci n’est pas touchée  ( d )', 'Opens a NEW session that carries over this whole conversation (claude --resume … --fork-session); this one is not touched  ( d )'));
+    if (!far) add('delegate', T('↘ Déléguer à une session fille', '↘ Delegate to a child session'), T('Ouvre le formulaire « Nouvelle session » pour confier une tâche à une session fille : elle part de ton seul message (ou de toute cette conversation, au choix), et sa réponse est tapée dans cette session-ci à la fin de son premier tour. Dans la liste, elle se range sous celle-ci.', 'Opens the "New session" form to hand a task to a child session: it starts from your message alone (or from this whole conversation, if you choose), and its reply is typed into this session when its first turn ends. In the list, it sits under this one.'));
+    if (!far) add('fork', T('⑂ Nouvelle session à partir de celle-ci', '⑂ New session from this one'), T('Ouvre une NOUVELLE session qui reprend toute cette conversation (claude --resume … --fork-session) ; celle-ci n’est pas touchée  ( d )', 'Opens a NEW session that carries over this whole conversation (claude --resume … --fork-session); this one is not touched  ( d )'));
     // PR ouverte (ou d'état pas encore lu) : la faire relire par une session qui n'a pas écrit le code.
-    if (it.pr && !(it.prInfo && it.prInfo.state !== 'OPEN')) add('freshReview', T('🔎 Faire relire la PR par une session neuve', '🔎 Have the PR reviewed by a fresh session'), T('Ouvre le formulaire « Nouvelle session » prérempli : une session vierge, dans le même dossier, relit la PR #' + it.pr + ' sans avoir vu cette conversation. Rien n’est lancé avant « Lancer ».', 'Opens the "New session" form prefilled: a blank session, in the same folder, reviews PR #' + it.pr + ' without having seen this conversation. Nothing is launched before "Launch".'));
+    if (!far && it.pr && !(it.prInfo && it.prInfo.state !== 'OPEN')) add('freshReview', T('🔎 Faire relire la PR par une session neuve', '🔎 Have the PR reviewed by a fresh session'), T('Ouvre le formulaire « Nouvelle session » prérempli : une session vierge, dans le même dossier, relit la PR #' + it.pr + ' sans avoir vu cette conversation. Rien n’est lancé avant « Lancer ».', 'Opens the "New session" form prefilled: a blank session, in the same folder, reviews PR #' + it.pr + ' without having seen this conversation. Nothing is launched before "Launch".'));
     // PR ouverte : lui renvoyer ce que GitHub en dit (checks en échec, fils de revue non résolus). Mise en avant par son
     // libellé quand l'état déjà lu le dit (CI rouge, modifications demandées) ; les fils non résolus ne sont lus qu'au clic.
-    if (it.pr && it.prInfo && it.prInfo.state === 'OPEN') add('prFeedback', (it.prInfo.checks === 'ko' ? T('↩ Renvoyer la CI rouge et les retours de la PR', '↩ Send the red CI and the PR feedback back') : it.prInfo.review === 'changes' ? T('↩ Renvoyer les modifications demandées sur la PR', '↩ Send the changes requested on the PR back') : T('↩ Renvoyer les retours de la PR à la session', '↩ Send the PR feedback back to the session')),
+    if (!far && it.pr && it.prInfo && it.prInfo.state === 'OPEN') add('prFeedback', (it.prInfo.checks === 'ko' ? T('↩ Renvoyer la CI rouge et les retours de la PR', '↩ Send the red CI and the PR feedback back') : it.prInfo.review === 'changes' ? T('↩ Renvoyer les modifications demandées sur la PR', '↩ Send the changes requested on the PR back') : T('↩ Renvoyer les retours de la PR à la session', '↩ Send the PR feedback back to the session')),
       T('Lit sur GitHub les checks en échec de la PR #' + it.pr + ' (avec la fin du journal du job) et ses fils de revue non résolus, te dit ce qu’il a trouvé, puis les envoie à cette session dans un fichier. Rien n’est écrit sur GitHub.', 'Reads from GitHub the failed checks of PR #' + it.pr + ' (with the end of the job’s log) and its unresolved review threads, tells you what it found, then sends them to this session in a file. Nothing is written on GitHub.'));
     write();
     // Tour fini et déjà vu : le remettre « à relire » (l'inverse de « vu »), pour y revenir depuis « À traiter ».
@@ -9213,15 +9220,15 @@ function actionsFor(it, ctx) {
     if (c.handing) add('handoff', T('Passation demandée…', 'Handoff requested…'), '', { disabled: true, busy: true, why: T('la session écrit sa note de passation', 'the session is writing its handoff note') });
     else add('handoff', T('⇢ Passer la main à une session neuve', '⇢ Hand over to a fresh session'), T('La session écrit une note de passation (skill /handoff), une session neuve s’ouvre dans le même dossier et reprend à partir de cette note, puis celle-ci se ferme (reprenable depuis « Fermées »)', 'The session writes a handoff note (/handoff skill), a fresh session opens in the same folder and picks up from that note, then this one closes (reopenable from "Closed")'),
       idle ? null : { disabled: true, why: T('possible seulement quand la session est inactive', 'only possible when the session is idle') });
-    { const dg = c.delegation;   // { max, used } de l'état, ou null
+    if (!far) { const dg = c.delegation;   // { max, used } de l'état, ou null
       add('delegation', !dg ? T('↘ Mandat de délégation : non', '↘ Delegation mandate: off') : dg.used >= dg.max ? T('↘ Mandat de délégation : épuisé (' + dg.used + '/' + dg.max + ')', '↘ Delegation mandate: used up (' + dg.used + '/' + dg.max + ')') : T('↘ Mandat de délégation : oui (' + dg.used + '/' + dg.max + ')', '↘ Delegation mandate: on (' + dg.used + '/' + dg.max + ')'), T('Oui : cette session peut lancer d’elle-même jusqu’à 3 sessions filles (sd new … --delegated), quand une partie de son travail gagne à tourner à côté ; chacune lui rend compte et se range sous elle. Posé, un message le lui dit (mis en file si elle travaille). Retiré : elle ne peut plus en lancer, celles qui tournent continuent. Tombe au bout de 7 jours ; suit une passation.', 'On: this session may start up to 3 child sessions on its own (sd new … --delegated), when part of its work gains from running alongside; each reports back to it and sits under it. When set, a message tells it (queued if it is working). Removed: it cannot start more, those running go on. Expires after 7 days; follows a handoff.'), { on: !!c.delegation }); }
     add('handoffAuto', c.handoffAuto ? T('⟳ Passation auto : oui', '⟳ Auto handoff: on') : T('⟳ Passation auto : non', '⟳ Auto handoff: off'), T('Oui : au-delà du seuil rouge du contexte, la passation se fait seule dès que la session est au repos depuis 30 s, sans question en attente ; la case suit la session neuve', 'On: past the red context threshold, the handoff runs by itself once the session has been idle for 30 s with no pending question; the setting follows the fresh session'), { on: !!c.handoffAuto });
-    add('detach', T('⑃ Détacher un sujet dans une session neuve', '⑃ Detach a subject into a fresh session'), T('Pour une session qui porte plusieurs sujets : elle écrit une note sur UN sujet que tu nommes (skill /handoff), une session neuve s’ouvre dans le même dossier et le reprend. Cette session reste ouverte avec les autres', 'For a session that carries several subjects: it writes a note on ONE subject you name (/handoff skill), a fresh session opens in the same folder and picks it up. This session stays open with the others'),
+    if (!far) add('detach', T('⑃ Détacher un sujet dans une session neuve', '⑃ Detach a subject into a fresh session'), T('Pour une session qui porte plusieurs sujets : elle écrit une note sur UN sujet que tu nommes (skill /handoff), une session neuve s’ouvre dans le même dossier et le reprend. Cette session reste ouverte avec les autres', 'For a session that carries several subjects: it writes a note on ONE subject you name (/handoff skill), a fresh session opens in the same folder and picks it up. This session stays open with the others'),
       idle ? null : { disabled: true, why: T('possible seulement quand la session est inactive', 'only possible when the session is idle') });
-    if (c.team) add('transfer', T('📨 Transférer à un collègue', '📨 Hand over to a colleague'), T('La session écrit une note de passation (skill /handoff), envoyée au poste d’un collègue de l’équipe avec le dépôt, la branche et le commit — et la conversation complète si tu la joins ; il la lit puis ouvre une session dessus. Cette session reste ouverte', 'The session writes a handoff note (/handoff skill), sent to a team colleague’s machine with the repository, branch and commit — and the full conversation if you attach it; they read it, then open a session on it. This session stays open'),
+    if (c.team && !far) add('transfer', T('📨 Transférer à un collègue', '📨 Hand over to a colleague'), T('La session écrit une note de passation (skill /handoff), envoyée au poste d’un collègue de l’équipe avec le dépôt, la branche et le commit — et la conversation complète si tu la joins ; il la lit puis ouvre une session dessus. Cette session reste ouverte', 'The session writes a handoff note (/handoff skill), sent to a team colleague’s machine with the repository, branch and commit — and the full conversation if you attach it; they read it, then open a session on it. This session stays open'),
       idle ? null : { disabled: true, why: T('possible seulement quand la session est inactive', 'only possible when the session is idle') });
     // Onglet introuvable : la relance devient le geste principal (si elle est possible), sinon on retente l'onglet.
-    main = c.noTab && idle ? 'relaunch' : !c.remote ? 'focus' : null;
+    main = c.noTab && idle ? 'relaunch' : !c.remote && !far ? 'focus' : null;
   } else {
     // Réouverture demandée, session pas encore listée ouverte : le bouton le dit (et tourne) au lieu de se reproposer.
     if (c.reopening) add('reopen', T('Réouverture en cours…', 'Reopening…'), '', { disabled: true, busy: true, why: T('nouvel onglet en cours d’ouverture — la session s’affiche ici dès qu’elle est listée', 'new tab opening — the session shows here as soon as it is listed') });
@@ -9308,7 +9315,7 @@ const ACTIONS_IN_VIEW = new Set(['seen', 'focus', 'interrupt', 'fav', 'close', '
 function closeActionMenus() { for (const p of document.querySelectorAll('.ampop')) { p.hidden = true; const t = p.previousElementSibling; if (t) t.setAttribute('aria-expanded', 'false'); } }
 document.addEventListener('click', e => { if (!e.target.closest || !e.target.closest('.amenu')) closeActionMenus(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.querySelector('.ampop:not([hidden])')) { closeActionMenus(); e.stopPropagation(); } }, true);
-const actionCtx = it => ({ noTab: noTab.has(it.key), canWrite, snoozed: !!snoozeOf(it), remote: !!REMOTE, handoffAuto: handoffOf(it.sessionId, data && data.handoffs).auto, delegation: ((data && data.delegations) || {})[String(it.sessionId || '').toLowerCase()] || null, team: teamOn(), reopening: it.kind === 'closed' && reopenPending(it.sessionId), closing: closingOf(it), interrupting: interruptingOf(it), handing: handoffAsk(it.sessionId, handoffOf(it.sessionId, data && data.handoffs).out, Date.now()) });
+const actionCtx = it => ({ noTab: noTab.has(it.key), canWrite, snoozed: !!snoozeOf(it), remote: !!REMOTE, handoffAuto: handoffOf(it.sessionId, hostOf(it, data).handoffs).auto, delegation: ((data && data.delegations) || {})[String(it.sessionId || '').toLowerCase()] || null, team: teamOn(), reopening: it.kind === 'closed' && reopenPending(it.sessionId), closing: closingOf(it), interrupting: interruptingOf(it), handing: handoffAsk(it.sessionId, handoffOf(it.sessionId, hostOf(it, data).handoffs).out, Date.now()) });
 
 // ── Recherche dans les conversations ──
 // Dès 3 caractères dans la recherche, le panneau de droite liste les passages des conversations (index plein
@@ -13071,7 +13078,7 @@ function move(delta) {
 // brouillon commencé ne part pas avec une session arrêtée par mégarde) et session de ce poste au travail ; sinon elle
 // sort de la zone, comme avant. PURE (testée).
 function escInReply(it, value, write) {
-  return write && it && it.kind === 'open' && it.status === 'busy' && !String(value || '').trim() ? 'interrupt' : 'blur';
+  return write && it && (it.kind === 'open' || it.kind === 'peer') && it.status === 'busy' && !String(value || '').trim() ? 'interrupt' : 'blur';
 }
 // Vrai si l'élément reçoit la frappe : zone de texte, champ de saisie, liste, contenu éditable. Les raccourcis à une
 // lettre ne doivent jamais s'y déclencher (cases à cocher, boutons et radios ne comptent pas).
@@ -13108,7 +13115,7 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendReply(); }
     else if (e.key === 'Escape') { const it = selected && byKey(selected); if (escInReply(it, document.activeElement.value, canWrite) === 'interrupt') { e.preventDefault(); interrupt(it); } else document.activeElement.blur(); }
     else if (e.key === 'Tab' && !e.shiftKey && !document.activeElement.value && suggestion && suggestKey === selected) { if (fillSuggestion()) e.preventDefault(); }
-    else if (e.key === 'Tab' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) { const it = selected && byKey(selected); if (canWrite && it && it.kind === 'open') { e.preventDefault(); cycleMode(it); } }
+    else if (e.key === 'Tab' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) { const it = selected && byKey(selected); if (canWrite && isLive(it)) { e.preventDefault(); cycleMode(it); } }
     return;
   }
   if (document.activeElement && document.activeElement.id === 'dlgother') return;   // réponse libre : gérée par son champ
