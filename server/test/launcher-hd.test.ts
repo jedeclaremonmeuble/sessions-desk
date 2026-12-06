@@ -23,7 +23,7 @@ describe('hdSummary : ce que l\'en-tête affiche, rien de plus', () => {
     expect(hdSummary(TICKET)).toEqual({
       hd: 111111, title: 'Afficher le fuseau horaire', requester: 'MARTIN Camille', createdAt: '2026-11-19T12:52:00.815874',
       status: 'New', priority: 'Medium', assignee: 'abc', kind: 'Idee', domain: null, severity: null, owners: [], clients: 1,
-      teamsUrl: 'https://teams.microsoft.com/l/message/1', description: 'Le problème :\n\n  client en Chine',
+      teamsUrl: 'https://teams.microsoft.com/l/message/1', questionsUrl: null, description: 'Le problème :\n\n  client en Chine',
       exchanges: [
         { id: 1, type: 'PublicResponse', date: '2026-11-19T13:00:00', author: 'MARTIN Camille', requester: true, teams: true, files: 1, text: 'Précision' },
         { id: 2, type: 'InternalNote', date: '2026-11-19T14:00:00', author: 'sam', requester: false, teams: false, files: 0, text: 'Vu,\n\nje regarde' },
@@ -38,6 +38,11 @@ describe('hdSummary : ce que l\'en-tête affiche, rien de plus', () => {
     expect(String(s.description)).toHaveLength(4000);
     expect(String(s.description).endsWith('…')).toBe(true);
     expect(s.teamsUrl).toBeNull(); expect(s.requester).toBeNull(); expect(s.clients).toBe(0); expect(s.kind).toBeNull();
+  });
+  test('fil des questions : gardé sur teams.microsoft.com seulement, absent = null', () => {
+    expect(hdSummary({ ...TICKET, questionsUrl: ' https://teams.microsoft.com/l/chat/1 ' })!.questionsUrl).toBe('https://teams.microsoft.com/l/chat/1');
+    expect(hdSummary({ ...TICKET, questionsUrl: 'https://example.com/l/chat/1' })!.questionsUrl).toBeNull();
+    expect(hdSummary({ ...TICKET, questionsUrl: 7 })!.questionsUrl).toBeNull();
   });
   test('PR liées au ticket : adresses de PR GitHub seulement, sans doublon', () => {
     const prs = ['https://github.com/exemple/depot/pull/42', 'https://github.com/exemple/depot/pull/42/', ' https://github.com/exemple/depot/pull/43 ',

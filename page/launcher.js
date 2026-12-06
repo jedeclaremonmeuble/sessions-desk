@@ -1406,6 +1406,7 @@ function hdBox(hd, h) {
   const link = (txt, url) => { const a = el('a', null, txt); a.href = url; a.target = '_blank'; a.rel = 'noopener'; return a; };
   { const t = tk(), u = t ? tkUrl(h.hd, t) : ''; if (u) line.append(' · ', link(((t && t.label) || 'Ticket') + ' ↗', u)); }
   if (h.teamsUrl) line.append(' · ', withLogo(link('Teams ↗', h.teamsUrl), 'teams'));
+  if (h.questionsUrl) { const a = withLogo(link(T('Questions ↗', 'Questions ↗'), h.questionsUrl), 'teams'); a.title = T('Le fil où les questions de la demande sont posées', 'The chat where the questions of this request are asked'); line.append(' · ', a); }
   box.append(line);
   if (h.description) { const d = el('div', 'hdd', h.description); d.title = T('Description de la demande', 'Request description'); box.append(d); }
   return box;

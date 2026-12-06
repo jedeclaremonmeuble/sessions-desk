@@ -29,6 +29,7 @@
 //     "status": "…", "priority": "…", "kind": "…", "domain": "…", "severity": "…",   // libellés de l'outil, affichés tels quels
 //     "clients": 1,                          // nombre de clients liés
 //     "teamsUrl": "https://teams.microsoft.com/…",   // le fil de discussion du ticket, s'il en a un
+//     "questionsUrl": "https://teams.microsoft.com/…",   // le fil où ses questions en attente sont posées, s'il en a un
 //     "prs": ["https://github.com/org/depot/pull/42"],   // les PR liées au ticket ; une mergée le dit livré
 //     "people": [ { "name": "MARTIN Camille", "role": "requester" } ],   // qui le ticket concerne : `requester` (l'a
 //                                            // ouvert), `owner` (répond de son domaine), `follower` (le suit)
@@ -67,7 +68,7 @@ export function ticketPeople(raw: unknown): TicketPerson[] | null {
 /** Un ticket, tel que le contrat de lecture l'écrit (voir l'en-tête du fichier). */
 export interface TicketDoc { id: number | string; title?: string | null; description?: string | null; requester?: string | null; assignee?: string | null;
   createdAt?: string | null; prs?: string[] | null; status?: string | null; priority?: string | null; kind?: string | null; domain?: string | null; severity?: string | null;
-  clients?: number; teamsUrl?: string | null; people?: TicketPerson[] | null; exchanges?: TicketExchange[] }
+  clients?: number; teamsUrl?: string | null; questionsUrl?: string | null; people?: TicketPerson[] | null; exchanges?: TicketExchange[] }
 
 /** La réponse de la commande de lecture : l'objet du contrat, ou null si ce n'en est pas un. Les champs ne sont pas
  *  validés ici : chaque lecteur garde ce qu'il affiche. PURE. */

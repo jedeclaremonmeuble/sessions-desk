@@ -305,13 +305,15 @@ export function hdSummary(j: unknown): Obj | null {
   // La description ENTIÈRE, paragraphes gardés : la lire ne doit pas obliger à ouvrir le ticket.
   const desc = hdText(t.description);
   const teams = s(t.teamsUrl);
+  // Les deux fils d'un ticket : sa discussion, et celui où ses questions en attente sont posées. Même garde d'adresse.
+  const chat = (u: string | null): string | null => (u && u.startsWith('https://teams.microsoft.com/') ? u : null);
   return {
     hd: id, title: s(t.title), requester, createdAt: s(t.createdAt), status: s(t.status), priority: s(t.priority),
     assignee: s(t.assignee), kind: s(t.kind), domain: s(t.domain), severity: s(t.severity),
     // Les responsables du domaine (`people`, rôle `owner`) : qui répond du sujet, à côté de qui traite le ticket.
     owners: (ticketPeople(t.people) ?? []).filter((p) => p.role === 'owner').map((p) => p.name),
     clients: count(t.clients),
-    teamsUrl: teams && teams.startsWith('https://teams.microsoft.com/') ? teams : null,
+    teamsUrl: chat(teams), questionsUrl: chat(s(t.questionsUrl)),
     description: desc || null,
     exchanges: hdExchanges(t.exchanges, requester),
     // Les PR liées au ticket : une mergée dit la demande livrée hors du lanceur (outside-prs.ts).
