@@ -229,7 +229,9 @@ longer explanations.
   enters plan mode whatever its current mode, reads and proposes a plan, and changes nothing before you approve it
   in its dialog. With an empty box it only switches the session to plan mode. The "New session" form has the same
   as a box, **Start in plan mode**, kept in a draft. Neither applies to a message that already starts with a
-  command. Shift+Tab in the reply box still cycles through the permission modes, as in the terminal.
+  command. The mode tag of a session's header does it in one click too: it sends `/plan` alone (normal mode gets a
+  tag of its own there; a session already in plan mode has nothing to click). Shift+Tab in the reply box still
+  cycles through the permission modes, as in the terminal.
 - **Model for one session** — switch the model of a running session without touching the default for the next
   ones: the server drives the `/model` menu of the terminal and picks "this session only".
 - **Terminal menus** — a menu left open in the terminal (`/mcp`, `/permissions`, `/config`…) is shown in the page

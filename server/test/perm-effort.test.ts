@@ -52,8 +52,8 @@ describe('ce que le serveur garde d’une session', () => {
 describe('page', () => {
   const js = pageSource().replace(/\r\n/g, '\n');
   const grab = (name: string): string => { const m = js.match(new RegExp('\\nfunction ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n')); if (!m) throw new Error(name + ' introuvable dans la page'); return m[0]; };
-  const { permTag, effortLabel } = new Function('const T = (fr, en) => fr;' + grab('permTag') + grab('effortLabel') + '\nreturn { permTag, effortLabel };')() as
-    { permTag: (m: unknown) => { text: string; tip: string; cls: string } | null; effortLabel: (e: unknown) => string };
+  const { permTag, permTagAct, effortLabel } = new Function('const T = (fr, en) => fr;' + grab('permTag') + grab('permTagAct') + grab('effortLabel') + '\nreturn { permTag, permTagAct, effortLabel };')() as
+    { permTag: (m: unknown) => { text: string; tip: string; cls: string } | null; permTagAct: (m: unknown, can: boolean) => { text: string; tip: string; cls: string; hint: string } | null; effortLabel: (e: unknown) => string };
 
   test('mode par défaut, ou pas de mode : rien', () => {
     for (const m of ['default', '', null, undefined]) expect(permTag(m)).toBeNull();
@@ -66,6 +66,17 @@ describe('page', () => {
   });
   test('mode inconnu de la page : montré tel quel', () => {
     expect(permTag('nouveauMode')).toMatchObject({ text: 'nouveauMode', cls: 'cl' });
+  });
+  test('étiquette cliquable : un clic passe en mode plan, depuis tout mode connu du transcript sauf le mode plan', () => {
+    expect(permTagAct('bypassPermissions', true)).toMatchObject({ text: '⚠ sans permissions', cls: 'pending', hint: expect.stringContaining('/plan') });
+    expect(permTagAct('acceptEdits', true)).toMatchObject({ text: '✎ modifications acceptées' });
+    expect(permTagAct('default', true)).toMatchObject({ text: 'mode normal', cls: 'cl', tip: expect.stringContaining('Mode de permission du dernier tour') });
+  });
+  test('rien à cliquer : déjà en mode plan, mode pas encore connu, ou page en lecture seule', () => {
+    expect(permTagAct('plan', true)).toBeNull();
+    for (const m of ['', null, undefined]) expect(permTagAct(m, true)).toBeNull();
+    expect(permTagAct('bypassPermissions', false)).toBeNull();
+    expect(permTagAct('default', false)).toBeNull();
   });
   test('effort : libellé connu, sinon le mot du transcript', () => {
     expect(effortLabel('medium')).toBe('effort moyen');
