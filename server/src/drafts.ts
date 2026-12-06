@@ -16,6 +16,8 @@ export interface Draft {
   forkNote?: true;
   /** La fille rendra compte à la session source à la fin de son premier tour (report-back.ts). */
   forkReport?: true;
+  /** Case « Démarrer en mode plan » cochée : la page ouvrira le premier message par `/plan` au lancement. */
+  plan?: true;
   createdAt: number; updatedAt: number;
 }
 
@@ -53,7 +55,7 @@ export function cleanDraft(raw: unknown): Omit<Draft, 'id' | 'createdAt' | 'upda
     attachments.push({ name, path, img: r.img === true, size: num(r.size), pasted: num(r.pasted) });
   }
   if (!cwd && !prompt.trim() && !attachments.length && !forkFrom) return T('brouillon vide', 'empty draft');
-  return { cwd, prompt, model, branch, forkFrom, forkTitle, tags, attachments, ...(forkFrom && o.forkNote === true ? { forkNote: true as const } : {}), ...(forkFrom && o.forkReport === true ? { forkReport: true as const } : {}) };
+  return { cwd, prompt, model, branch, forkFrom, forkTitle, tags, attachments, ...(forkFrom && o.forkNote === true ? { forkNote: true as const } : {}), ...(forkFrom && o.forkReport === true ? { forkReport: true as const } : {}), ...(o.plan === true ? { plan: true as const } : {}) };
 }
 
 /** Fichier des brouillons (liste, du plus récemment modifié au plus ancien). Relu s'il a changé (autre serveur du poste). */
@@ -101,6 +103,7 @@ export class Drafts {
     const at = this.now();
     if (i >= 0) {
       const d = { ...this.#list[i]!, ...c, updatedAt: at };
+      if (!c.plan) delete d.plan;                         // case décochée depuis : l'ancienne valeur ne survit pas
       this.#list.splice(i, 1); this.#list.unshift(d);
       this.#write(); return { id: d.id };
     }

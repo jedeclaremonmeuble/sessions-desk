@@ -225,6 +225,11 @@ longer explanations.
 - **Slash commands** — type `/` in the reply box for the menu of the session’s commands (built-in, your skills and
   commands, the project’s, enabled plugins), with a warning for those that open a menu, cannot be undone or change
   a lasting setting. A mistyped command is refused instead of running its closest match.
+- **Plan mode in one gesture** — **📋 Plan** beside "Send" (Alt+Enter) sends the reply behind `/plan`: the session
+  enters plan mode whatever its current mode, reads and proposes a plan, and changes nothing before you approve it
+  in its dialog. With an empty box it only switches the session to plan mode. The "New session" form has the same
+  as a box, **Start in plan mode**, kept in a draft. Neither applies to a message that already starts with a
+  command. Shift+Tab in the reply box still cycles through the permission modes, as in the terminal.
 - **Model for one session** — switch the model of a running session without touching the default for the next
   ones: the server drives the `/model` menu of the terminal and picks "this session only".
 - **Terminal menus** — a menu left open in the terminal (`/mcp`, `/permissions`, `/config`…) is shown in the page
