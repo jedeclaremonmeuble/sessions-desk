@@ -120,6 +120,8 @@
                   "person": { "type": "string", "description": "Name of the people property that must name `me`. Absent: every row." },
                   "status": { "type": "string", "description": "Name of the status (or select) property. Absent: the first status property." },
                   "todo": { "type": "array", "items": { "type": "string" }, "maxItems": 20, "description": "Values of the status that mean \"to do\". Absent or empty: every value." },
+                  "tag": { "type": "string", "description": "Name of a select or multi-select property the rows are filtered by, with `tags`. Absent: no such filter." },
+                  "tags": { "type": "array", "items": { "type": "string" }, "maxItems": 20, "description": "Values of the `tag` property: a row is kept when it carries one of them at least. Absent or empty: no such filter." },
                   "cwd": { "type": "string", "description": "Folder where a session opened on a row of this base starts." },
                   "model": { "type": "string", "description": "Model of that session. Absent: the default one." },
                   "started": { "type": "string", "maxLength": 80, "description": "Status value written to the row when a session has received it, if the row still carries a `todo` value. Absent: nothing is written to Notion." },

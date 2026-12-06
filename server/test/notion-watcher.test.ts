@@ -28,7 +28,7 @@ describe('réglages', () => {
   test('éteint par défaut ; une base sans id lisible est ignorée, un doublon aussi', () => {
     expect(parseNotionConfig(undefined)).toEqual({ enabled: false, me: '', everyMinutes: 5, pages: [], comments: false, commentsOpen: false, bases: [], serverUrl: 'http://localhost:8765' });
     const c = parseNotionConfig({ enabled: true, everyMinutes: 500, bases: [{ id: 'x' }, { id: BASE, cwd: 'C:\\code\\depot\\' }, { id: BASE }], serverUrl: 'javascript:alert(1)' });
-    expect(c.bases).toEqual([{ id: BASE, label: '', person: '', status: '', todo: [], cwd: 'C:\\code\\depot', model: '', started: '', done: '', open: false, openMax: 5 }]);
+    expect(c.bases).toEqual([{ id: BASE, label: '', person: '', status: '', todo: [], tag: '', tags: [], cwd: 'C:\\code\\depot', model: '', started: '', done: '', open: false, openMax: 5 }]);
     expect(c.everyMinutes).toBe(60); expect(c.serverUrl).toBe('http://localhost:8765');
   });
 });
@@ -48,6 +48,19 @@ describe('une ligne', () => {
   test('sans filtre de personne ni d\'état, toute ligne est retenue ; hors base, jamais', () => {
     expect(rowOf(page(P1, 'x', 'Fait', []), { ...base, person: '', todo: [] }, ME)!.todo).toBe(true);
     expect(rowOf(page(P1, 'x', 'À faire'), null, ME)).toMatchObject({ todo: false, status: 'À faire', base: '' });
+  });
+  test('avec `tag` et `tags`, une ligne n’est retenue que si elle porte une de ces étiquettes', () => {
+    const base = cfg().bases[0]!, by = { ...base, tag: 'Thèmes', tags: ['Site', 'dette'] };
+    const tagged = (prop: unknown) => { const p = page(P1, 'x', 'À faire'); return { ...p, properties: { ...p.properties, 'Thèmes': prop } }; };
+    expect(rowOf(tagged({ type: 'multi_select', multi_select: [{ name: 'Mobile' }, { name: 'DETTE' }] }), by, ME)!.todo).toBe(true);
+    expect(rowOf(tagged({ type: 'multi_select', multi_select: [{ name: 'Mobile' }] }), by, ME)!.todo).toBe(false);
+    expect(rowOf(tagged({ type: 'multi_select', multi_select: [] }), by, ME)!.todo).toBe(false);
+    expect(rowOf(tagged({ type: 'select', select: { name: 'site' } }), by, ME)!.todo).toBe(true);
+    expect(rowOf(tagged({ type: 'select', select: null }), by, ME)!.todo).toBe(false);
+    expect(rowOf(page(P1, 'x', 'À faire'), by, ME)!.todo).toBe(false);                       // la propriété manque : écartée
+    expect(rowOf(page(P1, 'x', 'À faire'), { ...by, tags: [] }, ME)!.todo).toBe(true);       // un réglage sur deux : pas de filtre
+    expect(rowOf(page(P1, 'x', 'À faire'), { ...by, tag: '' }, ME)!.todo).toBe(true);
+    expect(parseNotionConfig({ bases: [{ id: BASE, tag: ' Thèmes ', tags: ['Site', '', 3, 'dette'] }] }).bases[0]).toMatchObject({ tag: 'Thèmes', tags: ['Site', 'dette'] });
   });
   test('ce qui n\'est pas une page n\'est pas une ligne ; une adresse qui n\'est pas https est écartée', () => {
     expect(rowOf({ object: 'database', id: P1 }, base, ME)).toBeNull();

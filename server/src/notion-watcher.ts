@@ -15,7 +15,8 @@
 //                  "todo": ["À faire"], "cwd": "C:\\code\\depot", "model": "" } ] }
 // `person` : la propriété « personne » qui doit nommer `me` (absente : toutes les lignes) ; `status` : la propriété
 // d'état (absente : la première de type état) ; `todo` : ses valeurs qui valent « à faire » (absente : toutes) ;
-// `cwd`, `model` : le dossier et le modèle de la session ouverte sur une ligne de cette base.
+// `cwd`, `model` : le dossier et le modèle de la session ouverte sur une ligne de cette base. `tag` et `tags` : une
+// propriété de type liste ou liste multiple, et celles de ses valeurs qui retiennent la ligne (absentes : toutes).
 //
 // TÂCHE : une ligne retenue par le filtre de sa base. « à traiter » tant que l'utilisateur ne l'a pas pointée « Vu »
 // depuis sa dernière modification et qu'aucune session ne la tient ; « en cours » quand une session la tient.
@@ -73,6 +74,7 @@ import { fileURLToPath } from 'node:url';
 
 /** Une base suivie. */
 export interface NotionBase { id: string; label: string; person: string; status: string; todo: string[]; cwd: string; model: string;
+  /** Filtre par étiquette : la propriété (liste ou liste multiple) et les valeurs dont une au moins retient la ligne. L'un des deux vide : pas de filtre. */ tag: string; tags: string[];
   /** Une nouvelle ligne à traiter ouvre sa session toute seule ; `openMax` par 24 h. */ open: boolean; openMax: number;
   /** Valeurs d'état écrites par l'intégration : quand une session prend la ligne, quand son travail est mergé. Vides : rien n'est écrit. */ started: string; done: string }
 export interface NotionConfig { enabled: boolean; me: string; everyMinutes: number; bases: NotionBase[]; serverUrl: string;
@@ -102,7 +104,8 @@ export function parseNotionConfig(raw: unknown): NotionConfig {
     const b = isObj(x) ? x : {}, id = notionId(b.id);
     if (!id || bases.some((o) => o.id === id) || bases.length >= MAX_BASES) continue;
     const todo = (Array.isArray(b.todo) ? b.todo : []).map((t) => str(t, 80)).filter(Boolean).slice(0, 20);
-    bases.push({ id, label: str(b.label, 80), person: str(b.person, 80), status: str(b.status, 80), todo, cwd: str(b.cwd, 400).replace(/[\\/]+$/, ''), model: str(b.model, 80),
+    const tags = (Array.isArray(b.tags) ? b.tags : []).map((t) => str(t, 80)).filter(Boolean).slice(0, 20);
+    bases.push({ id, label: str(b.label, 80), person: str(b.person, 80), status: str(b.status, 80), todo, tag: str(b.tag, 80), tags, cwd: str(b.cwd, 400).replace(/[\\/]+$/, ''), model: str(b.model, 80),
       started: str(b.started, 80), done: str(b.done, 80), open: b.open === true, openMax: Number.isFinite(Number(b.openMax)) && b.openMax !== null && b.openMax !== '' ? Math.min(50, Math.max(1, Math.round(Number(b.openMax)))) : 5 });
   }
   const every = Number(m.everyMinutes);
@@ -115,7 +118,7 @@ export function parseNotionConfig(raw: unknown): NotionConfig {
 
 /** Une ligne d'une base, telle que la page la montre. Jamais le contenu de la page. */
 export interface Task { pageId: string; base: string; baseLabel: string; title: string; url: string; status: string; people: string[]; editedAt: number; createdAt: number;
-  /** Retenue par le filtre de sa base (personne, état). Une page confiée qui n'y est plus reste connue, sans l'être. */
+  /** Retenue par le filtre de sa base (personne, état, étiquette). Une page confiée qui n'y est plus reste connue, sans l'être. */
   todo: boolean; /** Supprimée ou archivée dans Notion. */ gone?: boolean }
 
 const plain = (rich: unknown): string => (Array.isArray(rich) ? rich : []).map((r) => (isObj(r) && typeof r.plain_text === 'string' ? r.plain_text : '')).join('').replace(/\s+/g, ' ').trim();
@@ -123,19 +126,25 @@ const ms = (v: unknown): number => { const t = typeof v === 'string' ? Date.pars
 
 /** Une page de l'API → sa ligne. `base` null : une page hors de toute base suivie (confiée à la main).
  *  Titre : sa propriété de type titre. État : la propriété `status` de la base (type état ou liste), à défaut la
- *  première de type état. Personnes : la propriété `person` de la base. null : ce n'est pas une page. PURE. */
+ *  première de type état. Personnes : la propriété `person` de la base. Étiquette : avec `tag` et `tags`, la ligne
+ *  n'est retenue que si cette propriété porte une de ces valeurs. null : ce n'est pas une page. PURE. */
 export function rowOf(page: unknown, base: NotionBase | null, me: string): Task | null {
   const p = isObj(page) ? page : null, id = p ? notionId(p.id) : null;
   if (!p || !id || p.object !== 'page') return null;
   const props = isObj(p.properties) ? p.properties : {};
   let title = '', status = '', firstStatus = '';
   const people: string[] = []; let mine = !base?.person || !me;
+  const byTag = !!base?.tag && base.tags.length > 0; let tagged = !byTag;
   for (const [name, v] of Object.entries(props)) {
     if (!isObj(v)) continue;
     if (v.type === 'title') title = plain(v.title).slice(0, 300);
     const val = v.type === 'status' && isObj(v.status) ? str(v.status.name, 80) : v.type === 'select' && isObj(v.select) ? str(v.select.name, 80) : '';
     if (v.type === 'status' && !firstStatus) firstStatus = val;
     if (base?.status && name === base.status) status = val;
+    if (byTag && name === base!.tag) {
+      const names = v.type === 'multi_select' && Array.isArray(v.multi_select) ? v.multi_select.map((o) => (isObj(o) ? str(o.name, 80) : '')) : [val];
+      tagged = names.some((n) => !!n && base!.tags.some((t) => t.toLowerCase() === n.toLowerCase()));
+    }
     if (base?.person && name === base.person && Array.isArray(v.people)) for (const u of v.people) {
       if (!isObj(u)) continue;
       if (me && notionId(u.id) === me) mine = true;
@@ -146,7 +155,7 @@ export function rowOf(page: unknown, base: NotionBase | null, me: string): Task 
   const gone = p.archived === true || p.in_trash === true;
   const wanted = !base?.todo.length || base.todo.some((t) => t.toLowerCase() === status.toLowerCase());
   return { pageId: id, base: base?.id ?? '', baseLabel: base?.label ?? '', title: title || '(sans titre)', url: /^https:\/\//.test(str(p.url, 400)) ? str(p.url, 400) : '',
-    status, people, editedAt: ms(p.last_edited_time), createdAt: ms(p.created_time), todo: !!base && mine && wanted && !gone, ...(gone ? { gone: true } : {}) };
+    status, people, editedAt: ms(p.last_edited_time), createdAt: ms(p.created_time), todo: !!base && mine && wanted && tagged && !gone, ...(gone ? { gone: true } : {}) };
 }
 
 /** Une page confiée à une session. `fresh` : la session est à ouvrir (dans `cwd`, avec `model`) ; `deliveredAt` : la
@@ -810,7 +819,7 @@ async function main(argv: string[]): Promise<number> {
     try {
       const r = await api()<{ results?: { id?: string; title?: unknown; properties?: Record<string, { type?: string }> }[] }>('POST', '/search', { filter: { property: 'object', value: 'database' }, page_size: 100 });
       for (const b of r.results ?? []) {
-        const props = Object.entries(b.properties ?? {}).filter(([, v]) => ['people', 'status', 'select'].includes(v.type ?? '')).map(([n, v]) => `${n} (${v.type === 'people' ? 'personne' : v.type === 'status' ? 'état' : 'liste'})`);
+        const props = Object.entries(b.properties ?? {}).filter(([, v]) => ['people', 'status', 'select', 'multi_select'].includes(v.type ?? '')).map(([n, v]) => `${n} (${v.type === 'people' ? 'personne' : v.type === 'status' ? 'état' : v.type === 'multi_select' ? 'liste multiple' : 'liste'})`);
         console.log(`${b.id}  ${plain(b.title) || '(sans nom)'}${props.length ? `  —  ${props.join(', ')}` : ''}`);
       }
       if (!(r.results ?? []).length) console.log('Aucune base : partager une base avec l\'intégration (menu « … » de la base, « Connexions »).');
