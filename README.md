@@ -2091,6 +2091,16 @@ An edit seen while the session is working is taken to be its own and is not repo
 under your name, so nothing else tells its edits from a colleague's. Untick "tell it when the page is edited" for a
 one-time delivery: the link drops once the page is delivered. A page deleted in Notion is reported once.
 
+**Comments and mentions.** With `"comments": { "enabled": true }`, each pass reads the comments of the pages it
+knows: the rows kept, the pages handed over, and the pages you list in `pages` (addresses or ids of pages followed
+outside any database, 30 at most) — the 40 most recently edited. The integration needs the "read comments"
+capability. A page where someone is waiting for you moves to "Your turn to reply" at the top of the screen, with its
+last comments: someone else has the last word of a discussion, and either mentions you or writes after one of your
+comments. "Seen" clears it until the next comment. The comments of a page a session holds are delivered to that
+session when it is idle, once each, three at most per message — those written by other people only, since a session
+comments under your name. Notion's API does not expose your notifications: a mention on a page the watcher does not
+know is not seen, which is what `pages` is for. Resolved discussions are not returned by the API.
+
 Nothing is written to Notion, and the server itself never calls Notion: a watcher does, with the token of an
 **internal integration** you create in your workspace. The integration only sees the databases and pages you share
 with it (menu "…" of the database, "Connections"), which is what bounds the module.
