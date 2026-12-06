@@ -6002,14 +6002,18 @@ function draftHeard(key, text) {
 }
 // Occupé DÈS l'entrée : la liste des commandes et les confirmations s'attendent, et un second Entrée (ou un clic sur
 // « Envoyer ») pendant ce temps enverrait le texte deux fois.
-async function mosaicReply(it) {
+// plan (bouton « 📋 Plan » de la tuile, Alt+Entrée) : le message part derrière « /plan » (planLine) ; zone vide, la
+// commande seule, qui ne fait que passer la session en mode plan.
+async function mosaicReply(it, plan = false) {
   const ta = mosaicArea(it.key); if (!ta || mosaicReplyBusy) return;
+  const value = plan ? planLine(ta.value) : ta.value;
+  if (value === null) { mosaicNote(T('Mode plan : le message est déjà une commande — envoie-la telle quelle, ou retire-la.', 'Plan mode: the message is already a command — send it as it is, or remove it.')); return; }
   mosaicReplyBusy = true; ta.disabled = true;
   let text = null;
   try {
-    const slash = /^\s*\//.test(ta.value), ck = cmdKey(it);
+    const slash = /^\s*\//.test(value), ck = cmdKey(it);
     if (slash) await loadCommands(ck);
-    const r = mosaicReplyText(ta.value, knownCommands(ck));
+    const r = mosaicReplyText(value, knownCommands(ck));
     if (r.refuse === 'empty') return;
     if (r.refuse === 'menu') { mosaicNote(T(r.name + ' ouvre un menu dans le terminal : lance-la depuis le détail de la session, où il se pilote au pavé de touches.', r.name + ' opens a menu in the terminal: launch it from the detail of the session, where you drive it with the key pad.')); return; }
     if (r.refuse === 'nolist') { mosaicNote(T('Liste des commandes de cette session illisible : lance la commande depuis le détail de la session.', 'This session’s command list could not be read: launch the command from the detail of the session.')); return; }
@@ -6038,14 +6042,17 @@ function mosaicReplyBox(it) {
   ta.placeholder = T('Ta réponse… — Entrée pour envoyer · Maj+Entrée : à la ligne · Échap : refermer', 'Your reply… — Enter to send · Shift+Enter: new line · Esc: close');
   ta.addEventListener('input', () => { draftSave(sessionStorage, it.key, ta.value); draftTell(it.key, ta.value); });
   ta.addEventListener('keydown', e => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.stopPropagation(); mosaicReply(it); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.stopPropagation(); mosaicReply(it, e.altKey); }   // Alt+Entrée : en mode plan
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); mosaicReplying.delete(it.key); mosaicNodes.delete(it.key); renderMosaic(); }
   });
   recallAttach(ta, () => byKey(it.key) || it);
+  // 📋 Plan : comme dans le détail de la session — le message part en mode plan ; zone vide, la session change seulement de mode.
+  const pl = el('button', null, '📋 Plan'); pl.onclick = e => { e.stopPropagation(); mosaicReply(it, true); };
+  pl.title = T('Envoie le message en mode plan (/plan) : la session lit et propose un plan, elle ne modifie rien avant ton accord. Zone vide : passe seulement la session en mode plan.  ( Alt+Entrée )', 'Sends the message in plan mode (/plan): the session reads and proposes a plan, it changes nothing before you agree. Empty box: only switches the session to plan mode.  ( Alt+Enter )');
   const go = el('button', 'primary', T('Envoyer', 'Send')); go.onclick = e => { e.stopPropagation(); mosaicReply(it); };
   const no = el('button', null, T('Annuler', 'Cancel')); no.title = T('Refermer la zone de réponse sans rien envoyer (le brouillon est gardé)  ( Échap )', 'Close the reply box without sending anything (the draft is kept)  ( Esc )');
   no.onclick = e => { e.stopPropagation(); mosaicReplying.delete(it.key); mosaicNodes.delete(it.key); renderMosaic(); };
-  row.append(no, go); box.append(ta, row);
+  row.append(no, pl, go); box.append(ta, row);
   requestAnimationFrame(() => growArea(ta));
   return box;
 }
