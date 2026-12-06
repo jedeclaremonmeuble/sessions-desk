@@ -26,7 +26,11 @@
           "person": "Assignee",
           "status": "Status",
           "todo": ["To do"],
-          "cwd": "C:\\code\\my-repo"
+          "cwd": "C:\\code\\my-repo",
+          "open": false,
+          "openMax": 5,
+          "started": "In progress",
+          "done": "Done"
         }
       ]
     },

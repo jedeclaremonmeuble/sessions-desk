@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { autoPick, readAuto, type AutoState, HOOK_MATCHER, readWaits, recordWait, waitFromHook, waitPrompt, withHook, boardFile, commentOf, commentPrompt, replyDue, editPrompt, editStep, linkPage, markSeen, moveLinks, notionId, pagePrompt, parseNotionConfig, readLinks, rowOf, runPass, taskRank, tasksView, unlinkPage, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
+import { askDone, statusProp, statusStep, autoPick, readAuto, type AutoState, HOOK_MATCHER, readWaits, recordWait, waitFromHook, waitPrompt, withHook, boardFile, commentOf, commentPrompt, replyDue, editPrompt, editStep, linkPage, markSeen, moveLinks, notionId, pagePrompt, parseNotionConfig, readLinks, rowOf, runPass, taskRank, tasksView, unlinkPage, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-notion-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -28,7 +28,7 @@ describe('réglages', () => {
   test('éteint par défaut ; une base sans id lisible est ignorée, un doublon aussi', () => {
     expect(parseNotionConfig(undefined)).toEqual({ enabled: false, me: '', everyMinutes: 5, pages: [], comments: false, commentsOpen: false, bases: [], serverUrl: 'http://localhost:8765' });
     const c = parseNotionConfig({ enabled: true, everyMinutes: 500, bases: [{ id: 'x' }, { id: BASE, cwd: 'C:\\code\\depot\\' }, { id: BASE }], serverUrl: 'javascript:alert(1)' });
-    expect(c.bases).toEqual([{ id: BASE, label: '', person: '', status: '', todo: [], cwd: 'C:\\code\\depot', model: '', open: false, openMax: 5 }]);
+    expect(c.bases).toEqual([{ id: BASE, label: '', person: '', status: '', todo: [], cwd: 'C:\\code\\depot', model: '', started: '', done: '', open: false, openMax: 5 }]);
     expect(c.everyMinutes).toBe(60); expect(c.serverUrl).toBe('http://localhost:8765');
   });
 });
@@ -73,11 +73,17 @@ describe('premier message', () => {
 });
 
 /** Un faux Notion : la base rend `pages`, une page se relit par son id ; les appels sont notés. */
-function fake(pages: unknown[], o: { fail?: string; comments?: Record<string, unknown[]> | string; users?: Record<string, string>; sessions?: { sessionId: string; pid: number; status: string; headless?: boolean }[] | null } = {}) {
+function fake(pages: unknown[], o: { fail?: string; patch?: string; comments?: Record<string, unknown[]> | string; users?: Record<string, string>; sessions?: { sessionId: string; pid: number; status: string; headless?: boolean; prInfo?: { state: string } }[] | null } = {}) {
   const calls: string[] = [], opened: { sessionId: string; prompt: string; cwd: string }[] = [], sent: { pid: string | number; text: string }[] = [];
   const notion: NotionCall = (async (method: string, path: string, body?: unknown) => {
-    calls.push(`${method} ${path}${body ? ' ' + JSON.stringify((body as { filter?: unknown }).filter ?? null) : ''}`);
+    calls.push(`${method} ${path}${body ? ' ' + JSON.stringify((body as { filter?: unknown }).filter ?? (body as { properties?: unknown }).properties ?? null) : ''}`);
     if (o.fail) throw new Error(o.fail);
+    if (method === 'PATCH') {
+      if (o.patch) throw new Error(o.patch);
+      const p = pages.find((x) => path === `/pages/${(x as { id: string }).id}`) as { properties: Record<string, unknown>; last_edited_time: string } | undefined; if (!p) throw new Error('Notion 404 object_not_found');
+      Object.assign(p.properties, Object.fromEntries(Object.entries((body as { properties: Record<string, Record<string, unknown>> }).properties).map(([k, v]) => [k, { type: Object.keys(v)[0], ...v }]))); p.last_edited_time = '2027-02-01T00:00:00Z';
+      return p;
+    }
     if (path.endsWith('/query')) return { results: pages };
     if (path.startsWith('/comments?block_id=')) { if (typeof o.comments === 'string') throw new Error(o.comments); return { results: o.comments?.[path.slice(19, 55)] ?? [] }; }
     if (path.startsWith('/users/')) { const n = o.users?.[path.slice(7)]; if (n === undefined) throw new Error('Notion 404 object_not_found'); return { name: n }; }
@@ -430,6 +436,78 @@ describe('une session ouverte toute seule', () => {
     expect(autoPick(c, file, {}, {}, comments(500), {}, st, 2000)).toEqual([]);                                   // ce commentaire a déjà ouvert sa session
     expect(autoPick(c, file, {}, {}, comments(900), {}, st, 3000)).toMatchObject([{ why: 'mention' }]);
     expect(autoPick(c, file, {}, { [P1]: 5000 }, comments(4000), {}, st, 6000)).toEqual([]);                      // pointé « Vu » après le commentaire
+  });
+});
+
+describe('l’état de la ligne suit le travail', () => {
+  const st = { started: 'En cours', done: 'Fait' }, idle = [{ sessionId: S1, pid: 42, status: 'idle' }];
+  const withStatus = (o: Record<string, unknown> = {}) => parseNotionConfig({ enabled: true, me: ME, bases: [{ id: BASE, label: 'Tâches', person: 'Assigné', status: 'État', todo: ['À faire'], cwd: 'C:\\code\\depot', ...st, ...o }] });
+  const patches = (f: { calls: string[] }) => f.calls.filter((c) => c.startsWith('PATCH'));
+  async function held(pages: unknown[], c = withStatus()) { const dir = tmp(); await runPass(c, dir, fake(pages, { sessions: idle }).deps, NOW); linkPage(dir, P1, S1, NOW); return dir; }
+  test('statusStep : « en cours » depuis « à faire », une fois ; « fait » depuis « en cours », au merge ou sur demande', () => {
+    const base = { todo: ['À faire'], ...st }, l = { sessionId: S1, at: 1, title: '', url: '', deliveredAt: 2 };
+    expect(statusStep(l, base, 'à faire', false)).toBe('started');
+    expect(statusStep({ ...l, deliveredAt: undefined as unknown as number }, base, 'À faire', false)).toBeNull();      // pas encore remise
+    expect(statusStep({ ...l, statusSet: 'started' }, base, 'À faire', false)).toBeNull();                              // remise « à faire » à la main : on n'y revient pas
+    expect(statusStep({ ...l, statusSet: 'started' }, base, 'En cours', false)).toBeNull();
+    expect(statusStep({ ...l, statusSet: 'started' }, base, 'En cours', true)).toBe('done');
+    expect(statusStep({ ...l, statusSet: 'started', doneAsked: true }, base, 'En cours', false)).toBe('done');
+    expect(statusStep({ ...l, statusSet: 'started' }, base, 'En revue', true)).toBeNull();                              // changée à la main
+    expect(statusStep(l, { todo: ['À faire'], started: '', done: 'Fait' }, 'À faire', true)).toBeNull();               // rien de réglé
+    expect(statusStep(l, { todo: [], ...st }, 'À faire', false)).toBeNull();                                           // sans `todo`, pas de valeur attendue
+    expect(statusStep({ ...l, once: true }, base, 'À faire', false)).toBeNull(); expect(statusStep({ ...l, statusDenied: 'x' }, base, 'À faire', false)).toBeNull();
+    expect(statusProp(page(P1, 'Une', 'À faire'), { status: 'État' })).toEqual({ name: 'État', type: 'status', value: 'À faire' });
+    expect(statusProp(page(P1, 'Une', 'À faire'), { status: 'Autre' })).toBeNull();
+    expect(statusProp({ properties: { Etape: { type: 'select', select: { name: 'x' } } } }, { status: 'Etape' })).toEqual({ name: 'Etape', type: 'select', value: 'x' });
+  });
+  test('sans `started`, rien n\u2019est écrit dans Notion', async () => {
+    const pages = [page(P1, 'Une', 'À faire')], dir = await held(pages, cfg()), f = fake(pages, { sessions: idle });
+    await runPass(cfg(), dir, f.deps, NOW + 1000); await runPass(cfg(), dir, f.deps, NOW + 2000);
+    expect(patches(f)).toEqual([]);
+  });
+  test('la session reçoit la ligne : « en cours » écrit une fois, et cette écriture ne lui est pas signalée', async () => {
+    const pages = [page(P1, 'Une', 'À faire')], dir = await held(pages), f = fake(pages, { sessions: idle });
+    const res = await runPass(withStatus(), dir, f.deps, NOW + 1000);
+    expect(res).toMatchObject({ delivered: 1, written: 1, told: 0 });
+    expect(patches(f)).toEqual([`PATCH /pages/${P1} {"État":{"status":{"name":"En cours"}}}`]);
+    expect(tasksView(dir).rows[0]).toMatchObject({ rank: 'held', status: 'En cours', statusSet: 'started', doneOffer: true });
+    const again = await runPass(withStatus(), dir, f.deps, NOW + 2000);
+    expect(again).toMatchObject({ written: 0, told: 0 }); expect(patches(f)).toHaveLength(1); expect(f.sent).toHaveLength(1);
+  });
+  test('pull request mergée : « fait » ; changée à la main entre-temps : pas touchée', async () => {
+    const pages = [page(P1, 'Une', 'À faire')], dir = await held(pages);
+    await runPass(withStatus(), dir, fake(pages, { sessions: idle }).deps, NOW + 1000);
+    const open = fake(pages, { sessions: [{ ...idle[0]!, prInfo: { state: 'OPEN' } }] }); expect((await runPass(withStatus(), dir, open.deps, NOW + 2000)).written).toBe(0);
+    const merged = [{ ...idle[0]!, prInfo: { state: 'MERGED' } }], f = fake(pages, { sessions: merged });
+    expect((await runPass(withStatus(), dir, f.deps, NOW + 3000)).written).toBe(1);
+    expect(patches(f)).toEqual([`PATCH /pages/${P1} {"État":{"status":{"name":"Fait"}}}`]);
+    expect(tasksView(dir).rows[0]).toMatchObject({ status: 'Fait', statusSet: 'done' }); expect(tasksView(dir).rows[0]!.doneOffer).toBeUndefined();
+    const byHand = [page(P1, 'Une', 'À faire')], dir2 = await held(byHand);
+    await runPass(withStatus(), dir2, fake(byHand, { sessions: idle }).deps, NOW + 1000);
+    (byHand[0]!.properties['État'] as { status: { name: string } }).status.name = 'En revue';
+    const g = fake(byHand, { sessions: merged }); expect((await runPass(withStatus(), dir2, g.deps, NOW + 3000)).written).toBe(0); expect(patches(g)).toEqual([]);
+  });
+  test('la liste dit « en cours » mais la page relue ne le porte plus : rien n\u2019est écrit', async () => {
+    const pages = [page(P1, 'Une', 'À faire')], dir = await held(pages), f = fake(pages, { sessions: idle });
+    const stale: NotionCall = (async (m: string, p: string, b?: unknown) => { const r = await f.deps.notion(m as 'GET', p, b); return m === 'GET' && p === `/pages/${P1}` ? page(P1, 'Une', 'Bloqué') : r; }) as NotionCall;
+    const res = await runPass(withStatus(), dir, { ...f.deps, notion: stale }, NOW + 1000);
+    expect(res.written).toBe(0); expect(patches(f)).toEqual([]);
+  });
+  test('« Fait » depuis la page : écrit à la passe suivante ; refusé hors de propos', async () => {
+    const pages = [page(P1, 'Une', 'À faire')], dir = await held(pages);
+    expect(askDone(dir, P1, NOW)).toContain('pas d\u2019état'.replace('\u2019', "'"));
+    await runPass(withStatus(), dir, fake(pages, { sessions: idle }).deps, NOW + 1000);
+    expect(askDone(dir, P3, NOW)).toBe('page non confiée'); expect(askDone(dir, P1, NOW + 1500)).toBeNull();
+    expect(tasksView(dir).rows[0]!.doneOffer).toBeUndefined();
+    const f = fake(pages, { sessions: [] }); expect((await runPass(withStatus(), dir, f.deps, NOW + 2000)).written).toBe(1);   // session fermée : « Fait » s'écrit quand même
+    expect(tasksView(dir).rows[0]).toMatchObject({ status: 'Fait', statusSet: 'done' });
+  });
+  test('droit de modifier refusé : dit, puis la ligne n\u2019est plus tentée', async () => {
+    const pages = [page(P1, 'Une', 'À faire')], dir = await held(pages), f = fake(pages, { sessions: idle, patch: 'Notion 403 restricted_resource' });
+    const res = await runPass(withStatus(), dir, f.deps, NOW + 1000);
+    expect(res.written).toBe(0); expect(res.errors.join(' ')).toContain('état non écrit');
+    expect(tasksView(dir).rows[0]!.statusDenied).toContain('droit de modifier le contenu');
+    await runPass(withStatus(), dir, f.deps, NOW + 2000); expect(patches(f)).toHaveLength(1);
   });
 });
 

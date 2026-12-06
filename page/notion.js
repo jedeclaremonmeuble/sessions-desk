@@ -68,7 +68,7 @@ async function notionPost(path, body, done) {
 }
 const notionSeen = (pageId, action) => notionPost('/api/notion-seen', { pageId, action });
 const notionLink = (pageId, action, sessionId, o) => notionPost('/api/notion-link', { pageId, action, sessionId, ...(o || {}) },
-  action === 'detach' ? T('page détachée', 'page detached') : sessionId === 'new' ? T('une nouvelle session s’ouvre sur cette page', 'a new session is opening on this page') : T('page confiée : la session la reçoit dès qu’elle est au repos', 'page handed over: the session gets it as soon as it is idle'));
+  action === 'detach' ? T('page détachée', 'page detached') : action === 'done' ? T('« fait » demandé : le veilleur l’écrit dans Notion', '"done" requested: the watcher writes it to Notion') : sessionId === 'new' ? T('une nouvelle session s’ouvre sur cette page', 'a new session is opening on this page') : T('page confiée : la session la reçoit dès qu’elle est au repos', 'page handed over: the session gets it as soon as it is idle'));
 // Nouvelle session : les dossiers proposés sont ceux de « Nouvelle session » (/api/folders) ; ceux que Claude Code n'a
 // pas approuvés sont grisés. Vide : le dossier de la base de la page.
 let notionFolders = null, notionCwd = localStorage.getItem('cc.notioncwd') || '';
@@ -118,6 +118,7 @@ function notionRow(r, bySession) {
     b.onclick = () => notionPick(r.pageId); cb.append(b);
     const s = el('button', null, r.rank === 'seen' ? T('Non vu', 'Unseen') : T('Vu', 'Seen')); s.onclick = () => notionSeen(r.pageId, r.rank === 'seen' ? 'unseen' : 'seen'); cb.append(s);
   }
+  if (canWrite && r.rank === 'held' && r.doneOffer) { const f = el('button', null, T('Fait', 'Done')); f.title = T('Passe la ligne à son état « fait » dans Notion, si elle est encore « en cours »', 'Sets the row to its "done" status in Notion, if it is still "in progress"'); f.onclick = () => notionLink(r.pageId, 'done', ''); cb.append(f); }
   if (canWrite && r.rank === 'held') { const d = el('button', null, T('Détacher', 'Detach')); d.title = T('La session ne tient plus cette page ; rien n’est changé dans Notion', 'The session no longer holds this page; nothing changes in Notion'); d.onclick = () => notionLink(r.pageId, 'detach', ''); cb.append(d); }
   row.append(t, cb, el('div', 'cm', notionFacts(r, data ? data.now : 0)));
   if (r.rank === 'held') {
@@ -126,6 +127,8 @@ function notionRow(r, bySession) {
     else s.append(el('span', 'tag', r.fresh ? T('session en cours d’ouverture', 'session opening') : T('session fermée', 'session closed')));
     if (r.auto) { const a = el('span', 'tag', T('ouverte toute seule', 'opened by itself')); a.title = r.auto === 'row' ? T('Nouvelle ligne de la base : réglage `open`', 'New row of the database: the `open` setting') : T('Un commentaire t’y attendait : réglage `comments.open`', 'A comment was waiting for you: the `comments.open` setting'); s.append(a); }
     if (r.waiting) s.append(el('span', 'tag' + (r.waiting.status === 'replied' ? ' toreply' : ''), notionWaitText(r.waiting, data ? data.now : 0)));
+    if (r.statusSet) s.append(el('span', 'tag', r.statusSet === 'done' ? T('état « fait » écrit dans Notion', '"done" written to Notion') : T('état « en cours » écrit dans Notion', '"in progress" written to Notion')));
+    if (r.statusDenied) s.append(el('span', 'tag toreply', r.statusDenied));
     if (r.error) s.append(el('span', 'tag toreply', r.error));
     row.append(s);
   }

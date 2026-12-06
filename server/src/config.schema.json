@@ -122,6 +122,8 @@
                   "todo": { "type": "array", "items": { "type": "string" }, "maxItems": 20, "description": "Values of the status that mean \"to do\". Absent or empty: every value." },
                   "cwd": { "type": "string", "description": "Folder where a session opened on a row of this base starts." },
                   "model": { "type": "string", "description": "Model of that session. Absent: the default one." },
+                  "started": { "type": "string", "maxLength": 80, "description": "Status value written to the row when a session has received it, if the row still carries a `todo` value. Absent: nothing is written to Notion." },
+                  "done": { "type": "string", "maxLength": 80, "description": "Status value written when the session's pull request is merged, or on \"Done\" in the page, if the row still carries `started`. Needs `started`." },
                   "open": { "type": "boolean", "description": "A row to do created after this setting was turned on opens its session by itself (needs `cwd`). Never the existing rows, never the same page twice." },
                   "openMax": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Sessions opened by themselves for this base in 24 hours, at most (5 by default). Beyond it the row stays \"to handle\"." }
                 }
