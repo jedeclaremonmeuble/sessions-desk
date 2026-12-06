@@ -60,8 +60,14 @@ describe('actionsFor', () => {
     expect(act(sess({ state: 'OPEN', checks: 'ko', review: 'changes' }))!.label).toBe('↩ Renvoyer la CI rouge et les retours de la PR');
     expect(act(sess({ state: 'OPEN', checks: 'ok', review: 'changes' }))!.label).toBe('↩ Renvoyer les modifications demandées sur la PR');
   });
-  test('PR mergée, fermée, d’état inconnu, ou pas de PR : rien ; session d’un autre poste : rien', () => {
-    for (const it of [sess({ state: 'MERGED' }), sess({ state: 'CLOSED' }), sess(null), sess({ state: 'OPEN' }, { pr: null }), sess({ state: 'OPEN' }, { kind: 'peer' })]) expect(act(it)).toBeUndefined();
+  test('PR mergée, fermée, d’état inconnu, ou pas de PR : rien', () => {
+    for (const it of [sess({ state: 'MERGED' }), sess({ state: 'CLOSED' }), sess(null), sess({ state: 'OPEN' }, { pr: null })]) expect(act(it)).toBeUndefined();
+  });
+  test('session d’un autre poste : proposé aussi — les retours sont lus par SON poste, le fichier y est recopié avant l’envoi', () => {
+    expect(act(sess({ state: 'OPEN' }, { kind: 'peer', machine: 'portable' }))!.label).toBe('↩ Renvoyer les retours de la PR à la session');
+    const js = pageSource().replace(/\r\n/g, '\n');
+    expect(js).toContain("fetch(sx(it, '/api/pr-feedback?id=' + encodeURIComponent(it.sessionId))");
+    expect(js).toContain("const far = await farAttach(it, [uj.path], '\"' + uj.path + '\"'); if (far === null) return;");
   });
   test('en lecture seule : grisé, comme toute action qui écrit', () => {
     expect(act(sess({ state: 'OPEN', checks: 'ko' }), { canWrite: false })!.disabled).toBe(true);

@@ -853,8 +853,9 @@ page does, and a click opens the session there.
 - Nothing else is copied: transcripts, favourites and tags stay on the machine that runs the session.
 - No new secret and no new port: a peer answers only its owner, identified by `tailscale serve`, exactly as for a
   browser. What a machine refuses remotely it refuses through the relay too, and its configuration is never relayed.
-  Showing a session's tab, attaching a file to a reply, forking a session, delegating to a child session, sending PR
-  feedback, detaching a subject and handing over to a colleague are done on that machine's own page.
+  Files attached to a reply are copied to that machine when the message is sent. Showing a session's tab, forking a
+  session, delegating to a child session, the delegation mandate and handing over to a colleague are done on that
+  machine's own page.
 - A machine that is off or asleep simply has no session in the list; they come back as soon as it answers.
 - Keep the machines on close versions: a peer running an older server may not know a relayed route.
 
