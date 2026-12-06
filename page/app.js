@@ -10593,7 +10593,10 @@ function renderDetail(force) {
         b(T('Repousser', 'Snooze'), 'snooze', T('Pas de relance avant le prochain jour ouvré à 10 h', 'No reminder before the next working day at 10 am'));
       }
       b(T('Ne plus attendre', 'Stop waiting'), 'dismiss', T('Ferme l’attente : plus de relance, et une réponse éventuelle ne sera pas transmise', 'Closes the wait: no more reminders, and any reply will not be passed on'));
-      l.append(bs); box.append(l);
+      l.append(bs);
+      // Extrait coupé à 200 caractères : le message entier se déplie sous la ligne.
+      if (w.full) { const k = el('details', 'twfull'); k.append(el('summary', null, T('Message entier', 'Full message')), el('div', 'tx', w.full)); l.append(k); }
+      box.append(l);
     }
     if (ht.hub && ht.hub.error) box.append(el('div', 'tx', T('Réponses pas lues en ce moment — ', 'Replies not read at the moment — ') + ht.hub.error + (ht.hub.at ? T(' · dernière lecture ', ' · last read ') + atFr(ht.hub.at) : '')));
     else if (!ht.enabled) box.append(el('div', 'tx', T('Surveillance éteinte : aucune réponse ne sera lue tant que « node teams-watcher.ts login » n’a pas été fait.', 'Watching is off: no reply will be read until "node teams-watcher.ts login" has been run.')));
