@@ -73,6 +73,7 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { TEAMS_GRAPH, TEAMS_ROOM, TEAMS_ROUTES, TeamsHttp } from './teams-http.ts';
 import { TeamsWaits } from './teams-waits.ts';
+import { joinWaits } from './waits.ts';
 import { NOTION_ROUTES, NotionHttp } from './notion-http.ts';
 import { PAGE_MODULES, PAGE_SCRIPTS, servedFile, type ModulesOn } from './page-modules.ts';
 import { readHookEvent } from './hook-events.ts';
@@ -290,12 +291,13 @@ export class Server {
   constructor(d: Dashboard) {
     this.d = d; this.cfg = d.cfg;
     // Les attentes sur quelqu'un d'autre (waits.ts) viennent du module « teams » : le cœur ne lit que ce contrat.
-    d.waits = new TeamsWaits(() => d.sf('teams-waits'), () => this.cfg.modules.teams);
+    const teamsWaits = new TeamsWaits(() => d.sf('teams-waits'), () => this.cfg.modules.teams);
     this.teams = new TeamsHttp({ dir: () => d.sf('teams-waits'), on: () => this.cfg.modules.teams, primary: this.cfg.primary, claude: this.cfg.claude, configFile: this.cfg.configFile,
-      folders: () => d.newFolders(), changed: () => d.waits?.forget(),
+      folders: () => d.newFolders(), changed: () => teamsWaits.forget(),
       notify: (title, text) => this.watch.notify('waiting', { sessionId: null, pid: 0 }, title, text) });
     this.notion = new NotionHttp({ dir: () => d.sf('notion-tasks'), on: () => this.cfg.modules.notion, claude: this.cfg.claude, configFile: this.cfg.configFile, folders: () => d.newFolders() });
     d.moduleState.notion = () => this.notion.summary();
+    d.waits = joinWaits(teamsWaits, [this.notion]);   // une session qui attend une réponse en commentaire Notion est retenue elle aussi
     this.launcher = new Launcher(d); this.automations = new Automations(d); this.automations.openSession = (cwd, prompt, name) => this.actions.newSession(cwd, prompt, '', '', '', undefined, '', name); this.deployments = new Deployments(d); this.gestures = new Gestures(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); d.repoSlug = (p) => this.worktrees.slugOf(p); d.prodOf = (url) => this.deployments.stageOf(url); d.linkedWorktree = (p) => this.worktrees.linkedContaining(p); d.linkedGen = () => this.worktrees.generation; d.prWorktree = (u) => this.worktrees.prPlace(u); d.aidlcOf = (sid) => (this.cfg.modules.aidlc ? this.aidlc.of(sid) : null); d.flagsOf = (sid) => (this.cfg.modules.flags ? this.flags.of(sid) : null); this.launcher.flagsOf = (hd) => (this.cfg.modules.flags ? this.flags.ofTicket(hd) : null); d.trackingOf = (sid) => (this.cfg.modules.tracking ? this.tracking.of(sid) : null); this.launcher.trackingOf = (hd) => (this.cfg.modules.tracking ? this.tracking.ofTicket(hd) : null); this.search = new Search(d); this.consumption = new Consumption(() => d.projectsDir); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
     this.watch.close = (pid) => this.actions.close(pid, false);
     this.watch.reopen = (ids) => this.actions.reopenMany(ids);

@@ -10,10 +10,37 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { T } from './i18n.ts';
 import { boardFile, linkPage, markSeen, moveLinks, notionId, parseNotionConfig, tasksView, unlinkPage } from './notion-watcher.ts';
+import type { Hold, WaitAlert } from './waits.ts';
 import { exists, fileStamp, isObjBody, nowMs, pget, psString, psTruthy, readJson } from './util.ts';
 
 /** Les routes du module : refusées par le serveur quand il est éteint (404), servies par `NotionHttp.handle` sinon. */
 export const NOTION_ROUTES = new Set(['/api/notion-tasks', '/api/notion-seen', '/api/notion-link']);
+
+/** Sessions retenues par une attente Notion, d'après le résumé du veilleur : `replied` si une réponse est arrivée et
+ *  n'a pas encore été remise, `open` sinon. PURE. */
+export function notionHolding(board: unknown): Map<string, Hold> {
+  const out = new Map<string, Hold>(), sessions = (board as { sessions?: unknown } | null)?.sessions;
+  if (!sessions || typeof sessions !== 'object') return out;
+  for (const [id, pages] of Object.entries(sessions as Record<string, unknown>)) {
+    const w = (Array.isArray(pages) ? pages : []).map((p) => (p as { waiting?: { status?: unknown } } | null)?.waiting).filter((x) => !!x);
+    if (w.length) out.set(id, w.some((x) => x!.status === 'replied') ? 'replied' : 'open');
+  }
+  return out;
+}
+/** Attentes Notion restées sans réponse depuis `ALERT_MS` : à notifier une fois chacune (`alerted` s'en souvient). PURE hors `alerted`. */
+export const ALERT_MS = 24 * 3_600_000;
+export function notionAlertsDue(board: unknown, alerted: Set<string>, st: { now: number; sessions: readonly { sessionId: string; pid: number }[] }): WaitAlert[] {
+  const out: WaitAlert[] = [], sessions = (board as { sessions?: unknown } | null)?.sessions;
+  if (!sessions || typeof sessions !== 'object') return out;
+  for (const [id, pages] of Object.entries(sessions as Record<string, unknown>)) for (const p of Array.isArray(pages) ? pages as { pageId?: unknown; title?: unknown; waiting?: { at?: unknown; status?: unknown } }[] : []) {
+    const at = typeof p?.waiting?.at === 'number' ? p.waiting.at : 0, key = `${id}:${String(p?.pageId)}:${at}`;
+    if (!at || p.waiting!.status !== 'open' || st.now - at < ALERT_MS || alerted.has(key)) continue;
+    const s = st.sessions.find((x) => x.sessionId === id); if (!s) continue;
+    alerted.add(key);
+    out.push({ session: { sessionId: id, pid: s.pid }, title: T('🔔 Question Notion restée sans réponse', '🔔 Notion question still unanswered'), text: String(p.title ?? ''), who: String(p.title ?? '') });
+  }
+  return out;
+}
 
 /** Ce que le serveur donne au module. */
 export interface NotionHttpDeps {
@@ -33,7 +60,12 @@ export class NotionHttp {
   readonly #c: NotionHttpDeps;
   /** Le résumé gardé, relu quand son fichier change (date et taille). */
   #cache: { k: string; value: unknown } = { k: '', value: null };
+  /** Attentes déjà notifiées : mémoire du process. */
+  #alerted = new Set<string>();
   constructor(deps: NotionHttpDeps) { this.#c = deps; }
+  /** Contrat des attentes (waits.ts) : les sessions qui attendent une réponse en commentaire, et celles à notifier. */
+  holding(): Map<string, Hold> { return this.#c.on() ? notionHolding(this.summary()) : new Map(); }
+  alerts(st: { now: number; sessions: readonly { sessionId: string; pid: number }[] }): WaitAlert[] { return this.#c.on() ? notionAlertsDue(this.summary(), this.#alerted, st) : []; }
   #dir(): string { return this.#c.dir(); }
 
   /** Le résumé du veilleur, publié tel quel dans l'état (`notion`) ; null : module éteint. */

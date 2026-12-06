@@ -86,6 +86,8 @@ Register-HiddenNodeTask 'Claude - réponses Teams des sessions' (Join-Path $tTw 
 # que « login » n'a pas été fait.
 $tNw = Join-Path $Target 'notion-watcher'; $null = New-Item -ItemType Directory -Force $tNw
 Copy-Item (Join-Path $src 'notion-watcher.ts') (Join-Path $tNw 'notion-watcher.ts') -Force
+# Le hook qui note l'attente d'une session après un commentaire Notion : posé seulement si le module est allumé.
+& $nodeExe (Join-Path $tNw 'notion-watcher.ts') install-hook
 Register-HiddenNodeTask 'Claude - tâches Notion des sessions' (Join-Path $tNw 'notion-watcher.ts') 5 10 'Tâches qui viennent de pages Notion (sessions-desk) : ~/.claude/state/notion-tasks'
 
 Copy-Item (Join-Path $scripts 'restart-idle-sessions.ps1') (Join-Path $Target 'restart-idle-sessions.ps1') -Force

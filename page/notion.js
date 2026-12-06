@@ -29,6 +29,12 @@ function notionGroups(rows) {
   for (const r of rows || []) if (g[r.rank]) g[r.rank].push(r);
   return g;
 }
+// Une attente en quelques mots : la session a posé une question en commentaire, depuis quand, réponse arrivée ou non. Pure.
+function notionWaitText(w, now) {
+  const since = w.at && now ? ago(Math.max(0, now - w.at)) : '';
+  return w.status === 'replied' ? T('réponse arrivée, remise dès que la session est au repos', 'reply in, delivered as soon as the session is idle')
+    : T('attend une réponse à son commentaire' + (since ? ' depuis ' + since : ''), 'waiting for a reply to its comment' + (since ? ' for ' + since : ''));
+}
 // Un commentaire en une ligne : qui, quand, ses premiers mots. Pure.
 function notionCommentText(c, now) {
   const text = String(c.text || '').replace(/\s+/g, ' ').trim();
@@ -118,6 +124,7 @@ function notionRow(r, bySession) {
     const s = el('div', 'cs'), it = bySession.get(r.sessionId);
     if (it) { const b = el('button', 'chip', label(it)); b.title = T('Ouvrir la session qui tient cette page', 'Open the session that holds this page'); b.onclick = () => select(it.key, true); s.append(b); }
     else s.append(el('span', 'tag', r.fresh ? T('session en cours d’ouverture', 'session opening') : T('session fermée', 'session closed')));
+    if (r.waiting) s.append(el('span', 'tag' + (r.waiting.status === 'replied' ? ' toreply' : ''), notionWaitText(r.waiting, data ? data.now : 0)));
     if (r.error) s.append(el('span', 'tag toreply', r.error));
     row.append(s);
   }
@@ -181,7 +188,9 @@ function notionHeadText(pages) {
 function notionChip(it) {
   const pages = notionPagesOf(it, hostOf(it, data)); if (!pages) return null;
   const a = notionA(pages[0], '📄'); a.className = 'roomchip';
-  a.title = T('Page Notion de cette session — ouvrir dans Notion', 'Notion page of this session — open in Notion') + '\n' + pages.map(p => p.title).join('\n');
+  const waits = pages.some(p => p.waiting);
+  if (waits) a.textContent = '📄⏳';
+  a.title = T('Page Notion de cette session — ouvrir dans Notion', 'Notion page of this session — open in Notion') + (waits ? '\n' + T('Elle y attend une réponse à son commentaire', 'It is waiting there for a reply to its comment') : '') + '\n' + pages.map(p => p.title).join('\n');
   return a;
 }
 function notionHead(it) {
@@ -199,6 +208,7 @@ function notionBlock(it) {
     a.title = T('Ouvrir cette page dans Notion', 'Open this page in Notion'); l.append(a);
     const facts = notionFacts(p, data ? data.now : 0); if (facts) l.append(el('span', 'tx', ' · ' + facts));
     if (p.error) l.append(el('span', 'tx', ' · ' + p.error));
+    if (p.waiting) l.append(el('span', 'tx', ' · ⏳ ' + notionWaitText(p.waiting, data ? data.now : 0)));
     if (p.comment) l.append(el('span', 'tx', ' · 💬 ' + notionCommentText(p.comment, data ? data.now : 0)));
     if (canWrite && here) {
       const bs = el('span', 'twb'), b = el('button', null, T('Détacher', 'Detach'));
