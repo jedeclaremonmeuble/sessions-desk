@@ -758,6 +758,7 @@ Each line gives the value set in the file and the documented default; saving an 
 | `promptCacheTtl`, `subagentPromptCacheTtl` | How long an idle session keeps its prompt cache (`5m` or `1h`). |
 | `autoContinueAtUsageLimit` | Whether a session stopped by the usage limit goes on by itself. |
 | `env.BASH_DEFAULT_TIMEOUT_MS`, `env.BASH_MAX_TIMEOUT_MS`, `env.MCP_TIMEOUT` | Timeouts of commands and of MCP server startup. |
+| `env.CLAUDE_CODE_WEBFETCH_SILENCE_MS` | How long a page read (WebFetch) waits with no data before it fails. |
 | `env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` | How long a `claude -p` run waits for its background tasks before it exits. |
 | `autoMemoryEnabled`, `autoUpdatesChannel`, `env.DISABLE_AUTOUPDATER` | Project memory and automatic updates. |
 

@@ -181,7 +181,9 @@ the search index. A new reader of transcripts does the same.
    close reads it (`owed-off.ts`): a reply still awaited keeps the session open, a dismissed one does not.
    **Blocked** — when the last reply of the transcript is an API error Claude Code wrote in the agent's place (an
    `assistant` line marked `isApiErrorMessage`; `apiErrorOf`, pure, `blocked.ts`), the session carries `apiError`
-   (`rate_limit`, `authentication_failed`, `server_error`…), kept with the metadata (`meta-store.ts`). The page
+   (`rate_limit`, `authentication_failed`, `server_error`…), kept with the metadata (`meta-store.ts`). A context too
+   long is told from the text of that line, which starts with "Prompt is too long": `prompt_too_long`, or
+   `compaction_failed` when it goes on to say that automatic compaction gave up (Claude Code 2.1.336). The page
    shows an idle one as `blocked` (`blockedOf`, `blockedLabel`, pure, `blocked.test.ts`), in its own group, whatever
    the verdict says of that text; it leaves the group once it works again or a real reply follows.
 7. **Dialogs and menus** — read from the screen by the driver (`read`, `suggestion`) and parsed in the page.

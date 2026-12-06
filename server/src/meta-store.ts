@@ -15,7 +15,7 @@ import type { Meta } from './state.ts';
 import { cleanPrs } from './session-prs.ts';
 
 /** Les fichiers dont dépend le calcul d'un Meta. Un fichier ajouté à cette chaîne se déclare ici. */
-export const META_SOURCES = ['state.ts', 'quiet.ts', 'kept-suggestion.ts', 'queued.ts', 'util.ts', 'meta-store.ts', 'pr-inherit.ts', 'session-prs.ts', 'topic.ts'];
+export const META_SOURCES = ['state.ts', 'quiet.ts', 'kept-suggestion.ts', 'queued.ts', 'util.ts', 'meta-store.ts', 'pr-inherit.ts', 'session-prs.ts', 'topic.ts', 'blocked.ts'];
 
 let stamp: string | null = null;
 /** Empreinte du code qui calcule un Meta ; calculée une fois. Un fichier illisible donne une empreinte qui ne se
