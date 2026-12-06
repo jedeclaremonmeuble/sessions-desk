@@ -1948,7 +1948,7 @@ function renderHosts(force) {
   const keepScroll = main.scrollTop; main.replaceChildren();
   main.append(el('div', 'dtitle', T('Postes', 'Machines')));
   if (!data) { main.append(loader(null, true)); return; }
-  main.append(el('div', 'meta', T('Ce poste et tes autres postes (clé « peers » de la configuration), lus toutes les 2 s tant que la page est ouverte. Tout se lit d’ici, rien ne s’y commande.', 'This machine and your other ones ("peers" key of the configuration), read every 2 s while the page is open. Everything is read from here, nothing is commanded.')));
+  main.append(el('div', 'meta', T('Ce poste et tes autres postes (clés « peers » et « peerDiscovery » de la configuration), lus toutes les 2 s tant que la page est ouverte. Tout se lit d’ici, rien ne s’y commande.', 'This machine and your other ones ("peers" and "peerDiscovery" keys of the configuration), read every 2 s while the page is open. Everything is read from here, nothing is commanded.')));
   const tiles = el('div', 'tiles'), t = V.total;
   for (const [lv, big, txt, tip] of [[t.up === t.machines ? 'busy' : 'ask', t.up + ' / ' + t.machines, T('postes joignables', 'machines reachable'), T('Ce poste compris', 'This machine included')],
     ['waiting', t.todo, T('sessions à traiter', 'sessions to handle'), T('Bloquées sur une question, en attente de ta décision, ou terminées à relire — sur les postes joignables', 'Waiting on a question, for your decision, or done and to review — on the reachable machines')],
@@ -1956,7 +1956,7 @@ function renderHosts(force) {
     const d = el('div', 'tile ' + lv); d.append(el('b', null, big), el('span', null, txt)); if (tip) d.title = tip; tiles.append(d);
   }
   main.append(tiles);
-  if (hostsOff()) main.append(el('div', 'empty hostnone', T('Aucun autre poste configuré : nomme tes autres postes dans la clé « peers » de config.json (README, « Several machines »).', 'No other machine configured: name your other machines in the "peers" key of config.json (README, "Several machines").')));
+  if (hostsOff()) main.append(el('div', 'empty hostnone', T('Aucun autre poste : nomme tes autres postes dans la clé « peers » de config.json, ou laisse-les se trouver avec « peerDiscovery » (README, « Several machines »).', 'No other machine: name your other machines in the "peers" key of config.json, or let them find each other with "peerDiscovery" (README, "Several machines").')));
   const box = el('div', 'notifs hosts');
   for (const { r, q, vit } of drawn) {
     const d = el('div', 'notif wtrow hostrow ' + (r.level === 'busy' ? 'up' : r.level) + (r.old ? ' old' : '')); d.style.cursor = 'default';   // « up » et non « busy » : la pastille d'une ligne « busy » tourne (une session au travail)

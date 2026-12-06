@@ -734,7 +734,7 @@ absent, without turning off the rest; the page lists those settings above the se
 
 The server watches the file. A change to the display settings (`ui`), `delays`, `claudeArgs`, `editor`, `newSession`,
 `autoLaunch`, `autoClose`, `autoReopen`, `modules.tickets`, `modules.events`, `modules.push`, `modules.connections` or `tagger` applies within a second, without a restart. A change to `modules.launcher`,
-`modules.teams`, `modules.notion` (on or off; its databases are read by the watcher at each pass), `modules.quota`, `modules.automations`, `modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.environments`, `tailscaleExe` or `peers` waits for the next start, and the
+`modules.teams`, `modules.notion` (on or off; its databases are read by the watcher at each pass), `modules.quota`, `modules.automations`, `modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.environments`, `tailscaleExe`, `peers` or `peerDiscovery` waits for the next start, and the
 page says which. A file that becomes unreadable while the server runs leaves the previous settings in effect. A
 command-line option (`--claude-args`, `--closed-days`…) keeps precedence over the file. The tagger and the Teams
 watcher read the file again at each pass.
@@ -743,7 +743,7 @@ The ⚙ button of the page (in the `⋯` menu) opens the configuration screen (`
 an editor, the "New session" folders and the Claude Code settings. It opens on this machine or remotely through the
 tailnet: remotely for the owner of the machine only, under the same rule as any remote write. The server checks the text before writing it as typed: readable JSON, matching the schema, and no
 protected key changed. Protected keys run a program or widen who can act on the machine (`claudeArgs`,
-`tailscaleExe`, `editor`, `peers`, `newSession.folders`, `autoLaunch`, `autoReopen`, `modules.launcher`, `modules.tickets.lookup`, `modules.automations`, `modules.quota.file`,
+`tailscaleExe`, `editor`, `peers`, `peerDiscovery`, `newSession.folders`, `autoLaunch`, `autoReopen`, `modules.launcher`, `modules.tickets.lookup`, `modules.automations`, `modules.quota.file`,
 `modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.team`, `modules.environments`, `modules.flags`, `modules.tracking`, `modules.events`, `modules.push`, `modules.connections`,
 `modules.notion.bases`, `modules.notion.serverUrl`, `modules.teams.export`, `modules.teams.inbound.cwd`, `domains`, `replyTo`, `replyExcept`, `replyMin` and `replyDelayMs`, `modules.teams.outbound`, and the Microsoft sign-in settings of
 `modules.teams`); change them in the file itself. The file must not have changed since it was opened, and its
@@ -805,6 +805,7 @@ nothing is fetched from the Internet. Should it fail to load, the plain text box
 | `tailscaleExe` | Path to `tailscale.exe` (`""` turns remote access off); default: the standard install folder |
 | `editor` | The program that opens a file from its window, to change it: `["%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\Code.exe", "--goto", "{path}"]` — its absolute path (the `.exe`, not a `.cmd`), then its arguments; `{path}` is replaced by the file, and without it the file is added last. Unset: no ✎ button |
 | `peers` | Your other machines whose sessions join this list: `["laptop"]` — see [Several machines](#several-machines) |
+| `peerDiscovery` | `true`: your other machines connected to the tailnet that run this server join the list by themselves, without being named in `peers`. Off by default — see [Several machines](#several-machines) |
 | `ui.language` | `en` or `fr`: the page language on this machine (default: the browser's) |
 | `modules` | The optional modules below |
 
@@ -819,6 +820,18 @@ machine, name the others by their tailnet machine name:
 ```json
 { "peers": ["laptop", "home-pc"] }
 ```
+
+Or let each machine find the others:
+
+```json
+{ "peerDiscovery": true }
+```
+
+The server then asks Tailscale, once a minute, which other machines of your own Tailscale user are connected, and
+adds them to those of `peers` (eight machines in all, those of `peers` first). A machine found that way shows only
+once it has answered: a phone or a machine without Sessions Desk never appears. Once read, it stays listed as
+unreachable when it goes off, like a machine of `peers`. Machines of another user of the tailnet are never taken. Both
+settings apply at the next start of the server.
 
 Each machine must run its own server on 8765 and be served on the tailnet (`tailscale serve --bg 8766`). The server
 then reads the session list of its peers while a page is open, and relays to them what each of them accepts from you
@@ -2369,6 +2382,9 @@ Read this before you run it.
   you, within what that session is allowed to do. With the `sessions-desk` skill installed, your own sessions are
   among the things that can: a session reading untrusted content could be talked into messaging another one. The
   message is marked and cannot answer a dialog, but the receiving session will read it as a request.
+- **`peerDiscovery` extends that to every machine of your Tailscale user.** With it, the list below is no longer one
+  you wrote: any machine signed in to the tailnet as you, running this server, is one this machine reads and relays to.
+  Leave it off if one of them should stay apart.
 - **With `peers` set, machines trust each other.** Whatever can call the local API of one machine can read and type
   into the sessions of your other machines through the relay, interrupt, close, restart or hand them over, change their
   model, and start a new session there in any folder that
