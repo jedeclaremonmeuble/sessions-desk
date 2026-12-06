@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { HOOK_MATCHER, readWaits, recordWait, waitFromHook, waitPrompt, withHook, boardFile, commentOf, commentPrompt, replyDue, editPrompt, editStep, linkPage, markSeen, moveLinks, notionId, pagePrompt, parseNotionConfig, readLinks, rowOf, runPass, taskRank, tasksView, unlinkPage, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
+import { autoPick, readAuto, type AutoState, HOOK_MATCHER, readWaits, recordWait, waitFromHook, waitPrompt, withHook, boardFile, commentOf, commentPrompt, replyDue, editPrompt, editStep, linkPage, markSeen, moveLinks, notionId, pagePrompt, parseNotionConfig, readLinks, rowOf, runPass, taskRank, tasksView, unlinkPage, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-notion-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -26,9 +26,9 @@ describe('réglages', () => {
     for (const v of ['', 'abc', null, 12, 'https://example.com/page']) expect(notionId(v)).toBeNull();
   });
   test('éteint par défaut ; une base sans id lisible est ignorée, un doublon aussi', () => {
-    expect(parseNotionConfig(undefined)).toEqual({ enabled: false, me: '', everyMinutes: 5, pages: [], comments: false, bases: [], serverUrl: 'http://localhost:8765' });
+    expect(parseNotionConfig(undefined)).toEqual({ enabled: false, me: '', everyMinutes: 5, pages: [], comments: false, commentsOpen: false, bases: [], serverUrl: 'http://localhost:8765' });
     const c = parseNotionConfig({ enabled: true, everyMinutes: 500, bases: [{ id: 'x' }, { id: BASE, cwd: 'C:\\code\\depot\\' }, { id: BASE }], serverUrl: 'javascript:alert(1)' });
-    expect(c.bases).toEqual([{ id: BASE, label: '', person: '', status: '', todo: [], cwd: 'C:\\code\\depot', model: '' }]);
+    expect(c.bases).toEqual([{ id: BASE, label: '', person: '', status: '', todo: [], cwd: 'C:\\code\\depot', model: '', open: false, openMax: 5 }]);
     expect(c.everyMinutes).toBe(60); expect(c.serverUrl).toBe('http://localhost:8765');
   });
 });
@@ -378,6 +378,58 @@ describe('une session qui commente attend sa réponse', () => {
     expect(JSON.parse(withHook(first, cmd + ' --x')!).hooks.PostToolUse).toHaveLength(1);                      // chemin changé : remplacé, pas doublé
     expect(() => withHook('[]', cmd)).toThrow(); expect(() => withHook('{ pas du json', cmd)).toThrow();
     expect(waitPrompt({ title: 'Une', url: 'u' }, { sessionId: S1, pageId: P1, at: 1, excerpt: 'q ?', status: 'replied' })).toContain('DONNÉE');
+  });
+});
+
+describe('une session ouverte toute seule', () => {
+  const DAY = 86_400_000, T0 = Date.parse('2026-12-07T08:00:00Z');
+  const open = (o: Record<string, unknown> = {}, more: Record<string, unknown> = {}) => parseNotionConfig({ enabled: true, me: ME, bases: [{ id: BASE, label: 'Tâches', person: 'Assigné', status: 'État', todo: ['À faire'], cwd: 'C:\code\depot', open: true, ...o }], ...more });
+  const row = (id: string, title: string, created: string, status = 'À faire') => page(id, title, status, [ME], created, { created_time: created });
+  test('réglage : éteint par défaut, plafond borné', () => {
+    expect(cfg().bases[0]).toMatchObject({ open: false, openMax: 5 });
+    expect(open({ openMax: 500 }).bases[0]).toMatchObject({ open: true, openMax: 50 }); expect(open({ openMax: 0 }).bases[0]!.openMax).toBe(1); expect(open({ open: 'oui' }).bases[0]!.open).toBe(false);
+    expect(parseNotionConfig({ comments: { open: true } }).commentsOpen).toBe(false);                          // sans la lecture des commentaires, rien à ouvrir
+  });
+  test('le stock existant ne s’ouvre pas ; une ligne créée ensuite ouvre sa session, une seule fois', async () => {
+    const dir = tmp(), old = row(P1, 'Ancienne', '2026-12-01T09:00:00Z');
+    const first = fake([old]); expect((await runPass(open(), dir, first.deps, T0)).auto).toBe(0); expect(first.opened).toEqual([]);
+    const f = fake([old, row(P3, 'Nouvelle', '2026-12-07T09:00:00Z')]);
+    const res = await runPass(open(), dir, f.deps, T0 + 7_200_000);
+    expect(res).toMatchObject({ auto: 1, opened: 1 }); expect(f.opened).toHaveLength(1);
+    expect(f.opened[0]).toMatchObject({ cwd: 'C:\code\depot' }); expect(f.opened[0]!.prompt).toContain('« Nouvelle »'); expect(f.opened[0]!.prompt).toContain('ouverte toute seule'); expect(f.opened[0]!.prompt).toContain('DONNÉE');
+    expect(tasksView(dir).rows.find((r) => r.pageId === P3)).toMatchObject({ rank: 'held', auto: 'row' });
+    unlinkPage(dir, P3, T0 + 7_300_000);
+    const again = fake([old, row(P3, 'Nouvelle', '2026-12-07T09:00:00Z')]); expect((await runPass(open(), dir, again.deps, T0 + 7_400_000)).auto).toBe(0);   // détachée : pas rouverte
+  });
+  test('plafond par 24 h : le surplus reste à traiter, puis s’ouvre le lendemain', async () => {
+    const dir = tmp(); await runPass(open({ openMax: 1 }), dir, fake([]).deps, T0);
+    const rows = [row(P1, 'Une', '2026-12-07T09:00:00Z'), row(P3, 'Trois', '2026-12-07T09:05:00Z')];
+    const f = fake(rows); expect((await runPass(open({ openMax: 1 }), dir, f.deps, T0 + 7_200_000)).auto).toBe(1);
+    expect(f.opened[0]!.prompt).toContain('« Une »');                                                           // la plus ancienne d'abord
+    expect(tasksView(dir).rows.map((r) => [r.title, r.rank])).toEqual([['Trois', 'todo'], ['Une', 'held']]);
+    const same = fake(rows, { sessions: [] }); expect((await runPass(open({ openMax: 1 }), dir, same.deps, T0 + 10_000_000)).auto).toBe(0);
+    const next = fake(rows, { sessions: [] }); expect((await runPass(open({ openMax: 1 }), dir, next.deps, T0 + 7_200_000 + DAY)).auto).toBe(1);
+  });
+  test('une ligne déjà pointée « Vu », confiée ou sans dossier ne s’ouvre pas', async () => {
+    const dir = tmp(); await runPass(open(), dir, fake([]).deps, T0);
+    const rows = [row(P1, 'Vue', '2026-12-07T09:00:00Z'), row(P3, 'Confiée', '2026-12-07T09:05:00Z')];
+    await runPass(cfg(), dir, fake(rows).deps, T0 + 1000);                                                      // `open` éteint entre-temps : repart de maintenant
+    expect(readAuto(dir)).toEqual({ bases: {}, pages: {} });
+    await runPass(open(), dir, fake([]).deps, T0 + 2000); markSeen(dir, P1, 'seen', T0 + 3000); linkPage(dir, P3, S1, T0 + 3000);
+    const late = [row(P1, 'Vue', '2026-12-07T10:00:00Z'), row(P3, 'Confiée', '2026-12-07T10:05:00Z')];
+    expect((await runPass(open(), dir, fake(late, { sessions: [] }).deps, T0 + 9_000_000)).auto).toBe(0);
+    const res = await runPass(open({ cwd: '' }), tmp(), fake(late).deps, T0); expect(res.auto).toBe(0); expect(res.errors.join(' ')).toContain('`open` sans `cwd`');
+  });
+  test('autoPick : un commentaire qui attend l’utilisateur ouvre une session si `comments.open`, une fois par commentaire', () => {
+    const c = open({}, { comments: { enabled: true, open: true } }), st: AutoState = { bases: { [BASE]: { since: 100, opened: [] } }, pages: {} };
+    const file = { v: 1 as const, at: 0, bases: [], tasks: { [P1]: { pageId: P1, base: BASE, baseLabel: 'Tâches', title: 'Une', url: 'u', status: 'Fait', people: [], editedAt: 50, createdAt: 50, todo: false } } };
+    const comments = (replyAt: number) => ({ v: 1 as const, at: 0, pages: { [P1]: { at: 0, list: [], replyAt } } });
+    expect(autoPick(c, file, {}, {}, comments(0), {}, st, 1000)).toEqual([]);
+    expect(autoPick(open({}, { comments: { enabled: true } }), file, {}, {}, comments(500), {}, st, 1000)).toEqual([]);
+    expect(autoPick(c, file, {}, {}, comments(500), {}, st, 1000)).toMatchObject([{ pageId: P1, why: 'mention' }]);
+    expect(autoPick(c, file, {}, {}, comments(500), {}, st, 2000)).toEqual([]);                                   // ce commentaire a déjà ouvert sa session
+    expect(autoPick(c, file, {}, {}, comments(900), {}, st, 3000)).toMatchObject([{ why: 'mention' }]);
+    expect(autoPick(c, file, {}, { [P1]: 5000 }, comments(4000), {}, st, 6000)).toEqual([]);                      // pointé « Vu » après le commentaire
   });
 });
 

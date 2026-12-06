@@ -2123,6 +2123,16 @@ anyway, and a question unanswered for a day is notified once. No reminder is eve
 it when the module is on; the previous file is kept as `settings.json.bak-notion-hook`). A comment without a
 question mark — a report — waits for nobody.
 
+**A session opened by itself.** `"open": true` on a base (which must have a `cwd`) opens a session without a click
+for each row to do **created after** the setting was turned on — never the rows that were already there, never the
+same page twice, not a row you marked "seen" or handed over yourself. `openMax` caps it per base and per 24 hours (5
+by default); beyond it the row waits in "To handle" and opens the next day if it is still there. With
+`"comments": { "enabled": true, "open": true }`, a page of such a base where someone waits for you in a comment
+opens a session as well, once per comment, under the same cap. The session is told that it opened by itself; like
+any other it reads the page as data, frames and proposes, and does nothing irreversible without your go-ahead. Its
+row carries an "opened by itself" tag. Turning `open` off and on again starts from that moment. `bases` and
+`comments` are protected settings: the page cannot change them.
+
 Nothing is written to Notion, and the server itself never calls Notion: a watcher does, with the token of an
 **internal integration** you create in your workspace. The integration only sees the databases and pages you share
 with it (menu "…" of the database, "Connections"), which is what bounds the module.

@@ -121,7 +121,9 @@
                   "status": { "type": "string", "description": "Name of the status (or select) property. Absent: the first status property." },
                   "todo": { "type": "array", "items": { "type": "string" }, "maxItems": 20, "description": "Values of the status that mean \"to do\". Absent or empty: every value." },
                   "cwd": { "type": "string", "description": "Folder where a session opened on a row of this base starts." },
-                  "model": { "type": "string", "description": "Model of that session. Absent: the default one." }
+                  "model": { "type": "string", "description": "Model of that session. Absent: the default one." },
+                  "open": { "type": "boolean", "description": "A row to do created after this setting was turned on opens its session by itself (needs `cwd`). Never the existing rows, never the same page twice." },
+                  "openMax": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Sessions opened by themselves for this base in 24 hours, at most (5 by default). Beyond it the row stays \"to handle\"." }
                 }
               }
             },
@@ -136,7 +138,8 @@
               "additionalProperties": false,
               "description": "Comments of the known pages (rows kept, pages handed over, `pages`).",
               "properties": {
-                "enabled": { "type": "boolean", "description": "Reads the comments at each pass. The integration needs the right to read comments." }
+                "enabled": { "type": "boolean", "description": "Reads the comments at each pass. The integration needs the right to read comments." },
+                "open": { "type": "boolean", "description": "A page of a base with `open` where someone waits for you in a comment opens a session too, under the same daily cap." }
               }
             },
             "logo": {
