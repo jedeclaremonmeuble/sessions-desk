@@ -3283,6 +3283,17 @@ function permTag(mode) {
   const tail = T('\nMode de permission du dernier tour de la session.', '\nPermission mode of the session’s last turn.');
   return known ? { text: known[0], tip: known[1] + tail, cls: known[2] } : { text: String(mode), tip: T('Mode de permission : ', 'Permission mode: ') + mode + tail, cls: 'cl' };
 }
+// L'étiquette de mode de l'en-tête, cliquable : un clic envoie « /plan », qui fait entrer la session en mode plan
+// quel que soit son mode. permTagAct : (mode, peut écrire dans cette session) → null (rien à cliquer : lecture seule,
+// ou déjà en mode plan — en sortir passerait par des modes plus larges, cela reste un geste du clavier : Maj+Tab), ou
+// { text, tip, cls, hint } : ce qui est dessiné, `hint` étant la ligne ajoutée à l'infobulle. Le mode normal, que
+// permTag ne montre pas, a ici son étiquette : sans elle il n'y aurait rien à cliquer. Mode inconnu du transcript
+// (session qui n'a pas encore tourné) : rien. PURE (testée).
+function permTagAct(mode, can) {
+  if (!can || !mode || mode === 'plan') return null;
+  const p = permTag(mode) || { text: T('mode normal', 'normal mode'), tip: T('Mode normal : la session demande avant de modifier un fichier ou de lancer une commande.', 'Normal mode: the session asks before editing a file or running a command.') + T('\nMode de permission du dernier tour de la session.', '\nPermission mode of the session’s last turn.'), cls: 'cl' };
+  return { ...p, hint: T('\nClic : passer en mode plan (/plan). L’étiquette suit au tour suivant.', '\nClick: switch to plan mode (/plan). The tag follows at the next turn.') };
+}
 function effortLabel(effort) {
   if (!effort) return '';
   const fr = { low: 'faible', medium: 'moyen', high: 'élevé', xhigh: 'très élevé', max: 'maximal' }[effort];
@@ -10429,7 +10440,11 @@ function renderDetail(force) {
   if (it.cwd) { const f = el('span', 'hcwd', '📁 ' + (it.cwd.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || it.cwd)); f.title = T('Dossier de la session : ', 'Folder of the session: ') + it.cwd; sline.append(f); }
   if (it.model) sline.append(modelBadge(it.model, false, T('Modèle du dernier message de la session (suit un /model en cours de route)', 'Model of the last message of the session (follows a /model on the way)')));
   if (isLive(it) && it.effort) { const e = el('span', 'tok', '  ·  ' + effortLabel(it.effort)); e.title = T('Niveau d’effort de la dernière réponse (/effort pour le changer)', 'Effort level of the last answer (/effort to change it)'); sline.append(e); }
-  { const p = isLive(it) ? permTag(it.permMode) : null; if (p) { const t = el('span', 'tag ' + p.cls, p.text); t.title = p.tip; sline.append(t); } }
+  { const live = isLive(it), act = live ? permTagAct(it.permMode, canWrite && !it.headless) : null, p = act || (live ? permTag(it.permMode) : null);
+    if (p) { const t = el('span', 'tag ' + p.cls + (act ? ' act' : ''), p.text); t.title = p.tip + (act ? act.hint : (it.permMode === 'plan' ? T('\nEn sortir : Maj+Tab dans la zone de réponse.', '\nTo leave it: Shift+Tab in the reply box.') : ''));
+      // Clic (ou Entrée) : « /plan » seul, comme le bouton « 📋 Plan » sur une zone vide.
+      if (act) { t.setAttribute('role', 'button'); t.tabIndex = 0; const go = () => sendShortcut(byKey(it.key) || it, '/plan'); t.onclick = go; t.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); go(); } }; }
+      sline.append(t); } }
   if (it.tokens) { sline.append(el('span', 'tok', T('  ·  contexte ', '  ·  context ')), ctxGauge(it.tokens)); const hi = handoffInline(it); if (hi) sline.append(hi); }
   const meta = el('div', 'meta', [it.machine ? '🖧 ' + it.machine : null, it.name, short(it.cwd), it.pid ? 'pid ' + it.pid : null, it.sessionId, it.version ? 'v' + it.version + (versionLag(it.version, installedFor(it)) ? T(' (installée : v', ' (installed: v') + installedFor(it) + ')' : '') : null, it.startedAt ? T('lancée il y a ' + ago(data.now - it.startedAt), 'started ' + ago(data.now - it.startedAt) + ' ago') : null].filter(Boolean).join(' · '));
   meta.classList.add('dmeta');
