@@ -678,13 +678,31 @@ const pts = n => (n > 0 ? '+' : '') + n + ' pt' + (Math.abs(n) > 1 ? 's' : '');
 // nomme le poste qui l'a pris. Aucun compte vu seulement ailleurs n'est ajouté. PURE (testée) : (data.quota, data.peers).
 function quotaWithPeers(quota, peers) {
   const far = [];
-  for (const p of peers || []) for (const q of ((p && (p.host || p.last)) || {}).quota || []) if (q && typeof q === 'object' && q.measuredAt) far.push({ q, from: p.name || '' });
+  for (const p of peers || []) for (const q of ((p && (p.host || (p.last && p.last.host))) || {}).quota || []) if (q && typeof q === 'object' && q.measuredAt) far.push({ q, from: p.name || '' });
   return (quota || []).map(q => {
     if (!q || q.active) return q;
     const same = far.filter(f => (q.uuid && f.q.uuid ? f.q.uuid === q.uuid : !!q.alias && f.q.alias === q.alias) && f.q.measuredAt > (q.measuredAt || 0))
       .sort((a, b) => b.q.measuredAt - a.q.measuredAt)[0];
     return same ? { ...same.q, alias: q.alias || same.q.alias, active: false, from: same.from } : q;
   });
+}
+// OÙ CHAQUE COMPTE EST CONNECTÉ : ce poste (`self`, son nom sur le tailnet, '' s'il est inconnu) et chaque pair, d'après le
+// drapeau `active` de leur quota — celui que consomment leurs sessions. Un pair joignable est lu en direct (`at` 0) ; un pair
+// qui ne répond plus donne son dernier relevé (`at` : sa date). PURE (testée) : (data.quota, data.peers, nom d'ici) →
+// [{ uuid, alias, name, self, at }], ce poste d'abord.
+function signedIn(quota, peers, self) {
+  const out = [], add = (q, name, me, at) => { if (q && typeof q === 'object' && q.active && (q.uuid || q.alias)) out.push({ uuid: q.uuid || '', alias: q.alias || '', name, self: me, at }); };
+  for (const q of quota || []) add(q, self || '', true, 0);
+  for (const p of peers || []) {
+    if (!p || !p.name) continue;
+    const live = !!(p.ok && p.host), h = live ? p.host : p.last && p.last.host;
+    for (const q of (h && h.quota) || []) add(q, p.name, false, live ? 0 : (p.last && p.last.at) || 0);
+  }
+  return out;
+}
+// Les postes d'un compte (relevé de quotaWithPeers) parmi ceux de signedIn : même uuid, sinon même adresse. PURE (testée).
+function hostsOfAccount(q, signed) {
+  return (signed || []).filter(s => q && (q.uuid && s.uuid ? s.uuid === q.uuid : !!q.alias && s.alias.toLowerCase() === String(q.alias).toLowerCase()));
 }
 // NOM COURT ET COULEUR d'un compte (`ui.accounts` de config.json : [{ account, name, color }], l'adresse en minuscules).
 // Affichage seulement : partout où la page nomme un compte, le nom court remplace le début de l'adresse, et la couleur
@@ -698,7 +716,11 @@ const acctLook = a => accountLook(a, ui().accounts);
 const acctDot = c => { const d = el('i', 'adot'); d.style.background = c; return d; };
 const acctFull = a => { const k = acctLook(a); return (k.name !== String(a).split('@')[0] ? k.name + ' — ' : '') + a; };   // « pro — adresse » quand un nom est réglé
 const acctSig = () => (ui().accounts || []).map(e => e.account + ':' + e.name + ':' + e.color).join(',');
-const quotas = () => quotaWithPeers(data && data.quota, data && data.peers).map(q => ({ ...quotaView(q, Date.now()), ...acctLook(q.alias) }));
+const quotas = () => { const signed = signedIn(data && data.quota, data && data.peers, selfHostName());
+  return quotaWithPeers(data && data.quota, data && data.peers).map(q => ({ ...quotaView(q, Date.now()), ...acctLook(q.alias), hosts: hostsOfAccount(q, signed) })); };
+// Nom d'un poste pour l'affichage : celui-ci est dit « ce poste » quand son nom est inconnu.
+const signedName = h => h.name || T('ce poste', 'this machine');
+const liveHosts = v => (v.hosts || []).filter(h => !h.at);
 // TOUS COMPTES : un pourcentage global n'a pas de sens quand chaque compte a sa remise. Deux grandeurs en ont un :
 // - la MARGE : ce qui reste à chaque compte divisé par le temps jusqu'à sa remise, additionné (en % d'un compte par jour) ;
 // - la SIMULATION sur une semaine au rythme actuel : on puise d'abord dans le compte dont la remise vient le plus tôt (ce
@@ -1189,7 +1211,7 @@ function renderQuota() {
   const known = all.some(v => v.active), wait = all.find(v => v.active && !v.ok);   // compte connecté pas encore mesuré
   const named = v => vs.length > 1 || (known && !v.active);                       // le nom dès qu'un relevé n'est pas celui des sessions
   const sm = suggestionMode(data && data.quota, data && data.promptSuggestion, Date.now());
-  const sig = (wait ? 'wait:' + wait.alias + ':' + wait.name + wait.color + ':' + wait.status + '|' : '') + vs.map(v => [v.alias, v.name, v.color, v.pct, v.level, v.fullAt, v.stale, Math.round(v.elapsed || 0), v.reset ? leftFr(v.reset - Date.now()) : '', v.models.map(m => m.name + '=' + m.pct + m.level).join(',')].join(':')).join('|') + '|' + (sm ? sm.text + sm.back : '');
+  const sig = (wait ? 'wait:' + wait.alias + ':' + wait.name + wait.color + ':' + wait.status + '|' : '') + vs.map(v => [v.alias, v.name, v.color, v.pct, v.level, v.fullAt, v.stale, Math.round(v.elapsed || 0), v.reset ? leftFr(v.reset - Date.now()) : '', v.models.map(m => m.name + '=' + m.pct + m.level).join(','), liveHosts(v).map(signedName).join(',')].join(':')).join('|') + '|' + (sm ? sm.text + sm.back : '');
   const sw = switchHintNow(), plan = quotaPlanNow(), pc = plan ? planChip(plan, Date.now()) : null;
   const sigA = sig + '|' + vs.map(v => v.active ? 1 : 0).join('') + '|' + (sw ? switchText(sw) + (canWrite ? 'w' : 'r') : '') + '|' + (pc ? pc.text + pc.tip : '')           // compte connecté : la mise en avant suit la bascule /login
     + '|' + (quotaProbeOk() ? (quotaProbeBusy() ? 'p1' : 'p0') : '');
@@ -1200,6 +1222,9 @@ function renderQuota() {
     const txt = el('span', 'qt');
     if (v.color) txt.append(acctDot(v.color));
     txt.append(el('b', null, Math.round(v.pct) + ' %'), (named(v) ? ' ' + v.name : T(' semaine', ' week')));   // plusieurs comptes, ou pas le compte connecté : le nom prend la place de « semaine » (dit par l'infobulle)
+    { const hs = liveHosts(v); if (hs.length && (named(v) || (data.peers || []).length)) {   // les postes où ce compte est connecté en ce moment
+      const m = el('span', 'qh', ' · 🖧 ' + hs.map(signedName).join(', ')); txt.append(m);
+      d.title += T('\nConnecté sur : ', '\nSigned in on: ') + hs.map(signedName).join(', '); } }
     // Bandeau étroit : toujours le compte à rebours jusqu'à la remise, orange si le quota sera plein avant ; les dates en infobulle.
     const info = v.expired ? T('relevé d\'avant la remise', 'reading from before the reset') : v.reset ? '↻ ' + leftFr(v.reset - Date.now()) : '';
     const qx = el('span', 'qx' + (v.fullAt ? ' warn' : ''), info);
@@ -1289,6 +1314,8 @@ function quotaSection() {
     if (v.budgetPerDay != null) lines.push([T('budget', 'budget'), T(Math.round(v.budgetPerDay) + ' %/jour jusqu\'à la remise' + (v.recentPerDay != null ? ' · rythme des 30 dernières heures : ' + Math.round(v.recentPerDay) + ' %/jour' : ''), Math.round(v.budgetPerDay) + '%/day until the reset' + (v.recentPerDay != null ? ' · pace over the last 30 hours: ' + Math.round(v.recentPerDay) + '%/day' : ''))]);
     if (v.projected != null && !v.expired) lines.push([T('projection', 'projection'), T(Math.round(v.projected) + ' % à la remise' + (v.fullAt ? ' — 100 % atteint ' + atFr(v.fullAt) + ' (dans ' + inFr(v.fullAt - Date.now()) + ')' : ''), Math.round(v.projected) + '% at the reset' + (v.fullAt ? ' — 100% reached ' + atFr(v.fullAt) + ' (in ' + inFr(v.fullAt - Date.now()) + ')' : ''))]);
     if (v.fiveHour) lines.push([T('fenêtre 5 h', '5 h window'), Math.round(v.fiveHour.pct) + ' %' + (v.fiveHour.reset ? T(' · remise ', ' · reset ') + atFr(v.fiveHour.reset) : '')]);
+    if (v.hosts && v.hosts.length) lines.push([T('connecté sur', 'signed in on'), v.hosts.map(h => signedName(h) + (h.self && h.name ? T(' (ce poste)', ' (this machine)') : '') + (h.at ? T(' — au dernier relevé, il y a ' + ago(Date.now() - h.at), ' — at the last reading, ' + ago(Date.now() - h.at) + ' ago') : '')).join(' · ')]);
+    else if (data.peers && data.peers.length) lines.push([T('connecté sur', 'signed in on'), T('aucun poste en ce moment', 'no machine right now')]);
     if (v.age != null) lines.push([T('relevé', 'reading'), T('il y a ' + ago(v.age), ago(v.age) + ' ago') + (v.from ? T(' · sur ' + v.from, ' · on ' + v.from) : '') + (v.status && v.status !== 'ok' ? T(' · dernière tentative : ', ' · last attempt: ') + v.status : '') + (v.stale && !v.expired && v.status === 'ok' ? T(' — le collecteur du lanceur tourne-t-il ?', ' — is the launcher collector running?') : '')]);
     const dl = el('dl'); for (const [k, x] of lines) dl.append(el('dt', null, k), el('dd', null, x)); c.append(dl);
     if (quotaProbeOk() && (v.active || !known)) { const act = el('div', 'actions'); act.append(quotaRefreshButton()); c.append(act); }   // le compte connecté : la sonde ne mesure que lui
