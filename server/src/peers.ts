@@ -148,6 +148,7 @@ export function peerHost(state: unknown, ids: Set<string>, now: number): Record<
   // Fermetures et relances de fond demandées là-bas (actions.ts) : la page suit celles qu'elle a demandées par le relais.
   // Pas filtrées par `ids` : une session fermée n'est plus dans la liste quand son résultat arrive.
   for (const k of ['closes', 'relaunches']) if (Array.isArray(st[k])) out[k] = (st[k] as unknown[]).filter((j) => { const o = obj(j); return !!o && typeof o.id === 'number' && typeof o.sessionId === 'string'; }).slice(0, MAX_JOBS);
+  if (obj(st.lineage)) out.lineage = own(st.lineage, ids);                      // filiation de ses sessions (lineage.ts) : fille → mère
   const h = obj(st.handoffs);
   if (h) out.handoffs = {
     auto: (Array.isArray(h.auto) ? h.auto : []).filter((x) => typeof x === 'string' && ids.has(x)),

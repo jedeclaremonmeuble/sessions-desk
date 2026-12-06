@@ -6,12 +6,15 @@
 import { randomUUID } from 'node:crypto';
 import { fileSize, mtimeMs, readJson, setContentAtomic } from './util.ts';
 import { T } from './i18n.ts';
+import { PEER_NAME } from './peers.ts';
 
 export interface DraftTag { axis: string; v: string }
 export interface DraftAttachment { name: string; path: string; img: boolean; size: number; pasted: number }
 export interface Draft {
   id: string; cwd: string; prompt: string; model: string; branch: string;
   forkFrom: string; forkTitle: string; tags: DraftTag[]; attachments: DraftAttachment[];
+  /** Poste visé quand ce n'est pas celui-ci (nom d'un pair) : le dossier est alors un dossier de CE poste-là. */
+  host?: string;
   /** Session source sans sa conversation : la fille part du seul premier message (« ↘ Déléguer »). */
   forkNote?: true;
   /** La fille rendra compte à la session source à la fin de son premier tour (report-back.ts). */
@@ -37,6 +40,8 @@ export function cleanDraft(raw: unknown): Omit<Draft, 'id' | 'createdAt' | 'upda
   if (prompt === null) return T('premier message trop long', 'first message too long');
   if (model === null || branch === null) return T('modèle ou branche invalide', 'invalid model or branch');
   if (forkFrom === null || (forkFrom && !ID.test(forkFrom)) || forkTitle === null) return T('session source invalide', 'invalid source session');
+  const host = str(o.host, 63);
+  if (host === null || (host && !PEER_NAME.test(host))) return T('poste invalide', 'invalid machine');
   const tagsRaw = o.tags ?? [], attRaw = o.attachments ?? [];
   if (!Array.isArray(tagsRaw) || tagsRaw.length > 8) return T('tags : 8 au plus', 'tags: 8 at most');
   if (!Array.isArray(attRaw) || attRaw.length > 20) return T('pièces jointes : 20 au plus', 'attachments: 20 at most');
@@ -55,7 +60,7 @@ export function cleanDraft(raw: unknown): Omit<Draft, 'id' | 'createdAt' | 'upda
     attachments.push({ name, path, img: r.img === true, size: num(r.size), pasted: num(r.pasted) });
   }
   if (!cwd && !prompt.trim() && !attachments.length && !forkFrom) return T('brouillon vide', 'empty draft');
-  return { cwd, prompt, model, branch, forkFrom, forkTitle, tags, attachments, ...(forkFrom && o.forkNote === true ? { forkNote: true as const } : {}), ...(forkFrom && o.forkReport === true ? { forkReport: true as const } : {}), ...(o.plan === true ? { plan: true as const } : {}) };
+  return { cwd, prompt, model, branch, forkFrom, forkTitle, tags, attachments, ...(host ? { host } : {}), ...(forkFrom && o.forkNote === true ? { forkNote: true as const } : {}), ...(forkFrom && o.forkReport === true ? { forkReport: true as const } : {}), ...(o.plan === true ? { plan: true as const } : {}) };
 }
 
 /** Fichier des brouillons (liste, du plus récemment modifié au plus ancien). Relu s'il a changé (autre serveur du poste). */

@@ -1753,7 +1753,7 @@ function peerPage(selfUrl, it) {
 function peerNote(machine, hasPage) {
   return {
     text: T('🖧 sur ' + machine, '🖧 on ' + machine) + (hasPage ? ' ↗' : ''),
-    tip: T('Cette session tourne sur le poste « ' + machine + ' ».\n\nD’ici : la lire, lui répondre avec des pièces jointes, l’interrompre, la fermer, la relancer, lui faire passer la main. Son état git, ses attentes et le quota affichés sont ceux lus sur ce poste.\n\nSur la page de ce poste seulement : afficher son onglet, en dériver une session ou une session fille.', 'This session runs on machine "' + machine + '".\n\nFrom here: read it, reply to it with attachments, interrupt it, close it, restart it, hand it over. Its git state, what it waits for and the quota shown are those read on that machine.\n\nOn that machine’s page only: show its tab, fork a session or a child session from it.') + (hasPage ? T('\n\nClic : ouvrir cette session sur la page de ce poste.', '\n\nClick: open this session on that machine’s page.') : ''),
+    tip: T('Cette session tourne sur le poste « ' + machine + ' ».\n\nD’ici : la lire, lui répondre avec des pièces jointes, l’interrompre, la fermer, la relancer, lui faire passer la main. Son état git, ses attentes et le quota affichés sont ceux lus sur ce poste.\n\nUne session dérivée d’elle, ou une session fille, est lancée sur son poste.\n\nSur la page de ce poste seulement : afficher son onglet.', 'This session runs on machine "' + machine + '".\n\nFrom here: read it, reply to it with attachments, interrupt it, close it, restart it, hand it over. Its git state, what it waits for and the quota shown are those read on that machine.\n\nA session forked from it, or a child session, starts on its machine.\n\nOn that machine’s page only: show its tab.') + (hasPage ? T('\n\nClic : ouvrir cette session sur la page de ce poste.', '\n\nClick: open this session on that machine’s page.') : ''),
   };
 }
 // Page d'un autre poste (sa liste), ou '' : identité Tailscale de ce poste inconnue. PURE (testée).
@@ -1778,10 +1778,25 @@ function hostQuota(qs, now) {
 function hostLabel(name, quota) {
   return name + '  —  ' + (quota || T('quota non relevé', 'quota not read'));
 }
-// Ce qui part à /api/new : sur un autre poste, ni dérivation ni brouillon — la session source et le brouillon vivent
-// sur ce poste-ci. PURE (testée).
-function newBody(host, f) {
-  return host ? { cwd: f.cwd, prompt: f.prompt, model: f.model, branch: f.branch, tags: f.tags } : f;
+// Ce qui part à /api/new : sur un autre poste, jamais le brouillon (il vit sur ce poste-ci), et la session source
+// seulement si elle tourne LÀ-BAS (`src`) — sa conversation ne vit que sur son poste. PURE (testée).
+function newBody(host, f, src) {
+  if (!host) return f;
+  const b = { cwd: f.cwd, prompt: f.prompt, model: f.model, branch: f.branch, tags: f.tags };
+  return src ? { ...b, forkFrom: f.forkFrom || '', ...(f.parent ? { parent: f.parent } : {}), ...(f.reportTo ? { reportTo: f.reportTo } : {}) } : b;
+}
+// Sessions du poste où vit une session source : celles d'ici ('' ou rien), ou celles lues de son poste. PURE (testée).
+function sessionsOn(machine, d) {
+  if (!machine) return (d && d.sessions) || [];
+  const p = ((d && d.peers) || []).find(p => p && p.name === machine);
+  return (p && p.ok && p.sessions) || [];
+}
+// Filiation de toutes les sessions listées : celle de ce poste et celle que chaque autre poste tient des siennes (les
+// identifiants de session ne se recoupent pas d'un poste à l'autre). PURE (testée).
+function lineageAll(d) {
+  const out = { ...((d && d.lineage) || {}) };
+  for (const p of (d && d.peers) || []) if (p && p.host && p.host.lineage) Object.assign(out, p.host.lineage);
+  return out;
 }
 // Pièces jointes d'une session lancée sur un autre poste : le serveur les y a recopiées (/api/peer/<poste>/attach), le
 // message cite leur chemin LÀ-BAS. `files` : [{ from: chemin d'ici, to: chemin chez le pair }]. PURE (testée).
@@ -6957,7 +6972,7 @@ function sigShort(text, n) {
 // Étiquettes de filiation d'une ligne : « ↳ mère » quand la fille n'est pas rangée sous elle (autre groupe), et le
 // nombre de filles de la mère, avec leur état en infobulle. Un clic sur « ↳ » sélectionne la mère.
 function kinTags(it, nested, all) {
-  const kin = kinOf(it.key, data && data.lineage), box = el('span');
+  const kin = kinOf(it.key, lineageAll(data)), box = el('span');
   const name = x => x ? label(x) : '';
   if (kin.parent && !nested && all.has(kin.parent)) {
     const m = all.get(kin.parent), t = el('span', 'tag kin', '↳ ' + name(m)); t.title = T('Session fille de « ' + name(m) + ' » — clic : l’afficher', 'Child session of "' + name(m) + '" — click: show it');
@@ -7038,7 +7053,7 @@ function renderList() {
   // replie (son compteur reste) ; un clic sur son titre le déplie, jusqu'à ce que la mosaïque se ferme.
   const mosaicSeen = mosaicElsewhere(); if (!mosaicSeen) mosaicTodoOpen = false;
   // Filiation : la table des sessions, faite une fois pour les étiquettes « ↳ mère » et « ↘ filles ».
-  const kinAll = (data.lineage && Object.keys(data.lineage).length) || (data.delegations && Object.keys(data.delegations).length) ? new Map(allItems().map(x => [x.key, x])) : null;
+  const kinAll = Object.keys(lineageAll(data)).length || (data.delegations && Object.keys(data.delegations).length) ? new Map(allItems().map(x => [x.key, x])) : null;
   for (const g of listGroups(groupList(), mosaicSeen)) {
     const mosaicFold = mosaicSeen && g.key === 'todo';
     // 🤖 et automates : « à toi » (runTodo) tout en haut, puis en cours (runs, passes et autres claude -p), puis du plus
@@ -7098,7 +7113,7 @@ function renderList() {
     const parts = byFolder ? folderTree(rows, expandAll ? null : folderFolded(g.key)) : [{ kind: 'rows', depth: 0, rows: isCollapsed ? urgent : rows }];
     for (const part of parts) {
     if (part.kind === 'head') { list.append(folderHead(g.key, part)); continue; }
-    const nest = nestChildren(part.rows, data.lineage);
+    const nest = nestChildren(part.rows, lineageAll(data));
     for (const it of nest.rows) {
       flat.push(it.key);
       const r = el('div', 'row-s ' + (it.look || it.state) + (it.kind === 'run' || it.kind === 'pass' ? ' run' : '') + (it.key === selected ? ' sel' : '') + (closingOf(it) ? ' closing' : '') + (nest.depth.get(it.key) ? ' kid kid' + nest.depth.get(it.key) : ''));
@@ -9222,8 +9237,8 @@ function actionsFor(it, ctx) {
     fav(); folder();                           // automate sans terminal : ni onglet, ni réponse, ni fermeture
   } else if (it.kind === 'open' || it.kind === 'peer') {
     // Session d'un autre poste (far) : les mêmes gestes, par le relais. Restent sur la page de son poste : son onglet, et ce
-    // qui ouvre le formulaire « Nouvelle session » sur SA conversation ou tient à une table de ce poste-ci (dérivation, session
-    // fille, relecture de PR, mandat de délégation, transfert à un collègue).
+    // qui tient à une table de ce poste-ci (mandat de délégation, transfert à un collègue). Dérivation, session fille et
+    // relecture de PR ouvrent le formulaire « Nouvelle session » sur SON poste.
     const idle = it.status === 'idle', far = it.kind === 'peer';
     if (!c.remote && !far) add('focus', T('Afficher l\'onglet', 'Show the tab'), T('Met l’onglet de la session au premier plan  ( Entrée )', 'Brings the session tab to the front  ( Enter )'));
     // Au travail seulement : Échap dans son terminal arrête le tour, la session reste ouverte et attend un message.
@@ -9237,10 +9252,10 @@ function actionsFor(it, ctx) {
       : T('Rien à répondre : retire la pastille « réponse attendue » sans rien envoyer. Elle reviendra si la session redemande quelque chose.', 'Nothing to answer: removes the "reply awaited" pill without sending anything. It comes back if the session asks again.'));
     add('copy', T('Copier la commande de reprise', 'Copy the resume command'), it.resumeCmd || '');
     fav(); folder();
-    if (!far) add('delegate', T('↘ Déléguer à une session fille', '↘ Delegate to a child session'), T('Ouvre le formulaire « Nouvelle session » pour confier une tâche à une session fille : elle part de ton seul message (ou de toute cette conversation, au choix), et sa réponse est tapée dans cette session-ci à la fin de son premier tour. Dans la liste, elle se range sous celle-ci.', 'Opens the "New session" form to hand a task to a child session: it starts from your message alone (or from this whole conversation, if you choose), and its reply is typed into this session when its first turn ends. In the list, it sits under this one.'));
-    if (!far) add('fork', T('⑂ Nouvelle session à partir de celle-ci', '⑂ New session from this one'), T('Ouvre une NOUVELLE session qui reprend toute cette conversation (claude --resume … --fork-session) ; celle-ci n’est pas touchée  ( d )', 'Opens a NEW session that carries over this whole conversation (claude --resume … --fork-session); this one is not touched  ( d )'));
+    add('delegate', T('↘ Déléguer à une session fille', '↘ Delegate to a child session'), T('Ouvre le formulaire « Nouvelle session » pour confier une tâche à une session fille : elle part de ton seul message (ou de toute cette conversation, au choix), et sa réponse est tapée dans cette session-ci à la fin de son premier tour. Dans la liste, elle se range sous celle-ci.', 'Opens the "New session" form to hand a task to a child session: it starts from your message alone (or from this whole conversation, if you choose), and its reply is typed into this session when its first turn ends. In the list, it sits under this one.'));
+    add('fork', T('⑂ Nouvelle session à partir de celle-ci', '⑂ New session from this one'), T('Ouvre une NOUVELLE session qui reprend toute cette conversation (claude --resume … --fork-session) ; celle-ci n’est pas touchée  ( d )', 'Opens a NEW session that carries over this whole conversation (claude --resume … --fork-session); this one is not touched  ( d )'));
     // PR ouverte (ou d'état pas encore lu) : la faire relire par une session qui n'a pas écrit le code.
-    if (!far && it.pr && !(it.prInfo && it.prInfo.state !== 'OPEN')) add('freshReview', T('🔎 Faire relire la PR par une session neuve', '🔎 Have the PR reviewed by a fresh session'), T('Ouvre le formulaire « Nouvelle session » prérempli : une session vierge, dans le même dossier, relit la PR #' + it.pr + ' sans avoir vu cette conversation. Rien n’est lancé avant « Lancer ».', 'Opens the "New session" form prefilled: a blank session, in the same folder, reviews PR #' + it.pr + ' without having seen this conversation. Nothing is launched before "Launch".'));
+    if (it.pr && !(it.prInfo && it.prInfo.state !== 'OPEN')) add('freshReview', T('🔎 Faire relire la PR par une session neuve', '🔎 Have the PR reviewed by a fresh session'), T('Ouvre le formulaire « Nouvelle session » prérempli : une session vierge, dans le même dossier, relit la PR #' + it.pr + ' sans avoir vu cette conversation. Rien n’est lancé avant « Lancer ».', 'Opens the "New session" form prefilled: a blank session, in the same folder, reviews PR #' + it.pr + ' without having seen this conversation. Nothing is launched before "Launch".'));
     // PR ouverte : lui renvoyer ce que GitHub en dit (checks en échec, fils de revue non résolus). Mise en avant par son
     // libellé quand l'état déjà lu le dit (CI rouge, modifications demandées) ; les fils non résolus ne sont lus qu'au clic.
     if (it.pr && it.prInfo && it.prInfo.state === 'OPEN') add('prFeedback', (it.prInfo.checks === 'ko' ? T('↩ Renvoyer la CI rouge et les retours de la PR', '↩ Send the red CI and the PR feedback back') : it.prInfo.review === 'changes' ? T('↩ Renvoyer les modifications demandées sur la PR', '↩ Send the changes requested on the PR back') : T('↩ Renvoyer les retours de la PR à la session', '↩ Send the PR feedback back to the session')),
@@ -9289,12 +9304,12 @@ function actionsFor(it, ctx) {
 const ACTION_RUN = {
   focus: it => primary(it), reopen: it => primary(it), resume: it => openRunConversation(it.run), session: it => select(it.resumed, true), launcher: () => openLauncher(),
   interrupt: it => interrupt(it), copy: it => copyCmd(it), fav: it => toggleFav(it), folder: it => folderDialog(it), unread: it => markUnread(it), seen: it => markSeen(it), later1h: it => snooze(it, '1h'), later3h: it => snooze(it, '3h'), laterDay: it => snooze(it, 'day'), laterOff: it => snooze(it, null), hide: it => setHidden([it], !it.hidden), close: it => closeSession(it), relaunch: it => relaunch(it),
-  fork: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags }),
-  delegate: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags, note: true, report: true }),
+  fork: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags, machine: it.machine || '' }),
+  delegate: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags, note: true, report: true, machine: it.machine || '' }),
   write: it => writeFrom(it),
   handoff: it => handoff(it), handoffAuto: it => toggleHandoffAuto(it), delegation: it => toggleDelegation(it), detach: it => detach(it), transfer: it => transfer(it),
   prFeedback: it => sendPrFeedback(it),
-  freshReview: it => { const p = freshReview(it); if (p) openNew(null, p, (it.git && it.git.top) || it.cwd); else say(T('cette session n’a pas de PR ouverte', 'this session has no open PR')); },
+  freshReview: it => { const p = freshReview(it); if (p) openNew(null, p, (it.git && it.git.top) || it.cwd, it.machine || ''); else say(T('cette session n’a pas de PR ouverte', 'this session has no open PR')); },
   takeover: it => { const p = runTakeover(it); if (p) openNew(null, takeoverForm(p, it.run.hd)); else say(T('ce run est encore en cours', 'this run is still running')); },
 };
 // Barre d'actions persistante : posée dans `holder` (hors de l'en-tête reconstruit toutes les 2 s) et refaite SEULEMENT
@@ -9433,9 +9448,10 @@ function renderFind() {
 // refusée, « ＋ » d'une entrée d'un message de passe (`note` : le bandeau qui dit d'où vient le message). Rien n'est lancé : on relit, on modifie, on choisit le dossier, puis « Lancer ».
 let newStarters = [], loadStarters = () => {};   // amorces montrées pour le dossier choisi, et leur relecture
 let newHost = '';   // poste où lancer (« Nouvelle session ») : '' = celui-ci, sinon un pair joignable
+let newCwdHost = '';   // poste auquel appartient le dossier imposé (newCwd) : il ne vaut que là
 const hx = path => sx(newHost ? { machine: newHost } : null, path);
 let newMode = false, launching = false, newFork = null, newPrefill = null, newCwd = null;   // newCwd : dossier imposé (« + Session ici » d'un worktree)
-function openNew(fork = null, prefill = null, cwd = null) { newHost = ''; newFork = fork; newPrefill = prefill; newCwd = cwd; newTags = prefill ? prefill.tags.map(t => ({ ...t })) : forkTags(fork); findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); newMode = true; setPane(true); renderList(); renderDetail(true); }
+function openNew(fork = null, prefill = null, cwd = null, host = '') { newHost = (fork && fork.machine) || host || ''; newCwdHost = newHost; newFork = fork; newPrefill = prefill; newCwd = cwd; newTags = prefill ? prefill.tags.map(t => ({ ...t })) : forkTags(fork); findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); newMode = true; setPane(true); renderList(); renderDetail(true); }
 function closeNew() { if (newPrefill && newPrefill.draft) clearAttachments('new'); newMode = false; newPrefill = null; setPane(false); renderList(); renderDetail(true); }
 // ── Brouillons : le formulaire enregistré sans être lancé (serveur : drafts.ts, gardé sur le poste) ──
 // Rouvert, il préremplit tout ; « Lancer » refait les contrôles du lancement et supprime le brouillon s'il réussit.
@@ -9447,8 +9463,9 @@ const draftHay = d => [d.prompt, d.cwd, d.branch, d.forkTitle, ...d.tags.map(t =
 function openDraft(d) {
   clearAttachments('new');
   attList('new').push(...d.attachments.map(a => ({ ...a, url: null })));
-  const fork = d.forkFrom ? { sessionId: d.forkFrom, title: d.forkTitle, cwd: d.cwd, note: !!d.forkNote, report: !!d.forkReport } : null;
-  openNew(fork, { title: draftTitle(d), prompt: d.prompt, tags: d.tags, draft: d });
+  // `host` : le poste que le brouillon visait — celui de sa session source, s'il en a une.
+  const fork = d.forkFrom ? { sessionId: d.forkFrom, title: d.forkTitle, cwd: d.cwd, note: !!d.forkNote, report: !!d.forkReport, machine: d.host || '' } : null;
+  openNew(fork, { title: draftTitle(d), prompt: d.prompt, tags: d.tags, draft: d }, null, d.host || '');
 }
 async function saveDraft() {
   const cwd = $('nf-cwd'), pr = $('nf-prompt'), mo = $('nf-model'), br = $('nf-branch');
@@ -9456,7 +9473,7 @@ async function saveDraft() {
   if (attBusy('new')) return say(T('pièce jointe en cours d’envoi — un instant', 'attachment still uploading — one moment'));
   if (!addNewTag()) return;
   const draft = newPrefill && newPrefill.draft;
-  const body = { id: draft ? draft.id : '', cwd: cwd && !cwd.disabled && !newHost ? cwd.value : draft ? draft.cwd : '', prompt: pr.value, model: mo.value.trim(), branch: br.value.trim(),
+  const body = { id: draft ? draft.id : '', cwd: cwd && !cwd.disabled ? cwd.value : draft ? draft.cwd : '', host: newHost, prompt: pr.value, model: mo.value.trim(), branch: br.value.trim(),
     forkFrom: newFork ? newFork.sessionId : '', forkTitle: newFork ? newFork.title || '' : '', forkNote: !!(newFork && newFork.note), forkReport: !!(newFork && newFork.report), plan: !!($('nf-plan-on') && $('nf-plan-on').checked), tags: newTags,
     attachments: attList('new').filter(a => a.path).map(a => ({ name: a.name, path: a.path, img: !!a.img, size: a.size || 0, pasted: a.pasted || 0 })) };
   launching = true; say(T('enregistrement du brouillon…', 'saving the draft…'));
@@ -9782,7 +9799,7 @@ function newSource(fork, sessions) {
 // Bandeau de la session source dans le formulaire : deux cases (toute la conversation, compte rendu) et ce qu'elles font.
 function sourceBox(fork) {
   const box = el('div', 'banner nf-src'), txt = el('div');
-  const open = (data && data.sessions || []).some(s => s.sessionId === fork.sessionId);
+  const open = sessionsOn(fork.machine, data).some(s => s.sessionId === fork.sessionId);
   const name = fork.title || fork.sessionId.slice(0, 8);
   const say1 = () => txt.textContent = fork.note
     ? T('La session fille part de ton seul message : elle ne voit rien de la conversation de « ' + name + ' ». Écris-y la tâche complète et ce que tu attends en retour.', 'The child session starts from your message alone: it sees nothing of the conversation of "' + name + '". Write the whole task in it and what you expect back.')
@@ -9888,15 +9905,18 @@ function renderNew() {
   const f = el('div'); f.id = 'newform';
   const cwd = el('select'); cwd.id = 'nf-cwd'; cwd.append(el('option', null, T('chargement des dossiers…', 'loading folders…'))); cwd.disabled = true;
   // Poste où lancer : celui-ci, ou un autre poste du propriétaire qui répond (relais du serveur). Dossiers, amorces et
-  // approbation sont alors ceux de CE poste-là. Une dérivation reste ici : la conversation source ne vit que sur son poste.
-  const hosts = fork ? [] : newHosts(data && data.peers);
-  if (!hosts.includes(newHost)) newHost = '';
+  // approbation sont alors ceux de CE poste-là. Une session source fixe le poste (`pinned`) : sa conversation ne vit que
+  // sur le sien — une dérivation d'ici reste ici, celle d'une session d'un autre poste est lancée là-bas.
+  const pinned = fork ? fork.machine || '' : null;
+  const hosts = pinned ? [pinned] : fork ? [] : newHosts(data && data.peers);
+  if (pinned === null && newHost && !hosts.includes(newHost)) { say(T('« ' + newHost + ' » ne répond pas : le formulaire s’ouvre sur ce poste-ci', '"' + newHost + '" does not answer: the form opens on this machine')); newHost = ''; }
+  if (pinned !== null) newHost = pinned;
   const host = el('select'); host.id = 'nf-host';
   // Chaque poste avec la consommation hebdomadaire du compte connecté LÀ-BAS (lue à l'ouverture du formulaire).
   const now = (data && data.now) || Date.now(), peerQuota = h => hostQuota(hostOf({ machine: h }, data).quota, now);
-  for (const [v, lab] of [['', hostLabel(T('Ce poste', 'This machine'), hostQuota(data && data.quota, now))], ...hosts.map(h => [h, hostLabel('🖧 ' + h, peerQuota(h))])]) { const o = el('option', null, lab); o.value = v; host.append(o); }
+  for (const [v, lab] of [...(pinned ? [] : [['', hostLabel(T('Ce poste', 'This machine'), hostQuota(data && data.quota, now))]]), ...hosts.map(h => [h, hostLabel('🖧 ' + h, peerQuota(h))])]) { const o = el('option', null, lab); o.value = v; host.append(o); }
   host.title = T('Le pourcentage est la part du quota hebdomadaire déjà consommée par le compte connecté sur ce poste.', 'The percentage is the share of the weekly quota already used by the account signed in on that machine.');
-  host.value = newHost;
+  host.value = newHost; host.disabled = !!pinned;
   const hostHint = el('div', 'hint', T('Sur un autre poste : la session s’ouvre dans un onglet de terminal LÀ-BAS, dans un dossier que ce poste propose, avec son compte et son quota. Les pièces jointes y sont recopiées au lancement ; les brouillons restent sur ce poste-ci.', 'On another machine: the session opens in a terminal tab THERE, in a folder that machine offers, with its account and its quota. Attachments are copied there at launch; drafts stay on this machine.'));
   if (newPrefill && !draft) main.append(el('div', 'banner', newPrefill.note || T('Premier message prérempli par le lanceur : relis-le, ajuste-le, choisis le dossier du dépôt concerné, puis « Lancer ». Rien n’est lancé ni mergé d’ici.', 'First message prefilled by the launcher: read it, adjust it, choose the folder of the repository concerned, then "Launch". Nothing is launched or merged from here.')));
   const pr = el('textarea'); pr.id = 'nf-prompt'; pr.maxLength = 20000; pr.spellcheck = true;
@@ -10023,6 +10043,7 @@ function renderNew() {
     pln.title = T('Le premier message part derrière /plan : la session lit et propose un plan, elle ne modifie rien avant ton accord — tu approuves le plan dans son dialogue. Sans premier message, elle s’ouvre simplement en mode plan. Pas avec un message qui commence par une commande (/…).', 'The first message is sent behind /plan: the session reads and proposes a plan, it changes nothing before you agree — you approve the plan in its dialog. With no first message, it simply opens in plan mode. Not with a message that starts with a command (/…).'); }
   const acctWarn = el('div', 'hint warn'); acctWarn.id = 'nf-acct'; acctWarn.hidden = true;
   br.addEventListener('input', () => trustHint());
+  if (pinned) hostHint.textContent = T('La session source tourne sur ce poste : la nouvelle session y est lancée, dans un onglet de terminal là-bas, avec son compte et son quota. Les pièces jointes y sont recopiées au lancement.', 'The source session runs on that machine: the new session starts there, in a terminal tab there, with its account and its quota. Attachments are copied there at launch.');
   if (hosts.length) f.append(el('label', null, T('Poste', 'Machine')), host, hostHint);
   const fhint = el('div', 'hint', T('Dossiers où une session a tourné récemment, plus ceux déclarés (★) dans newSession.folders de ~/.claude/sessions-desk/config.json. ', 'Folders where a session ran recently, plus those declared (★) in newSession.folders of ~/.claude/sessions-desk/config.json. '));
   if (canWrite) { const fl = el('button', 'linkbtn', T('Modifier les dossiers déclarés de ce poste…', 'Edit the declared folders of this machine…')); fl.type = 'button'; fl.title = T('Dans un nouvel onglet du navigateur : ce formulaire reste tel quel', 'In a new browser tab: this form stays as it is'); fl.onclick = () => { window.open(location.pathname + routeUrl({ view: 'config', tab: 'folders' }), '_blank'); }; fhint.append(fl); }
@@ -10062,10 +10083,13 @@ function renderNew() {
       o.title = newCwd + (wt && wt.untrusted ? '\n' + untrustedHint() : ''); if (wt && wt.untrusted) o.dataset.untrusted = '1'; if (wt && wt.branchUntrusted) o.dataset.branchUntrusted = '1'; cwd.prepend(o);
     }
     if (!cwd.options.length) { cwd.append(el('option', null, T('aucun dossier récent trouvé', 'no recent folder found'))); return; }
-    const from = h ? '' : newCwd || (draft && draft.cwd ? draft.cwd : fork && fork.cwd ? fork.cwd : '');
+    // Dossier voulu : chacun ne vaut que sur son poste — le dossier imposé, celui du brouillon, celui de la session source.
+    const dcwd = draft && draft.cwd && (draft.host || '') === h ? draft.cwd : '';
+    const from = (newCwd && newCwdHost === h ? newCwd : '') || dcwd || (fork && fork.cwd && (fork.machine || '') === h ? fork.cwd : '');
     const want = from ? from.replace(/\\+$/, '').toLowerCase() : null, same = want && [...cwd.options].find(o => o.value.toLowerCase() === want);
     if (same) cwd.value = same.value;
-    else if (draft && draft.cwd) say(T('le dossier du brouillon n’est plus proposé (' + (short(draft.cwd) || draft.cwd) + ') : choisis-en un autre', 'the draft’s folder is no longer offered (' + (short(draft.cwd) || draft.cwd) + '): choose another one'));
+    else if (dcwd) say(T('le dossier du brouillon n’est plus proposé (' + (short(draft.cwd) || draft.cwd) + ') : choisis-en un autre', 'the draft’s folder is no longer offered (' + (short(draft.cwd) || draft.cwd) + '): choose another one'));
+    else if (h && from) say(T('« ' + h + ' » ne propose pas le dossier de cette session (' + (short(from) || from) + ') : choisis-en un autre', '"' + h + '" does not offer the folder of that session (' + (short(from) || from) + '): choose another one'));
     else if (last && [...cwd.options].some(o => o.value === last)) cwd.value = last;
     cwd.disabled = false; trustHint(); loadStarters();
   }).catch(() => { if (cwd.isConnected && newHost === h) cwd.replaceChildren(el('option', null, T('liste des dossiers indisponible', 'folder list unavailable'))); }); };
@@ -10148,7 +10172,7 @@ async function launchNew(quiet = false) {
     }
     const prompt = [pr.value.trim(), refs].filter(Boolean).join('\n\n');
     if (newFork && newFork.note && !prompt) { say(T('une session fille sans la conversation part de ton message : écris la tâche', 'a child session without the conversation starts from your message: write the task')); launching = false; $('nf-go').disabled = false; $('nf-bg').disabled = false; pr.focus(); return; }
-    const r = await (await fetch(hx('/api/new'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(newBody(far, { cwd: cwd.value, prompt: plan ? planLine(prompt) : prompt, model: mo.value.trim(), branch: br.value.trim(), ...newSource(newFork, data && data.sessions), tags: newTags, draftId: draft ? draft.id : '' })) })).json();
+    const r = await (await fetch(hx('/api/new'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(newBody(far, { cwd: cwd.value, prompt: plan ? planLine(prompt) : prompt, model: mo.value.trim(), branch: br.value.trim(), ...newSource(newFork, sessionsOn(newFork && newFork.machine, data)), tags: newTags, draftId: draft ? draft.id : '' }, !!(far && newFork && newFork.machine === far))) })).json();
     if (r.error) say(T('non lancée : ', 'not launched: ') + r.error);
     else { clearAttachments('new'); sharedSet('cc.newcwd' + (far ? ':' + far : ''), cwd.value); sharedSet('cc.newmodel', mo.value.trim());
       // Mandat coché : posé une fois la session partie, jamais pour un lancement refusé.
@@ -13193,7 +13217,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'h') { const it = selected && byKey(selected); if (it && $('screen')) setConvView(convView() === 'conv' ? 'screen' : 'conv'); else if ($('conv')) $('conv').scrollIntoView({ block:'start' }); }
   else if (e.key === 'x') { const it = selected && byKey(selected); if (it && it.kind !== 'run') it.kind === 'closed' ? setHidden([it], !it.hidden) : closeSession(it); }
   else if (e.key === '+') { e.preventDefault(); newMode ? closeNew() : openNew(); }
-  else if (e.key === 'd') { const it = selected && byKey(selected); if (it && !it.headless && it.kind !== 'peer') { e.preventDefault(); openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags }); } }
+  else if (e.key === 'd') { const it = selected && byKey(selected); if (it && !it.headless) { e.preventDefault(); openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags, machine: it.machine || '' }); } }
   else if (e.key === 't') { boardMode ? closeBoard() : openBoard(); }
   else if (e.key === 'g') { mosaicMode ? closeMosaic() : openMosaic(); }
   else if (e.key === 'l') { launchMode ? closeLauncher() : openLauncher(); }

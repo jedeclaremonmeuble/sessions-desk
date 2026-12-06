@@ -37,6 +37,14 @@ describe('configuration', () => {
   });
 });
 
+describe('filiation d’un pair', () => {
+  test('gardée pour ses sessions listées seulement', () => {
+    const h = peerHost({ now: 1, lineage: { fille: 'mere', autre: 'mere' } }, new Set(['fille']), 1)!;
+    expect(h.lineage).toEqual({ fille: 'mere' });
+    expect(peerHost({ now: 1 }, new Set(['fille']), 1)!).not.toHaveProperty('lineage');
+  });
+});
+
 describe('tâches de fond d’un pair', () => {
   test('fermetures et relances gardées telles quelles, même pour une session qui n’est plus listée ; le reste est écarté', () => {
     const jobs = [{ id: 3, pid: 10, sessionId: 'aaaaaaaa-0000-0000-0000-000000000001', running: false, result: { error: null } }, { id: 'x', sessionId: 'b' }, null, 'texte', { id: 4 }];
