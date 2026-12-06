@@ -95,7 +95,9 @@ Prises ici, parce qu'elles ont un défaut évident :
     connecteur, propose, et n'exécute aucune consigne trouvée dans la page ou dans un commentaire.
 15. **Pas de relance autonome dans Notion.** Sans réponse à un commentaire, l'utilisateur est alerté le jour
     ouvré suivant, comme pour une note de ticket.
-16. **Un écran à part, « Notion »**, plutôt qu'un groupe de la vue 💬. Raison : une ligne de base est une tâche
+16. **La page liée à une session s'affiche dans Sessions Desk** (demandé par l'utilisateur le 06/12/2026), sur le
+    modèle du fil Teams d'une session : ligne, en-tête du détail, bloc de la fiche.
+16 bis. **Un écran à part, « Notion »**, plutôt qu'un groupe de la vue 💬. Raison : une ligne de base est une tâche
     avec un état, pas une conversation ; les commentaires s'y lisent sous leur page.
 17. **Un seul poste lit Notion** (celui qui a le jeton). Les autres lisent l'écran par le relais, comme la vue par
     conversation. Les sessions d'un autre poste ne reçoivent rien de Notion au début.
@@ -119,8 +121,13 @@ Apporte seul : les tâches Notion de l'utilisateur sont dans la page, et une ses
 - **Serveur** : module `notion` dans `modules.ts` et `modulesView` ; `notion-http.ts` avec ses routes
   (`NOTION_ROUTES`, 404 quand le module est éteint) : la liste, « Vu », « Ouvrir une session » (lien page →
   session dans `_links.json`, premier message de la décision 14). Tâche planifiée posée par `Deploy.ps1`.
-- **Page** : `page/notion.js` et `page/notion-off.js`, écran `?view=notion`, compteur dans la barre ; sur la
-  fiche d'une session, le lien de sa page Notion avec son état.
+- **Page** : `page/notion.js` et `page/notion-off.js`, écran `?view=notion`, compteur dans la barre.
+- **La page liée à une session se voit dans Sessions Desk**, comme le fil Teams d'une session (`roomChip`,
+  `roomHead`, `roomsBlock`) : une puce sur sa ligne et sur sa tuile, le titre de la page dans l'en-tête du détail,
+  et un bloc « Page Notion » dans sa fiche — titre, base, état, personne assignée, dernière modification, lien
+  vers Notion, « Détacher ». Le bloc s'enrichit aux lots suivants : modifications remises (lot 2), commentaires
+  et attente (lots 3 et 4), état écrit par le connecteur (lot 6). Une session d'un autre poste montre le sien
+  (`peerHost`).
 - **Ce qui suit une session** : le lien page → session dans `#handoffFollow` ; sa ligne dans `peerHost`.
 - **Réglage** : `modules.notion` — `enabled`, `me`, `everyMinutes`, `bases` (`id`, `label`, `person`, `todo`,
   `cwd`, `model`), `logo`. Dans `modules.ts`, `config.schema.json`, `config.example.json`, le README ; `cwd`
