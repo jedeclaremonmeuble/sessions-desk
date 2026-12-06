@@ -3,7 +3,7 @@ import { mkdtempSync, appendFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { nextCronFire, pendingSchedules, ScheduleScan } from '../src/scheduled.ts';
+import { nextCronFire, pendingSchedules, recurringTtl, ScheduleScan } from '../src/scheduled.ts';
 
 const H = 3600 * 1000;
 const NOW = Date.parse('2026-11-21T10:00:00.000Z');
@@ -50,6 +50,18 @@ describe('pendingSchedules : CronCreate', () => {
     expect(j!.recurring).toBe(true);
     expect(j!.at! > NOW && j!.at! <= NOW + 30 * 60000).toBe(true);
     expect(pendingSchedules(lines, NOW + 8 * 24 * H)).toEqual([]);
+  });
+  test('récurrente dont le résultat donne sa durée de vie (maxAgeMs, Claude Code 2.1.330) : gardée 30 jours', () => {
+    const lines = cron('*/30 * * * *', { id: 'cccc3333', recurring: true, nextFireAt: NOW + 30 * 60000, maxAgeMs: 30 * 24 * H });
+    expect(pendingSchedules(lines, NOW + 8 * 24 * H)).toHaveLength(1);
+    expect(pendingSchedules(lines, NOW + 29 * 24 * H)).toHaveLength(1);
+    expect(pendingSchedules(lines, NOW + 31 * 24 * H)).toEqual([]);
+  });
+  test('recurringTtl : 7 jours sans durée, la durée donnée, 30 jours au plus', () => {
+    expect(recurringTtl(undefined)).toBe(7 * 24 * H);
+    expect(recurringTtl(3 * 24 * H)).toBe(3 * 24 * H);
+    expect(recurringTtl(90 * 24 * H)).toBe(30 * 24 * H);
+    for (const v of [0, -1, 'x', NaN]) expect(recurringTtl(v)).toBe(30 * 24 * H);
   });
   test('appel refusé (is_error), copie envoyée à l’API, sous-agent : ignorés', () => {
     const u = use('CronCreate', { cron: '13 2 22 11 *', prompt: 'x' });
