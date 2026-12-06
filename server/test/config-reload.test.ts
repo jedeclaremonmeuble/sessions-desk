@@ -85,6 +85,16 @@ describe('reloadConfig', () => {
     reloadConfig(cfg);
     expect(cfg.configRestart).toEqual([]);
   });
+  test('allumer le module Notion attend le prochain démarrage ; changer ses bases, non', () => {
+    const { cfg, write } = boot({});
+    write({ modules: { notion: { enabled: true, bases: [{ id: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' }] } } });
+    expect(reloadConfig(cfg)).toMatch(/au prochain démarrage : modules\.notion$/);
+    expect(cfg.configRestart).toEqual(['modules.notion']); expect(cfg.modules.notion).toBe(false);
+    const on = boot({ modules: { notion: { enabled: true } } });
+    on.write({ modules: { notion: { enabled: true, bases: [{ id: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', tag: 'Tags', tags: ['Site'] }] } } });
+    reloadConfig(on.cfg);
+    expect(on.cfg.configRestart).toEqual([]);
+  });
   test('motifs d’abandon du lanceur : appliqués sans redémarrage, le reste du lanceur attend', () => {
     // Le lanceur s'appuie sur le module « tickets » : sans lui, la relecture le signalerait (moduleWarnings).
     const tickets = { pattern: 'HD-(\\d+)' };
