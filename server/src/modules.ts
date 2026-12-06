@@ -44,6 +44,8 @@
 //   ["<chemin absolu du programme>", "--goto", "{path}"]. Absente : pas de bouton. Voir parseEditor.
 // - peers : ["autre-poste"] — noms, sur le tailnet, de tes autres postes qui font tourner ce serveur : leurs sessions
 //   s'ajoutent à la liste de celui-ci (peers.ts). Absente : rien ne change.
+// - peerDiscovery : true — tes autres postes connectés au tailnet (même utilisateur Tailscale) qui font tourner ce
+//   serveur s'y ajoutent d'eux-mêmes, sans les nommer dans `peers`. Absente ou false : seuls ceux de `peers`.
 // - newSession.folders : dossiers TOUJOURS proposés par le formulaire « Nouvelle session », même sans session récente
 //   (sinon seuls ceux où une session a tourné le sont). Seuls ces dossiers-là s'ajoutent à ce que le serveur accepte.
 // - newSession.starters : boutons du même formulaire qui posent une commande (un skill) en tête du premier message —
@@ -520,12 +522,14 @@ export interface Settings { modules: Modules; ui: UiConfig; claudeArgs: string; 
   newStarters: Starter[] | null;
   /** Autres postes du même propriétaire dont les sessions s'affichent ici (peers.ts). */
   peers: string[];
+  /** Découverte des autres postes du propriétaire sur le tailnet (relay.ts, `parseMachines`). */
+  peerDiscovery: boolean;
   /** Fichier présent mais illisible (JSON invalide) : le message, avec la position. null : lu, ou absent. */
   error: string | null;
   /** Lu, mais pas conforme au schéma (config.schema.json) : une ligne par réglage ignoré ou refusé. */
   warnings: string[] }
 export function loadSettings(file: string, env: PathEnv): Settings {
-  const none = (error: string | null): Settings => ({ modules: { ...NO_MODULES }, ui: { ...NO_UI }, claudeArgs: '', editor: null, delays: {}, tagVocab: { domaines: [], outils: [] }, autoLaunch: parseAutoLaunch(null), autoClose: parseAutoClose(null), autoReopen: parseAutoReopen(null), newFolders: [], newAccounts: [], newStarters: null, peers: [], error, warnings: [] });
+  const none = (error: string | null): Settings => ({ modules: { ...NO_MODULES }, ui: { ...NO_UI }, claudeArgs: '', editor: null, delays: {}, tagVocab: { domaines: [], outils: [] }, autoLaunch: parseAutoLaunch(null), autoClose: parseAutoClose(null), autoReopen: parseAutoReopen(null), newFolders: [], newAccounts: [], newStarters: null, peers: [], peerDiscovery: false, error, warnings: [] });
   let text: string;
   try { text = readFileSync(file, 'utf8'); } catch { return none(null); }   // absent : rien d'allumé, ce n'est pas une erreur
   let raw: unknown;
@@ -533,7 +537,7 @@ export function loadSettings(file: string, env: PathEnv): Settings {
   try { raw = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text); } catch (e) { return none(`${file} : ${(e as Error).message}`); }
   const ts = parseTailscale(raw, env);
   const modules = parseModules(raw, env);
-  return { modules, ui: parseUi(raw, env), claudeArgs: parseClaudeArgs(raw), editor: parseEditor(raw, env), delays: parseDelays(raw), tagVocab: parseTagVocab(raw), autoLaunch: parseAutoLaunch(raw), autoClose: parseAutoClose(raw), autoReopen: parseAutoReopen(raw), newFolders: parseNewSessionFolders(raw, env), newAccounts: parseNewSessionAccounts(raw, env), newStarters: parseStarters(obj(obj(raw)?.newSession)?.starters), peers: parsePeers(raw), error: null, warnings: [...configWarnings(raw), ...moduleWarnings(modules)], ...(ts !== undefined ? { tailscaleExe: ts } : {}) };
+  return { modules, ui: parseUi(raw, env), claudeArgs: parseClaudeArgs(raw), editor: parseEditor(raw, env), delays: parseDelays(raw), tagVocab: parseTagVocab(raw), autoLaunch: parseAutoLaunch(raw), autoClose: parseAutoClose(raw), autoReopen: parseAutoReopen(raw), newFolders: parseNewSessionFolders(raw, env), newAccounts: parseNewSessionAccounts(raw, env), newStarters: parseStarters(obj(obj(raw)?.newSession)?.starters), peers: parsePeers(raw), peerDiscovery: obj(raw)?.peerDiscovery === true, error: null, warnings: [...configWarnings(raw), ...moduleWarnings(modules)], ...(ts !== undefined ? { tailscaleExe: ts } : {}) };
 }
 /** Modules allumés qui en attendent un autre pour bien faire. PURE. */
 export function moduleWarnings(m: Modules): string[] {

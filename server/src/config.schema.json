@@ -1661,6 +1661,10 @@
         }
       }
     },
+    "peerDiscovery": {
+      "description": "Your other machines connected to the tailnet (same Tailscale user) that run this server join the list by themselves, without being named in peers. Off by default: it lets this machine act on every one of them.",
+      "type": "boolean"
+    },
     "peers": {
       "description": "Your other machines (names on the tailnet) whose sessions join this list.",
       "type": "array",

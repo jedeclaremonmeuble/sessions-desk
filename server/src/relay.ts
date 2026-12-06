@@ -31,6 +31,28 @@ export function parseIdentity(out: string): Identity | null {
   } catch { return null; }
 }
 
+/** Autres postes du MÊME utilisateur Tailscale, connectés en ce moment, tirés de `tailscale status --json` : leur nom
+ *  sur le tailnet (première étiquette, en minuscules), triés. Ni ce poste, ni ceux d'un autre utilisateur du tailnet, ni
+ *  un poste hors ligne. Sortie illisible : aucun. PURE. */
+export function parseMachines(out: string): string[] {
+  try {
+    const j = JSON.parse(out) as { Self?: { UserID?: unknown; DNSName?: string }; Peer?: Record<string, { UserID?: unknown; DNSName?: string; Online?: boolean } | null> };
+    const me = j.Self?.UserID, label = (dns: unknown): string => (typeof dns === 'string' ? dns.split('.')[0]!.toLowerCase() : '');
+    if (me === undefined || me === null) return [];
+    const self = label(j.Self?.DNSName), names = new Set<string>();
+    for (const p of Object.values(j.Peer ?? {})) {
+      const n = p && p.UserID === me && p.Online === true ? label(p.DNSName) : '';
+      if (n && n !== self && MACHINE.test(n)) names.add(n);
+    }
+    return [...names].sort();
+  } catch { return []; }
+}
+const MACHINE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+/** Ces postes, lus à l'instant (réglage `peerDiscovery`). */
+export async function tailscaleMachines(exe: string): Promise<string[]> {
+  return parseMachines(await run(exe, ['status', '--json']));
+}
+
 /** Identité Tailscale du poste : seul son propriétaire lit et écrit à distance, et le relais ne transmet que ce qui
  *  vise le nom du poste sur le tailnet. Sans elle : aucun accès distant. */
 export async function tailscaleIdentity(exe: string): Promise<Identity> {

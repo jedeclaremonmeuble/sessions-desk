@@ -22,7 +22,7 @@ import { EventCommands } from './events.ts';
 import { activeAccountUuid, readClaudeUsage, usageFile } from './usage.ts';
 import { Consumption, consumptionReport } from './consumption.ts';
 import { PEER_ATTACH, PEER_HEADER, Peers, attachToPeer, peerRoute } from './peers.ts';
-import { relayHealth, tailscaleIdentity, tailscaleServePort, type RelayHealth } from './relay.ts';
+import { relayHealth, tailscaleIdentity, tailscaleMachines, tailscaleServePort, type RelayHealth } from './relay.ts';
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
 import { createServer as createTcpServer, connect, type Server as TcpServer, type Socket } from 'node:net';
 import { readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -368,7 +368,7 @@ export class Server {
     }
     this.uploadDir = join(this.cfg.claude, `uploads${this.cfg.suffix}`);
     { const last = d.sf('sessions-dashboard-peers-last.json');   // dernier relevé de chaque poste, pour le dire quand il ne répond plus
-      this.peers = new Peers(this.cfg.primary ? this.cfg.peers : [], () => this.remoteOrigin, undefined, { read: () => readJson(last), write: (t) => setContentAtomic(last, t) }); }
+      this.peers = new Peers(this.cfg.primary ? this.cfg.peers : [], () => this.remoteOrigin, undefined, { read: () => readJson(last), write: (t) => setContentAtomic(last, t) }, this.cfg.primary && this.cfg.peerDiscovery); }
   }
 
   /** Passation finie ou ratée : notification (le clic ouvre la page). */
@@ -504,6 +504,8 @@ export class Server {
         if (this.remoteOrigin !== null) {
           try { this.#servePort = await tailscaleServePort(this.cfg.tailscaleExe, this.remoteOrigin); this.#serveError = null; }
           catch (e) { this.#servePort = undefined; this.#serveError = (e as Error).message; }
+          // Réglage `peerDiscovery` : les autres postes du propriétaire vus sur le tailnet rejoignent ceux de `peers`.
+          if (this.cfg.primary && this.cfg.peerDiscovery) { try { this.peers.setDiscovered(await tailscaleMachines(this.cfg.tailscaleExe)); } catch { /* liste gardée telle quelle */ } }
         }
       } finally { this.#relayCheckedAt = nowMs(); this.#relayChecking = null; }
     })();
