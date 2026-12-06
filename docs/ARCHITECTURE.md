@@ -939,7 +939,7 @@ The 🤖 screen opens on the **requests** (`inboxSection`), sorted by who has th
 the user, grouped by the expected action, oldest wait first, each row with its action one click away (it opens the
 detail on the order's form, `openRunWith`; nothing is sent from the row); what the launcher works on; what the user
 answered (`givenRows`) with where the request stands now; then the rest, folded. It is built from the items of the
-list (`runGroup`), so the screen and the list cannot disagree. Under them, the chaining panel (`chainSection`): the
+list (`runGroup`), so the screen and the list cannot disagree. Each row says who made the request and how long ago (`originText`, pure): `requester` and `askedAt` of the run, which `request-origins.ts` reads from the ticket (`modules.tickets.lookup`) once per open request, one at a time in the background, on the main server only — the view never waits for it. Under them, the chaining panel (`chainSection`): the
 stages of a request with who triggers each, a sentence saying where a request waits for the user with the current
 settings (`chainSummary`), and a switch per setting, confirmed with what the choice changes (`MODE_FR`). The detail's
 header uses the same settings to say what follows the user's action without them (`chainAfter`). The list keeps a request that waits for the user past

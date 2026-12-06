@@ -16,6 +16,7 @@ import { DROPPED_ACTIONS, heldOrders, publishesWait, requestView, sameAsOf, same
 import { LauncherVersion, readVersions } from './launcher-versions.ts';
 import { refusalCause, type RefusalCause } from './refusal-cause.ts';
 import { OutsidePrs, prStateOf, prUrls } from './outside-prs.ts';
+import { RequestOrigins, originOf } from './request-origins.ts';
 import { run as runCmd } from './gitpr.ts';
 import { lookupArgs, lookupCwd, ticketDoc, ticketIdOfRef, ticketPeople, ticketRef, type TicketsModule } from './tickets.ts';
 
@@ -427,6 +428,8 @@ export class Launcher {
   /** PR liées aux demandes dans l'outil de tickets, et leur état sur GitHub (outside-prs.ts) : serveur principal
    *  seulement, et jamais sous --no-background (tests). null : éteint. */
   readonly #outside: OutsidePrs | null;
+  /** Qui a ouvert chaque demande et quand (request-origins.ts), lus en tâche de fond : mêmes conditions. null : éteint. */
+  readonly #origins: RequestOrigins | null;
 
   /** Flags d'une demande (module « flags »), posé par le serveur ; null : aucun relevé. */
   flagsOf: ((hd: string) => unknown) | null = null;
@@ -465,6 +468,9 @@ export class Launcher {
         (hd) => lookupHd(hd, process.env, this.tickets).then((v) => (Array.isArray(v.prs) ? v.prs as string[] : null)),
         (url) => runCmd('gh', ['pr', 'view', url, '--json', 'state,mergedAt'], 60000).then((r) => (r.code === 0 && r.out ? prStateOf(r.out) : null)),
         () => this.invalidate())
+      : null;
+    this.#origins = mod && d.cfg.primary && !d.cfg.noBackground
+      ? new RequestOrigins((hd) => lookupHd(hd, process.env, this.tickets).then(originOf), () => this.invalidate())
       : null;
   }
   /** Le module « tickets » en service (rechargé à chaud) : écriture des références, noms des dossiers de runs. */
@@ -801,6 +807,10 @@ export class Launcher {
       r.view = flags || tracking || same ? { ...view, ...(flags ? { flags } : {}), ...(tracking ? { tracking } : {}), ...(same ? { same } : {}) } : view;
       if (latest && !view.closed && view.band?.look !== 'prod') listed.push(hd);
       if (latest) listedAll.push(hd);
+      // Qui a fait la demande, et quand : dit sur chaque ligne de l'écran des demandes. Lu une fois par demande ouverte.
+      { const o = this.#origins?.of(hd) ?? null;
+        if (o) { r.requester = o.requester; r.askedAt = o.askedAt; }
+        else if (latest && this.#origins && !view.closed && view.band?.look !== 'prod') this.#origins.watch(hd); }
       // Rien de livré par le lanceur sur une demande ouverte : ses PR sont peut-être mergées par une autre voie.
       if (latest && this.#outside && view.band?.look === 'none' && view.closed !== 'dropped' && view.band.kind !== 'merged-outside') this.#outside.watch(hd);
       if (!view.known && view.stage && !this.#unknownStages.has(view.stage)) {

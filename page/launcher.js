@@ -389,6 +389,13 @@ function openRunWith(it, order) {
 const TODO_GROUP_FR = { question:T('❓ Questions pour toi', '❓ Questions for you'), refused:T('⚠ Livraisons refusées', '⚠ Refused deliveries'), pr:T('🚀 PR à valider', '🚀 PRs to approve'), go:T('▶ Feux verts attendus', '▶ Go-aheads awaited'), scope:T('📐 Cadrages à faire', '📐 Scoping to do'),
   close:T('✔ Rien à corriger — à clore', '✔ Nothing to fix — to close'), manual:T('🔧 Gestes manuels à faire', '🔧 Manual actions needed'), other:T('👉 Suite à décider', '👉 Next step to decide') };
 const QUICK_FR = { merge:T('🚀 Livrer…', '🚀 Ship…'), go:T('▶ Feu vert…', '▶ Go-ahead…'), close:T('✔ Clore…', '✔ Close…') };
+// Qui a fait la demande et depuis quand elle existe (lus par le serveur dans le ticket, en tâche de fond) : « demandée
+// par MARTIN Camille il y a 12 j ». Rien tant que le ticket n'est pas lu. PURE (testée : server/test/page-inbox.test.ts).
+function originText(r, now) {
+  const who = r && r.requester ? String(r.requester) : '', at = r && r.askedAt > 0 ? r.askedAt : 0;
+  if (!who && !at) return '';
+  return T('demandée' + (who ? ' par ' + who : '') + (at ? ' il y a ' + ago(now - at) : ''), 'requested' + (who ? ' by ' + who : '') + (at ? ' ' + ago(now - at) + ' ago' : ''));
+}
 function inboxRow(x, now, aside) {
   const it = x.it, r = it.run, mine = !!it.todo;
   const c = el('div', 'irow ' + (aside ? 'idle' : x.kind === 'refused' ? 'waiting' : mine ? 'ask' : it.look || 'idle'));
@@ -403,6 +410,7 @@ function inboxRow(x, now, aside) {
   const why = it.wait && it.wait.detail ? String(it.wait.detail) : '';
   const sub = el('div', 'id', r.running ? runSub(it) : [why, it.runCount > 1 ? phaseChain(it.phases) : RUN_FR[r.phase] || r.phase, plural(it.runCount || 1, 'run', 'runs') + (it.costTotal != null ? ' · ' + money(it.costTotal) : '')].filter(Boolean).join(' · '));
   const a = prLink(it); if (a) { a.onclick = e => e.stopPropagation(); sub.append(' · ', a); }
+  { const o = originText(r, now); if (o) { const w = el('div', 'io', '👤 ' + o); if (r.askedAt) w.title = T('Demande ouverte le ', 'Request opened on ') + new Date(r.askedAt).toLocaleString(LOCALE, { weekday:'short', day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' }); txt.append(w); } }
   txt.append(sub); c.append(txt);
   const acts = el('div', 'ia');
   // Le geste attendu, à un clic : il ouvre le détail sur son formulaire (jamais un ordre parti depuis la liste).
