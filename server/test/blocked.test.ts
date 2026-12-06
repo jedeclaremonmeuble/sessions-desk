@@ -22,6 +22,15 @@ describe('apiErrorOf', () => {
   test('sorte absente ou inattendue : « unknown »', () => {
     for (const error of [undefined, null, 3, '', 'Rate Limit', '<b>']) expect(apiErrorOf({ isApiErrorMessage: true, error })).toBe('unknown');
   });
+  test('contexte trop long : reconnu à son texte, et la compaction automatique abandonnée à sa suite', () => {
+    const line = (text: string, o: object = {}) => ({ type: 'assistant', isApiErrorMessage: true, error: 'invalid_request', message: { content: [{ type: 'text', text }] }, ...o });
+    expect(apiErrorOf(line('Prompt is too long'))).toBe('prompt_too_long');
+    expect(apiErrorOf(line('Prompt is too long \u00b7 automatic compaction failed: the summary request was refused'))).toBe('compaction_failed');
+    expect(apiErrorOf(line('Prompt is too long \u00b7 autre suite'))).toBe('prompt_too_long');
+    expect(apiErrorOf(line('API Error: 400 Prompt is too long'))).toBe('invalid_request');                    // le texte doit COMMENCER ainsi
+    expect(apiErrorOf(line('Prompt is too long \u00b7 automatic compaction failed: x', { isApiErrorMessage: false }))).toBeNull();   // cité par l'agent
+    expect(apiErrorOf({ isApiErrorMessage: true, error: 'invalid_request', message: { content: 'Prompt is too long' } })).toBe('invalid_request');
+  });
   test('réponse ordinaire, ou ligne illisible : rien', () => {
     expect(apiErrorOf({ type: 'assistant', message: { content: [] } })).toBeNull();
     expect(apiErrorOf({ isApiErrorMessage: false, error: 'rate_limit' })).toBeNull();
@@ -46,6 +55,8 @@ describe('page : session empêchée', () => {
     expect(page.blockedLabel('rate_limit')).toBe('limite d’usage atteinte');
     expect(page.blockedLabel('authentication_failed')).toBe('connexion à refaire (/login)');
     expect(page.blockedLabel('server_error')).toBe('service en erreur');
+    expect(page.blockedLabel('prompt_too_long')).toBe('contexte trop long');
+    expect(page.blockedLabel('compaction_failed')).toBe('contexte trop long, compaction automatique abandonnée');
     expect(page.blockedLabel('autre_chose')).toBe('erreur de l’API');
   });
 });

@@ -1714,6 +1714,8 @@ function blockedLabel(kind) {
   return kind === 'rate_limit' ? T('limite d’usage atteinte', 'usage limit reached')
     : kind === 'authentication_failed' ? T('connexion à refaire (/login)', 'sign-in to redo (/login)')
     : kind === 'server_error' || kind === 'overloaded' ? T('service en erreur', 'service error')
+    : kind === 'compaction_failed' ? T('contexte trop long, compaction automatique abandonnée', 'context too long, automatic compaction gave up')
+    : kind === 'prompt_too_long' ? T('contexte trop long', 'context too long')
     : T('erreur de l’API', 'API error');
 }
 const stateOf = it => it.kind === 'closed' ? 'closed' : it.kind === 'pass' ? 'auto:' + it.auto.id : it.kind === 'run' && it.cards && it.cards.length && !it.run.running ? 'ask' : it.kind === 'run' || it.headless ? 'auto' : blockedOf(it) ? 'blocked' : it.status === 'idle' ? (it.done ? (asksOf(it) ? 'ask' : 'done') : 'idle')
