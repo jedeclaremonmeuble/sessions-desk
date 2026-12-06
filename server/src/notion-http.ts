@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { T } from './i18n.ts';
-import { boardFile, linkPage, markSeen, moveLinks, notionId, parseNotionConfig, tasksView, unlinkPage } from './notion-watcher.ts';
+import { askDone, boardFile, linkPage, markSeen, moveLinks, notionId, parseNotionConfig, tasksView, unlinkPage } from './notion-watcher.ts';
 import type { Hold, WaitAlert } from './waits.ts';
 import { exists, fileStamp, isObjBody, nowMs, pget, psString, psTruthy, readJson } from './util.ts';
 
@@ -127,6 +127,7 @@ export class NotionHttp {
       if (dirOk === false) err = T('dossier non proposé', 'folder not offered');
       else if (pageId) {
         if (action === 'detach') err = unlinkPage(this.#dir(), pageId, nowMs());
+        else if (action === 'done') err = askDone(this.#dir(), pageId, nowMs());                // « Fait » : écrit par la prochaine passe du veilleur
         else if (action === 'attach' && sid === 'new') {
           // Sans dossier choisi, la base de la page doit en donner un : sinon la session ne s'ouvrirait jamais.
           const conf = parseNotionConfig((readJson(this.#c.configFile) as { modules?: { notion?: unknown } } | undefined)?.modules?.notion);
@@ -137,7 +138,7 @@ export class NotionHttp {
         else if (action === 'attach' && /^[\w-]{1,80}$/.test(sid)) err = linkPage(this.#dir(), pageId, sid, nowMs(), { ...(note ? { note } : {}), ...(once ? { once } : {}) });
       }
       // Une passe tout de suite : la session reçoit la page sans attendre la tâche planifiée.
-      if (!err && action === 'attach') this.#pass();
+      if (!err && (action === 'attach' || action === 'done')) this.#pass();
       body = JSON.stringify({ error: err });
       break;
     }

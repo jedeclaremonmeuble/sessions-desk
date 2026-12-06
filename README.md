@@ -2133,11 +2133,21 @@ any other it reads the page as data, frames and proposes, and does nothing irrev
 row carries an "opened by itself" tag. Turning `open` off and on again starts from that moment. `bases` and
 `comments` are protected settings: the page cannot change them.
 
-Nothing is written to Notion, and the server itself never calls Notion: a watcher does, with the token of an
+**The row's status follows the work.** This is the only thing the module writes to Notion, and only when you ask
+for it: give a base `started` and `done` (two values of its status property, next to `todo`). When a session has
+received a row that still carries a `todo` value, the watcher sets it to `started`; when that session's pull request
+is merged — or when you press "Done" on the row in the screen, for work without a pull request — it sets it to
+`done`, if the row still carries `started`. The page is read again just before each write, so a row someone moved
+by hand in the meantime is left alone, and a row put back to "to do" by hand is not moved a second time. The
+integration needs the "update content" capability; a refusal is shown on the row and not tried again. The write is
+signed by the integration, not by you, and is logged in the watcher's journal. A one-time delivery writes nothing.
+
+Without `started`, nothing is written to Notion. The server itself never calls Notion: a watcher does, with the token of an
 **internal integration** you create in your workspace. The integration only sees the databases and pages you share
 with it (menu "…" of the database, "Connections"), which is what bounds the module.
 
-1. In Notion, create an internal integration (read content is enough) and share your task databases with it.
+1. In Notion, create an internal integration (read content is enough; add "read comments" for the comments, and
+   "update content" only if you want the row's status written) and share your task databases with it.
 2. Give its token to the watcher, on standard input — it is checked, then kept encrypted for your Windows user
    (DPAPI), never in the configuration file:
 
