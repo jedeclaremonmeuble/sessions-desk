@@ -13,7 +13,8 @@
 //   { "enabled": true, "me": "<id Notion de l'utilisateur>", "everyMinutes": 5,
 //     "bases": [ { "id": "<id de la base>", "label": "Tâches", "person": "Assigné", "status": "État",
 //                  "todo": ["À faire"], "cwd": "C:\\code\\depot", "model": "" } ] }
-// `person` : la propriété « personne » qui doit nommer `me` (absente : toutes les lignes) ; `status` : la propriété
+// `person` : la propriété « personne » qui doit nommer `me` (absente : toutes les lignes ; `people` en liste plusieurs,
+// l'une d'elles suffit) ; `status` : la propriété
 // d'état (absente : la première de type état) ; `todo` : ses valeurs qui valent « à faire » (absente : toutes) ;
 // `cwd`, `model` : le dossier et le modèle de la session ouverte sur une ligne de cette base. `tag` et `tags` : une
 // propriété de type liste ou liste multiple, et celles de ses valeurs qui retiennent la ligne (absentes : toutes).
@@ -73,7 +74,7 @@ import { fileURLToPath } from 'node:url';
 // ─────────────── réglages : pur ───────────────
 
 /** Une base suivie. */
-export interface NotionBase { id: string; label: string; person: string; status: string; todo: string[]; cwd: string; model: string;
+export interface NotionBase { id: string; label: string; /** Les propriétés « personne » dont l'une doit nommer `me` (`person` puis `people` du réglage). Vide : toutes les lignes. */ person: string[]; status: string; todo: string[]; cwd: string; model: string;
   /** Filtre par étiquette : la propriété (liste ou liste multiple) et les valeurs dont une au moins retient la ligne. L'un des deux vide : pas de filtre. */ tag: string; tags: string[];
   /** Une nouvelle ligne à traiter ouvre sa session toute seule ; `openMax` par 24 h. */ open: boolean; openMax: number;
   /** Valeurs d'état écrites par l'intégration : quand une session prend la ligne, quand son travail est mergé. Vides : rien n'est écrit. */ started: string; done: string }
@@ -81,7 +82,7 @@ export interface NotionConfig { enabled: boolean; me: string; everyMinutes: numb
   /** Pages suivies hors base, pour leurs commentaires. */ pages: string[]; /** Lire les commentaires des pages connues. */ comments: boolean;
   /** Une page où l'on attend l'utilisateur en commentaire ouvre une session (bases `open` seulement). */ commentsOpen: boolean }
 export const MAX_PAGES = 30, MAX_COMMENT_PAGES = 40;
-export const MAX_BASES = 10;
+export const MAX_BASES = 10, MAX_PERSON_PROPS = 5;
 const str = (v: unknown, max = 200): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -105,7 +106,8 @@ export function parseNotionConfig(raw: unknown): NotionConfig {
     if (!id || bases.some((o) => o.id === id) || bases.length >= MAX_BASES) continue;
     const todo = (Array.isArray(b.todo) ? b.todo : []).map((t) => str(t, 80)).filter(Boolean).slice(0, 20);
     const tags = (Array.isArray(b.tags) ? b.tags : []).map((t) => str(t, 80)).filter(Boolean).slice(0, 20);
-    bases.push({ id, label: str(b.label, 80), person: str(b.person, 80), status: str(b.status, 80), todo, tag: str(b.tag, 80), tags, cwd: str(b.cwd, 400).replace(/[\\/]+$/, ''), model: str(b.model, 80),
+    const person = [...new Set([b.person, ...(Array.isArray(b.people) ? b.people : [])].map((p) => str(p, 80)).filter(Boolean))].slice(0, MAX_PERSON_PROPS);
+    bases.push({ id, label: str(b.label, 80), person, status: str(b.status, 80), todo, tag: str(b.tag, 80), tags, cwd: str(b.cwd, 400).replace(/[\\/]+$/, ''), model: str(b.model, 80),
       started: str(b.started, 80), done: str(b.done, 80), open: b.open === true, openMax: Number.isFinite(Number(b.openMax)) && b.openMax !== null && b.openMax !== '' ? Math.min(50, Math.max(1, Math.round(Number(b.openMax)))) : 5 });
   }
   const every = Number(m.everyMinutes);
@@ -126,14 +128,14 @@ const ms = (v: unknown): number => { const t = typeof v === 'string' ? Date.pars
 
 /** Une page de l'API → sa ligne. `base` null : une page hors de toute base suivie (confiée à la main).
  *  Titre : sa propriété de type titre. État : la propriété `status` de la base (type état ou liste), à défaut la
- *  première de type état. Personnes : la propriété `person` de la base. Étiquette : avec `tag` et `tags`, la ligne
+ *  première de type état. Personnes : les propriétés `person` de la base, l'une d'elles suffit à nommer `me`. Étiquette : avec `tag` et `tags`, la ligne
  *  n'est retenue que si cette propriété porte une de ces valeurs. null : ce n'est pas une page. PURE. */
 export function rowOf(page: unknown, base: NotionBase | null, me: string): Task | null {
   const p = isObj(page) ? page : null, id = p ? notionId(p.id) : null;
   if (!p || !id || p.object !== 'page') return null;
   const props = isObj(p.properties) ? p.properties : {};
   let title = '', status = '', firstStatus = '';
-  const people: string[] = []; let mine = !base?.person || !me;
+  const people: string[] = []; let mine = !base?.person.length || !me;
   const byTag = !!base?.tag && base.tags.length > 0; let tagged = !byTag;
   for (const [name, v] of Object.entries(props)) {
     if (!isObj(v)) continue;
@@ -145,10 +147,10 @@ export function rowOf(page: unknown, base: NotionBase | null, me: string): Task 
       const names = v.type === 'multi_select' && Array.isArray(v.multi_select) ? v.multi_select.map((o) => (isObj(o) ? str(o.name, 80) : '')) : [val];
       tagged = names.some((n) => !!n && base!.tags.some((t) => t.toLowerCase() === n.toLowerCase()));
     }
-    if (base?.person && name === base.person && Array.isArray(v.people)) for (const u of v.people) {
+    if (base?.person.includes(name) && Array.isArray(v.people)) for (const u of v.people) {
       if (!isObj(u)) continue;
       if (me && notionId(u.id) === me) mine = true;
-      const n = str(u.name, 60); if (n && people.length < 8) people.push(n);
+      const n = str(u.name, 60); if (n && people.length < 8 && !people.includes(n)) people.push(n);
     }
   }
   if (!base?.status) status = firstStatus;
@@ -435,7 +437,8 @@ export async function readBases(cfg: NotionConfig, dir: string, deps: Pick<PassD
     const keep = (st: BaseState) => { out.bases.push(st); for (const t of kept) out.tasks[t.pageId] = t; };
     if (prev && !prev.error && now - prev.at < cfg.everyMinutes * 60_000 - 30_000) { keep({ ...prev, label: base.label || prev.label }); continue; }
     try {
-      const filter = base.person && cfg.me ? { filter: { property: base.person, people: { contains: cfg.me } } } : {};
+      const mine = cfg.me ? base.person.map((property) => ({ property, people: { contains: cfg.me } })) : [];
+      const filter = mine.length > 1 ? { filter: { or: mine } } : mine.length ? { filter: mine[0] } : {};
       const r = await deps.notion<{ results?: unknown[] }>('POST', `/databases/${base.id}/query`, { ...filter, sorts: [{ timestamp: 'last_edited_time', direction: 'descending' }], page_size: PAGE_SIZE });
       let count = 0;
       for (const p of Array.isArray(r.results) ? r.results : []) {
