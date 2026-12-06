@@ -7,14 +7,34 @@ import { pageSource } from './page-source.ts';
 
 const js = pageSource().replace(/\r\n/g, '\n');
 const grab = (re: RegExp, name: string): string => { const m = js.match(re); if (!m) throw new Error(name + ' introuvable dans la page'); return m[0]; };
-const src = grab(/\nconst HOST_STATES = .*\n/, 'HOST_STATES') + grab(/\nfunction hostsView\(ms, now\) \{[\s\S]*?\n\}\n/, 'hostsView');
-type Row = { name: string; self: boolean; level: string; status: string; tip: string; n: number; counts: { state: string; n: number }[]; old: number; oldText: string; version: string; differs: boolean; claude: string };
+const src = grab(/\nconst HOST_STATES = .*\n/, 'HOST_STATES') + grab(/\nfunction lastRows\(sessions\) \{[\s\S]*?\n\}\n/, 'lastRows') + grab(/\nfunction hostsView\(ms, now\) \{[\s\S]*?\n\}\n/, 'hostsView');
+type Row = { sessions: { id: string; title: string; state: string; since: number }[]; name: string; self: boolean; level: string; status: string; tip: string; n: number; counts: { state: string; n: number }[]; old: number; oldText: string; version: string; differs: boolean; claude: string };
 type View = { rows: Row[]; total: { machines: number; up: number; n: number; counts: { state: string; n: number }[]; todo: number; work: number; idle: number } };
 const hostsView = new Function('const T = (fr, en) => fr;' + src + '\nreturn hostsView;')() as (ms: unknown, now: number) => View;
 
 const NOW = 1_800_000_000_000, MIN = 60_000;
 const self = (over: object = {}) => ({ name: 'bureau', self: true, ok: true, states: ['idle', 'busy', 'ask'], last: null, version: '0.1.317', ...over });
 const peer = (over: object = {}) => ({ name: 'portable', self: false, ok: true, error: null, since: 0, states: ['waiting', 'idle', 'idle'], last: null, version: '0.1.317', ...over });
+
+describe('sessions d’un poste qui ne répond plus', () => {
+  const last = { at: NOW - 3 * 60 * MIN, n: 3, host: {}, sessions: [
+    { id: 'aaaaaaaa-1', title: 'Zèbre', status: 'idle', done: false, since: 1 }, { id: 'bbbbbbbb-2', title: '', status: 'idle', done: true, since: 2 },
+    { id: 'cccccccc-3', title: 'Alpha', status: 'waiting', done: false, since: 3 }, null, { title: 'sans identifiant' }] };
+  test('telles qu’au dernier relevé : celles qui attendaient d’abord, « à relire » pour un tour fini non lu, l’identifiant à défaut de titre', () => {
+    const r = hostsView([self(), peer({ ok: false, error: 'pas de réponse', since: NOW - MIN, states: [], last })], NOW).rows[1]!;
+    expect(r.sessions).toEqual([{ id: 'cccccccc-3', title: 'Alpha', state: 'waiting', since: 3 }, { id: 'bbbbbbbb-2', title: 'bbbbbbbb', state: 'done', since: 2 }, { id: 'aaaaaaaa-1', title: 'Zèbre', state: 'idle', since: 1 }]);
+    expect(r.n).toBe(3);
+  });
+  test('poste qui répond, ou jamais lu : aucune — ses sessions sont dans la liste, ou inconnues', () => {
+    expect(hostsView([peer({ last })], NOW).rows[0]!.sessions).toEqual([]);
+    expect(hostsView([peer({ ok: false, error: 'x', states: [], last: null })], NOW).rows[0]!.sessions).toEqual([]);
+    expect(hostsView([peer({ ok: false, error: 'x', states: [], last: { at: NOW - MIN, n: 2, host: {} } })], NOW).rows[0]!.sessions).toEqual([]);   // relevé d'une version plus ancienne
+  });
+  test('l’écran les montre repliées, sous le compte du dernier relevé', () => {
+    expect(js).toContain("if (r.old && r.sessions.length) {");
+    expect(js).toContain("const dt = el('details', 'hl hlast')");
+  });
+});
 
 describe('une ligne par poste', () => {
   test('version de Claude Code installée sur chaque poste, vide quand elle n’est pas lue', () => {
