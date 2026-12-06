@@ -11,10 +11,11 @@ const grab = (re: RegExp, name: string): string => { const m = js.match(re); if 
 const src = grab(/\nconst isLive = .*\n/, 'isLive') + grab(/\nconst sx = .*\n/, 'sx') + grab(/\nconst cmdKey = .*\n/, 'cmdKey')
   + grab(/\nfunction hostOf\([^)]*\) \{[\s\S]*?\n\}\n/, 'hostOf') + grab(/\nfunction hostRows\([^)]*\) \{[\s\S]*?\n\}\n/, 'hostRows')
   + grab(/\nfunction peerItems\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerItems') + grab(/\nfunction badgeText\([^)]*\) \{[\s\S]*?\n\}\n/, 'badgeText') + grab(/\nfunction peerPage\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerPage') + grab(/\nfunction peerHome\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerHome') + grab(/\nfunction peerNote\([^)]*\) \{[\s\S]*?\n\}\n/, 'peerNote')
-  + grab(/\nfunction newHosts\([^)]*\) \{[\s\S]*?\n\}\n/, 'newHosts') + grab(/\nfunction newBody\([^)]*\) \{[\s\S]*?\n\}\n/, 'newBody') + grab(/\nfunction hostQuota\([^)]*\) \{[\s\S]*?\n\}\n/, 'hostQuota') + grab(/\nfunction hostLabel\([^)]*\) \{[\s\S]*?\n\}\n/, 'hostLabel') + grab(/\nfunction farRefs\([^)]*\) \{[\s\S]*?\n\}\n/, 'farRefs')
+  + grab(/\nfunction newHosts\([^)]*\) \{[\s\S]*?\n\}\n/, 'newHosts') + grab(/\nfunction newBody\([^)]*\) \{[\s\S]*?\n\}\n/, 'newBody') + grab(/\nfunction hostQuota\([^)]*\) \{[\s\S]*?\n\}\n/, 'hostQuota') + grab(/\nfunction hostPct\([^)]*\) \{[\s\S]*?\n\}\n/, 'hostPct') + grab(/\nfunction autoHost\([^)]*\) \{[\s\S]*?\n\}\n/, 'autoHost') + grab(/\nfunction hostLabel\([^)]*\) \{[\s\S]*?\n\}\n/, 'hostLabel') + grab(/\nfunction farRefs\([^)]*\) \{[\s\S]*?\n\}\n/, 'farRefs')
   + grab(/\nconst WRITE_ACTIONS = .*\n/, 'WRITE_ACTIONS') + grab(/\nfunction actionsFor\([^)]*\) \{[\s\S]*?\n\}\n/, 'actionsFor');
 type Item = Record<string, unknown>;
-const page = new Function('const T = (fr, en) => fr;' + src + '\nreturn { isLive, sx, cmdKey, peerItems, badgeText, peerPage, peerHome, peerNote, actionsFor, hostOf, hostRows, newHosts, newBody, farRefs, hostQuota, hostLabel };')() as {
+const page = new Function('const T = (fr, en) => fr;' + src + '\nreturn { hostPct, autoHost, isLive, sx, cmdKey, peerItems, badgeText, peerPage, peerHome, peerNote, actionsFor, hostOf, hostRows, newHosts, newBody, farRefs, hostQuota, hostLabel };')() as {
+  hostPct: (qs: unknown, now: number) => number | null; autoHost: (rows: unknown) => { host: string; pct: number } | null;
   hostQuota: (qs: unknown, now: number) => string; hostLabel: (name: string, quota: string) => string;
   farRefs: (refs: string, files: unknown) => string;
   newHosts: (peers: unknown) => string[]; newBody: (host: string, f: Record<string, unknown>, src?: boolean) => Record<string, unknown>;
@@ -149,6 +150,21 @@ describe('« Nouvelle session » sur un autre poste', () => {
     // La source ne part vers l'autre poste que si elle y tourne ; le dossier voulu ne vaut que sur son poste.
     expect(js).toContain('!!(far && newFork && newFork.machine === far)))');
     expect(js).toContain("(fork && fork.cwd && (fork.machine || '') === h ? fork.cwd : '')");
+  });
+  test('« Auto » : le poste le moins entamé ; jamais un poste sans relevé ; à égalité, ce poste-ci', () => {
+    expect(page.hostPct([{ active: true, weeklyPct: 41.6 }, { weeklyPct: 90 }], 1000)).toBe(42);
+    expect(page.hostPct([{ weeklyPct: 10, weeklyResetsAt: 500 }], 1000)).toBeNull();
+    for (const qs of [null, undefined, [], [null], [{}]]) expect(page.hostPct(qs, 1000)).toBeNull();
+    expect(page.autoHost([{ host: '', pct: 60 }, { host: 'portable', pct: 12 }, { host: 'maison', pct: 30 }])).toEqual({ host: 'portable', pct: 12 });
+    expect(page.autoHost([{ host: '', pct: 20 }, { host: 'portable', pct: 20 }])).toEqual({ host: '', pct: 20 });
+    expect(page.autoHost([{ host: '', pct: null }, { host: 'portable', pct: 80 }, { host: 'maison', pct: null }])).toEqual({ host: 'portable', pct: 80 });
+    expect(page.autoHost([{ host: '', pct: 0 }, { host: 'portable', pct: 5 }])).toEqual({ host: '', pct: 0 });
+    for (const rows of [null, [], [null], [{ host: '', pct: null }, { host: 'portable' }]]) expect(page.autoHost(rows)).toBeNull();
+    // Offert quand un autre poste répond, jamais avec une session source ; retenu dans ce navigateur, pour un formulaire libre seulement.
+    expect(js).toContain("const auto = pinned === null && hosts.length ? autoHost([{ host: '', pct: hostPct(data && data.quota, now) }");
+    expect(js).toContain('if (newAuto && auto) newHost = auto.host; else newAuto = false;');
+    expect(js).toContain('newAuto = !fork && !host && !cwd && !(prefill && prefill.draft) && autoKept();');
+    expect(js).toContain('newAuto = host.value === AUTO_HOST && !!auto; newHost = newAuto ? auto.host : host.value; autoKeep(newAuto);');
   });
   test('liste « Poste » : chaque poste avec la consommation hebdomadaire du compte connecté là-bas', () => {
     const NOW = 1_800_000_000_000, q = (over: object = {}) => ({ alias: 'moi@example.com', active: true, weeklyPct: 43.6, weeklyResetsAt: NOW + 864e5, ...over });
