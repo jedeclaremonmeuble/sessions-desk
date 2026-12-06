@@ -2102,6 +2102,16 @@ session when it is idle, once each, three at most per message — those written 
 comments under your name. Notion's API does not expose your notifications: a mention on a page the watcher does not
 know is not seen, which is what `pages` is for. Resolved discussions are not returned by the API.
 
+**A session that asks waits for its answer.** When a session posts a question as a comment on a page (the
+`create-comment` tool of its Notion connector, with a question mark in the text), a hook notes that it is waiting:
+its line shows 📄⏳, its sheet says since when, and the automatic closing leaves it open. The watcher then reads that
+page's comments at each pass — even with `comments` off — and delivers the first comment written by someone else
+after the question, as soon as the session is idle; the wait ends there. "Detach" ends it by hand, thirty days end it
+anyway, and a question unanswered for a day is notified once. No reminder is ever written to Notion. The hook is a
+`PostToolUse` entry in `~/.claude/settings.json`, added by `node notion-watcher.ts install-hook` (a deployment runs
+it when the module is on; the previous file is kept as `settings.json.bak-notion-hook`). A comment without a
+question mark — a report — waits for nobody.
+
 Nothing is written to Notion, and the server itself never calls Notion: a watcher does, with the token of an
 **internal integration** you create in your workspace. The integration only sees the databases and pages you share
 with it (menu "…" of the database, "Connections"), which is what bounds the module.

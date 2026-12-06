@@ -5,7 +5,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { NOTION_ROUTES, NotionHttp } from '../src/notion-http.ts';
+import { ALERT_MS, NOTION_ROUTES, NotionHttp, notionAlertsDue, notionHolding } from '../src/notion-http.ts';
+import { joinWaits, type Hold } from '../src/waits.ts';
 import { readLinks, writeBoard } from '../src/notion-watcher.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-notion-http-'));
@@ -64,3 +65,25 @@ describe('NotionHttp : les routes du module notion', () => {
     expect(passes()).toBe(1); expect(readLinks(dir)).toEqual({});
   });
 });
+
+describe('attentes Notion vues par le cœur', () => {
+  const board = { sessions: { a: [{ pageId: 'p1', title: 'Une', waiting: { at: 1000, status: 'open' } }], b: [{ pageId: 'p2', title: 'Deux', waiting: { at: 1000, status: 'open' } }, { pageId: 'p3', title: 'Trois', waiting: { at: 2000, status: 'replied' } }], c: [{ pageId: 'p4', title: 'Quatre' }] } };
+  test('notionHolding : les sessions qui attendent, `replied` quand une réponse est à remettre', () => {
+    expect([...notionHolding(board)]).toEqual([['a', 'open'], ['b', 'replied']]);
+    expect(notionHolding(null).size).toBe(0); expect(notionHolding({ sessions: [] }).size).toBe(0);
+  });
+  test('notionAlertsDue : après un jour sans réponse, une fois, pour une session ouverte', () => {
+    const alerted = new Set<string>(), sessions = [{ sessionId: 'a', pid: 7 }];
+    expect(notionAlertsDue(board, alerted, { now: 1000 + ALERT_MS - 1, sessions })).toEqual([]);
+    expect(notionAlertsDue(board, alerted, { now: 1000 + ALERT_MS, sessions })).toMatchObject([{ session: { sessionId: 'a', pid: 7 }, text: 'Une' }]);
+    expect(notionAlertsDue(board, alerted, { now: 1000 + ALERT_MS * 2, sessions })).toEqual([]);
+  });
+  test('joinWaits : la source principale garde son résumé, les retenues et les alertes s\'ajoutent', () => {
+    const main = { summary: () => 'résumé', forget: () => {}, holding: () => new Map<string, Hold>([['a', 'note'], ['z', 'open']]), alerts: () => [{ session: { sessionId: 'z', pid: 1 }, title: 't', text: '', who: '' }], digests: () => [{ title: 'd', text: '' }] };
+    const all = joinWaits(main, [{ holding: () => notionHolding(board), alerts: () => [{ session: { sessionId: 'a', pid: 7 }, title: 'n', text: '', who: '' }] }]);
+    expect(all.summary()).toBe('résumé'); expect(all.digests(0)).toHaveLength(1);
+    expect([...all.holding()]).toEqual([['a', 'note'], ['z', 'open'], ['b', 'replied']]);
+    expect(all.alerts({ now: 0, sessions: [] }).map((a) => a.title)).toEqual(['t', 'n']);
+  });
+});
+

@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { boardFile, commentOf, commentPrompt, replyDue, editPrompt, editStep, linkPage, markSeen, moveLinks, notionId, pagePrompt, parseNotionConfig, readLinks, rowOf, runPass, taskRank, tasksView, unlinkPage, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
+import { HOOK_MATCHER, readWaits, recordWait, waitFromHook, waitPrompt, withHook, boardFile, commentOf, commentPrompt, replyDue, editPrompt, editStep, linkPage, markSeen, moveLinks, notionId, pagePrompt, parseNotionConfig, readLinks, rowOf, runPass, taskRank, tasksView, unlinkPage, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-notion-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -317,6 +317,67 @@ describe('commentaires et mentions', () => {
     const c = (i: number) => ({ id: String(i), discussion: 'd', at: i, by: '', who: 'Alex Martin', text: `mot ${i}` });
     const p = commentPrompt({ title: 'Une', url: 'u' }, [c(1), c(2), c(3), c(4)]);
     expect(p).toContain('4 nouveaux commentaires'); expect(p).not.toContain('mot 1'); expect(p).toContain('mot 4'); expect(p).toContain('DONNÉES');
+  });
+});
+
+describe('une session qui commente attend sa réponse', () => {
+  const OTHER = '99999999-9999-9999-9999-999999999999', idle = [{ sessionId: S1, pid: 42, status: 'idle' }];
+  const hook = (o: Record<string, unknown> = {}, input: Record<string, unknown> = {}) => ({ session_id: S1, tool_name: 'mcp__notion__notion-create-comment', tool_input: { page_id: P1, markdown: 'Faut-il garder le cas vide ?', ...input }, tool_response: { id: 'x' }, ...o });
+  const reply = (at: string, by = OTHER, text = 'Oui, garde-le') => ({ id: 'eeeeeeee-eeee-eeee-eeee-0000000000a1', discussion_id: 'ffffffff-ffff-ffff-ffff-fffffffffff1', created_time: at, created_by: { id: by }, rich_text: [{ type: 'text', plain_text: text }] });
+  test('waitFromHook : une question en commentaire, par n\'importe quel connecteur Notion ; rien sinon', () => {
+    expect(waitFromHook(hook(), 5)).toEqual({ sessionId: S1, pageId: P1, at: 5, excerpt: 'Faut-il garder le cas vide ?', status: 'open' });
+    expect(waitFromHook(hook({ tool_name: 'mcp__claude_ai_Notion__notion-create-comment' }, { page_id: `https://www.notion.so/Une-${P1.replace(/-/g, '')}` }), 5)?.pageId).toBe(P1);
+    expect(waitFromHook(hook({}, { markdown: undefined, rich_text: [{ text: { content: 'On part là-dessus ?' } }] }), 5)?.excerpt).toBe('On part là-dessus ?');
+    expect(waitFromHook(hook({}, { markdown: 'Fait, voir la PR.' }), 5)).toBeNull();                      // un compte rendu n'attend personne
+    expect(waitFromHook(hook({ tool_name: 'mcp__notion__notion-update-page' }), 5)).toBeNull();
+    expect(waitFromHook(hook({ tool_response: { isError: true } }), 5)).toBeNull();
+    expect(waitFromHook(hook({}, { page_id: 'x' }), 5)).toBeNull();
+    expect(waitFromHook(hook({ session_id: 7 }), 5)).toBeNull(); expect(waitFromHook(null, 5)).toBeNull();
+    expect(new RegExp(`^${HOOK_MATCHER}$`).test('mcp__notion__notion-get-comments')).toBe(false);
+  });
+  test('la réponse d\'une autre personne est remise à la session au repos, puis l\'attente tombe — `comments` éteint', async () => {
+    const dir = tmp(), asked = Date.parse('2026-12-07T10:00:00Z');
+    recordWait(dir, waitFromHook(hook(), asked)!, asked);
+    const none = fake([page(P1, 'Une', 'Fait')], { comments: { [P1]: [reply('2026-12-07T10:30:00Z', ME, 'ma propre note')] }, sessions: idle });
+    expect((await runPass(cfg(), dir, none.deps, asked + 1000)).answered).toBe(0);
+    expect(none.calls).toContain(`GET /pages/${P1}`);                                                        // une page hors des tâches retenues est lue pour l'attente
+    expect(tasksView(dir).rows).toMatchObject([{ pageId: P1, rank: 'held', sessionId: S1, waiting: { status: 'open' } }]);
+    const users = { [OTHER]: 'Alex Martin' }, list = { [P1]: [reply('2026-12-07T11:00:00Z')] };
+    const busy = fake([page(P1, 'Une', 'Fait')], { comments: list, users, sessions: [{ sessionId: S1, pid: 42, status: 'busy' }] });
+    await runPass(cfg(), dir, busy.deps, asked + 2000);
+    expect(busy.sent).toEqual([]); expect(readWaits(dir)[`${S1}:${P1}`]).toMatchObject({ status: 'replied', reply: { who: 'Alex Martin' } });
+    const f = fake([page(P1, 'Une', 'Fait')], { comments: list, users, sessions: idle });
+    expect((await runPass(cfg(), dir, f.deps, asked + 3000)).answered).toBe(1);
+    expect(f.sent).toHaveLength(1); expect(f.sent[0]!.text).toContain('Alex Martin : « Oui, garde-le »'); expect(f.sent[0]!.text).toContain('Faut-il garder'); expect(f.sent[0]!.text).not.toContain('\n');
+    expect(readWaits(dir)).toEqual({}); expect(tasksView(dir).rows).toEqual([]);
+    const after = fake([page(P1, 'Une', 'Fait')], { comments: list, users, sessions: idle }); await runPass(cfg(), dir, after.deps, asked + 4000);
+    expect(after.calls.some((c) => c.includes('/comments'))).toBe(false);                                   // plus d'attente : plus de lecture
+  });
+  test('la session tient aussi la page : la réponse ne lui est remise qu\'une fois', async () => {
+    const dir = tmp(), on = { comments: { enabled: true } }, asked = Date.parse('2027-01-01T10:00:00Z');
+    await runPass(cfg(on), dir, fake([page(P1, 'Une', 'À faire')], { sessions: idle }).deps, NOW);
+    linkPage(dir, P1, S1, NOW); await runPass(cfg(on), dir, fake([page(P1, 'Une', 'À faire')], { sessions: idle }).deps, NOW + 1000);
+    recordWait(dir, waitFromHook(hook(), asked)!, asked);
+    const f = fake([page(P1, 'Une', 'À faire')], { comments: { [P1]: [reply('2027-01-01T11:00:00Z')] }, sessions: idle });
+    const res = await runPass(cfg(on), dir, f.deps, asked + 7_200_000);
+    expect(res).toMatchObject({ answered: 1, said: 0 }); expect(f.sent).toHaveLength(1);
+  });
+  test('détacher lève l\'attente ; une passation la suit ; trente jours la font tomber', async () => {
+    const dir = tmp(), w = waitFromHook(hook(), NOW)!;
+    recordWait(dir, w, NOW); expect(moveLinks(dir, S1, 'neuve', NOW)).toBe(1); expect(Object.keys(readWaits(dir))).toEqual([`neuve:${P1}`]);
+    expect(unlinkPage(dir, P1, NOW)).toBeNull(); expect(readWaits(dir)).toEqual({}); expect(unlinkPage(dir, P1, NOW)).toBe('page non confiée');
+    recordWait(dir, w, NOW); await runPass(cfg(), dir, fake([page(P1, 'Une', 'Fait')]).deps, NOW + 31 * 86_400_000);
+    expect(readWaits(dir)).toEqual({});
+  });
+  test('withHook : posé une fois, les autres hooks gardés ; un fichier mal formé est refusé', () => {
+    const cmd = 'node "C:/x/notion-watcher.ts" record', first = withHook('', cmd)!;
+    expect(JSON.parse(first).hooks.PostToolUse).toEqual([{ matcher: HOOK_MATCHER, hooks: [{ type: 'command', command: cmd, timeout: 15 }] }]);
+    expect(withHook(first, cmd)).toBeNull();
+    const other = JSON.stringify({ model: 'x', hooks: { PostToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo' }] }] } }), both = JSON.parse(withHook(other, cmd)!);
+    expect(both.model).toBe('x'); expect(both.hooks.PostToolUse).toHaveLength(2);
+    expect(JSON.parse(withHook(first, cmd + ' --x')!).hooks.PostToolUse).toHaveLength(1);                      // chemin changé : remplacé, pas doublé
+    expect(() => withHook('[]', cmd)).toThrow(); expect(() => withHook('{ pas du json', cmd)).toThrow();
+    expect(waitPrompt({ title: 'Une', url: 'u' }, { sessionId: S1, pageId: P1, at: 1, excerpt: 'q ?', status: 'replied' })).toContain('DONNÉE');
   });
 });
 

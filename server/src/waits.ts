@@ -9,7 +9,7 @@
 // Les textes des notifications sont ceux du module : le cœur les affiche sans les composer.
 //
 // Le cœur n'importe aucun module : celui qui assemble le serveur (http.ts) pose la source sur le tableau de bord
-// (`Dashboard.waits`). Sans source, ou module éteint : personne n'attend, rien à notifier, pas de résumé.
+// (`Dashboard.waits`) ; plusieurs modules : `joinWaits`. Sans source, ou module éteint : personne n'attend, rien à notifier, pas de résumé.
 
 /** Pourquoi une session est retenue : `open`, elle attend une réponse dans une messagerie ; `note`, toutes ses
  *  attentes sont des notes posées sur un ticket ; `replied`, une réponse est arrivée et ne lui a pas encore été
@@ -41,4 +41,21 @@ export function waitAlertsGrouped(list: WaitAlert[]): WaitAlert[] {
   const names = [...new Set(list.map((a) => a.who))];
   const text = names.slice(0, 3).map(short).join(' · ') + (names.length > 3 ? ` · +${names.length - 3}` : '');
   return [{ session: { sessionId: null, pid: 0 }, title: `🔔 ${list.length} attentes restées sans réponse`, text, who: names.join(', ') }];
+}
+
+/** Plusieurs modules font attendre des sessions : la source PRINCIPALE garde son résumé (publié sous `teams`), les
+ *  autres n'apportent que leurs sessions retenues et leurs notifications. Une session retenue par plusieurs : la
+ *  raison de la première source qui la nomme, sauf `replied`, qui l'emporte (une réponse est à remettre). */
+export function joinWaits(main: WaitsSource, others: readonly Pick<WaitsSource, 'holding' | 'alerts'>[]): WaitsSource {
+  return {
+    summary: () => main.summary(),
+    forget: () => main.forget(),
+    holding: () => {
+      const out = new Map(main.holding());
+      for (const o of others) for (const [id, h] of o.holding()) if (!out.has(id) || h === 'replied') out.set(id, h);
+      return out;
+    },
+    alerts: (st) => [...main.alerts(st), ...others.flatMap((o) => o.alerts(st))],
+    digests: (now) => main.digests(now),
+  };
 }
