@@ -1769,9 +1769,22 @@ function newHosts(peers) {
 // choisir où lancer. `qs` : relevés bruts du poste (`quota` de l'état, d'ici ou d'un pair). Compte connecté d'abord ;
 // relevé absent ou d'avant la remise : rien. Plusieurs comptes connectés : le plus consommé. PURE (testée).
 function hostQuota(qs, now) {
+  const pct = hostPct(qs, now);
+  return pct === null ? '' : pct + T(' % de la semaine', '% of the week');
+}
+// Le même chiffre, nu : null quand rien n'est relevé. PURE (testée).
+function hostPct(qs, now) {
   const all = (qs || []).filter(q => q && typeof q === 'object'), act = all.some(q => q.active) ? all.filter(q => q.active) : all;
   const pcts = act.filter(q => typeof q.weeklyPct === 'number' && !(q.weeklyResetsAt && q.weeklyResetsAt <= now)).map(q => q.weeklyPct);
-  return pcts.length ? Math.round(Math.max(...pcts)) + T(' % de la semaine', '% of the week') : '';
+  return pcts.length ? Math.round(Math.max(...pcts)) : null;
+}
+// Choix « Auto » de la liste « Poste » : le poste dont le compte a le moins entamé sa semaine. `rows` : [{ host, pct }],
+// ce poste-ci ('') en tête. Un poste sans relevé n'est jamais choisi (on ne sait pas ce qu'il lui reste) ; à égalité, le
+// premier de la liste, donc ce poste-ci. null : aucun relevé nulle part. PURE (testée).
+function autoHost(rows) {
+  let best = null;
+  for (const r of rows || []) if (r && typeof r.pct === 'number' && (best === null || r.pct < best.pct)) best = { host: r.host || '', pct: r.pct };
+  return best;
 }
 // Libellé d'un poste dans cette liste : son nom, puis sa consommation — ou le fait qu'elle n'y est pas relevée, pour
 // qu'un poste sans chiffre ne passe pas pour un poste sans consommation. PURE (testée).
@@ -9448,10 +9461,16 @@ function renderFind() {
 // refusée, « ＋ » d'une entrée d'un message de passe (`note` : le bandeau qui dit d'où vient le message). Rien n'est lancé : on relit, on modifie, on choisit le dossier, puis « Lancer ».
 let newStarters = [], loadStarters = () => {};   // amorces montrées pour le dossier choisi, et leur relecture
 let newHost = '';   // poste où lancer (« Nouvelle session ») : '' = celui-ci, sinon un pair joignable
+let newAuto = false;   // « Auto » choisi dans la liste « Poste » : newHost est alors le poste le moins entamé à l'ouverture
 let newCwdHost = '';   // poste auquel appartient le dossier imposé (newCwd) : il ne vaut que là
 const hx = path => sx(newHost ? { machine: newHost } : null, path);
+const AUTO_HOST = '*auto';   // valeur de l'entrée « Auto » de la liste « Poste » : jamais un nom de poste
+// « Auto » retenu dans CE navigateur (pas dans la mémoire partagée de la page : les postes joignables changent d'un appareil à l'autre).
+const autoKept = () => { try { return localStorage.getItem('cc.newhost') === 'auto'; } catch { return false; } };
+const autoKeep = on => { try { if (on) localStorage.setItem('cc.newhost', 'auto'); else localStorage.removeItem('cc.newhost'); } catch {} };
 let newMode = false, launching = false, newFork = null, newPrefill = null, newCwd = null;   // newCwd : dossier imposé (« + Session ici » d'un worktree)
-function openNew(fork = null, prefill = null, cwd = null, host = '') { newHost = (fork && fork.machine) || host || ''; newCwdHost = newHost; newFork = fork; newPrefill = prefill; newCwd = cwd; newTags = prefill ? prefill.tags.map(t => ({ ...t })) : forkTags(fork); findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); newMode = true; setPane(true); renderList(); renderDetail(true); }
+// « Auto » retenu du dernier lancement : seulement pour un formulaire libre — ni session source, ni poste demandé, ni dossier imposé, ni brouillon.
+function openNew(fork = null, prefill = null, cwd = null, host = '') { newHost = (fork && fork.machine) || host || ''; newCwdHost = newHost; newAuto = !fork && !host && !cwd && !(prefill && prefill.draft) && autoKept(); newFork = fork; newPrefill = prefill; newCwd = cwd; newTags = prefill ? prefill.tags.map(t => ({ ...t })) : forkTags(fork); findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); newMode = true; setPane(true); renderList(); renderDetail(true); }
 function closeNew() { if (newPrefill && newPrefill.draft) clearAttachments('new'); newMode = false; newPrefill = null; setPane(false); renderList(); renderDetail(true); }
 // ── Brouillons : le formulaire enregistré sans être lancé (serveur : drafts.ts, gardé sur le poste) ──
 // Rouvert, il préremplit tout ; « Lancer » refait les contrôles du lancement et supprime le brouillon s'il réussit.
@@ -9914,9 +9933,13 @@ function renderNew() {
   const host = el('select'); host.id = 'nf-host';
   // Chaque poste avec la consommation hebdomadaire du compte connecté LÀ-BAS (lue à l'ouverture du formulaire).
   const now = (data && data.now) || Date.now(), peerQuota = h => hostQuota(hostOf({ machine: h }, data).quota, now);
+  // « Auto » : offert quand un autre poste répond et qu'au moins un relevé existe ; il désigne le poste le moins entamé.
+  const auto = pinned === null && hosts.length ? autoHost([{ host: '', pct: hostPct(data && data.quota, now) }, ...hosts.map(h => ({ host: h, pct: hostPct(hostOf({ machine: h }, data).quota, now) }))]) : null;
+  if (newAuto && auto) newHost = auto.host; else newAuto = false;
+  if (auto) { const o = el('option', null, T('⚖ Auto — le moins entamé : ', '⚖ Auto — the least used: ') + (auto.host ? '🖧 ' + auto.host : T('ce poste', 'this machine')) + ' (' + auto.pct + ' %)'); o.value = AUTO_HOST; host.append(o); }
   for (const [v, lab] of [...(pinned ? [] : [['', hostLabel(T('Ce poste', 'This machine'), hostQuota(data && data.quota, now))]]), ...hosts.map(h => [h, hostLabel('🖧 ' + h, peerQuota(h))])]) { const o = el('option', null, lab); o.value = v; host.append(o); }
-  host.title = T('Le pourcentage est la part du quota hebdomadaire déjà consommée par le compte connecté sur ce poste.', 'The percentage is the share of the weekly quota already used by the account signed in on that machine.');
-  host.value = newHost; host.disabled = !!pinned;
+  host.title = T('Le pourcentage est la part du quota hebdomadaire déjà consommée par le compte connecté sur ce poste. « Auto » prend le poste où elle est la plus basse, relevée à l’ouverture du formulaire, et reste choisi pour les prochaines sessions.', 'The percentage is the share of the weekly quota already used by the account signed in on that machine. "Auto" takes the machine where it is lowest, read when the form opens, and stays chosen for the next sessions.');
+  host.value = newAuto ? AUTO_HOST : newHost; host.disabled = !!pinned;
   const hostHint = el('div', 'hint', T('Sur un autre poste : la session s’ouvre dans un onglet de terminal LÀ-BAS, dans un dossier que ce poste propose, avec son compte et son quota. Les pièces jointes y sont recopiées au lancement ; les brouillons restent sur ce poste-ci.', 'On another machine: the session opens in a terminal tab THERE, in a folder that machine offers, with its account and its quota. Attachments are copied there at launch; drafts stay on this machine.'));
   if (newPrefill && !draft) main.append(el('div', 'banner', newPrefill.note || T('Premier message prérempli par le lanceur : relis-le, ajuste-le, choisis le dossier du dépôt concerné, puis « Lancer ». Rien n’est lancé ni mergé d’ici.', 'First message prefilled by the launcher: read it, adjust it, choose the folder of the repository concerned, then "Launch". Nothing is launched or merged from here.')));
   const pr = el('textarea'); pr.id = 'nf-prompt'; pr.maxLength = 20000; pr.spellcheck = true;
@@ -10094,7 +10117,8 @@ function renderNew() {
     cwd.disabled = false; trustHint(); loadStarters();
   }).catch(() => { if (cwd.isConnected && newHost === h) cwd.replaceChildren(el('option', null, T('liste des dossiers indisponible', 'folder list unavailable'))); }); };
   host.onchange = () => {
-    newHost = host.value; newMandateHint();
+    // Le choix est retenu d'un formulaire à l'autre : « Auto », ou rien (ce poste-ci à l'ouverture).
+    newAuto = host.value === AUTO_HOST && !!auto; newHost = newAuto ? auto.host : host.value; autoKeep(newAuto); newMandateHint();
     cwd.disabled = true; cwd.replaceChildren(el('option', null, T('chargement des dossiers…', 'loading folders…'))); trustHint(); loadStarters(); loadFolders();
   };
   newFoldersChanged = () => { if (!newHost) loadFolders(); };   // liste des dossiers de ce poste modifiée (cfgFolderOp, dans un autre onglet du navigateur : événement « storage »)

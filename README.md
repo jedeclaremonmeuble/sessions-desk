@@ -843,7 +843,9 @@ page does, and a click opens the session there.
   does not lose it. From a line: filter the list on that machine, or open its own page. Nothing is commanded from
   this screen.
 - The "New session" form has a **Machine** list while another machine answers, each machine with the share of the
-  weekly quota already used by the account signed in there: choose one and the session starts
+  weekly quota already used by the account signed in there, and an **Auto** entry that names the machine where that
+  share is lowest (a machine whose quota is not read is never picked; choosing Auto is remembered in this browser):
+  choose one and the session starts
   there, in a terminal tab of that machine, in one of the folders it offers, with its starters, its account and its
   quota. The attachments of the first message are copied to that machine at launch, and the message names their
   path there. A draft is kept on the machine you are on and remembers the machine and the folder it aimed at. A fork
