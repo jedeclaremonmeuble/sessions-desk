@@ -18,6 +18,9 @@
   en retard), sauf -Rollback. Chaque déploiement est tracé dans %TEMP%\sessions-desk-node-watchdog.log : commit,
   page à chaud ou redémarrage, arrêt propre ou forcé, durée de la coupure.
 
+  Dans tous les cas, la skill « sessions-desk » est recopiée si elle est déjà installée sur le poste
+  (~/.claude/skills/sessions-desk) ; elle n'est jamais posée d'office (npm run install-skill).
+
   -SkipServer : les étapes 1 et 2 seulement (le serveur n'est ni arrêté ni relancé).
   -ServerOnly : les étapes 1 et 3 seulement — ni étiqueteur, ni surveillant Teams, ni tâche, ni hook posés (poste où
                 seul le serveur est installé ; c'est ce que lance Auto-Update.ps1 sur un tel poste).
@@ -95,6 +98,11 @@ Copy-Item (Join-Path $scripts 'restart-idle-sessions.ps1') (Join-Path $Target 'r
 Write-Host "Étiqueteur, surveillant Teams et scripts copiés vers $Target (commit $($head.Substring(0, 10)), $branch)." -ForegroundColor Green
 
 }
+# Skill « sessions-desk » : recopiée si elle est déjà installée sur le poste (jamais posée d'office), avec ou sans
+# compagnons — sans cela les sessions gardent l'ancienne commande `sd` après une mise à jour.
+$skill = Update-InstalledSkill $repo $nodeExe
+if ($skill -eq 'updated') { Write-Host 'Skill « sessions-desk » mise à jour (~/.claude/skills/sessions-desk).' -ForegroundColor Green; Write-DeployLog 8765 "$short : skill sessions-desk mise à jour" }
+elseif ($skill -like 'failed*') { Write-Warning "Skill « sessions-desk » NON mise à jour ($skill). À relancer : npm run install-skill, dans server/."; Write-DeployLog 8765 "$short : skill sessions-desk NON mise à jour ($skill)" }
 if ($SkipServer) { return }
 
 # Page seule changée depuis le commit en service : on la remplace dans la copie, sans arrêter le serveur. Lu APRÈS

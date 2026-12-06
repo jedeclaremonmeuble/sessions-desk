@@ -227,5 +227,22 @@ Check 'redémarrage : rien pour la copie ⇒ jamais retenu' ($null -eq (Get-Rest
 Check 'redémarrage : aucun serveur en service ⇒ pas retenu' ($null -eq (Get-RestartHold 'restart' $null 30 $now))
 Check 'redémarrage : heure de démarrage dans le futur (horloge reculée) ⇒ pas retenu' ($null -eq (Get-RestartHold 'restart' $now.AddMinutes(5) 30 $now))
 
+# ── Update-InstalledSkill : la skill suit le déploiement quand elle est déjà installée (dossier FACTICE) ──
+$node = (Get-Command node -ErrorAction SilentlyContinue).Source
+if (-not $node) { Write-Host 'skip skill : node introuvable' }
+else {
+    $sk = Join-Path ([IO.Path]::GetTempPath()) "sd-skill-test-$PID"
+    try {
+        Check 'skill : pas installée ⇒ absent, rien de posé' ((Update-InstalledSkill $repo $node $sk) -eq 'absent' -and -not (Test-Path $sk))
+        $null = New-Item -ItemType Directory -Force $sk
+        Set-Content (Join-Path $sk 'SKILL.md') 'ancienne version' -Encoding utf8
+        Check 'skill : installée et en retard ⇒ updated' ((Update-InstalledSkill $repo $node $sk) -eq 'updated')
+        $same = (Get-FileHash (Join-Path $sk 'SKILL.md')).Hash -eq (Get-FileHash (Join-Path $repo 'skills\sessions-desk\SKILL.md')).Hash -and (Get-FileHash (Join-Path $sk 'sd.ts')).Hash -eq (Get-FileHash (Join-Path $repo 'server\src\sd.ts')).Hash
+        Check 'skill : les deux fichiers sont ceux du clone' $same
+        Check 'skill : déjà à jour ⇒ same' ((Update-InstalledSkill $repo $node $sk) -eq 'same')
+        Check 'skill : script introuvable ⇒ failed, sans exception' ((Update-InstalledSkill (Join-Path $sk 'nulle-part') $node $sk) -like 'failed*')
+    } finally { Remove-Item $sk -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
 if ($script:fail) { Write-Host "$($script:fail) échec(s)"; exit 1 }
 Write-Host 'tous les tests passent'

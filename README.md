@@ -547,7 +547,9 @@ session that works on the search endpoint whether it is merged" in any session s
   working session queues the message.
 - A session cannot write to itself, and a timeout is reported as such: it does not prove nothing was sent.
 
-`npm run install-skill` writes nothing when the files are already up to date; run it again after an update.
+`npm run install-skill` writes nothing when the files are already up to date. Once the skill is installed,
+`Deploy.ps1` — and so the automatic update — copies it again at each deployment; on a machine updated another way,
+run it again after an update.
 `--uninstall` removes the two files it copied; `--dir` targets another folder. The command reads `SD_PORT` (or
 `--port`) when the server is not on 8765. See [Security](#security): this makes it easy for a session to type into
 another one, which any local program could already do.
@@ -2257,7 +2259,9 @@ page lists a former key left in the file among the settings it does not understa
 registers a scheduled task that starts the server at logon and restarts it if it stops answering.
 `server/scripts/restart-idle-sessions.ps1` is an optional helper that restarts idle sessions.
 `server/watchdog/Deploy.ps1` does it all from a clean, pushed clone: it reinstalls the server and copies the tagger
-and the Teams watcher to `~/.claude/scripts`, creating their scheduled tasks on first run.
+and the Teams watcher to `~/.claude/scripts`, creating their scheduled tasks on first run. It also copies the
+`sessions-desk` skill again when the machine already has it (never installing it unasked; a failure there is a
+warning, not a failed deployment).
 When only `page/` changed since the running commit, it swaps the page files in place instead of restarting the
 server: no downtime, and open pages reload themselves (`-Restart` forces a restart; decision and tests in
 `server/watchdog/Deploy-Plan.ps1` and `deploy-plan-tests.ps1`).
