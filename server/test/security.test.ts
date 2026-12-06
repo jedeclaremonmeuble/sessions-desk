@@ -387,4 +387,9 @@ describe('mode de permission (Maj+Tab, perm-mode.ts)', () => {
     expect(ACTIONS.has('/api/mode')).toBe(true);
     expect(REMOTE_OK.has('/api/mode')).toBe(false);
   });
+  test('sortir du mode plan : une action, jamais lue à distance', () => {
+    expect(ACTIONS.has('/api/plan-leave')).toBe(true);
+    expect(REMOTE_OK.has('/api/plan-leave')).toBe(false);
+    expect(REMOTE_NEVER.has('/api/plan-leave')).toBe(false);   // relayée vers un autre poste du propriétaire, comme /api/mode
+  });
 });

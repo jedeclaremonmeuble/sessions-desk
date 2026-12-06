@@ -40,6 +40,15 @@ describe('ce que le serveur garde d’une session', () => {
     const m = d.meta(id, write(id, [perm('default'), answer({ effort: 'low', perTurnEffort: 'low' }), perm('bypassPermissions'), answer({ effort: 'high', perTurnEffort: 'high' })]));
     expect(m).toMatchObject({ model: 'claude-test-9-9', permMode: 'bypassPermissions', effort: 'high' });
   });
+  test('le mode d’avant le plan : le dernier mode autre que « plan », gardé quand la session y entre', () => {
+    const id = '00000000-0000-4000-8000-000000000003';
+    const m = d.meta(id, write(id, [perm('default'), answer(), perm('bypassPermissions'), answer(), perm('plan'), answer()]));
+    expect(m).toMatchObject({ permMode: 'plan', permBase: 'bypassPermissions' });
+    const id2 = '00000000-0000-4000-8000-000000000004';
+    const only = d.meta(id2, write(id2, [perm('plan'), answer()]));
+    expect(only.permMode).toBe('plan');
+    expect(only.permBase ?? null).toBeNull();
+  });
   test('transcript qui ne les dit pas : absents', () => {
     const id = '00000000-0000-4000-8000-000000000002';
     const m = d.meta(id, write(id, [answer()]));
@@ -72,8 +81,12 @@ describe('page', () => {
     expect(permTagAct('acceptEdits', true)).toMatchObject({ text: '✎ modifications acceptées' });
     expect(permTagAct('default', true)).toMatchObject({ text: 'mode normal', cls: 'cl', tip: expect.stringContaining('Mode de permission du dernier tour') });
   });
-  test('rien à cliquer : déjà en mode plan, mode pas encore connu, ou page en lecture seule', () => {
-    expect(permTagAct('plan', true)).toBeNull();
+  test('en mode plan : le clic en sort, et l’infobulle le dit', () => {
+    expect(permTagAct('plan', true)).toMatchObject({ text: '📋 mode plan', hint: expect.stringContaining('sortir du mode plan') });
+    expect(permTagAct('plan', true)!.hint).not.toContain('/plan');
+  });
+  test('rien à cliquer : mode pas encore connu, ou page en lecture seule', () => {
+    expect(permTagAct('plan', false)).toBeNull();
     for (const m of ['', null, undefined]) expect(permTagAct(m, true)).toBeNull();
     expect(permTagAct('bypassPermissions', false)).toBeNull();
     expect(permTagAct('default', false)).toBeNull();
@@ -82,7 +95,7 @@ describe('page', () => {
     const planKeyWhy = new Function('const T = (fr, en) => fr;' + grab('planKeyWhy') + '; return planKeyWhy;')() as (s: unknown, write: boolean) => string;
     expect(planKeyWhy({ live: true, headless: false, mode: 'bypassPermissions' }, true)).toBe('');
     expect(planKeyWhy({ live: true, headless: false, mode: null }, true)).toBe('');   // mode pas encore connu : /plan part quand même
-    expect(planKeyWhy({ live: true, headless: false, mode: 'plan' }, true)).toMatch(/déjà en mode plan/);
+    expect(planKeyWhy({ live: true, headless: false, mode: 'plan' }, true)).toBe('');   // en mode plan : la touche en sort
     expect(planKeyWhy({ live: false, headless: false, mode: 'default' }, true)).toMatch(/session ouverte/);
     expect(planKeyWhy({ live: true, headless: true, mode: 'default' }, true)).toMatch(/session ouverte/);
     expect(planKeyWhy({ live: true, headless: false, mode: 'default' }, false)).toMatch(/lecture seule/);

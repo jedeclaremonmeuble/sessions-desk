@@ -232,8 +232,11 @@ longer explanations.
   command. The reply box of a mosaic tile has the same button and the same shortcut, and so has the
   message to several sessions (Ctrl+Alt+Enter there): each chosen session gets the message behind `/plan`. The mode tag of a session's
   header does it in one click too: it sends `/plan` alone (normal mode gets a
-  tag of its own there; a session already in plan mode has nothing to click). Shift+Tab in the reply box still
-  cycles through the permission modes, as in the terminal.
+  tag of its own there). On a session already in plan mode, the same click — or `Shift+P` from the list — leaves
+  it: the server types Shift+Tab until the screen shows the mode the session had before the plan (normal mode when
+  the transcript tells none), reading the screen after each press. It only does so on an idle session, and stops
+  if that mode is not one the session offers. Shift+Tab in the reply box still cycles through the permission
+  modes one by one, as in the terminal.
 - **Model for one session** — switch the model of a running session without touching the default for the next
   ones: the server drives the `/model` menu of the terminal and picks "this session only".
 - **Terminal menus** — a menu left open in the terminal (`/mcp`, `/permissions`, `/config`…) is shown in the page
@@ -2354,7 +2357,7 @@ transcript keeps what was known of it, until the read ends in the background (`l
 
 ## Keyboard shortcuts
 
-`Ctrl+K` go to a session, a pull request, a worktree or a screen by name · `/` search · `n` next session that needs you · `r` reply · `p` take the suggested prompt · `Shift+P` switch the selected session to plan mode · `h` screen /
+`Ctrl+K` go to a session, a pull request, a worktree or a screen by name · `/` search · `n` next session that needs you · `r` reply · `p` take the suggested prompt · `Shift+P` switch the selected session to plan mode, or leave it · `h` screen /
 conversation · `d` fork the selected session · `f` favourite · `x` close the session (or hide a closed one) ·
 `c` copy the command that resumes it · `s` seen, next (chaining on) · `b` back · `t` board · `g` mosaic · `l` launcher view · `y` deployments view · `w` worktrees · `o` machines ·
 `v` review the diff of the selected session.

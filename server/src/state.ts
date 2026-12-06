@@ -88,6 +88,9 @@ export interface Meta {
   /** Mode de permission (dernière ligne `permission-mode`) et niveau d'effort (dernière réponse) : absents tant que
    *  le transcript ne les dit pas. */
   permMode?: string | null; effort?: string | null;
+  /** Dernier mode de permission AUTRE que le mode plan dit par le transcript : celui où « sortir du mode plan »
+   *  ramène la session (Actions.leavePlan). Absent tant que le transcript n'en dit aucun. */
+  permBase?: string | null;
   /** La dernière réponse est une erreur de l'API écrite par Claude Code (blocked.ts) : sa sorte ; null sinon. */
   apiError?: string | null;
   /** Dernier tour du transcript, commandes locales exclues (kept-suggestion.ts). */
@@ -645,7 +648,7 @@ export class Dashboard {
         continue;
       }
       if (l.includes('<local-command-stdout>')) { const sw = modelSwitch(l); if (sw && sw !== c.model) c.model = own(sw); }
-      if (l.startsWith(PERM_LINE)) { const pm = permModeOf(l); if (pm && pm !== c.permMode) c.permMode = own(pm); continue; }
+      if (l.startsWith(PERM_LINE)) { const pm = permModeOf(l); if (pm && pm !== c.permMode) c.permMode = own(pm); if (pm && pm !== 'plan' && pm !== c.permBase) c.permBase = own(pm); continue; }
       { const rc = recapOfLine(l); if (rc) { recap = rc; continue; } }
       if (l.startsWith('{"type":"ai-title"') || l.startsWith('{"type":"custom-title"')) {
         try { const j = JSON.parse(l) as Record<string, unknown>; const t = pickTitle(c.customTitle ?? null, j); c.customTitle = t.custom; if (t.title) c.title = t.title; } catch { /* ligne cassée */ }
