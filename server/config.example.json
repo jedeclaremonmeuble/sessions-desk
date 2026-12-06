@@ -17,6 +17,8 @@
       "enabled": true,
       "me": "11111111-1111-1111-1111-111111111111",
       "everyMinutes": 5,
+      "comments": { "enabled": true },
+      "pages": ["https://www.notion.so/Specification-dddddddddddddddddddddddddddddddd"],
       "bases": [
         {
           "id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",

@@ -9,8 +9,9 @@ const js = readFileSync(join(import.meta.dirname, '..', '..', 'page', 'notion.js
 const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 const line = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{.*\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 type Page = { pageId?: string; title?: string; url?: string; status?: string; base?: string; baseLabel?: string; people?: string[]; editedAt?: number; gone?: boolean; rank?: string };
-const page = new Function(`const T = (fr) => fr; const ago = (ms) => Math.round(ms / 60000) + ' min';${cut('notionGroups')}${cut('notionFacts')}${line('notionUrl')}${cut('notionPagesOf')}${cut('notionHeadText')}${cut('notionPageRef')}; return { notionGroups, notionFacts, notionUrl, notionPagesOf, notionHeadText, notionPageRef };`)() as {
-  notionGroups: (rows: unknown) => { todo: Page[]; held: Page[]; seen: Page[] };
+const page = new Function(`const T = (fr) => fr; const ago = (ms) => Math.round(ms / 60000) + ' min';${cut('notionGroups')}${cut('notionCommentText')}${cut('notionFacts')}${line('notionUrl')}${cut('notionPagesOf')}${cut('notionHeadText')}${cut('notionPageRef')}; return { notionGroups, notionFacts, notionUrl, notionPagesOf, notionHeadText, notionPageRef, notionCommentText };`)() as {
+  notionGroups: (rows: unknown) => { reply: Page[]; todo: Page[]; held: Page[]; seen: Page[] };
+  notionCommentText: (c: { who?: string; me?: boolean; at?: number; text?: string }, now: number) => string;
   notionFacts: (p: Page, now: number) => string;
   notionUrl: (u: unknown) => string;
   notionPagesOf: (it: unknown, host: unknown) => Page[] | null;
@@ -23,7 +24,10 @@ describe('écran des tâches Notion', () => {
   test('trois groupes, dans l\'ordre du serveur ; un rang inconnu n\'est pas montré', () => {
     const g = page.notionGroups([{ pageId: 'a', rank: 'todo' }, { pageId: 'b', rank: 'held' }, { pageId: 'c', rank: 'todo' }, { pageId: 'd', rank: 'seen' }, { pageId: 'e', rank: 'off' }]);
     expect(g.todo.map((r) => r.pageId)).toEqual(['a', 'c']); expect(g.held.map((r) => r.pageId)).toEqual(['b']); expect(g.seen.map((r) => r.pageId)).toEqual(['d']);
-    expect(page.notionGroups(null)).toEqual({ todo: [], held: [], seen: [] });
+    expect(page.notionGroups(null)).toEqual({ reply: [], todo: [], held: [], seen: [] });
+    expect(page.notionGroups([{ pageId: 'r', rank: 'reply' }]).reply).toHaveLength(1);
+    expect(page.notionCommentText({ who: 'Alex Martin', at: 60_000, text: 'Tu peux\n regarder ?' }, 180_000)).toBe('Alex Martin · il y a 2 min : Tu peux regarder ?');
+    expect(page.notionCommentText({ me: true, text: 'x'.repeat(300) }, 0)).toBe('toi : ' + 'x'.repeat(220) + '…');
   });
   test('ce qu\'on dit d\'une page : base, état, personnes, dernière modification', () => {
     expect(page.notionFacts({ baseLabel: 'Tâches', status: 'À faire', people: ['Alex Martin', 'Camille Durand'], editedAt: NOW - 600_000 }, NOW)).toBe('Tâches · À faire · Alex Martin, Camille Durand · modifiée il y a 10 min');

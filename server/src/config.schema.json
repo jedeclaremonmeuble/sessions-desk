@@ -125,6 +125,20 @@
                 }
               }
             },
+            "pages": {
+              "type": "array",
+              "maxItems": 30,
+              "items": { "type": "string" },
+              "description": "Pages followed outside any database, for their comments: ids or addresses, each shared with the integration."
+            },
+            "comments": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Comments of the known pages (rows kept, pages handed over, `pages`).",
+              "properties": {
+                "enabled": { "type": "boolean", "description": "Reads the comments at each pass. The integration needs the right to read comments." }
+              }
+            },
             "logo": {
               "type": "string",
               "maxLength": 65536,

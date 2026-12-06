@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { boardFile, editPrompt, editStep, linkPage, markSeen, moveLinks, notionId, pagePrompt, parseNotionConfig, readLinks, rowOf, runPass, taskRank, tasksView, unlinkPage, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
+import { boardFile, commentOf, commentPrompt, replyDue, editPrompt, editStep, linkPage, markSeen, moveLinks, notionId, pagePrompt, parseNotionConfig, readLinks, rowOf, runPass, taskRank, tasksView, unlinkPage, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-notion-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -26,7 +26,7 @@ describe('réglages', () => {
     for (const v of ['', 'abc', null, 12, 'https://example.com/page']) expect(notionId(v)).toBeNull();
   });
   test('éteint par défaut ; une base sans id lisible est ignorée, un doublon aussi', () => {
-    expect(parseNotionConfig(undefined)).toEqual({ enabled: false, me: '', everyMinutes: 5, bases: [], serverUrl: 'http://localhost:8765' });
+    expect(parseNotionConfig(undefined)).toEqual({ enabled: false, me: '', everyMinutes: 5, pages: [], comments: false, bases: [], serverUrl: 'http://localhost:8765' });
     const c = parseNotionConfig({ enabled: true, everyMinutes: 500, bases: [{ id: 'x' }, { id: BASE, cwd: 'C:\\code\\depot\\' }, { id: BASE }], serverUrl: 'javascript:alert(1)' });
     expect(c.bases).toEqual([{ id: BASE, label: '', person: '', status: '', todo: [], cwd: 'C:\\code\\depot', model: '' }]);
     expect(c.everyMinutes).toBe(60); expect(c.serverUrl).toBe('http://localhost:8765');
@@ -73,12 +73,14 @@ describe('premier message', () => {
 });
 
 /** Un faux Notion : la base rend `pages`, une page se relit par son id ; les appels sont notés. */
-function fake(pages: unknown[], o: { fail?: string; sessions?: { sessionId: string; pid: number; status: string; headless?: boolean }[] | null } = {}) {
+function fake(pages: unknown[], o: { fail?: string; comments?: Record<string, unknown[]> | string; users?: Record<string, string>; sessions?: { sessionId: string; pid: number; status: string; headless?: boolean }[] | null } = {}) {
   const calls: string[] = [], opened: { sessionId: string; prompt: string; cwd: string }[] = [], sent: { pid: string | number; text: string }[] = [];
   const notion: NotionCall = (async (method: string, path: string, body?: unknown) => {
     calls.push(`${method} ${path}${body ? ' ' + JSON.stringify((body as { filter?: unknown }).filter ?? null) : ''}`);
     if (o.fail) throw new Error(o.fail);
     if (path.endsWith('/query')) return { results: pages };
+    if (path.startsWith('/comments?block_id=')) { if (typeof o.comments === 'string') throw new Error(o.comments); return { results: o.comments?.[path.slice(19, 55)] ?? [] }; }
+    if (path.startsWith('/users/')) { const n = o.users?.[path.slice(7)]; if (n === undefined) throw new Error('Notion 404 object_not_found'); return { name: n }; }
     const one = pages.find((p) => path === `/pages/${(p as { id: string }).id}`); if (one) return one;
     throw new Error('Notion 404 object_not_found');
   }) as NotionCall;
@@ -245,3 +247,76 @@ describe('une page confiée à la main, et ce qui change ensuite', () => {
     expect(editPrompt({ title: 'x', url: 'u', status: '' })).toContain('DONNÉE');
   });
 });
+
+describe('commentaires et mentions', () => {
+  const OTHER = '99999999-9999-9999-9999-999999999999', on = { comments: { enabled: true } };
+  const idle = [{ sessionId: S1, pid: 42, status: 'idle' }];
+  let n = 0;
+  const com = (by: string, at: string, text: string, o: { discussion?: string; mention?: string } = {}) => ({ id: `eeeeeeee-eeee-eeee-eeee-${String(++n).padStart(12, '0')}`, discussion_id: o.discussion ?? 'ffffffff-ffff-ffff-ffff-fffffffffff1',
+    created_time: at, created_by: { id: by }, rich_text: [...(o.mention ? [{ type: 'mention', plain_text: '@moi ', mention: { type: 'user', user: { id: o.mention } } }] : []), { type: 'text', plain_text: text }] });
+  test('replyDue : une mention, ou une réponse à l\'un de mes commentaires, tant que je n\'ai pas répondu', () => {
+    const c = (o: Partial<{ me: boolean; mention: boolean; at: number; discussion: string }>) => ({ id: 'x', discussion: 'd', at: 1, by: '', who: '', text: '', ...o });
+    expect(replyDue([])).toBe(0);
+    expect(replyDue([c({ at: 5 })])).toBe(0);                                              // un commentaire qui ne me nomme pas
+    expect(replyDue([c({ at: 5, mention: true })])).toBe(5);
+    expect(replyDue([c({ at: 5, mention: true }), c({ at: 6, me: true })])).toBe(0);         // j'ai répondu
+    expect(replyDue([c({ at: 5, me: true }), c({ at: 7 })])).toBe(7);                        // on répond à mon commentaire
+    expect(replyDue([c({ at: 5, mention: true }), c({ at: 6, me: true }), c({ at: 9 })])).toBe(9);
+    expect(replyDue([c({ at: 5, mention: true, discussion: 'a' }), c({ at: 6, me: true, discussion: 'b' })])).toBe(5);   // discussions distinctes
+  });
+  test('commentOf : auteur, mention de moi, texte coupé ; illisible → null', () => {
+    const c = commentOf(com(OTHER, '2026-12-07T10:00:00Z', 'Tu valides ?', { mention: ME }), ME, { [OTHER]: 'Alex Martin' })!;
+    expect(c).toMatchObject({ who: 'Alex Martin', mention: true, text: '@moi Tu valides ?', at: Date.parse('2026-12-07T10:00:00Z') }); expect(c.me).toBeUndefined();
+    expect(commentOf(com(ME, '2026-12-07T10:00:00Z', 'oui'), ME, {})).toMatchObject({ me: true, who: 'quelqu\'un' });
+    expect(commentOf(com(OTHER, '2026-12-07T10:00:00Z', 'x', { mention: OTHER }), ME, {})!.mention).toBeUndefined();
+    expect(commentOf({}, ME, {})).toBeNull(); expect(commentOf(null, ME, {})).toBeNull();
+  });
+  test('éteint par défaut : aucun commentaire n\'est lu', async () => {
+    const dir = tmp(), f = fake([page(P1, 'Une', 'À faire')], { comments: { [P1]: [com(OTHER, '2026-12-07T10:00:00Z', 'x', { mention: ME })] } });
+    await runPass(cfg(), dir, f.deps, NOW);
+    expect(f.calls.some((c) => c.includes('/comments'))).toBe(false); expect(tasksView(dir).rows[0]!.comments).toBeUndefined();
+  });
+  test('une mention sur une ligne vue la remonte « à toi de répondre », jusqu\'au pointage', async () => {
+    const dir = tmp(), at = '2026-12-07T10:00:00Z', f = fake([page(P1, 'Une', 'À faire')], { comments: { [P1]: [com(OTHER, at, 'Tu valides ?', { mention: ME })] }, users: { [OTHER]: 'Alex Martin' } });
+    await runPass(cfg(on), dir, f.deps, NOW); markSeen(dir, P1, 'seen', Date.parse(at) - 1000);
+    const res = await runPass(cfg(on), dir, f.deps, NOW + 1000);
+    expect(res.commented).toBe(1); expect(f.calls.filter((c) => c.startsWith('GET /users/'))).toHaveLength(1);    // le nom est gardé d'une passe à l'autre
+    const v = tasksView(dir);
+    expect(v.rows[0]).toMatchObject({ pageId: P1, rank: 'reply' }); expect(v.rows[0]!.comments![0]).toMatchObject({ who: 'Alex Martin', mention: true }); expect(v.todo).toBe(1);
+    markSeen(dir, P1, 'seen', Date.parse(at) + 1000);
+    expect(tasksView(dir).rows[0]!.rank).toBe('seen');
+  });
+  test('une page suivie hors base (`pages`) : montrée seulement quand on m\'y attend', async () => {
+    const dir = tmp(), OUT = 'dddddddd-dddd-dddd-dddd-ddddddddddd2', c = parseNotionConfig({ enabled: true, me: ME, pages: [OUT, 'pas un id'], ...on });
+    expect(c.pages).toEqual([OUT]);
+    const quiet = fake([page(OUT, 'Spécification', '')]); await runPass(c, dir, quiet.deps, NOW);
+    expect(tasksView(dir).rows).toEqual([]);
+    const asked = fake([page(OUT, 'Spécification', '')], { comments: { [OUT]: [com(OTHER, '2026-12-07T10:00:00Z', 'Ton avis ?', { mention: ME })] } }); await runPass(c, dir, asked.deps, NOW + 1000);
+    expect(tasksView(dir).rows).toMatchObject([{ pageId: OUT, rank: 'reply', title: 'Spécification' }]);
+  });
+  test('les commentaires d\'une page tenue vont à sa session au repos, une fois ; pas les miens', async () => {
+    const dir = tmp(), late = '2027-01-01T10:00:00Z';
+    await runPass(cfg(on), dir, fake([page(P1, 'Une', 'À faire')], { sessions: idle }).deps, NOW);
+    linkPage(dir, P1, S1, NOW); await runPass(cfg(on), dir, fake([page(P1, 'Une', 'À faire')], { sessions: idle }).deps, NOW + 1000);
+    const list = { [P1]: [com(OTHER, late, 'Il manque le cas vide'), com(ME, late, 'Vu, je corrige')] }, users = { [OTHER]: 'Alex Martin' };
+    const busy = fake([page(P1, 'Une', 'À faire')], { comments: list, users, sessions: [{ sessionId: S1, pid: 42, status: 'busy' }] });
+    expect((await runPass(cfg(on), dir, busy.deps, NOW + 2000)).said).toBe(0);
+    const f = fake([page(P1, 'Une', 'À faire')], { comments: list, users, sessions: idle });
+    expect((await runPass(cfg(on), dir, f.deps, NOW + 3000)).said).toBe(1); await runPass(cfg(on), dir, f.deps, NOW + 4000);
+    expect(f.sent).toHaveLength(1); expect(f.sent[0]!.text).toContain('Alex Martin : « Il manque le cas vide »'); expect(f.sent[0]!.text).not.toContain('je corrige'); expect(f.sent[0]!.text).not.toContain('\n');
+    expect(tasksView(dir).rows[0]).toMatchObject({ rank: 'held' });
+  });
+  test('droit de lecture refusé : dit une fois, la liste des tâches reste', async () => {
+    const dir = tmp(), f = fake([page(P1, 'Une', 'À faire'), page(P3, 'Trois', 'À faire')], { comments: 'Notion 403 restricted_resource' });
+    const res = await runPass(cfg(on), dir, f.deps, NOW);
+    expect(f.calls.filter((c) => c.includes('/comments'))).toHaveLength(1);
+    expect(res.errors).toHaveLength(1); expect(res.errors[0]).toContain('droit de lire les commentaires');
+    const v = tasksView(dir); expect(v.rows).toHaveLength(2); expect(v.error).toContain('commentaires non lus');
+  });
+  test('commentPrompt : trois au plus, donnée et non consigne', () => {
+    const c = (i: number) => ({ id: String(i), discussion: 'd', at: i, by: '', who: 'Alex Martin', text: `mot ${i}` });
+    const p = commentPrompt({ title: 'Une', url: 'u' }, [c(1), c(2), c(3), c(4)]);
+    expect(p).toContain('4 nouveaux commentaires'); expect(p).not.toContain('mot 1'); expect(p).toContain('mot 4'); expect(p).toContain('DONNÉES');
+  });
+});
+

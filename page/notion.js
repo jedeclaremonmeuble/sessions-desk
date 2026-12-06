@@ -25,9 +25,14 @@ async function loadNotion() {
 }
 // notionGroups est PURE (testée par server/test/notion-page.test.ts) : lignes du serveur → les trois groupes de l'écran.
 function notionGroups(rows) {
-  const g = { todo: [], held: [], seen: [] };
+  const g = { reply: [], todo: [], held: [], seen: [] };
   for (const r of rows || []) if (g[r.rank]) g[r.rank].push(r);
   return g;
+}
+// Un commentaire en une ligne : qui, quand, ses premiers mots. Pure.
+function notionCommentText(c, now) {
+  const text = String(c.text || '').replace(/\s+/g, ' ').trim();
+  return (c.me ? T('toi', 'you') : c.who || T('quelqu’un', 'someone')) + (c.at && now ? ' · ' + T('il y a ' + ago(Math.max(0, now - c.at)), ago(Math.max(0, now - c.at)) + ' ago') : '') + ' : ' + (text.length > 220 ? text.slice(0, 220) + '…' : text);
 }
 // Ce qu'on sait d'une page, en une ligne : sa base, son état, les personnes, sa dernière modification. Pure.
 function notionFacts(p, now) {
@@ -99,7 +104,7 @@ function notionPickBox(r) {
 // Ouvre (ou referme) le choix : pour une ligne, ou pour une page donnée par son adresse (« * »).
 function notionPick(key) { notionPicking = notionPicking === key ? null : key; if (notionPicking) loadNotionFolders(); renderNotion(); const i = $('main').querySelector('.cpick input[type=text]'); if (i) i.focus(); }
 function notionRow(r, bySession) {
-  const row = el('div', 'crow ' + (r.rank === 'todo' ? 'g-unseen' : r.rank === 'held' ? 'g-reply' : 'g-ok')), t = el('div', 'ct');
+  const row = el('div', 'crow ' + (r.rank === 'todo' || r.rank === 'reply' ? 'g-unseen' : r.rank === 'held' ? 'g-reply' : 'g-ok')), t = el('div', 'ct');
   t.append(withLogo(notionA(r, r.title + (notionUrl(r.url) ? ' ↗' : '')), 'notion'));
   const cb = el('div', 'cb');
   if (canWrite && r.rank !== 'held') {
@@ -116,6 +121,7 @@ function notionRow(r, bySession) {
     if (r.error) s.append(el('span', 'tag toreply', r.error));
     row.append(s);
   }
+  if (r.comments && r.comments.length) { const cs = el('div', 'cs'); for (const c of r.comments) cs.append(el('div', 'tx', '💬 ' + notionCommentText(c, data ? data.now : 0))); row.append(cs); }
   if (notionPicking === r.pageId) row.append(notionPickBox(r));
   return row;
 }
@@ -127,8 +133,8 @@ function renderNotion() {
   if (!D) { main.append(loader(null, true)); return; }
   if (!D.connected) { main.append(el('div', 'meta', T('Le veilleur n’est pas connecté à Notion : `node notion-watcher.ts login`, le jeton de l’intégration sur l’entrée standard.', 'The watcher is not signed in to Notion: `node notion-watcher.ts login`, with the integration token on standard input.'))); return; }
   const g = notionGroups(D.rows), bases = D.bases || [];
-  main.append(el('div', 'meta', T(bases.length + ' base(s) suivie(s)' + (D.at ? ' · liste d’il y a ' + ago(Math.max(0, data.now - D.at)) : ' · pas encore lue') + ' · ' + (g.todo.length ? g.todo.length + ' à traiter' : 'rien à traiter') + '. « Vu » vaut jusqu’à la prochaine modification de la page.',
-    bases.length + ' base(s) followed' + (D.at ? ' · list from ' + ago(Math.max(0, data.now - D.at)) + ' ago' : ' · not read yet') + ' · ' + (g.todo.length ? g.todo.length + ' to handle' : 'nothing to handle') + '. "Seen" holds until the page is edited again.')));
+  main.append(el('div', 'meta', T(bases.length + ' base(s) suivie(s)' + (D.at ? ' · liste d’il y a ' + ago(Math.max(0, data.now - D.at)) : ' · pas encore lue') + ' · ' + (g.todo.length + g.reply.length ? (g.todo.length + g.reply.length) + ' à traiter' : 'rien à traiter') + '. « Vu » vaut jusqu’à la prochaine modification de la page, ou le prochain commentaire.',
+    bases.length + ' base(s) followed' + (D.at ? ' · list from ' + ago(Math.max(0, data.now - D.at)) + ' ago' : ' · not read yet') + ' · ' + (g.todo.length + g.reply.length ? (g.todo.length + g.reply.length) + ' to handle' : 'nothing to handle') + '. "Seen" holds until the page is edited or commented again.')));
   const box = el('div', 'chats'), bySession = chatSessionIndexOf(allItems());
   if (canWrite) {
     const b = el('button', 'cmore', notionPicking === '*' ? T('Fermer', 'Close') : T('Confier une page par son adresse…', 'Hand over a page by its address…'));
@@ -143,8 +149,10 @@ function renderNotion() {
     const h = el('div', 'chead', title + ' · ' + rows.length); if (hint) h.append(el('span', 'tx', hint)); box.append(h);
     for (const r of rows) box.append(notionRow(r, bySession));
   };
+  if (D.error) box.append(el('div', 'lerr', D.error));
+  group(g.reply, T('À toi de répondre', 'Your turn to reply'), T('un commentaire t’y attend', 'a comment is waiting for you'));
   group(g.todo, T('À traiter', 'To handle'), '');
-  if (canWrite && g.todo.length > 1) { const b = el('button', 'cmore', T('Tout marquer vu', 'Mark all seen')); b.onclick = () => notionSeen('*', 'seen'); box.append(b); }
+  if (canWrite && g.todo.length + g.reply.length > 1) { const b = el('button', 'cmore', T('Tout marquer vu', 'Mark all seen')); b.onclick = () => notionSeen('*', 'seen'); box.append(b); }
   group(g.held, T('En cours', 'In progress'), T('une session tient la page', 'a session holds the page'));
   group(g.seen, T('Vues', 'Seen'), '');
   main.append(box); main.scrollTop = keep;
@@ -191,6 +199,7 @@ function notionBlock(it) {
     a.title = T('Ouvrir cette page dans Notion', 'Open this page in Notion'); l.append(a);
     const facts = notionFacts(p, data ? data.now : 0); if (facts) l.append(el('span', 'tx', ' · ' + facts));
     if (p.error) l.append(el('span', 'tx', ' · ' + p.error));
+    if (p.comment) l.append(el('span', 'tx', ' · 💬 ' + notionCommentText(p.comment, data ? data.now : 0)));
     if (canWrite && here) {
       const bs = el('span', 'twb'), b = el('button', null, T('Détacher', 'Detach'));
       b.title = T('La session ne tient plus cette page ; rien n’est changé dans Notion', 'The session no longer holds this page; nothing changes in Notion');
