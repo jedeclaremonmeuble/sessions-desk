@@ -266,6 +266,7 @@
     "{path}"
   ],
   "peers": [],
+  "peerDiscovery": false,
   "newSession": {
     "folders": [
       "~\\code\\my-repo"

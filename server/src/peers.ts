@@ -1,4 +1,5 @@
-// AUTRES POSTES DU MÊME PROPRIÉTAIRE (clé `peers` de config.json) : leurs sessions dans la liste de celui-ci.
+// AUTRES POSTES DU MÊME PROPRIÉTAIRE (clé `peers` de config.json, ou découverts sur le tailnet avec `peerDiscovery`) :
+// leurs sessions dans la liste de celui-ci.
 //
 // Chaque poste fait tourner son propre serveur, servi sur le tailnet par `tailscale serve`, qui ne répond à distance
 // qu'à son propriétaire (http.ts). Ce module s'appuie sur cet accès, DE SERVEUR À SERVEUR : aucun secret, aucun port
@@ -48,6 +49,7 @@ export const MAX_ATTACH = 10;
 /** En-tête posé sur tout appel fait à un pair : un serveur ne relaie jamais une demande venue d'un autre serveur. */
 export const PEER_HEADER = 'x-sd-peer';
 
+const FOUND_POLL_MS = 60_000;   // poste découvert jamais lu (peut-être sans ce serveur) : réessayé une fois par minute
 const POLL_MS = 2000;          // rythme de lecture d'un pair, tant qu'une page regarde
 const DEMAND_MS = 20_000;      // sans lecture d'état par une page depuis ce délai : plus aucun appel aux pairs
 const FRESH_MS = 10_000;       // dernier état plus vieux : le pair est dit injoignable
@@ -216,10 +218,15 @@ export interface PeerView {
 }
 export interface Forwarded { status: number; type: string; body: Buffer }
 type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
-interface Slot { at: number; error: string | null; downAt: number; sessions: Record<string, unknown>[]; host: Record<string, unknown> | null; tried: number; busy: boolean; last: PeerLast | null }
+interface Slot { at: number; error: string | null; downAt: number; sessions: Record<string, unknown>[]; host: Record<string, unknown> | null; tried: number; busy: boolean; last: PeerLast | null;
+  /** Découvert sur le tailnet (réglage `peerDiscovery`), pas nommé dans `peers`. */
+  found: boolean }
 
 export class Peers {
-  readonly names: string[];
+  /** Postes configurés, puis ceux découverts (`setDiscovered`). */
+  names: string[];
+  readonly #configured: string[];
+  #raw: unknown = null;
   readonly #self: () => string | null;
   readonly #fetch: FetchFn;
   readonly #slots = new Map<string, Slot>();
@@ -227,11 +234,26 @@ export class Peers {
   #demand = 0;
   #savedAt = 0;
 
-  constructor(names: string[], selfOrigin: () => string | null, fetchFn: FetchFn = (u, i) => fetch(u, i), store: PeerStore | null = null) {
-    this.names = names; this.#self = selfOrigin; this.#fetch = fetchFn; this.#store = names.length ? store : null;
+  constructor(names: string[], selfOrigin: () => string | null, fetchFn: FetchFn = (u, i) => fetch(u, i), store: PeerStore | null = null, discovery = false) {
+    this.names = names; this.#configured = [...names]; this.#self = selfOrigin; this.#fetch = fetchFn; this.#store = names.length || discovery ? store : null;
     let kept = new Map<string, PeerLast>();
-    try { if (this.#store) kept = parseLast(this.#store.read(), names); } catch { /* pas de dernier relevé : rien à dire */ }
-    for (const n of names) this.#slots.set(n, { at: 0, error: null, downAt: 0, sessions: [], host: null, tried: 0, busy: false, last: kept.get(n) ?? null });
+    try { if (this.#store) { this.#raw = this.#store.read(); kept = parseLast(this.#raw, names); } } catch { /* pas de dernier relevé : rien à dire */ }
+    for (const n of names) this.#slots.set(n, { at: 0, error: null, downAt: 0, sessions: [], host: null, tried: 0, busy: false, last: kept.get(n) ?? null, found: false });
+  }
+  /** Postes du même propriétaire vus sur le tailnet (relay.ts, `parseMachines`) : ils s'ajoutent à ceux de `peers`, dans
+   *  la limite de MAX_PEERS. Un poste découvert qui n'a jamais répondu n'est pas montré (`view`) : il ne fait peut-être
+   *  pas tourner ce serveur. Découvert puis disparu du tailnet : gardé s'il a déjà été lu (il est dit injoignable),
+   *  retiré sinon. Les postes de `peers` ne bougent jamais. */
+  setDiscovered(found: readonly string[]): void {
+    const want = [...this.#configured];
+    const add = (n: string): boolean => { if (want.includes(n)) return true; if (want.length >= MAX_PEERS) return false; want.push(n); return true; };
+    for (const [n, s] of this.#slots) if (s.found && !found.includes(n) && !((s.at > 0 || s.last) && add(n))) this.#slots.delete(n);
+    for (const n of found) {
+      if (!PEER_NAME.test(n) || !add(n) || this.#slots.has(n)) continue;
+      this.#slots.set(n, { at: 0, error: null, downAt: 0, sessions: [], host: null, tried: 0, busy: false, last: parseLast(this.#raw, [n]).get(n) ?? null, found: true });
+    }
+    for (const n of [...this.#slots.keys()]) if (!want.includes(n)) this.#slots.delete(n);
+    this.names = want.filter((n) => this.#slots.has(n));
   }
   /** Écrit les derniers relevés connus. */
   #save(now: number): void {
@@ -252,7 +274,7 @@ export class Peers {
     if (!this.enabled || now - this.#demand > DEMAND_MS) return [];
     const runs: Promise<void>[] = [];
     for (const [name, s] of this.#slots) {
-      if (s.busy || now - s.tried < POLL_MS) continue;
+      if (s.busy || now - s.tried < (s.found && !s.at && !s.last ? FOUND_POLL_MS : POLL_MS)) continue;
       s.busy = true; s.tried = now;
       runs.push(this.#poll(name, s).finally(() => { s.busy = false; }));
     }
@@ -277,7 +299,8 @@ export class Peers {
   /** Un échec n'est dit que s'il vient d'être constaté : sans page ouverte, les pairs ne sont plus interrogés, et le
    *  dernier échec connu peut dater de plusieurs heures. */
   view(now: number): PeerView[] {
-    return this.names.map((name) => {
+    // Découvert et jamais lu : pas montré — rien ne dit qu'il fait tourner ce serveur.
+    return this.names.filter((name) => { const s = this.#slots.get(name)!; return !s.found || s.at > 0 || s.last !== null; }).map((name) => {
       const s = this.#slots.get(name)!; const ok = s.at > 0 && now - s.at <= FRESH_MS && s.error === null;
       const error = !ok && now - s.tried <= FRESH_MS ? s.error : null;
       return { name, ok, at: s.at, error, since: error === null ? 0 : s.downAt, sessions: ok ? s.sessions : [], host: ok ? s.host : null, last: ok ? null : s.last };

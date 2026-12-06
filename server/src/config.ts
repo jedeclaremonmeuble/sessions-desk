@@ -64,6 +64,8 @@ export interface Config {
   newStarters: Starter[] | null;
   /** Autres postes dont les sessions s'ajoutent à la liste (peers.ts) ; vide : aucun. */
   peers: string[];
+  /** Les autres postes du propriétaire vus sur le tailnet s'y ajoutent d'eux-mêmes (peers.ts, `setDiscovered`). */
+  peerDiscovery: boolean;
   /** config.json illisible : le message (affiché par la page). */
   configError: string | null;
   /** config.json lu mais pas conforme au schéma : une ligne par réglage ignoré (affiché par la page). */
@@ -89,12 +91,12 @@ const DEFAULT_DELAYS = { notifyAfterSeconds: 15, notifyDoneAfterMinutes: 3, clos
 // la page le dit, réglage par réglage. Le surveillant Teams et l'étiqueteur relisent le fichier à chaque passe.
 
 /** Réglages montés au démarrage : modifiés, ils attendent un redémarrage. */
-export const RESTART_KEYS = ['modules.launcher', 'modules.teams', 'modules.notion', 'modules.quota', 'modules.automations', 'modules.deployments', 'modules.gestures', 'modules.workflows', 'modules.environments', 'tailscaleExe', 'peers'] as const;
+export const RESTART_KEYS = ['modules.launcher', 'modules.teams', 'modules.notion', 'modules.quota', 'modules.automations', 'modules.deployments', 'modules.gestures', 'modules.workflows', 'modules.environments', 'tailscaleExe', 'peers', 'peerDiscovery'] as const;
 export function restartKeys(s: Settings): Record<string, string> {
   const v: Record<(typeof RESTART_KEYS)[number], unknown> = {
     // Les motifs d'abandon et la note de reprise s'appliquent à chaud (applySettings) : les changer ne demande pas de redémarrage.
     'modules.launcher': s.modules.launcher && { ...s.modules.launcher, abandonReasons: undefined, takeoverNote: undefined }, 'modules.teams': s.modules.teams, 'modules.notion': s.modules.notion, 'modules.quota': s.modules.quota,
-    'modules.automations': s.modules.automations, 'modules.deployments': s.modules.deployments, 'modules.gestures': s.modules.gestures, 'modules.workflows': s.modules.workflows, 'modules.environments': s.modules.environments, tailscaleExe: s.tailscaleExe ?? null, peers: s.peers,
+    'modules.automations': s.modules.automations, 'modules.deployments': s.modules.deployments, 'modules.gestures': s.modules.gestures, 'modules.workflows': s.modules.workflows, 'modules.environments': s.modules.environments, tailscaleExe: s.tailscaleExe ?? null, peers: s.peers, peerDiscovery: s.peerDiscovery,
   };
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, JSON.stringify(x ?? null)]));
 }
@@ -201,6 +203,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env, 
     newAccounts: settings.newAccounts,
     newStarters: settings.newStarters,
     peers: settings.peers,
+    peerDiscovery: settings.peerDiscovery,
     configError: settings.error,
     configWarnings: settings.warnings,
     configErrorKept: false,
