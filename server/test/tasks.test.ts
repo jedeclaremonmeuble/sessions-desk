@@ -82,6 +82,31 @@ describe('état replié et vue', () => {
     const [c3, l3] = call('TodoWrite', { todos: [{ content: 'Lot A', status: 'in_progress', activeForm: 'Avance le lot A' }] });
     expect(tasksView(fold([l3, result(c3, {})]))!.items[0]!.form).toBe('Avance le lot A');
   });
+  test('le détail d’un lot : sa description, gardée avec ses lignes quand elle dit autre chose que l’intitulé', () => {
+    const [c1, l1] = call('TaskCreate', { subject: 'Lot 1', description: 'Périmètre :\r\n- la page\n- le serveur   \n\n\n\nFin : tests verts.' });
+    const [c2, l2] = call('TaskCreate', { subject: 'Lot 2', description: ' Lot  2 ' });
+    const lines = [l1, result(c1, { task: { id: '1', subject: 'Lot 1' } }), l2, result(c2, { task: { id: '2', subject: 'Lot 2' } })];
+    expect(tasksView(fold(lines))!.items.map((t) => t.desc)).toEqual(['Périmètre :\n- la page\n- le serveur\n\nFin : tests verts.', undefined]);
+    const later = [...lines, ...update({ taskId: '2', description: 'Livré.' }), ...update({ taskId: '1', status: 'completed' }), ...update({ taskId: '1', description: '' })];
+    expect(tasksView(fold(later))!.items.map((t) => t.desc)).toEqual([undefined, 'Livré.']);
+    expect(tasksView(fold([...lines, ...update({ taskId: '2', description: 'x'.repeat(5000) })]))!.items[1]!.desc).toHaveLength(1501);
+  });
+  test('ses liens : quatre clés des métadonnées, fusionnées à chaque mise à jour, retirées par null', () => {
+    const [c1, l1] = call('TaskCreate', { subject: 'Lot 1', metadata: { ticket: 'HD-111111', doc: 'docs/Plan.md', secret: 'x', pr: { n: 1 } } });
+    const lines = [l1, result(c1, { task: { id: '1', subject: 'Lot 1' } })];
+    expect(tasksView(fold(lines))!.items[0]!.links).toEqual({ ticket: 'HD-111111', doc: 'docs/Plan.md' });
+    const later = [...lines, ...update({ taskId: '1', metadata: { pr: 'https://example.com/o/r/pull/12', commit: 'abc1234', doc: null, autre: 1 } })];
+    expect(tasksView(fold(later))!.items[0]!.links).toEqual({ ticket: 'HD-111111', pr: 'https://example.com/o/r/pull/12', commit: 'abc1234' });
+    expect(tasksView(fold([...later, ...update({ taskId: '1', metadata: { pr: 12 } }, false)]))!.items[0]!.links!.pr).toBe('https://example.com/o/r/pull/12');
+    expect(tasksView(fold([...later, ...update({ taskId: '1', metadata: { ticket: null, pr: null, commit: '' } })]))!.items[0]!.links).toBeUndefined();
+  });
+  test('ce qu’il attend : addBlockedBy et addBlocks, sans doublon ni lui-même, une tâche supprimée n’est plus attendue', () => {
+    fresh();
+    const lines = [...create('Lot 1'), ...create('Lot 2'), ...create('Lot 3'),
+      ...update({ taskId: '2', addBlockedBy: ['1', '1', '2', '9'] }), ...update({ taskId: '1', addBlocks: ['3', '2'] }), ...update({ taskId: '3', addBlockedBy: [2] })];
+    expect(tasksView(fold(lines))!.items.map((t) => t.after)).toEqual([undefined, ['1'], ['1', '2']]);
+    expect(tasksView(fold([...lines, ...update({ taskId: '1', status: 'deleted' })]))!.items.map((t) => t.after)).toEqual([undefined, ['2']]);
+  });
 });
 
 describe('TasksScan : dans la lecture partagée des transcripts', () => {

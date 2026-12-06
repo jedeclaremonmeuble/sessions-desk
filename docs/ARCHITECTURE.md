@@ -323,6 +323,10 @@ the search index. A new reader of transcripts does the same.
    at its result only: the result gives a created task its identifier, a refused update changes nothing, and
    `deleted` removes the task. `tasksView` gives the tasks in creation order, each with its state (to do, in
    progress, completed) and the time of its last change; a completed list stays. Subagents' calls do not count.
+   A task also carries its detail when the session wrote one, from the same calls: `desc` (the description, with its
+   lines, capped, dropped when it only repeats the subject), `links` (four keys of the task's metadata and no other:
+   `pr`, `ticket`, `doc`, `commit`; an update merges them, `null` removes one) and `after` (the tasks it waits
+   for, from `addBlockedBy` and the other side's `addBlocks`; a deleted task is not waited for).
    Sessions-desk only reads: whether a session has these tools, and keeps the list in step with its plan, is a
    matter of Claude Code's settings and instructions on the machine (the task tools are off by default on some
    models; `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` turns them on).
@@ -918,7 +922,9 @@ name alone with the time, then its folder, cut from the left so that its last se
 block keeps one line per file (`outName`). In the column the list is drawn again only when it changes, so that it keeps its scroll position.
 Its "steps" section (`stepsDraw`, above the prompts; a foldable block of the header when the column is not beside
 the history) draws the session's own task list when it has one (`it.tasks`, `taskRows`, pure: ✓ completed, ▶ in
-progress, no number, no link to a message), else `it.steps`: one line per item, ✓ on those a prompt launched, ▶ on the one the current suggestion
+progress, no number, no link to a message; a task with a detail opens on a click on its description, its pills —
+`taskLinks`, pure, a link only for an http(s) value — and the unfinished tasks it waits for; the one in progress is
+open unless folded by hand), else `it.steps`: one line per item, ✓ on those a prompt launched, ▶ on the one the current suggestion
 points to (`planRows`, pure), and a button that scrolls the conversation to the message holding the list when it is
 loaded (`stepsMsg`). The title of the step also follows the suggestion wherever it is shown — detail, list row,
 mosaic tile — only when `steps.for` is the text shown (`stepHint`, pure), and the outline entry of the prompt that

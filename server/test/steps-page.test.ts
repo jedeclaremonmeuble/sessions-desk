@@ -8,11 +8,12 @@ import { pageSource } from './page-source.ts';
 
 const js = pageSource().replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
 const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
-const page = new Function(`${cut('stepHint')}${cut('stepsLaunched')}${cut('planRows')}${cut('taskRows')}${cut('taskSpinning')}; return { stepHint, stepsLaunched, planRows, taskRows, taskSpinning };`)() as {
+const page = new Function(`${cut('stepHint')}${cut('stepsLaunched')}${cut('planRows')}${cut('taskRows')}${cut('taskLinks')}${cut('taskSpinning')}; return { stepHint, stepsLaunched, planRows, taskRows, taskLinks, taskSpinning };`)() as {
   stepHint: (steps: unknown, text: string | null) => string;
   stepsLaunched: (steps: unknown, at: string | null) => { n: number; text: string }[];
   planRows: (steps: unknown) => { n: number; sub?: string; text: string; at: number | null; state: string }[];
-  taskRows: (tasks: unknown) => { id: string; text: string; form?: string; at: number | null; state: string; own: boolean }[];
+  taskRows: (tasks: unknown) => { id: string; text: string; form?: string; at: number | null; state: string; own: boolean; desc?: string; links?: { k: string; label: string; title: string; url?: string }[]; wait?: string[] }[];
+  taskLinks: (links: unknown) => { k: string; label: string; title: string; url?: string }[];
   taskSpinning: (rows: unknown, verb: unknown) => string | null;
 };
 const split = { at: 1, items: [{ n: 1, text: 'Lecture', at: 5 }, { n: 2, sub: 'a', text: 'Reprise', at: 6 }, { n: 2, sub: 'b', text: 'Reprise' }, { n: 3, text: 'Tests' }], cur: ['2b'], for: 'enchaîne sur le lot 2b' };
@@ -84,6 +85,36 @@ describe('taskRows', () => {
     expect(page.taskRows(null)).toEqual([]);
     expect(page.taskRows({ items: 'x' })).toEqual([]);
     expect(page.taskRows({ items: [null, { id: '1' }, { id: '2', text: '' }] })).toEqual([]);
+  });
+  test('le détail d’un lot : description, pastilles, et les lots attendus qui ne sont pas terminés', () => {
+    const rows = page.taskRows({ items: [
+      { id: '1', text: 'Lot 1', state: 'done', desc: 'Livré.' },
+      { id: '2', text: 'Lot 2', state: 'cur', after: ['1'], links: { pr: 'https://example.com/o/r/pull/12' } },
+      { id: '3', text: 'Lot 3', state: '', desc: '  ', after: ['1', '2', '3', '9'], links: {} },
+    ] });
+    expect(rows.map((r) => [r.desc, r.wait, r.links?.map((l) => l.label)])).toEqual([['Livré.', undefined, undefined], [undefined, undefined, ['🔀 #12']], [undefined, ['Lot 2'], undefined]]);
+  });
+});
+
+describe('taskLinks : les pastilles d’une tâche', () => {
+  test('dans l’ordre pr, ticket, document, commit ; un lien seulement pour une adresse http(s)', () => {
+    expect(page.taskLinks({ commit: 'abc1234def5678', doc: 'docs/Plan.md', ticket: 'HD-111111', pr: 'https://example.com/o/r/pull/12', autre: 'x' })).toEqual([
+      { k: 'pr', label: '🔀 #12', title: 'https://example.com/o/r/pull/12', url: 'https://example.com/o/r/pull/12' },
+      { k: 'ticket', label: '🎫 HD-111111', title: 'HD-111111', url: undefined },
+      { k: 'doc', label: '📄 Plan.md', title: 'docs/Plan.md', url: undefined },
+      { k: 'commit', label: '⎇ abc1234', title: 'abc1234def5678', url: undefined },
+    ]);
+  });
+  test('formes libres : numéro seul, adresse d’un ticket ou d’un commit, valeur qui n’est pas un lien', () => {
+    expect(page.taskLinks({ pr: '#7' })[0]!.label).toBe('🔀 #7');
+    expect(page.taskLinks({ pr: 7 })[0]!.label).toBe('🔀 #7');
+    expect(page.taskLinks({ pr: 'à ouvrir' })[0]).toEqual({ k: 'pr', label: '🔀 PR', title: 'à ouvrir', url: undefined });
+    expect(page.taskLinks({ ticket: 'https://example.com/tickets/HD-111111/' })[0]).toMatchObject({ label: '🎫 HD-111111', url: 'https://example.com/tickets/HD-111111/' });
+    expect(page.taskLinks({ commit: 'https://example.com/o/r/commit/ABCDEF0123456789' })[0]!.label).toBe('⎇ ABCDEF0');
+    expect(page.taskLinks({ doc: 'javascript:alert(1)' })[0]!.url).toBeUndefined();
+    expect(page.taskLinks({ doc: 'C:\\docs\\Plan.md' })[0]!.label).toBe('📄 Plan.md');
+    expect(page.taskLinks(null)).toEqual([]);
+    expect(page.taskLinks({ pr: '', doc: { a: 1 } })).toEqual([]);
   });
 });
 
