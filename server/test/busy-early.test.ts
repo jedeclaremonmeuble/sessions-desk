@@ -10,7 +10,7 @@ const CALM = ['● réponse', '─'.repeat(W), '❯ ', '─'.repeat(W), '  ⏵�
 const board = (screens: string[]): { d: Dashboard; reads: () => number } => {
   let n = 0;
   const d = Object.create(Dashboard.prototype) as Dashboard;
-  Object.assign(d, { screenChk: new Map(), stops: new Map(), cfg: {}, driver: { call: async () => { n++; return screens[Math.min(n - 1, screens.length - 1)]; } } });
+  Object.assign(d, { screenChk: new Map(), waitChk: new Map(), stops: new Map(), cfg: {}, driver: { call: async () => { n++; return screens[Math.min(n - 1, screens.length - 1)]; } } });
   return { d, reads: () => n };
 };
 const T0 = 1_000_000;
@@ -39,5 +39,33 @@ describe('busyFix : les 30 premières secondes du tour', () => {
     const { d, reads } = board([BTW]);
     await d.busyFix(ses, T0 + 1000); await d.busyFix(ses, T0 + 2000); await d.busyFix(ses, T0 + 4500);
     expect(reads()).toBe(2);
+  });
+});
+
+describe('waitBtw : l’aparté d’une session qui attend', () => {
+  const wait = { pid: 7, sessionId: 's', status: 'waiting', statusUpdatedAt: T0 };
+  test('lu 1 s après le changement de statut, puis plus relu', async () => {
+    const { d, reads } = board([BTW]);
+    expect(await d.waitBtw(wait, T0 + 500)).toBe(false); expect(reads()).toBe(0);
+    expect(await d.waitBtw(wait, T0 + 1500)).toBe(true);
+    for (let t = 5000; t < 60000; t += 5000) expect(await d.waitBtw(wait, T0 + t)).toBe(true);
+    expect(reads()).toBe(1);
+  });
+  test('cadre pas encore dessiné : une seconde lecture 3 s plus tard, pas de troisième', async () => {
+    const { d, reads } = board([CALM, BTW]);
+    expect(await d.waitBtw(wait, T0 + 1000)).toBe(false);
+    expect(await d.waitBtw(wait, T0 + 2000)).toBe(false);
+    expect(await d.waitBtw(wait, T0 + 4000)).toBe(true);
+    const other = board([CALM]);
+    for (let t = 1000; t < 30000; t += 3000) await other.d.waitBtw(wait, T0 + t);
+    expect(other.reads()).toBe(2); expect(reads()).toBe(2);
+  });
+  test('nouveau statut : relu ; plus en attente : oublié', async () => {
+    const { d, reads } = board([BTW, CALM]);
+    expect(await d.waitBtw(wait, T0 + 1000)).toBe(true);
+    expect(await d.waitBtw({ ...wait, statusUpdatedAt: T0 + 9000 }, T0 + 10_500)).toBe(false);
+    expect(reads()).toBe(2);
+    expect(await d.waitBtw({ ...wait, status: 'busy' }, T0 + 20_000)).toBe(false);
+    expect(d.waitChk.size).toBe(0);
   });
 });
