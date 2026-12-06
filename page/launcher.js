@@ -1136,6 +1136,9 @@ function guideOf(g) {
   // Question partie par carte : on dit QUI est attendu, et que le feu vert n'est plus le geste attendu.
   if (g.ask && g.ball === 'other') return { look:'idle', who:T('⏳ Attend ' + g.ask.referent, '⏳ Waiting for ' + g.ask.referent),
     text:T('La question' + askAbout(g.ask) + ' lui est posée sur la demande : sa réponse relance le lanceur, rien n’est attendu de toi. Le feu vert reste possible ci-dessous si la décision change.', 'The question' + askAbout(g.ask) + ' was put to them on the request: their answer starts the launcher again, nothing is expected from you. The go-ahead stays available below if the decision changes.') };
+  // Questions posées au demandeur par le diagnostic : c'est lui qu'on attend — dit, au lieu de « feu vert attendu ».
+  if (g.asked && g.ball === 'other') return { look:'idle', who:T('⏳ Attend les réponses du demandeur', '⏳ Waiting for the requester’s answers'),
+    text:T('Le diagnostic lui a posé ses questions sur la demande : sa réponse relance le lanceur, rien n’est attendu de toi. Le feu vert reste possible, il partirait sans ses réponses.', 'The diagnosis put its questions to them on the request: their answer starts the launcher again, nothing is expected from you. The go-ahead stays possible, it would start without their answers.') };
   if (g.ball === 'other') return { look:'idle', who:T('⏳ En attente de quelqu’un d’autre', '⏳ Waiting for someone else'), text:T('Rien n’est attendu de toi pour l’instant.', 'Nothing is expected from you for now.') };
   return { look:'idle', who:T('Rien n’est attendu de toi', 'Nothing is expected from you'), text:T('Les gestes ci-dessous restent possibles.', 'The orders below remain available.') };
 }
@@ -1290,7 +1293,7 @@ function renderRunDetail(it, force) {
   head.append(chip);
   { const a = prLink(withPr); if (a) head.append(' ', a); }
   { const dt = decidedTodo(req), dd = dt ? decidedState(req).all[0] : null;
-    const g = guideOf({ decided: dt ? { state: dt.state, effect: dt.effect, when: decidedWhen(dd.at), text: decidedSummary(dd) } : null, todo: req.todo || null, goGiven: goHeldFor(goHeld, r.hd, headDirOf(req)), cards: (req.cards || []).length, carried: !!req.carried, starting: !!(req.carried && req.carried.starting), running: !!req.run.running, phase: RUN_FR[req.run.phase] || req.run.phase, dropped: !!(wait && wait.dropped), ball: vw.ball, ask: vw.ask || null, closed: closedOf(req) === 'dropped', pr: withPr.pr || null, modes: runData, armed: (standingOf(r.hd) || {}).state === 'armed',
+    const g = guideOf({ decided: dt ? { state: dt.state, effect: dt.effect, when: decidedWhen(dd.at), text: decidedSummary(dd) } : null, todo: req.todo || null, goGiven: goHeldFor(goHeld, r.hd, headDirOf(req)), cards: (req.cards || []).length, carried: !!req.carried, starting: !!(req.carried && req.carried.starting), running: !!req.run.running, phase: RUN_FR[req.run.phase] || req.run.phase, dropped: !!(wait && wait.dropped), ball: vw.ball, ask: vw.ask || null, closed: closedOf(req) === 'dropped', pr: withPr.pr || null, modes: runData, armed: (standingOf(r.hd) || {}).state === 'armed', asked: !!vw.asked,
       refusal: req.todo && req.todo.kind === 'refused' && wait ? refusalHelp(wait.refusal) : null });
     const box = el('div', 'guide ' + g.look); box.append(el('div', 'gw', g.who), el('div', 'gt', g.text));
     if (g.next) box.append(el('div', 'gt gn', T('Ensuite, sans toi : ', 'Then, without you: ') + g.next + '.'));
@@ -1800,6 +1803,27 @@ function cardsStillOpen(cards, sent, started) {
   return (cards || []).filter(c => !(sent.get(String(c.hd) + ':' + String(c.id)) >= started));
 }
 let cardFresh = null;   // demande dont les cartes ont été relues à l'instant pour l'affichage
+// CARTES POSÉES À QUELQU'UN D'AUTRE (le demandeur, un référent) : la commande des cartes les rend à part (`others`),
+// relues avec celles de la demande ouverte. Elles ne sont pas « à toi » : ni pastille, ni boîte. Le détail les montre,
+// et le dit près du feu vert — qui était proposé sans un mot sur des questions encore sans réponse.
+const otherCards = new Map();
+const othersFor = hd => cardsOn() ? otherCards.get(String(hd)) || [] : [];
+// Ces cartes → ce qu'on en dit : combien de questions, qui est attendu, depuis quand (la plus ancienne), et si l'une
+// d'elles se répond à sa place. null : aucune. PURE (testée : server/test/page-cards.test.ts).
+function othersOpen(cards, now) {
+  const list = (Array.isArray(cards) ? cards : []).filter(c => c && c.id != null);
+  if (!list.length) return null;
+  const n = list.reduce((a, c) => a + Math.max(1, cardForm(c).questions.length), 0);
+  const who = [...new Set(list.map(c => String(c.addressee || '').trim()).filter(Boolean))];
+  const since = Math.min(...list.map(c => c.postedAt ? Date.parse(String(c.postedAt).replace(/Z?$/, 'Z')) : NaN).filter(t => t > 0));
+  const whoFr = who.length ? who.join(', ') : 'quelqu’un d’autre', whoEn = who.length ? who.join(', ') : 'someone else';
+  const age = Number.isFinite(since) && now > since ? ago(now - since) : '';
+  return { n, who, answerable: list.some(c => c.answerable !== false),
+    head: T('❓ ' + plural(n, 'question sans réponse', 'questions sans réponse') + ' — posée' + (n > 1 ? 's' : '') + ' à ' + whoFr + (age ? ', il y a ' + age : ''),
+      '❓ ' + plural(n, 'unanswered question', 'unanswered questions') + ' — put to ' + whoEn + (age ? ', ' + age + ' ago' : '')),
+    go: T('⚠ Ce feu vert part sans ' + (n > 1 ? 'les ' + n + ' réponses attendues' : 'la réponse attendue') + ' de ' + whoFr + ' : le développement tranchera à sa place. Réponds d’abord à sa place ci-dessus, ou écris ta décision dans la consigne.',
+      '⚠ This go-ahead starts without the ' + (n > 1 ? n + ' answers' : 'answer') + ' awaited from ' + whoEn + ': the development will decide in their place. Answer in their place above first, or write your decision in the instruction.') };
+}
 // Avant de proposer une carte, la relire dans le ticket : elle a pu être répondue ou remplacée depuis le dernier relevé.
 async function refreshCards(it, hd) {
   if (cardFresh === hd) return;
@@ -1812,16 +1836,42 @@ async function refreshCards(it, hd) {
     runData.cards = (runData.cards || []).filter(c => String(c.hd) !== hd).concat(fresh);
     // Commande qui ne rend pas les cartes répondues : on garde ce que la page sait déjà (la réponse envoyée d'ici).
     if (Array.isArray(r.answered)) answeredCards.set(hd, r.answered);
+    const ids = l => JSON.stringify((l || []).map(c => String(c.id))), theirsWas = ids(otherCards.get(hd));
+    otherCards.set(hd, Array.isArray(r.others) ? cardsStillOpen(r.others.map(c => ({ hd, ...c })), cardSent, started) : []);
     const moved = before !== JSON.stringify(fresh.map(c => c.id));
     if (moved) renderList();
-    if ((moved || was !== decidedSig(it)) && orderUi.key === it.key && !orderUi.busy) renderOrders(it);
+    if ((moved || theirsWas !== ids(otherCards.get(hd)) || was !== decidedSig(it)) && orderUi.key === it.key && !orderUi.busy) renderOrders(it);
   } catch {}
 }
-function renderCard(box, it, card) {
+// Une carte posée à quelqu'un d'autre, en LECTURE : ses questions et leurs options, et le moyen d'y répondre à sa
+// place quand la commande le permet (`answerable`) — jamais une validation, que seul son destinataire rend.
+function renderOtherCard(box, it, card) {
+  const f = cardForm(card), hd = String(it.run.hd), who = String(card.addressee || '').trim();
+  const c = el('div', 'dlg qcard theirs');
+  const since = card.postedAt ? Date.parse(String(card.postedAt).replace(/Z?$/, 'Z')) : 0;
+  c.append(el('div', 'tabs', T('❓ Posée à ' + (who || 'quelqu’un d’autre'), '❓ Put to ' + (who || 'someone else')) + (since ? T(' · il y a ' + ago(Date.now() - since), ' · ' + ago(Date.now() - since) + ' ago') : '') + T(' · sans réponse', ' · unanswered')));
+  for (const q of f.questions) {
+    const blk = el('div', 'qblock');
+    blk.append(el('div', 'q', q.header + ' — ' + q.question));
+    q.options.forEach((o, i) => blk.append(el('div', 'oline', (i + 1) + '. ' + o.label + (o.recommended ? T(' (recommandé)', ' (recommended)') : '') + (o.description ? ' — ' + o.description : ''))));
+    if (!q.options.length) blk.append(el('div', 'oline', T('réponse libre', 'free answer')));
+    c.append(blk);
+  }
+  const a = el('div', 'row');
+  if (card.answerable === false) a.append(el('span', 'hint', T('Validation : seul son destinataire peut la rendre.', 'Validation: only its addressee can give it.')));
+  else if (canWrite) {
+    const b = el('button', null, T('✍️ Répondre à sa place…', '✍️ Answer in their place…')); b.disabled = cardUi.busy;
+    b.title = T('Ouvre la carte pour y répondre toi-même : ta réponse part dans le ticket sous ton nom, la carte se ferme et le lanceur reprend la demande avec elle.', 'Opens the card so you answer it yourself: your answer goes into the ticket under your name, the card closes and the launcher takes the request up again with it.');
+    b.onclick = () => { cardUi.override = hd + ':' + f.id; orderUi.result = null; renderOrders(it); };
+    a.append(b);
+  }
+  c.append(a); box.append(c);
+}
+function renderCard(box, it, card, override) {
   const f = cardForm(card), hd = String(it.run.hd), draft = cardDraft(cardUi, hd, f.id);
   const c = el('div', 'dlg qcard');
   const since = card.postedAt ? Date.parse(String(card.postedAt).replace(/Z?$/, 'Z')) : 0;
-  c.append(el('div', 'tabs', f.title + (card.addressee ? ' · ' + card.addressee : '') + (since ? T(' · posée il y a ' + ago(Date.now() - since), ' · asked ' + ago(Date.now() - since) + ' ago') : '')));
+  c.append(el('div', 'tabs', (override ? T('✍️ Tu réponds à la place de', '✍️ You answer in place of') : f.title + (card.addressee ? ' ·' : '')) + (card.addressee ? ' ' + card.addressee : override ? T(' son destinataire', ' its addressee') : '') + (since ? T(' · posée il y a ' + ago(Date.now() - since), ' · asked ' + ago(Date.now() - since) + ' ago') : '')));
   for (const q of f.questions) {
     const blk = el('div', 'qblock');
     blk.append(el('div', 'q', q.header + ' — ' + q.question));
@@ -1849,9 +1899,12 @@ function renderCard(box, it, card) {
     c.append(blk);
   }
   const a = el('div', 'row');
-  const go = el('button', 'primary', T('Envoyer les réponses', 'Send the answers')); go.disabled = cardUi.busy || !canWrite;
-  go.onclick = () => sendCard(it, card);
-  a.append(go); c.append(a);
+  const go = el('button', 'primary', override ? T('Envoyer à sa place', 'Send in their place') : T('Envoyer les réponses', 'Send the answers')); go.disabled = cardUi.busy || !canWrite;
+  go.onclick = () => sendCard(it, card, !!override);
+  a.append(go);
+  if (override) { const back = el('button', null, T('Annuler', 'Cancel')); back.disabled = cardUi.busy; back.onclick = () => { cardUi.override = null; orderUi.result = null; renderOrders(it); }; a.append(back); }
+  c.append(a);
+  if (override) c.append(el('div', 'hint', T('Tu tranches à la place de ' + (card.addressee || 'son destinataire') + ' : la carte se ferme pour tout le monde, ' + (card.addressee || 'son destinataire') + ' ne pourra plus y répondre et lira ta réponse dans le ticket.', 'You decide in place of ' + (card.addressee || 'its addressee') + ': the card closes for everyone, ' + (card.addressee || 'its addressee') + ' can no longer answer it and will read your answer in the ticket.')));
   c.append(el('div', 'hint', T('La réponse part dans le ticket sous ton nom, comme un clic sur la carte, et la carte se ferme : une question laissée vide reste sans réponse.', 'The answer goes into the ticket under your name, like a click on the card, and the card closes: a question left empty stays unanswered.')
     + (f.neighbours ? ' ' + T(plural(f.neighbours, 'autre carte reste ouverte', 'autres cartes restent ouvertes') + ' sous la même note.', plural(f.neighbours, 'other card stays open', 'other cards stay open') + ' under the same note.') : '')));
   box.append(c);
@@ -2116,7 +2169,7 @@ function renderSame(box, it) {
   }
   box.append(c);
 }
-async function sendCard(it, card) {
+async function sendCard(it, card, override) {
   if (!canWrite || cardUi.busy) return;
   const hd = String(it.run.hd), key = it.key;
   const draft = cardDraft(cardUi, hd, String(card.id));
@@ -2125,7 +2178,7 @@ async function sendCard(it, card) {
   cardUi.busy = true; orderUi.result = null; renderOrders(it);
   let res, done = false;
   try {
-    const r = await fetch('/api/launcher/answer', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ hd, card: String(card.id), answers: body.answers }) });
+    const r = await fetch('/api/launcher/answer', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ hd, card: String(card.id), answers: body.answers, ...(override ? { override: true } : {}) }) });
     const j = await r.json().catch(() => ({}));
     done = !!(r.ok && (j.ok === true || j.gone));
     res = r.ok && j.ok === true ? { ok: true, text: cardAnsweredText(hd, body.missing, j) }
@@ -2139,6 +2192,7 @@ async function sendCard(it, card) {
   if (done) runsTell({ hd, held: card.kind === 'validation' ? headDirOf(it) : null, card: mine || { id: card.id } });
   if (done) cardSent.set(hd + ':' + String(card.id), Date.now());
   if (done && runData) { runData.cards = (runData.cards || []).filter(c => !(String(c.hd) === hd && String(c.id) === String(card.id))); if (cardUi.hd === hd) delete cardUi.drafts[String(card.id)]; renderList(); }
+  if (done && override) { otherCards.set(hd, (otherCards.get(hd) || []).filter(c => String(c.id) !== String(card.id))); cardUi.override = null; }
   say(res.text.split('\n')[0]);
   if (orderUi.key !== key) return;
   orderUi.result = res; renderOrders(it); setTimeout(loadRuns, 3000);
@@ -2422,7 +2476,7 @@ function renderOrders(it) {
       + T('. Rien n’a été écrit dans le ticket : lève la cause dans le ticket, puis redonne l’ordre.', '. Nothing was written to the ticket: clear the cause in the ticket, then give the order again.')));
   }
   // Cartes de questions (jeton rangé) : elles portent AUSSI la décision ✅ — l'ancien formulaire ne sert plus que sans elles.
-  const cards = cardsFor(hd);
+  const cards = cardsFor(hd), theirs = othersFor(hd), open3 = othersOpen(theirs, Date.now());
   const dec = cardsOn() || view.held ? null : decisionOf(hd);
   // Une décision en attente remplace le go nu : « Lancer » de la carte part avec ses choix et laisse la trace.
   // Réponse à une carte que le lanceur n'a pas encore lue : un go donné maintenant partirait sans elle.
@@ -2443,7 +2497,7 @@ function renderOrders(it) {
   if (view.rediag) list.push('rediag');
   if (view.abandon) list.push('delivered', 'abandon');
   const noToken = !!(runData && runData.cardsToken === 'absent' && (r.files || []).some(f => f.name === 'questions.json'));
-  if (!list.length && !dec && !cards.length && !noToken) return;
+  if (!list.length && !dec && !cards.length && !theirs.length && !noToken) return;
   // Livraison refusée pour une raison qui peut ne plus tenir : l'état ACTUEL de la PR est relu une fois (diff de
   // livraison, lecture seule) ; redevenue fusionnable, « Relancer la livraison » passe en tête.
   const kindNow = wait && wait.refusalKind;
@@ -2462,6 +2516,9 @@ function renderOrders(it) {
     box.append(n);
   }
   for (const c of cards) renderCard(box, it, c);
+  // Questions posées à quelqu'un d'autre : dites AVANT les gestes, puis montrées — le feu vert reste offert, plus en silence.
+  if (open3) box.append(el('div', 'banner refused', open3.head + T('. Sa réponse relance le lanceur ; le feu vert reste possible, il partirait sans elle.', '. Their answer starts the launcher again; the go-ahead stays possible, it would start without it.')));
+  for (const c of theirs) { if (cardUi.override === hd + ':' + String(c.id) && c.answerable !== false) renderCard(box, it, c, true); else renderOtherCard(box, it, c); }
   if (noToken) box.append(el('div', 'meta', T('Ce run a posé des questions : pour y répondre ici, range le jeton des cartes sur ce poste. En attendant, elles se traitent dans le ticket.', 'This run asked questions: to answer them here, store the cards token on this machine. Meanwhile, they are handled in the ticket.')));
   if (dec) renderDecision(box, it, dec);
   if (lifted) box.append(el('div', 'meta', '✅ ' + diffHeadline(orderUi.probe, kindNow)));
@@ -2489,7 +2546,7 @@ function renderOrders(it) {
       : o === 'go' && (view.conclusion === 'none' || view.conclusion === 'manual' || view.scoping) ? T('▶ Lancer quand même un correctif', '▶ Start a fix anyway')
       : o === 'resolved' ? resolvedLabel(it.wait && it.wait.refusalKind) : o === 'delivered' && byHand ? DONE_BY_HAND : ORDER_FR[o];
     // Même panne que d'autres demandes : le feu vert les clôt — dit sur le bouton, avant le clic.
-    const label = o === 'go' ? sameGoLabel(plain, sameCascade(view.same).closes) : plain;
+    const label = (o === 'go' ? sameGoLabel(plain, sameCascade(view.same).closes) : plain) + (o === 'go' && open3 ? T(' — sans attendre ' + (open3.n > 1 ? 'les ' + open3.n + ' réponses' : 'la réponse'), ' — without waiting for the ' + (open3.n > 1 ? open3.n + ' answers' : 'answer')) : '');
     const b = el('button', orderUi.open === o || (o === 'resolved' && orderUi.open === 'adopt') ? 'primary' : o === lead ? 'lead' : null, label); b.disabled = orderUi.busy;
     if (ORDER_HELP[o]) b.title = ORDER_HELP[o];
     b.onclick = () => o === 'scope' ? openNew(null, { ...scopingTakeover(hd, view.scoping, r.title, r.dir), launched: (sid, until) => { scopeHeld.set(String(view.scoping), { sid, until }); renderList(); } })
@@ -2522,6 +2579,7 @@ function renderOrders(it) {
       const ai = aiChip('go', it);
       if (ai) { const chips = el('div', 'actions'); chips.append(el('span', 'meta', T('Consigne :', 'Instruction:')), ai); f.append(chips); }
     }
+    if (open === 'go' && open3) f.append(el('div', 'banner refused', open3.go));
     if (open === 'go') {
       const cas = sameCascade(view.same);
       if (cas.closes.length) f.append(el('div', 'banner refused', T('🔗 Ce feu vert clôt aussi ' + cas.closes.map(refOf).join(', ') + ' (même panne) : le lanceur les clôt et prévient leur demandeur que le correctif est suivi sur ' + refOf(hd) + '.',

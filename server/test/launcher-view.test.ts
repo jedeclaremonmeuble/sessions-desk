@@ -145,6 +145,16 @@ describe('« à toi » : ce que la demande attend de l’utilisateur', () => {
     expect(done({ conclusion: 'manual' })).toMatchObject({ orders: ['verdict'], abandon: false, closed: 'handled', conclusion: 'manual' });
     for (const w of ['actor', 'runner', null, undefined, 7]) expect(todo({ stage: 'diagnosis-held', conclusion: 'manual', waitingOn: w }), String(w)).toBe('manual');
   });
+  test('questions posées au demandeur : plus de feu vert attendu, le feu vert reste offert', () => {
+    const v = view({ stage: 'diagnosis-held', waitingOn: 'requester' });
+    expect(v).toMatchObject({ todo: null, ball: 'other', asked: true, rediag: true });
+    expect(v.orders).toContain('go');
+    // Sans cette attente, le feu vert est bien ce que la demande attend.
+    expect(view({ stage: 'diagnosis-held', waitingOn: 'actor' })).toMatchObject({ asked: false, todo: { kind: 'go' }, ball: 'user' });
+    // Une étape qui ne conclut pas, ou une demande close, n'est pas « en attente du demandeur ».
+    expect(view({ phase: 'dev', stage: 'dev-running', waitingOn: 'requester' }).asked).toBe(false);
+    expect(view({ stage: 'diagnosis-held', waitingOn: 'requester', abandoned: true }).asked).toBe(false);
+  });
   test('question posée à un collègue : plus de feu vert attendu — rien « à toi » par carte, l’envoi à faire par Teams', () => {
     const card = { referent: 'Alex Martin', subject: 'Facturation', channel: 'card' }, teams = { ...card, channel: 'teams' };
     const held = (ask: unknown, o: Partial<ViewInput> = {}) => view({ stage: 'diagnosis-held', waitingOn: 'actor', ask, ...o });
