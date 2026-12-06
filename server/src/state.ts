@@ -960,15 +960,17 @@ export class Dashboard {
     return Boolean(c && c.mark === (Number(s.statusUpdatedAt) || 0) && c.btw);
   }
   /** Aparté « /btw » d'une session « waiting » : Claude Code n'en dit que « dialog open ». L'écran est lu 1 s après le
-   *  changement de statut (le cadre est alors dessiné), une seconde fois 3 s plus tard s'il ne le montrait pas, et plus
-   *  ensuite : ouvrir ou fermer l'aparté change le statut. */
+   *  changement de statut (le cadre est alors dessiné), une seconde fois 3 s plus tard s'il ne le montrait pas. Tant que
+   *  l'aparté est vu, l'écran est relu toutes les 3 s : une question posée par le tour pendant l'aparté reste cachée
+   *  dessous (« input needed »), et le fermer laisse alors le statut tel quel. Sans aparté, plus de lecture : l'ouvrir
+   *  change le statut (taper « /btw » dans un dialogue ouvert ne fait rien). */
   waitChk = new Map<string, { mark: number; reads: number; at: number; btw: boolean }>();
   async waitBtw(s: Record<string, unknown>, now: number): Promise<boolean> {
     const key = String(s.pid); const mark = Number(s.statusUpdatedAt) || 0;
     if (!ieq(psString(s.status), 'waiting')) { this.waitChk.delete(key); return false; }
     let c = this.waitChk.get(key);
     if (!c || c.mark !== mark) { c = { mark, reads: 0, at: 0, btw: false }; this.waitChk.set(key, c); }
-    if (!c.btw && c.reads < 2 && now - mark >= 1000 && now - c.at >= 3000) {
+    if ((c.btw || c.reads < 2) && now - mark >= 1000 && now - c.at >= 3000) {
       c.at = now; c.reads++;
       let t: unknown = null;
       try { t = await this.driver.call('read', { pid: Number(s.pid) }); } catch { /* console illisible */ }

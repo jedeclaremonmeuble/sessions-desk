@@ -126,7 +126,7 @@ describe('mosaicBtwScroll : faire défiler la réponse depuis la tuile', () => {
 });
 
 describe('btwSig : le panneau de l’aparté dans le détail', () => {
-  const btwSig = new Function(`${cut(/\nfunction btwSig\(b, it\) \{[\s\S]*?\n\}\n/)}; return btwSig;`)() as (b: any, it: any) => string;
+  const btwSig = new Function(`${cut(/\nfunction btwOverDialog\(it\) \{[^\n]*\n/)}${cut(/\nfunction btwSig\(b, it\) \{[\s\S]*?\n\}\n/)}; return btwSig;`)() as (b: any, it: any) => string;
   const b = parseBtw(SHORT);
   test('session au travail : le verbe et le début du tour comptent, pas les tokens', () => {
     const it = { state: 'busy', since: 5, spin: { verb: 'Mulling', tokens: '↓ 780' } };
@@ -138,14 +138,25 @@ describe('btwSig : le panneau de l’aparté dans le détail', () => {
 });
 
 describe('stateText : l’aparté dans la liste des sessions', () => {
-  const stateText = new Function('T', 'LABEL', 'waitsOnTicket', 'teamsWaitsOf', `${cut(/\nconst stateText = [^\n]*\n/)}; return stateText;`)(
+  const stateText = new Function('T', 'LABEL', 'waitsOnTicket', 'teamsWaitsOf', `${cut(/\nfunction btwOverDialog\(it\) \{[^\n]*\n/)}${cut(/\nconst stateText = [^\n]*\n/)}; return stateText;`)(
     (fr: string) => fr, { waiting: 'bloquée sur une question', busy: 'travaille', idle: 'inactive' }, () => false, () => []) as (it: any) => string;
   test('aparté ouvert : dit à la place de « bloquée sur une question », ou après « travaille »', () => {
     expect(stateText({ state: 'waiting', btw: true })).toBe('aparté /btw ouvert');
     expect(stateText({ state: 'busy', btw: true })).toBe('travaille · aparté /btw ouvert');
+    expect(stateText({ state: 'waiting', btw: true, waitingFor: 'input needed' })).toBe('aparté /btw ouvert · une question attend dessous');
   });
   test('sans aparté : le libellé de l’état', () => {
     expect(stateText({ state: 'waiting' })).toBe('bloquée sur une question');
     expect(stateText({ state: 'idle', btw: true })).toBe('inactive');
+  });
+});
+
+describe('btwOverDialog : une question cachée sous l’aparté', () => {
+  const f = new Function(`${cut(/\nfunction btwOverDialog\(it\) \{[^\n]*\n/)}; return btwOverDialog;`)() as (it: any) => boolean;
+  test('« input needed » sous l’aparté : oui ; l’aparté seul (« dialog open ») : non', () => {
+    expect(f({ state: 'waiting', btw: true, waitingFor: 'input needed' })).toBe(true);
+    expect(f({ state: 'waiting', btw: true, waitingFor: 'dialog open' })).toBe(false);
+    expect(f({ state: 'waiting', btw: false, waitingFor: 'input needed' })).toBe(false);
+    expect(f({ state: 'busy', btw: true, waitingFor: null })).toBe(false);
   });
 });
