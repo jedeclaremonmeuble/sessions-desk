@@ -136,3 +136,16 @@ describe('btwSig : le panneau de l’aparté dans le détail', () => {
   });
   test('session qui attend : l’aparté seul', () => { expect(btwSig(b, { state: 'waiting', since: 5 })).toBe('btw:' + JSON.stringify(b)); });
 });
+
+describe('stateText : l’aparté dans la liste des sessions', () => {
+  const stateText = new Function('T', 'LABEL', 'waitsOnTicket', 'teamsWaitsOf', `${cut(/\nconst stateText = [^\n]*\n/)}; return stateText;`)(
+    (fr: string) => fr, { waiting: 'bloquée sur une question', busy: 'travaille', idle: 'inactive' }, () => false, () => []) as (it: any) => string;
+  test('aparté ouvert : dit à la place de « bloquée sur une question », ou après « travaille »', () => {
+    expect(stateText({ state: 'waiting', btw: true })).toBe('aparté /btw ouvert');
+    expect(stateText({ state: 'busy', btw: true })).toBe('travaille · aparté /btw ouvert');
+  });
+  test('sans aparté : le libellé de l’état', () => {
+    expect(stateText({ state: 'waiting' })).toBe('bloquée sur une question');
+    expect(stateText({ state: 'idle', btw: true })).toBe('inactive');
+  });
+});

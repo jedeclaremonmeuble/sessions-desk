@@ -3389,7 +3389,8 @@ function waitsOnTicket(waits) {
   return open.length > 0 && open.every(w => w.channel === 'ticket');
 }
 // L'état d'une session, en mots : celui de LABEL, sauf pour une attente qui n'est faite que de notes sur un ticket.
-const stateText = it => (it.state === 'teams' && waitsOnTicket(teamsWaitsOf(it)) ? T('attend une note sur un ticket', 'waiting for a note on a ticket') : LABEL[it.state]);
+// Aparté « /btw » ouvert (it.btw, vu par le serveur) : c'est lui qui « bloque » la session, ou il s'ouvre par-dessus son tour.
+const stateText = it => (it.btw && it.state === 'waiting' ? T('aparté /btw ouvert', '/btw side question open') : it.btw && it.state === 'busy' ? T('travaille · aparté /btw ouvert', 'working · /btw side question open') : it.state === 'teams' && waitsOnTicket(teamsWaitsOf(it)) ? T('attend une note sur un ticket', 'waiting for a note on a ticket') : LABEL[it.state]);
 // Demande Teams ENTRANTE : la session a été ouverte par le veilleur pour un message reçu en direct. Elle
 // propose une réponse ; l'envoi au collègue est un geste de l'utilisateur, en deux clics (le rendu repart toutes les 2 s :
 // l'armement vit ici, pas dans le bouton).
@@ -5338,7 +5339,7 @@ function mosaicTile(t) {
     if (it.machine) title.append(' ', el('span', 'tag', '🖧 ' + it.machine));
     // Au travail (aparté ouvert par-dessus le tour) : le verbe du tour, comme dans le détail.
     if (t.state === 'busy') sub.append(spinVerb(it), ' ', el('span', 'mwhen spinm'));
-    else sub.append(LABEL[t.state] + (it.waitingFor ? ' · ' + it.waitingFor : '') + ' · ', el('span', 'mwhen'));
+    else sub.append(stateText(it) + (it.waitingFor ? ' · ' + it.waitingFor : '') + ' · ', el('span', 'mwhen'));
     if (mcpDownTag(it.mcpDown)) { const x = el('span', 'tag mcpdown', mcpDownTag(it.mcpDown)); x.title = it.mcpDown.join('\n') + '\n\n' + MCP_DOWN_HINT(); sub.append(' ', x); }
     { const x = browserTagEl(it, 'tag'); if (x) sub.append(' ', x); }
     { const x = aidlcTagEl(it, 'tag'); if (x) sub.append(' ', x); }
@@ -5968,7 +5969,7 @@ function renderMosaic(force) {
     let fu = t.kind === 'run' ? null : mosaicFull.get(t.key);
     if (fu && fu.of !== t.text) { void mosaicReadFull(t); fu = mosaicFull.get(t.key); }   // nouvelle réponse : la tuile reste dépliée, le message est relu
     const dl = mosaicDlg.get(t.key), rp = t.kind === 'session' ? (mosaicReplying.has(t.key) ? 'R' : '') + '|' + (t.it.suggestion || '') + '|' + (t.it.keptSuggestion || '') + '|' + ((t.it.askVerdict && t.it.askVerdict.reply) || '') + '|' + t.it.status + '|' + mosaicActsSig(t.it) + '|' + (fu ? 'F' + (fu.busy ? 'b' : '') + (fu.err ? 'e' : '') + (fu.text || '').length : '') : fu ? 'F' : '';
-    const sig = [t.kind, t.state, t.pill, t.text, rp, dl ? (dl.sent ? 'sent' : '') + (dl.dlg ? mosaicDlgSig(dl.dlg) : '-') : '', t.it ? label(t.it) + '|' + (t.it.waitingFor || '') + '|' + !!t.it.done + '|' + !!t.it.fav + '|' + ((pointsPill(pointsOf(t.it), attentionOf(t.it)) || {}).text || '') + '|' + (t.kind === 'run' ? mosaicRunSig(t.it) : mandateOn(t.it)) + '|' + ((t.it.spin && t.it.spin.verb) || '') : t.row.label + '|' + t.row.lastFrom, canWrite].join('\n');
+    const sig = [t.kind, t.state, t.pill, t.text, rp, dl ? (dl.sent ? 'sent' : '') + (dl.dlg ? mosaicDlgSig(dl.dlg) : '-') : '', t.it ? label(t.it) + '|' + (t.it.waitingFor || '') + '|' + !!t.it.btw + '|' + !!t.it.done + '|' + !!t.it.fav + '|' + ((pointsPill(pointsOf(t.it), attentionOf(t.it)) || {}).text || '') + '|' + (t.kind === 'run' ? mosaicRunSig(t.it) : mandateOn(t.it)) + '|' + ((t.it.spin && t.it.spin.verb) || '') : t.row.label + '|' + t.row.lastFrom, canWrite].join('\n');
     let c = mosaicNodes.get(t.key);
     if (!c || c.sig !== sig) { c = { sig, node: mosaicTile(t) }; mosaicNodes.set(t.key, c); }
     c.node.querySelector('.mwhen').textContent = mosaicWhen(t, data.now);

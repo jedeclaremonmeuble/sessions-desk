@@ -1051,7 +1051,10 @@ The mosaic reads it the same way: `mosaicScreen` returns `{ btw, sig }` before a
 again before the key). Its ↑/↓ go through `mosaicBtwScroll`: the tile stays, the screen is read before the keys (the
 frame still open) and after them (the part of the answer now shown). Waiting sessions are read there, as for dialogs,
 and busy ones that carry `btw`: the screen read of `busyFix` (every 3 s for the whole turn) also notes
-`btwOpen`, and the state carries `btw: true` while it holds for the current status (`btwOf`).
+`btwOpen`, and the state carries `btw: true` while it holds for the current status (`btwOf`). A waiting session's
+file only says `waitingFor: "dialog open"`: `waitBtw` reads its screen 1 s after the status changed, once more 3 s
+later if the frame was not drawn yet, then no more (opening or closing the aside changes the status), and sets the
+same `btw`. The page's `stateText` then says "/btw side question open" in the list, the mosaic and the detail.
 
 After several questions, Claude Code shows a recap ("Submit answers" / "Cancel"). With `ui.autoSubmitAnswers`, an answer clicked in the page (detail or tile, never a key of the pad) is followed by
 `submitAfterAnswer`: it reads the screen until the recap shows and sends its first option by the ordinary path.

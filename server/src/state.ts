@@ -959,6 +959,23 @@ export class Dashboard {
     const c = this.screenChk.get(String(s.pid));
     return Boolean(c && c.mark === (Number(s.statusUpdatedAt) || 0) && c.btw);
   }
+  /** Aparté « /btw » d'une session « waiting » : Claude Code n'en dit que « dialog open ». L'écran est lu 1 s après le
+   *  changement de statut (le cadre est alors dessiné), une seconde fois 3 s plus tard s'il ne le montrait pas, et plus
+   *  ensuite : ouvrir ou fermer l'aparté change le statut. */
+  waitChk = new Map<string, { mark: number; reads: number; at: number; btw: boolean }>();
+  async waitBtw(s: Record<string, unknown>, now: number): Promise<boolean> {
+    const key = String(s.pid); const mark = Number(s.statusUpdatedAt) || 0;
+    if (!ieq(psString(s.status), 'waiting')) { this.waitChk.delete(key); return false; }
+    let c = this.waitChk.get(key);
+    if (!c || c.mark !== mark) { c = { mark, reads: 0, at: 0, btw: false }; this.waitChk.set(key, c); }
+    if (!c.btw && c.reads < 2 && now - mark >= 1000 && now - c.at >= 3000) {
+      c.at = now; c.reads++;
+      let t: unknown = null;
+      try { t = await this.driver.call('read', { pid: Number(s.pid) }); } catch { /* console illisible */ }
+      c.btw = typeof t === 'string' && btwOpen(t);
+    }
+    return c.btw;
+  }
   /** Get-BusyFix. Avant SCREEN_AFTER_MS (sans hook), l'écran est déjà lu toutes les 3 s, mais seulement pour le verbe du
    *  tour et l'aparté « /btw » : un écran calme si tôt ne corrige pas le statut (le tour peut ne pas être encore dessiné). */
   async busyFix(s: Record<string, unknown>, now: number): Promise<{ since: number; via: string } | null> {
@@ -1074,6 +1091,7 @@ export class Dashboard {
       const headless = Boolean(s.entrypoint) && !ieq(psString(s.entrypoint), 'cli');
       const fix = headless ? null : await this.busyFix(s, now);
       if (fix) { status = 'idle'; since = fix.since; stale = fix.via; }
+      const waitBtw = headless ? false : await this.waitBtw(s, now);
       const sug = headless ? null : await this.cachedSuggestion(s, status ?? '', now, budget);
       const kept = !headless && (ieq(status, 'idle') || ieq(status, 'shell')) ? this.kept.note(sid, m.turn ?? null, sug) : null;
       const gd = Dashboard.gitDir(m, s, m.prUrl ? this.prWorktree?.(m.prUrl) ?? null : null);
@@ -1095,7 +1113,7 @@ export class Dashboard {
       out.push({
         pid: s.pid as number, name: s.name ?? null, title: m.title ?? (headless ? null : this.runTitle?.(sid)) ?? null, pr: m.pr, prUrl: m.prUrl, prInfo: this.prInfo(m.prUrl), ...this.#morePrs(m), reply: m.reply, tokens: m.tokens, model: m.model,
         wt: m.wt, recette: m.recette, tags: this.sessionTags(sid), people: this.sessionPeople(sid), gitDir: gd, git: this.gitState[gd.toLowerCase()] ?? null,
-        status, stale, spin: ieq(status, 'busy') ? this.spinOf(s) : null, ...(ieq(status, 'busy') && this.btwOf(s) ? { btw: true } : {}), bg: null, headless, entrypoint: s.entrypoint ?? null, hookStop: this.stops.get(sid) ?? 0, waitingFor: s.waitingFor ?? null,
+        status, stale, spin: ieq(status, 'busy') ? this.spinOf(s) : null, ...((ieq(status, 'busy') && this.btwOf(s)) || (ieq(status, 'waiting') && waitBtw) ? { btw: true } : {}), bg: null, headless, entrypoint: s.entrypoint ?? null, hookStop: this.stops.get(sid) ?? 0, waitingFor: s.waitingFor ?? null,
         // « À relire » : fin de tour après le dernier « vu » — sauf tour sans nouveauté (réveil programmé à réponse
         // identique, relance du veilleur), où c'est la fin du dernier tour qui comptait qui fait foi. Un process relancé
         // qui n'a encore rien répondu n'a fini aucun tour : la dernière réponse du transcript fait foi (turnEndOf).
