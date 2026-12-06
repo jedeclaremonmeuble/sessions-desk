@@ -2260,6 +2260,43 @@ async function nameValTicket(i, sid, a) {
   const r = await postJson('/api/teams-validation-ticket', { sessionId: i.sessionId || sid, q: i.q, hd, evt: d0.evt });
   say(r && r.error ? r.error : hd === 'aucun' ? T(i.q + ' : aucun ticket', i.q + ': no ticket') : T(i.q + ' : note à venir sur ' + hd, i.q + ': note coming on ' + hd));
 }
+// Une précision que le collègue attend de nous : la balle n'est pas repartie. Pure (testée : server/test/page-pure.test.ts).
+function valOurTurn(i) {
+  return !!i && !i.withdrawn && i.state === 'a-preciser' && i.ball !== 'theirs';
+}
+// La ligne tapée dans la session par « Répondre » : qui demande quoi, la précision de l'utilisateur s'il en donne une,
+// et la suite. Sans précision, la session l'établit elle-même si c'est un fait, ou pose la question si c'est un choix.
+// L'envoi au collègue reste celui de la session, avec ses règles. Pure (testée : server/test/page-pure.test.ts).
+function clarifyOrder(i, answer) {
+  const asks = (valMany(i) ? i.answers.filter(a => a.decision === 'a-preciser') : [i]).filter(a => a && a.validator);
+  const who = asks.map(a => a.validator).join(', ') || '?', what = asks.map(a => a.reserve).filter(Boolean).join(' ; ');
+  const mine = String(answer || '').replace(/\s+/g, ' ').trim();
+  return who + ' attend une précision sur ' + i.q + ' (« ' + i.question + ' »)' + (what ? ' — sa demande : « ' + what + ' »' : '') + '. '
+    + (mine ? 'Ma précision : « ' + mine + ' ». Prépare le message qui la lui donne'
+      : 'Si c’est un fait que tu peux établir (mesure, lecture du code ou des données), établis-le et prépare le message qui le lui donne ; si la précision ouvre un choix, pose-moi la question au lieu de répondre. Le message part')
+    + ' dans le fil de la question, par la voie habituelle de tes messages, puis redéclare la question (validation expect, même --q ' + i.q + ').';
+}
+// « Répondre » sur une précision attendue de nous : l'utilisateur donne la précision, ou laisse la session l'établir.
+async function answerClarify(i, sid) {
+  if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
+  const it = data.sessions.find(x => x.sessionId === (i.sessionId || sid));
+  if (!it || it.kind !== 'open' || !it.pid) return say(T('La session de cette question n’est plus ouverte : rouvre-la pour répondre', 'The session of this question is no longer open: reopen it to reply'));
+  const asks = (valMany(i) ? i.answers.filter(a => a.decision === 'a-preciser') : [i]).filter(a => a && a.reserve);
+  const text = await formDialog('teamdlg', (d, end) => {
+    d.append(el('div', 'askq', T('Répondre à la demande de précision · ' + i.q, 'Reply to the request for clarification · ' + i.q)), el('div', 'askbody', i.question));
+    for (const a of asks) d.append(el('div', 'askbody', (a.validator || '?') + T(' demande : ', ' asks: ') + a.reserve));
+    const ta = el('textarea'); ta.rows = 4; ta.maxLength = 2000; ta.placeholder = T('Ta précision — vide : la session l’établit elle-même si c’est un fait, sinon elle te pose la question', 'Your clarification — empty: the session establishes it itself when it is a fact, otherwise it asks you');
+    d.append(ta, el('div', 'askbody', T('La session prépare le message pour le fil de la question ; son envoi suit ses règles habituelles.', 'The session prepares the message for the thread of the question; sending it follows its usual rules.')));
+    const no = el('button', '', T('Annuler', 'Cancel')), ok = el('button', 'primary', T('Envoyer à la session', 'Send to the session'));
+    no.onclick = () => end(null); ok.onclick = () => end(clarifyOrder(i, ta.value));
+    const btns = el('div', 'askbtns'); btns.append(no, ok); d.append(btns); setTimeout(() => ta.focus(), 0);
+  });
+  if (!text) return;
+  try {
+    const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ text }) })).json();
+    say(r && r.error ? r.error : T(i.q + ' : la session prépare la précision', i.q + ': the session is preparing the clarification')); tick();
+  } catch { say(T('envoi impossible', 'could not send')); }
+}
 // Bloc des validations repliable. Replié, il le reste tant que ses décisions ne changent pas : une décision
 // nouvelle, modifiée ou retirée change sa signature et le rouvre. Pure (testée : server/test/page-pure.test.ts).
 function valsFoldSig(items) {
@@ -2308,6 +2345,12 @@ function valRow(i, full, sess, sid) {
   }
   if (sess) { const s = data.sessions.find(x => x.sessionId === i.sessionId); l.append(el('div', 'tx vx', T('Session : ', 'Session: ') + (s ? label(s) : String(i.sessionId || '?').slice(0, 8)))); }
   if (!many && tkOk && valNeedsTicket(i)) l.append(tkBtn(i));
+  if (tkOk && valOurTurn(i)) {
+    const b = el('button', 'vtk', T('Répondre', 'Reply'));
+    b.title = T('Donner la précision demandée, ou laisser la session l’établir : elle prépare le message pour le fil de la question', 'Give the clarification asked for, or let the session establish it: it prepares the message for the thread of the question');
+    b.onclick = e => { e.stopPropagation(); void answerClarify(i, sid); };
+    l.append(b);
+  }
   if (!full) {
     l.title = T('Cliquer pour déplier ou replier cette question', 'Click to unfold or fold this question');
     l.onclick = () => {

@@ -1863,6 +1863,24 @@ describe('validationLine : une demande de précision dit à qui est la balle', (
   });
 });
 
+const valReply = load(grab('valMany') + grab('valOurTurn') + grab('clarifyOrder'), ['valOurTurn', 'clarifyOrder']);
+describe('« Répondre » sur une précision attendue de nous', () => {
+  const i = { q: 'Q3', question: 'Les clients de la liste ont aussi la remise ?', state: 'a-preciser', decision: 'a-preciser', validator: 'Camille Martin', reserve: 'combien de clients ?' };
+  test('offert tant que la balle est à nous, pas après ni sur une question retirée ou tranchée', () => {
+    expect([i, { ...i, ball: 'ours' }, { ...i, ball: 'theirs' }, { ...i, withdrawn: true }, { ...i, state: 'tranchee' }, null].map((x) => valReply.valOurTurn!(x))).toEqual([true, true, false, false, false, false]);
+  });
+  test('la ligne tapée : qui demande quoi, la précision donnée ou la consigne de l’établir, puis la redéclaration', () => {
+    const mine = valReply.clarifyOrder!(i, '  12 clients,\n tous Prestige ') as string;
+    expect(mine).toBe('Camille Martin attend une précision sur Q3 (« Les clients de la liste ont aussi la remise ? ») — sa demande : « combien de clients ? ». Ma précision : « 12 clients, tous Prestige ». Prépare le message qui la lui donne dans le fil de la question, par la voie habituelle de tes messages, puis redéclare la question (validation expect, même --q Q3).');
+    const none = valReply.clarifyOrder!(i, '') as string;
+    expect(none).toContain('établis-le et prépare le message qui le lui donne ; si la précision ouvre un choix, pose-moi la question au lieu de répondre.');
+    expect(none).not.toContain('Ma précision');
+    // plusieurs personnes : seules celles qui demandent une précision sont nommées
+    const many = { ...i, answers: [{ validator: 'Dominique Petit', decision: 'valide', reserve: null }, { validator: 'Camille Martin', decision: 'a-preciser', reserve: 'combien de clients ?' }] };
+    expect(valReply.clarifyOrder!(many, 'x')).toMatch(/^Camille Martin attend une précision sur Q3 /);
+  });
+});
+
 const valBadge = load(grab('validationBadge'), ['validationBadge']).validationBadge!;
 describe('validationBadge : une précision attendue de nous passe en tête, hors du ✅', () => {
   const v = (o: object) => ({ total: 3, settled: 0, refused: 0, pending: 0, expected: 0, unqualified: 0, unanswered: 0, diverging: 0, ...o });
