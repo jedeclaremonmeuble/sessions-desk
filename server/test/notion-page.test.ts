@@ -9,12 +9,13 @@ const js = readFileSync(join(import.meta.dirname, '..', '..', 'page', 'notion.js
 const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 const line = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{.*\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 type Page = { pageId?: string; title?: string; url?: string; status?: string; base?: string; baseLabel?: string; people?: string[]; editedAt?: number; gone?: boolean; rank?: string };
-const page = new Function(`const T = (fr) => fr; const ago = (ms) => Math.round(ms / 60000) + ' min';${cut('notionGroups')}${cut('notionFacts')}${line('notionUrl')}${cut('notionPagesOf')}${cut('notionHeadText')}; return { notionGroups, notionFacts, notionUrl, notionPagesOf, notionHeadText };`)() as {
+const page = new Function(`const T = (fr) => fr; const ago = (ms) => Math.round(ms / 60000) + ' min';${cut('notionGroups')}${cut('notionFacts')}${line('notionUrl')}${cut('notionPagesOf')}${cut('notionHeadText')}${cut('notionPageRef')}; return { notionGroups, notionFacts, notionUrl, notionPagesOf, notionHeadText, notionPageRef };`)() as {
   notionGroups: (rows: unknown) => { todo: Page[]; held: Page[]; seen: Page[] };
   notionFacts: (p: Page, now: number) => string;
   notionUrl: (u: unknown) => string;
   notionPagesOf: (it: unknown, host: unknown) => Page[] | null;
   notionHeadText: (pages: Page[]) => string;
+  notionPageRef: (v: unknown) => boolean;
 };
 const NOW = 1_800_000_000_000;
 
@@ -44,5 +45,12 @@ describe('la page d\'une session', () => {
   test('en-tête : le titre de la première, coupé à 48 caractères, et le nombre des autres', () => {
     expect(page.notionHeadText([{ title: 'Corriger l\'export' }, { title: 'Autre' }])).toBe('📄 Corriger l\'export +1');
     expect(page.notionHeadText([{ title: 'x'.repeat(60) }])).toBe('📄 ' + 'x'.repeat(47) + '…');
+  });
+});
+
+describe('confier une page par son adresse', () => {
+  test('une adresse de page ou un id, tirets admis ; rien d\'autre', () => {
+    for (const v of ['https://www.notion.so/equipe/Ma-page-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb1?pvs=4', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1', ' BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB1 ']) expect(page.notionPageRef(v), v).toBe(true);
+    for (const v of ['', 'https://www.notion.so/equipe', 'ma page', null, 'https://']) expect(page.notionPageRef(v), String(v)).toBe(false);
   });
 });

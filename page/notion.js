@@ -56,25 +56,55 @@ async function notionPost(path, body, done) {
   notionPicking = null; if (notionMode) loadNotion(); else renderDetail(true);
 }
 const notionSeen = (pageId, action) => notionPost('/api/notion-seen', { pageId, action });
-const notionLink = (pageId, action, sessionId, note) => notionPost('/api/notion-link', { pageId, action, sessionId, note: note || '' },
+const notionLink = (pageId, action, sessionId, o) => notionPost('/api/notion-link', { pageId, action, sessionId, ...(o || {}) },
   action === 'detach' ? T('page détachée', 'page detached') : sessionId === 'new' ? T('une nouvelle session s’ouvre sur cette page', 'a new session is opening on this page') : T('page confiée : la session la reçoit dès qu’elle est au repos', 'page handed over: the session gets it as soon as it is idle'));
-// Le choix de la session à qui confier une page : une nouvelle, ou une session ouverte de ce poste ; consigne facultative.
+// Nouvelle session : les dossiers proposés sont ceux de « Nouvelle session » (/api/folders) ; ceux que Claude Code n'a
+// pas approuvés sont grisés. Vide : le dossier de la base de la page.
+let notionFolders = null, notionCwd = localStorage.getItem('cc.notioncwd') || '';
+async function loadNotionFolders() {
+  try { const r = await (await fetch('/api/folders', { cache:'no-store' })).json(); notionFolders = r.folders || []; } catch { return; }
+  const sel = $('main').querySelector('.cpick select.cwd'); if (sel) notionFillFolders(sel);
+}
+function notionFillFolders(sel) {
+  sel.replaceChildren();
+  const o0 = el('option', null, T('📁 Dossier de la base', '📁 Folder of the database')); o0.value = ''; sel.append(o0);
+  for (const d of notionFolders || []) { const o = el('option', null, '📁 ' + (d.declared ? '★ ' : '') + (short(d.path) || d.path) + (d.untrusted ? '   ·   ⚠ ' + T('non approuvé dans Claude Code', 'not trusted in Claude Code') : '')); o.value = d.path; o.title = d.path; o.disabled = !!d.untrusted; sel.append(o); }
+  sel.value = [...sel.options].some(o => o.value === notionCwd && !o.disabled) ? notionCwd : '';
+}
+// Une adresse ou un id de page Notion, tel que le serveur le lira : 32 chiffres hexadécimaux en fin de chemin, tirets
+// admis. Pure (testée) : dit seulement si le bouton « Confier » peut s'allumer, le serveur revérifie.
+function notionPageRef(v) {
+  let s = String(v || '').trim();
+  if (/^https?:\/\//i.test(s)) { try { s = new URL(s).pathname; } catch { return false; } }
+  return /[0-9a-f]{32}\/?$/i.test(s.replace(/-/g, ''));
+}
+// Le choix de la session à qui confier une page : une nouvelle (dans un dossier), ou une session ouverte de ce poste ;
+// consigne facultative ; suivre ou non ses modifications. `r` nul : une page donnée par son adresse (champ de plus).
 function notionPickBox(r) {
-  const box = el('div', 'cpick'), sel = el('select'), note = el('input'), go = el('button', null, T('Confier', 'Hand over')), no = el('button', null, T('Annuler', 'Cancel'));
+  const box = el('div', 'cpick'), url = el('input'), sel = el('select'), cwd = el('select', 'cwd'), note = el('input'), fl = el('label'), follow = el('input'), go = el('button', null, T('Confier', 'Hand over')), no = el('button', null, T('Annuler', 'Cancel'));
+  url.type = 'text'; url.placeholder = T('Adresse de la page Notion (elle doit être partagée avec l’intégration)', 'Address of the Notion page (it must be shared with the integration)');
   const o0 = el('option', null, T('＋ Nouvelle session', '＋ New session')); o0.value = 'new'; sel.append(o0);
   for (const it of allItems()) if (it.kind === 'open' && it.sessionId) { const o = el('option', null, label(it)); o.value = it.sessionId; sel.append(o); }
+  notionFillFolders(cwd); sel.onchange = () => { cwd.hidden = sel.value !== 'new'; };
   note.type = 'text'; note.placeholder = T('Consigne (facultative) : ce que tu attends de la session', 'Instruction (optional): what you expect from the session'); note.maxLength = 2000;
-  go.onclick = () => notionLink(r.pageId, 'attach', sel.value, note.value); no.onclick = () => { notionPicking = null; renderNotion(); };
-  box.append(sel, note, go, no);
+  follow.type = 'checkbox'; follow.checked = true; fl.append(follow, T(' lui signaler les modifications de la page', ' tell it when the page is edited'));
+  fl.title = T('Décoché : la page lui est remise une fois, puis le lien tombe', 'Unticked: the page is delivered once, then the link drops');
+  const ok = () => { go.disabled = !r && !notionPageRef(url.value); }; url.oninput = ok; ok();
+  go.onclick = () => { if (sel.value === 'new') { notionCwd = cwd.value; localStorage.setItem('cc.notioncwd', notionCwd); } notionLink(r ? r.pageId : url.value.trim(), 'attach', sel.value, { note: note.value, once: !follow.checked, ...(sel.value === 'new' && cwd.value ? { cwd: cwd.value } : {}) }); };
+  no.onclick = () => { notionPicking = null; renderNotion(); };
+  if (!r) box.append(url);
+  box.append(sel, cwd, note, fl, go, no);
   return box;
 }
+// Ouvre (ou referme) le choix : pour une ligne, ou pour une page donnée par son adresse (« * »).
+function notionPick(key) { notionPicking = notionPicking === key ? null : key; if (notionPicking) loadNotionFolders(); renderNotion(); const i = $('main').querySelector('.cpick input[type=text]'); if (i) i.focus(); }
 function notionRow(r, bySession) {
   const row = el('div', 'crow ' + (r.rank === 'todo' ? 'g-unseen' : r.rank === 'held' ? 'g-reply' : 'g-ok')), t = el('div', 'ct');
   t.append(withLogo(notionA(r, r.title + (notionUrl(r.url) ? ' ↗' : '')), 'notion'));
   const cb = el('div', 'cb');
   if (canWrite && r.rank !== 'held') {
     const b = el('button', null, T('Ouvrir une session', 'Open a session')); b.title = T('Confier cette page à une nouvelle session, ou à une session ouverte', 'Hand this page over to a new session, or to an open one');
-    b.onclick = () => { notionPicking = r.pageId; renderNotion(); }; cb.append(b);
+    b.onclick = () => notionPick(r.pageId); cb.append(b);
     const s = el('button', null, r.rank === 'seen' ? T('Non vu', 'Unseen') : T('Vu', 'Seen')); s.onclick = () => notionSeen(r.pageId, r.rank === 'seen' ? 'unseen' : 'seen'); cb.append(s);
   }
   if (canWrite && r.rank === 'held') { const d = el('button', null, T('Détacher', 'Detach')); d.title = T('La session ne tient plus cette page ; rien n’est changé dans Notion', 'The session no longer holds this page; nothing changes in Notion'); d.onclick = () => notionLink(r.pageId, 'detach', ''); cb.append(d); }
@@ -100,6 +130,12 @@ function renderNotion() {
   main.append(el('div', 'meta', T(bases.length + ' base(s) suivie(s)' + (D.at ? ' · liste d’il y a ' + ago(Math.max(0, data.now - D.at)) : ' · pas encore lue') + ' · ' + (g.todo.length ? g.todo.length + ' à traiter' : 'rien à traiter') + '. « Vu » vaut jusqu’à la prochaine modification de la page.',
     bases.length + ' base(s) followed' + (D.at ? ' · list from ' + ago(Math.max(0, data.now - D.at)) + ' ago' : ' · not read yet') + ' · ' + (g.todo.length ? g.todo.length + ' to handle' : 'nothing to handle') + '. "Seen" holds until the page is edited again.')));
   const box = el('div', 'chats'), bySession = chatSessionIndexOf(allItems());
+  if (canWrite) {
+    const b = el('button', 'cmore', notionPicking === '*' ? T('Fermer', 'Close') : T('Confier une page par son adresse…', 'Hand over a page by its address…'));
+    b.title = T('Une page de spécification, une ligne d’une base non suivie : colle son adresse, une session la prend', 'A specification page, a row of a database you do not follow: paste its address, a session takes it');
+    b.onclick = () => notionPick('*'); box.append(b);
+    if (notionPicking === '*') box.append(notionPickBox(null));
+  }
   for (const b of bases) if (b.error) box.append(el('div', 'lerr', T('Base « ' + (b.label || b.id) + ' » non lue : ', 'Base "' + (b.label || b.id) + '" not read: ') + b.error));
   if (!bases.length) box.append(el('div', 'lerr', T('Aucune base suivie : `bases` dans modules.notion de config.json (`node notion-watcher.ts bases` liste celles que l’intégration voit).', 'No base followed: `bases` in modules.notion of config.json (`node notion-watcher.ts bases` lists the ones the integration sees).')));
   const group = (rows, title, hint) => {

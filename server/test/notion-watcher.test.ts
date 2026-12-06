@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { boardFile, linkPage, markSeen, moveLinks, notionId, pagePrompt, parseNotionConfig, readLinks, rowOf, runPass, taskRank, tasksView, unlinkPage, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
+import { boardFile, editPrompt, editStep, linkPage, markSeen, moveLinks, notionId, pagePrompt, parseNotionConfig, readLinks, rowOf, runPass, taskRank, tasksView, unlinkPage, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-notion-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -183,5 +183,65 @@ describe('une page confiée', () => {
     expect(unlinkPage(dir, P1, NOW)).toBeNull();
     expect(unlinkPage(dir, P1, NOW)).toBe('page non confiée');
     expect(tasksView(dir).rows[0]).toMatchObject({ pageId: P1, rank: 'todo' });
+  });
+});
+
+describe('une page confiée à la main, et ce qui change ensuite', () => {
+  const OUT = 'dddddddd-dddd-dddd-dddd-ddddddddddd1';
+  const idle = [{ sessionId: S1, pid: 42, status: 'idle' }], busy = [{ sessionId: S1, pid: 42, status: 'busy' }];
+  test('une page hors de toute base : lue par son id, remise, montrée « en cours »', async () => {
+    const dir = tmp(), f = fake([page(OUT, 'Spécification', 'Brouillon')], { sessions: idle });
+    const none = parseNotionConfig({ enabled: true, me: ME });
+    expect(linkPage(dir, `https://www.notion.so/equipe/Specification-${OUT.replace(/-/g, '')}`, S1, NOW)).toBeNull();
+    const res = await runPass(none, dir, f.deps, NOW + 1000);
+    expect(f.calls).toEqual([`GET /pages/${OUT}`]); expect(res.delivered).toBe(1);
+    expect(f.sent[0]!.text).toContain('« Spécification »');
+    expect(tasksView(dir).rows).toMatchObject([{ pageId: OUT, rank: 'held', title: 'Spécification', status: 'Brouillon', base: '' }]);
+  });
+  test('modifiée ensuite : signalée une fois à la session au repos', async () => {
+    const dir = tmp();
+    await runPass(cfg(), dir, fake([page(P1, 'Une', 'À faire')], { sessions: idle }).deps, NOW);
+    linkPage(dir, P1, S1, NOW); await runPass(cfg(), dir, fake([page(P1, 'Une', 'À faire')], { sessions: idle }).deps, NOW + 1000);
+    const same = fake([page(P1, 'Une', 'À faire')], { sessions: idle });
+    expect((await runPass(cfg(), dir, same.deps, NOW + 600_000)).told).toBe(0); expect(same.sent).toEqual([]);
+    const edited = fake([page(P1, 'Une', 'En cours', [ME], '2026-12-07T12:00:00Z')], { sessions: idle });
+    expect((await runPass(cfg(), dir, edited.deps, NOW + 1_200_000)).told).toBe(1);
+    expect(edited.sent).toHaveLength(1); expect(edited.sent[0]!.text).toContain('a été modifiée (état « En cours »)'); expect(edited.sent[0]!.text).not.toContain('\n');
+    expect((await runPass(cfg(), dir, edited.deps, NOW + 1_800_000)).told).toBe(0); expect(edited.sent).toHaveLength(1);
+  });
+  test('constatée pendant que la session travaille : tenue pour la sienne, jamais signalée', async () => {
+    const dir = tmp();
+    await runPass(cfg(), dir, fake([page(P1, 'Une', 'À faire')], { sessions: idle }).deps, NOW);
+    linkPage(dir, P1, S1, NOW); await runPass(cfg(), dir, fake([page(P1, 'Une', 'À faire')], { sessions: idle }).deps, NOW + 1000);
+    const pages = [page(P1, 'Une', 'À faire', [ME], '2026-12-07T12:00:00Z')];
+    const working = fake(pages, { sessions: busy }); await runPass(cfg(), dir, working.deps, NOW + 600_000);
+    const after = fake(pages, { sessions: idle }); await runPass(cfg(), dir, after.deps, NOW + 1_200_000);
+    expect(working.sent).toEqual([]); expect(after.sent).toEqual([]);
+  });
+  test('session fermée : la modification attend son retour ; page supprimée : dite une fois', async () => {
+    const dir = tmp();
+    await runPass(cfg(), dir, fake([page(P1, 'Une', 'À faire')], { sessions: idle }).deps, NOW);
+    linkPage(dir, P1, S1, NOW); await runPass(cfg(), dir, fake([page(P1, 'Une', 'À faire')], { sessions: idle }).deps, NOW + 1000);
+    const gone = [page(P1, 'Une', 'À faire', [ME], '2026-12-07T12:00:00Z', { in_trash: true })];
+    const closed = fake(gone, { sessions: [] }); await runPass(cfg(), dir, closed.deps, NOW + 600_000); expect(closed.sent).toEqual([]);
+    const back = fake(gone, { sessions: idle }); await runPass(cfg(), dir, back.deps, NOW + 1_200_000); await runPass(cfg(), dir, back.deps, NOW + 1_800_000);
+    expect(back.sent).toHaveLength(1); expect(back.sent[0]!.text).toContain('supprimée ou archivée');
+  });
+  test('remise unique : le lien tombe après la remise, rien n\'est suivi', async () => {
+    const dir = tmp(), f = fake([page(P1, 'Une', 'À faire')], { sessions: idle });
+    await runPass(cfg(), dir, f.deps, NOW); linkPage(dir, P1, S1, NOW, { once: true });
+    expect((await runPass(cfg(), dir, f.deps, NOW + 1000)).delivered).toBe(1);
+    expect(readLinks(dir)).toEqual({}); expect(tasksView(dir).rows[0]).toMatchObject({ pageId: P1, rank: 'todo' });
+  });
+  test('editStep : rien avant la remise, rien pour une remise unique', () => {
+    const t = { editedAt: 200 };
+    expect(editStep({ sessionId: S1, at: 1, title: '', url: '' }, t, { status: 'idle' })).toBeNull();
+    expect(editStep({ sessionId: S1, at: 1, title: '', url: '', deliveredAt: 100, once: true }, t, { status: 'idle' })).toBeNull();
+    expect(editStep({ sessionId: S1, at: 1, title: '', url: '', deliveredAt: 100 }, t, { status: 'idle' })).toBe('tell');
+    expect(editStep({ sessionId: S1, at: 1, title: '', url: '', deliveredAt: 100, editSeen: 200 }, t, { status: 'idle' })).toBeNull();
+    expect(editStep({ sessionId: S1, at: 1, title: '', url: '', deliveredAt: 100 }, t, { status: 'idle', headless: true })).toBe('wait');
+    expect(editStep({ sessionId: S1, at: 1, title: '', url: '', deliveredAt: 100 }, t, undefined)).toBe('wait');
+    expect(editStep({ sessionId: S1, at: 1, title: '', url: '', deliveredAt: 100 }, t, { status: 'waiting' })).toBe('own');
+    expect(editPrompt({ title: 'x', url: 'u', status: '' })).toContain('DONNÉE');
   });
 });
