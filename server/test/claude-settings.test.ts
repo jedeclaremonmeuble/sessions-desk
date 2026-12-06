@@ -124,3 +124,19 @@ describe('page : ce qui s’applique (ccsShown)', () => {
     expect(ccsShown({ set: false, def: null, unit: 'tokens' }).text).toBe('défaut non documenté');
   });
 });
+
+describe('réessais sans surveillance', () => {
+  const env = (o: Record<string, string>): string => JSON.stringify({ env: o });
+  test('l’interrupteur et ses quatre délais sont au catalogue, sans défaut inventé', () => {
+    expect(item(env({ CLAUDE_CODE_RETRY_WATCHDOG: '1' }), 'env.CLAUDE_CODE_RETRY_WATCHDOG').value).toBe(true);
+    const waits = CATALOG.filter((d) => d.key.startsWith('env.CLAUDE_CODE_RETRY_WATCHDOG_'));
+    expect(waits.map((d) => d.key.slice(31))).toEqual(['MAX_WAIT_MS', 'MAX_USAGE_LIMIT_WAIT_MS', 'MAX_SUBAGENT_MODEL_LIMIT_WAIT_MS', 'USAGE_LIMIT_RECHECK_MS']);
+    for (const d of waits) expect(d.def, d.key).toBeNull();
+  });
+  test('la revérification refuse une valeur hors de l’intervalle documenté', () => {
+    const id = 'env.CLAUDE_CODE_RETRY_WATCHDOG_USAGE_LIMIT_RECHECK_MS';
+    expect(item(env({ CLAUDE_CODE_RETRY_WATCHDOG_USAGE_LIMIT_RECHECK_MS: '60000' }), id).value).toBe(60000);
+    expect(item(env({ CLAUDE_CODE_RETRY_WATCHDOG_USAGE_LIMIT_RECHECK_MS: '59999' }), id).invalid).toBe(true);
+    expect(item(env({ CLAUDE_CODE_RETRY_WATCHDOG_USAGE_LIMIT_RECHECK_MS: '10800001' }), id).invalid).toBe(true);
+  });
+});
