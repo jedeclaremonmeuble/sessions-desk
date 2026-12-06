@@ -118,6 +118,7 @@
                   "id": { "type": "string", "description": "Id of the database (32 hexadecimal digits, with or without dashes), or its address." },
                   "label": { "type": "string", "description": "Its name in the page." },
                   "person": { "type": "string", "description": "Name of the people property that must name `me`. Absent: every row." },
+                  "people": { "type": "array", "items": { "type": "string" }, "maxItems": 5, "description": "More people properties, next to `person`: a row is kept when one of them names `me`." },
                   "status": { "type": "string", "description": "Name of the status (or select) property. Absent: the first status property." },
                   "todo": { "type": "array", "items": { "type": "string" }, "maxItems": 20, "description": "Values of the status that mean \"to do\". Absent or empty: every value." },
                   "tag": { "type": "string", "description": "Name of a select or multi-select property the rows are filtered by, with `tags`. Absent: no such filter." },

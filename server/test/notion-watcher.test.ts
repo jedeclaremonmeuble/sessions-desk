@@ -28,7 +28,7 @@ describe('réglages', () => {
   test('éteint par défaut ; une base sans id lisible est ignorée, un doublon aussi', () => {
     expect(parseNotionConfig(undefined)).toEqual({ enabled: false, me: '', everyMinutes: 5, pages: [], comments: false, commentsOpen: false, bases: [], serverUrl: 'http://localhost:8765' });
     const c = parseNotionConfig({ enabled: true, everyMinutes: 500, bases: [{ id: 'x' }, { id: BASE, cwd: 'C:\\code\\depot\\' }, { id: BASE }], serverUrl: 'javascript:alert(1)' });
-    expect(c.bases).toEqual([{ id: BASE, label: '', person: '', status: '', todo: [], tag: '', tags: [], cwd: 'C:\\code\\depot', model: '', started: '', done: '', open: false, openMax: 5 }]);
+    expect(c.bases).toEqual([{ id: BASE, label: '', person: [], status: '', todo: [], tag: '', tags: [], cwd: 'C:\\code\\depot', model: '', started: '', done: '', open: false, openMax: 5 }]);
     expect(c.everyMinutes).toBe(60); expect(c.serverUrl).toBe('http://localhost:8765');
   });
 });
@@ -46,8 +46,24 @@ describe('une ligne', () => {
     expect(rowOf(page(P1, 'x', 'À faire', [ME], undefined, { in_trash: true }), base, ME)).toMatchObject({ todo: false, gone: true });
   });
   test('sans filtre de personne ni d\'état, toute ligne est retenue ; hors base, jamais', () => {
-    expect(rowOf(page(P1, 'x', 'Fait', []), { ...base, person: '', todo: [] }, ME)!.todo).toBe(true);
+    expect(rowOf(page(P1, 'x', 'Fait', []), { ...base, person: [], todo: [] }, ME)!.todo).toBe(true);
     expect(rowOf(page(P1, 'x', 'À faire'), null, ME)).toMatchObject({ todo: false, status: 'À faire', base: '' });
+  });
+  test('avec `people`, une ligne est retenue dès qu’une des propriétés nomme l’utilisateur', () => {
+    const many = parseNotionConfig({ me: ME, bases: [{ id: BASE, person: 'Assigné', people: ['Relecteur', 'Assigné', '', 4], todo: ['À faire'] }] }).bases[0]!;
+    expect(many.person).toEqual(['Assigné', 'Relecteur']);
+    expect(parseNotionConfig({ bases: [{ id: BASE, people: ['Relecteur'] }] }).bases[0]!.person).toEqual(['Relecteur']);
+    const OTHER = '33333333-3333-3333-3333-333333333333';
+    const with2 = (assigned: string[], reviewers: string[]) => { const p = page(P1, 'x', 'À faire', assigned); return { ...p, properties: { ...p.properties, Relecteur: { type: 'people', people: reviewers.map((id) => ({ id, name: id === ME ? 'Alex Martin' : 'Camille Durand' })) } } }; };
+    expect(rowOf(with2([OTHER], [ME]), many, ME)).toMatchObject({ todo: true, people: ['Camille Durand', 'Alex Martin'] });
+    expect(rowOf(with2([ME], [ME]), many, ME)).toMatchObject({ todo: true, people: ['Alex Martin'] });
+    expect(rowOf(with2([OTHER], [OTHER]), many, ME)!.todo).toBe(false);
+    expect(rowOf(with2([OTHER], [ME]), cfg().bases[0]!, ME)!.todo).toBe(false);
+  });
+  test('plusieurs propriétés « personne » : la base est lue avec un filtre « ou »', async () => {
+    const dir = tmp(), f = fake([page(P1, 'Une', 'À faire')]);
+    await runPass(parseNotionConfig({ enabled: true, me: ME, bases: [{ id: BASE, person: 'Assigné', people: ['Relecteur'], todo: ['À faire'], cwd: 'C:\\code\\depot' }] }), dir, f.deps, NOW);
+    expect(f.calls).toEqual([`POST /databases/${BASE}/query {"or":[{"property":"Assigné","people":{"contains":"${ME}"}},{"property":"Relecteur","people":{"contains":"${ME}"}}]}`]);
   });
   test('avec `tag` et `tags`, une ligne n’est retenue que si elle porte une de ces étiquettes', () => {
     const base = cfg().bases[0]!, by = { ...base, tag: 'Thèmes', tags: ['Site', 'dette'] };
