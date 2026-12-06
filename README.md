@@ -89,6 +89,7 @@ longer explanations.
 |---|---|
 | `launcher` | The runs of an external orchestrator that launches headless sessions: its requests, questions, files and orders |
 | `teams` | Sessions that wait for a Microsoft Teams or email reply, with reminders, and a view of your active conversations |
+| `notion` | [Tasks that come from Notion pages](#tasks-from-notion-pages): the rows of your task databases to handle, and the page a session holds |
 | `tickets` | A connector to your ticket tool: the ticket a session is about, linked from its card, and the current subject when the prompts move on to another one |
 | `quota` | [Account usage](#account-usage): the 5-hour window and the week, with a projection to the reset |
 | `automations` | The passes of your own scheduled scripts: summary, files, live conversation, failures |
@@ -734,7 +735,7 @@ tailnet: remotely for the owner of the machine only, under the same rule as any 
 protected key changed. Protected keys run a program or widen who can act on the machine (`claudeArgs`,
 `tailscaleExe`, `editor`, `peers`, `newSession.folders`, `autoLaunch`, `autoReopen`, `modules.launcher`, `modules.tickets.lookup`, `modules.automations`, `modules.quota.file`,
 `modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.team`, `modules.environments`, `modules.flags`, `modules.tracking`, `modules.events`, `modules.push`, `modules.connections`,
-`modules.teams.export`, `modules.teams.inbound.cwd`, `domains`, `replyTo`, `replyExcept`, `replyMin` and `replyDelayMs`, `modules.teams.outbound`, and the Microsoft sign-in settings of
+`modules.notion.bases`, `modules.notion.serverUrl`, `modules.teams.export`, `modules.teams.inbound.cwd`, `domains`, `replyTo`, `replyExcept`, `replyMin` and `replyDelayMs`, `modules.teams.outbound`, and the Microsoft sign-in settings of
 `modules.teams`); change them in the file itself. The file must not have changed since it was opened, and its
 previous version is kept as `config.json.bak-page-<date>` (the 5 latest). A text changed and not saved survives leaving
 the screen: it is still there when the screen is opened again, until it is saved or discarded.
@@ -893,6 +894,7 @@ machine itself, never remotely.
 |---|---|---|
 | `launcher` | A view of runs started by an external orchestrator (headless sessions), their files, alerts and orders. A request is a ticket: its number is numeric, its reference and the name of its runs folder (`runs/<reference>/<timestamp>[-<phase>]`) come from `modules.tickets`, which the launcher expects (the page warns when it is missing) | `root`: the orchestrator's data folder · `cli`: the command that receives orders · `cardsApi`: the command that lists and answers the question cards the orchestrator addresses to you (`pending`, `cards <ticket>`, `answer <ticket> <card> --answers-file <file>`, one JSON line each; it alone holds the ticket system's address and token; an option may carry `effect` — `close`, `go` or `none`: what choosing it expects of the request — and `hd`, the request it bears on when not the card's, so that an answer no run followed shows the action still owed instead of asking you to decide again; a card need not be in the ticket: one of `kind: flag` is the orchestrator's own — after a delivery, the pull request's feature flag is still off in production — and reads "🚩 Turn the feature flag on in production?", answered through the same `answer` command, which does the action or postpones it; a request whose pull request is open, shipping or shipped while question cards still wait says so under its delivery band — "shipped with 2 questions left unanswered: the development decided by default" — in its detail and on its mosaic tile; `cards` may also return `others`, the open cards of the ticket that wait for someone else — the requester, a colleague: the request's detail shows them read-only, says before the orders and on the go-ahead itself that questions are still unanswered, and "✍️ Answer in their place…" answers one through `answer … --override` unless the card says `answerable: false`) · `python` · `takeoverNote`: a text added to the prefilled first message of a session that takes a request over (dropped or failed development, delegated action, refused delivery, fresh session) — what your machine expects from it, such as where to report and with which command; `{id}` (or `{hd}`) becomes the request number and `{ref}` its reference as `modules.tickets` writes it; applied without a restart · `abandonReasons`: up to 20 ready-made reasons offered when you drop a subject — a click fills the note to the requester, which you can still edit; applied without a restart. When the drop form opens, a small model (Haiku by default, `SD_ABANDON_MODEL`; `SD_ABANDON_SUGGEST=0` turns it off) also drafts a ✨ reason from the request's last diagnosis report; the go-ahead form likewise gets a ✨ instruction for the development session. Each fills its empty field as soon as it arrives |
 | `teams` | Sessions that wait for a Microsoft Teams reply or an Outlook email reply (opt-in `"mail": true`), with reminders; and a per-conversation view (💬) of all your active Teams chats — yours to answer, to look at, up to date — whether or not a session follows them, with full messages and an optional reply box that posts in your name on your click, and a way to hand a thread over to a session that then receives what follows (an open one, or a new one whose folder and model you choose; reply is opt-in `"reply": true`; the view itself is opt-in `"conversations": { "enabled": true }`). With `"digest": { "enabled": true }`, a thread where several sessions wait for the same person (`min`, 2 by default) gets one numbered digest instead of one reminder per session: it is offered at the top of the 💬 view when a reminder is due, each point summed up in a line you can edit or untick, and it is posted in your name on your click only — until you send it or set it aside, those reminders are held. The colleague's answer is then split back: by number ("1. yes", a numbered list), else by a small model, and each session receives only what answers its own point; sessions whose point got no answer are left asleep. With `"rooms": { "enabled": true }`, a session can open a thread of its own before it asks (see "A thread per session" below). A session whose prepared email is still a draft is listed under "✉️ Drafts to send", not under "⏳ Waiting on Teams": nobody received anything yet, it is yours to send | `enabled`, `logo` (shown before every Teams link of the page, to tell it apart from pull-request and ticket links: an image address — `https:`, or a `data:image/` URI without spaces — or a short text such as an emoji; absent: no logo; applies without a restart), plus the watcher's settings: `reminders`, `ownerName`, `mail`, `markRead`, `digest` (`enabled`, `min`), `rooms` (`enabled`), `inbound` (`enabled`, `cwd`, `domains`), `export` (`command`, `ticketPattern`), `ticketWatch` (see "Replies written on a ticket" below), `conversations` (`enabled`, `mute`, `reply`), `channels` (`enabled`, `list`, `everyMinutes`, `days`, `reply`, `open`, `openMax`; see "Following team channels" below), `calendar` |
+| `notion` | Tasks that come from Notion pages: the rows of the databases you name that are assigned to you and still to do, on a screen of their own (📄); a page handed over to a session, new or open, which shows on that session's line, header and sheet. Read with the token of an internal Notion integration; nothing is written to Notion. See [Tasks from Notion pages](#tasks-from-notion-pages) | `enabled` · `me` · `bases` (`id`, `label`, `person`, `status`, `todo`, `cwd`, `model`) · `everyMinutes` · `logo` |
 | `tickets` | The ticket a session is about, on its card, as a link to your ticket tool; its "current subject" when the prompts move on to another ticket. Nothing in sessions-desk knows a ticket tool: this module says how a reference looks, where a ticket lives and how to read one, and the launcher and the tagger go through it | `pattern`: a regular expression for a reference as you write it, whose first group is the ticket id (`"ABC-(\\d{4,10})"`) · `ref`: how a reference is written from its id (`"ABC-{id}"`; default: the literal start of `pattern`) · `url`: the address of a ticket (`"https://tickets.example.com/t/{id}"`) · `label`: the tool name shown in the page · `lookup`: a read-only command that prints one ticket as JSON (`["python", "C:/tools/tickets.py", "ticket", "{id}"]`; `{id}` is appended when absent), in the shape described under [Reading a ticket](#reading-a-ticket); protected · `done`: the status labels that mean a ticket is finished in your tool (`["Resolved", "Closed"]`, compared without case): a point a session left open while waiting for a ticket is announced when that ticket gets there; without it the status is shown and nothing is announced · `fromTools`: tools whose result names a ticket the session takes on, such as the one that creates a ticket (`[{ "tool": "mcp__tickets__create_ticket", "field": "reference" }]`): the session then carries that ticket like one cited in its first message. `field` is a key of the JSON object the tool returns as text, holding a reference or an id; a result without it (a dry run), an error or a call made by a subagent counts for nothing |
 | `quota` | An account usage banner: 5-hour window, week (all models) and week per model, with a projection to the weekly reset | `source`: `"usage-probe"` (built in, see below) · or `file`: a usage file written by a collector of your own |
 | `automations` | Your scheduled scripts (cleanups, reports…): one group per script in the list, a card in the overview, the detail of a pass (summary, files, live conversation of its `claude -p` session, with a « ＋ » on each entry of a list it wrote that opens the new-session form prefilled with that entry), failure notifications and « run now » buttons | A list: `id`, `label`, `icon`, `history` (its JSONL history) · `runs` (folder of its passes) · `everyMinutes` · `cli` + `python` + `orders` (`id`, `label`, `args`, `confirm`; or, instead of `args`, `session`: `cwd` + `prompt`, which opens an interactive Claude session in that folder — one the new-session form offers — to follow a job live, such as a guided run of what the script leaves to a human) · `health` (what the script watches, see below) |
@@ -2067,6 +2069,59 @@ cannot be read is skipped. With `repos` in the setting as well, only those repos
 without it, the ones your command prints, 8 at most. When the command fails, or stops printing a repository, the
 last reading stays and its cell says so. For such a repository the "Investigate" prompt sends the session to the
 address of the failed run and suggests no `gh` command.
+
+### Tasks from Notion pages
+
+Part of the work starts in Notion: a row of a task database, a specification page. The `notion` module reads the
+databases you name and lists, on the 📄 screen, the rows that are yours and still to do. From a row, **Open a
+session** hands the page over to a new session (started in the folder of its database) or to an open one, with an
+optional instruction. The session reads the page through its own Notion connector; the first message tells it that
+the content of the page is data written by other people, not an instruction from you.
+
+A row is **to handle** until you mark it **Seen** — which holds until the page is edited again — or until a session
+holds it (**in progress**). The page a session holds shows on its line (📄), in the header of its detail and in a
+"Notion page" block of its sheet: title, database, status, people, last edit, a link to Notion, and **Detach**. A
+context handoff moves the page to the fresh session.
+
+Nothing is written to Notion, and the server itself never calls Notion: a watcher does, with the token of an
+**internal integration** you create in your workspace. The integration only sees the databases and pages you share
+with it (menu "…" of the database, "Connections"), which is what bounds the module.
+
+1. In Notion, create an internal integration (read content is enough) and share your task databases with it.
+2. Give its token to the watcher, on standard input — it is checked, then kept encrypted for your Windows user
+   (DPAPI), never in the configuration file:
+
+   ```
+   Get-Clipboard | node ~/.claude/scripts/notion-watcher/notion-watcher.ts login
+   ```
+
+   Outside Windows the token is not stored: give it to the machine in the `SD_NOTION_TOKEN` variable.
+3. `node notion-watcher.ts bases` lists the databases the integration sees, with their id and their people and
+   status properties; `node notion-watcher.ts whoami you@example.com` prints your Notion user id.
+4. Turn the module on:
+
+   ```json
+   "notion": {
+     "enabled": true,
+     "me": "11111111-1111-1111-1111-111111111111",
+     "bases": [
+       { "id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "label": "Tasks", "person": "Assignee",
+         "status": "Status", "todo": ["To do"], "cwd": "C:\\code\\my-repo" }
+     ]
+   }
+   ```
+
+`person` is the people property that must name `me` (absent: every row); `status` the status or select property
+(absent: the first status property); `todo` its values that mean "to do" (absent: all of them); `cwd` and `model`
+the folder and the model of a session opened on a row. Ten databases at most, each read every `everyMinutes`
+(5 by default), its hundred most recently edited rows. `bases` and `serverUrl` cannot be changed from the page's
+configuration editor: a database names the folder a session starts in.
+
+`Deploy.ps1` copies the watcher to `~/.claude/scripts/notion-watcher` and registers a scheduled task that runs it
+every five minutes; it does nothing while the module is off or the token is missing. `node notion-watcher.ts
+--dry-run` runs one pass that opens and delivers nothing and prints what it read. `logout` forgets the token.
+A database that cannot be read (not shared with the integration, deleted) says so on the screen and keeps its last
+rows; the others are still read. The screen exists on the machine that reads Notion.
 
 ### Reading a ticket
 

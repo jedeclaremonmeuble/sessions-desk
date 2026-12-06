@@ -80,6 +80,10 @@
 //   en échec, geste confié, livraison refusée, session neuve) : ce que CE poste attend d'elle — où rendre compte, par
 //   quelle commande. `{id}` (ou `{hd}`) y devient le numéro de la demande, `{ref}` sa référence (module « tickets »). 2000 caractères au plus ; vide : rien. Rechargé à chaud.
 // - teams    : attentes de réponse Teams tenues par teams-watcher.ts (state/teams-waits).
+// - notion   : `{ "enabled": true, "me": "<id Notion>", "bases": [{ "id": "…", "label": "Tâches", "person": "Assigné",
+//              "todo": ["À faire"], "cwd": "C:\code\depot" }] }` — les tâches qui viennent de pages Notion, lues par
+//              notion-watcher.ts (state/notion-tasks) avec le jeton d'une intégration interne : un écran, et la page
+//              que tient chaque session sur sa fiche.
 // - tickets  : connecteur vers l'outil de tickets (tickets.ts) — motif d'une référence (le « sujet actuel » d'une
 //              session), son écriture (`ref`), l'adresse d'un ticket (`url`), son nom (`label`), la commande qui le lit
 //              (`lookup`), les outils dont le résultat nomme un ticket que la session prend (`fromTools`, lu par
@@ -222,8 +226,10 @@ export interface AutomationDef {
 export interface Modules {
   launcher: LauncherModule | null;
   teams: boolean;
+  /** Tâches qui viennent de pages Notion, lues par notion-watcher.ts (notion-http.ts). */
+  notion: boolean;
   /** Logo de chaque connecteur de discussion, devant ses liens dans la page (`modules.<connecteur>.logo`, chatLogo).
-   *  Une clé par connecteur allumé qui en a un : `teams` aujourd'hui. */
+   *  Une clé par connecteur allumé qui en a un : `teams`, `notion`. */
   logos: Record<string, string>;
   /** Connecteur vers l'outil de tickets du poste (tickets.ts). */
   tickets: TicketsModule | null;
@@ -250,11 +256,11 @@ export interface Modules {
   /** Outils en ligne de commande dont la connexion est vérifiée (connections.ts) ; liste vide : module éteint. */
   connections: ConnectionDef[];
 }
-export const NO_MODULES: Modules = { launcher: null, teams: false, logos: {}, tickets: null, quota: null, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: null, flags: null, tracking: null, events: [], push: null, connections: [] };
+export const NO_MODULES: Modules = { launcher: null, teams: false, notion: false, logos: {}, tickets: null, quota: null, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: null, flags: null, tracking: null, events: [], push: null, connections: [] };
 
 /** Ce que la page reçoit (`/api/state.modules`) : allumé ou non, jamais un chemin. */
 export const modulesView = (m: Modules): Record<string, boolean> =>
-  ({ launcher: !!m.launcher, teams: m.teams, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, gestures: !!m.gestures, workflows: !!m.workflows, team: !!m.team, environments: !!m.environments, aidlc: !!m.aidlc, flags: !!m.flags, tracking: !!m.tracking, events: m.events.length > 0, push: !!m.push, connections: m.connections.length > 0 });
+  ({ launcher: !!m.launcher, teams: m.teams, notion: m.notion, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, gestures: !!m.gestures, workflows: !!m.workflows, team: !!m.team, environments: !!m.environments, aidlc: !!m.aidlc, flags: !!m.flags, tracking: !!m.tracking, events: m.events.length > 0, push: !!m.push, connections: m.connections.length > 0 });
 
 export interface PathEnv { home: string; localAppData: string; temp: string }
 
@@ -335,6 +341,8 @@ export function parseModules(raw: unknown, env: PathEnv): Modules {
   if (l && root) out.launcher = { root, cli: absPath(l.cli, env), python: typeof l.python === 'string' && l.python.trim() ? l.python.trim() : 'python', cardsApi: absPath(l.cardsApi, env), abandonReasons: parseAbandonReasons(l.abandonReasons), takeoverNote: typeof l.takeoverNote === 'string' ? l.takeoverNote.trim().slice(0, 2000) : '' };
   out.teams = obj(m.teams)?.enabled === true;
   out.logos = {}; const tl = out.teams ? chatLogo(obj(m.teams)?.logo) : ''; if (tl) out.logos.teams = tl;
+  out.notion = obj(m.notion)?.enabled === true;
+  const nl = out.notion ? chatLogo(obj(m.notion)?.logo) : ''; if (nl) out.logos.notion = nl;
   out.tickets = parseTickets(m.tickets);
   // quota : { "source": "usage-probe" } = la sonde intégrée (usage-probe.ts) écrit et lit son propre relevé ;
   // sinon { "file": … } = relevé d'un collecteur extérieur (forme historique, toujours lue).

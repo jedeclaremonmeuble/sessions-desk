@@ -82,6 +82,12 @@ Copy-Item (Join-Path $src 'teams-watcher.ts') (Join-Path $tTw 'teams-watcher.ts'
 if ($LASTEXITCODE) { $hookFailed = $true }   # le reste se pose quand même ; redit à la fin, où on le voit
 Register-HiddenNodeTask 'Claude - réponses Teams des sessions' (Join-Path $tTw 'teams-watcher.ts') 2 10 'Réponses Teams attendues par les sessions Claude Code (sessions-desk) : ~/.claude/state/teams-waits'
 
+# Surveillant des tâches Notion : fichier autonome. La passe ne lit rien tant que le module « notion » est éteint ou
+# que « login » n'a pas été fait.
+$tNw = Join-Path $Target 'notion-watcher'; $null = New-Item -ItemType Directory -Force $tNw
+Copy-Item (Join-Path $src 'notion-watcher.ts') (Join-Path $tNw 'notion-watcher.ts') -Force
+Register-HiddenNodeTask 'Claude - tâches Notion des sessions' (Join-Path $tNw 'notion-watcher.ts') 5 10 'Tâches qui viennent de pages Notion (sessions-desk) : ~/.claude/state/notion-tasks'
+
 Copy-Item (Join-Path $scripts 'restart-idle-sessions.ps1') (Join-Path $Target 'restart-idle-sessions.ps1') -Force
 "commit $head`nbranche $branch`ndéployé $(Get-Date -Format s)`ndepuis $repo" | Set-Content (Join-Path $Target 'DEPLOYED.txt') -Encoding utf8
 Write-Host "Étiqueteur, surveillant Teams et scripts copiés vers $Target (commit $($head.Substring(0, 10)), $branch)." -ForegroundColor Green

@@ -9,7 +9,7 @@
 // ton dernier pointage : un collègue a écrit, ou une session a écrit en ton nom) et « à jour ». L'état lu de Teams ne
 // sert pas : le veilleur marque lu ce qu'une session a traité. Lue par /api/teams-conversations, relue toutes les 30 s
 // et dès que le veilleur a refait sa liste ; les compteurs du bouton viennent de l'état (data.teams.conversations).
-let chatsMode = false, chatsData = null, chatsTimer = null;
+let chatsMode = false; notionMode = false, chatsData = null, chatsTimer = null;
 const chatsOff = () => { const b = teamsBoard(data); return !(b && b.conversations); };
 function chatsBadge() {
   $('mandatesbtn').hidden = !(data && data.teams);   // le suivi des mandats : ceux de ce poste, dès que le module y est allumé
@@ -23,7 +23,7 @@ function chatsBadge() {
 }
 function openChats() { if (chatsOff()) return; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; wtMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; selected = null; sessionStorage.removeItem('cc.sel'); chatsMode = true; setPane(true);
   clearInterval(chatsTimer); chatsTimer = setInterval(loadChats, 30000); renderList(); renderDetail(true); loadChats(); }
-function closeChats() { chatsMode = false; setPane(false); clearInterval(chatsTimer); renderDetail(true); }
+function closeChats() { chatsMode = false; notionMode = false; setPane(false); clearInterval(chatsTimer); renderDetail(true); }
 async function loadChats(force) {
   if (!chatsMode) { clearInterval(chatsTimer); return; }
   // Pendant qu'on tape une réponse, la liste n'est pas redessinée sous les doigts (elle l'est à l'envoi, ou à la relecture suivante).

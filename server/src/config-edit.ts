@@ -28,6 +28,8 @@ export const PROTECTED = [
   'modules.teams.channels.reply',
   // Un canal qui ouvre des sessions lance un programme, dans un dossier donné.
   'modules.teams.channels.open', 'modules.teams.channels.openMax',
+  // Une base Notion donne le dossier où s'ouvre une session ; l'adresse du serveur reçoit les messages du veilleur.
+  'modules.notion.bases', 'modules.notion.serverUrl',
 ] as const;
 export const KEEP_BACKUPS = 5;
 
