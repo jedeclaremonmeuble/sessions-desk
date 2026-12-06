@@ -155,3 +155,58 @@ describe('Maj+Tab : mode de permission suivant (cycleMode)', () => {
     expect(typed()).toEqual([]);
   });
 });
+
+describe('sortir du mode plan (leavePlan)', () => {
+  const foot = (l: string): string => ['● réponse', BAR, '❯ ', BAR, l].join('\n');
+  const FOOT: Record<string, string> = { plan: '  ⏸ plan mode on (shift+tab to cycle)', bypassPermissions: '  ⏵⏵ bypass permissions on (shift+tab to cycle)', acceptEdits: '  ⏵⏵ accept edits on (shift+tab to cycle)', default: '  ? for shortcuts' };
+  // Une session dont le cycle de Maj+Tab est `cycle`, partie de `at` ; `base` : le mode d'avant le plan dit par le transcript.
+  const session = (cycle: string[], at: number, base: string | null): { a: Actions; presses: () => number } => {
+    let i = at, n = 0;
+    const a = new Actions({
+      sf: (name: string) => join(dir, name),
+      openSessions: async () => [{ pid: PID, sessionId: 'sess-1', title: 'essai', status }],
+      setSeen: () => undefined,
+      meta: () => ({ permBase: base }),
+      driver: { call: async (op: string) => { if (op === 'read') return foot(FOOT[cycle[i]!]!); n++; i = (i + 1) % cycle.length; return 0; } },
+    } as unknown as Dashboard);
+    a.settleMs = 0;
+    return { a, presses: () => n };
+  };
+  const CYCLE = ['default', 'acceptEdits', 'plan', 'bypassPermissions'];
+
+  test('en mode plan : Maj+Tab jusqu’au mode d’avant le plan, pas un appui de plus', async () => {
+    const one = session(CYCLE, 2, 'bypassPermissions');
+    expect(await one.a.leavePlan(PID)).toEqual({ error: null, mode: 'bypassPermissions' });
+    expect(one.presses()).toBe(1);
+    const far = session(CYCLE, 2, 'acceptEdits');
+    expect(await far.a.leavePlan(PID)).toEqual({ error: null, mode: 'acceptEdits' });
+    expect(far.presses()).toBe(3);
+  });
+  test('mode d’avant inconnu du transcript : retour au mode normal', async () => {
+    const s = session(CYCLE, 2, null);
+    expect(await s.a.leavePlan(PID)).toEqual({ error: null, mode: 'default' });
+    expect(s.presses()).toBe(2);
+  });
+  test('l’écran ne montre pas le mode plan : rien n’est tapé, et la réponse le dit', async () => {
+    const s = session(CYCLE, 3, 'bypassPermissions');
+    expect(await s.a.leavePlan(PID)).toEqual({ error: null, mode: 'bypassPermissions', notPlan: true });
+    expect(s.presses()).toBe(0);
+  });
+  test('mode d’avant que la session ne propose plus : le cycle revient sur plan, on s’arrête là', async () => {
+    const s = session(['default', 'acceptEdits', 'plan'], 2, 'bypassPermissions');
+    const r = await s.a.leavePlan(PID);
+    expect(r.mode).toBe('plan');
+    expect(r.error).toMatch(/ne propose pas le mode « bypassPermissions »/);
+    expect(s.presses()).toBe(3);
+  });
+  test('session au travail ou sur un dialogue : aucune touche', async () => {
+    status = 'busy';
+    const busy = session(CYCLE, 2, 'default');
+    expect((await busy.a.leavePlan(PID)).error).toMatch(/attends la fin de son tour/);
+    expect(busy.presses()).toBe(0);
+    status = 'waiting';
+    const wait = session(CYCLE, 2, 'default');
+    expect((await wait.a.leavePlan(PID)).error).toMatch(/attend une réponse/);
+    expect(wait.presses()).toBe(0);
+  });
+});

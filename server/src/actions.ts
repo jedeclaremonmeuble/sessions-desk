@@ -8,6 +8,9 @@ import { join } from 'node:path';
 import { run } from './gitpr.ts';
 import { quotaDialog } from './blocked.ts';
 import { screenMode } from './perm-mode.ts';
+
+/** Sortie du mode plan : appuis sur Maj+Tab au plus (le cycle de Claude Code compte moins de modes que cela). */
+const LEAVE_PLAN_MAX = 6;
 import { draftHolds, promptDraft } from './prompt.ts';
 import { isFromSession, isRelance } from './quiet.ts';
 import { checkTag, Dashboard, type Session } from './state.ts';
@@ -274,6 +277,38 @@ export class Actions {
     let scr: unknown = null;
     try { scr = await this.d.driver.call('read', { pid }); } catch { /* idem */ }
     return { error: null, mode: typeof scr === 'string' ? screenMode(scr) : null };
+  }
+
+  /** SORTIR DU MODE PLAN : Maj+Tab répété jusqu'au mode d'avant le plan, en relisant le pied de l'écran après chaque
+   *  appui (perm-mode.ts) — le cycle des modes dépend de la session, on ne compte donc pas les appuis. La cible est le
+   *  dernier mode autre que « plan » dit par le transcript (Meta.permBase), le mode normal sans lui. L'écran fait foi :
+   *  s'il ne montre pas le mode plan, rien n'est tapé (`notPlan`). Session inactive seulement : les modes traversés ne
+   *  doivent pas s'appliquer à un tour en cours. Revenu sur « plan » sans avoir vu la cible (mode que cette session ne
+   *  propose pas) : on s'arrête là, elle reste en mode plan. */
+  async leavePlan(pid: number): Promise<{ error: string | null; mode: string | null; notPlan?: true }> {
+    const sess = await this.session(pid);
+    if (!sess) return { error: T('session introuvable', 'session not found'), mode: null };
+    if (!ieq(sess.status, 'idle') && !ieq(sess.status, 'busy')) return { error: ieq(sess.status, 'waiting') ? T('la session attend une réponse : réponds d’abord au dialogue', 'the session is waiting for an answer: answer the dialog first') : T(`pas de changement de mode dans cet état (statut ${psString(sess.status)})`, `no mode change in this state (status ${psString(sess.status)})`), mode: null };
+    const read = async (): Promise<string | null> => { try { const s: unknown = await this.d.driver.call('read', { pid }); return typeof s === 'string' ? s : null; } catch { return null; } };
+    const first = await read();
+    if (first === null) return { error: T('console de la session inaccessible', 'session console unreachable'), mode: null };
+    if (screenMode(first) !== 'plan') return { error: null, mode: screenMode(first), notPlan: true };
+    if (!ieq(sess.status, 'idle')) return { error: T('la session travaille : attends la fin de son tour pour sortir du mode plan', 'the session is working: wait for the end of its turn to leave plan mode'), mode: 'plan' };
+    const base = this.d.meta(psString(sess.sessionId)).permBase, to = base && base !== 'plan' ? base : 'default';
+    let mode = 'plan';
+    for (let i = 0; i < LEAVE_PLAN_MAX; i++) {
+      let code = 2;
+      try { code = await this.d.driver.call('sendKeys', { pid, items: ['\u0001ShiftTab'] }); } catch { /* idem */ }
+      addContent(this.sentLog, JSON.stringify({ at: nowMs(), pid, sessionId: sess.sessionId, title: sess.title, code, keys: ['#ShiftTab'], mode: true, leavePlan: to }));
+      if (code !== 0) return { error: T('console de la session inaccessible', 'session console unreachable'), mode: null };
+      await sleep(Math.min(400, this.settleMs || 1));
+      const scr = await read();
+      if (scr === null) return { error: T('écran non relu après Maj+Tab : mode à vérifier dans le terminal', 'screen not read after Shift+Tab: check the mode in the terminal'), mode: null };
+      mode = screenMode(scr);
+      if (mode === to) return { error: null, mode };
+      if (mode === 'plan') return { error: T(`cette session ne propose pas le mode « ${to} » : elle reste en mode plan`, `this session does not offer the "${to}" mode: it stays in plan mode`), mode };
+    }
+    return { error: T(`mode « ${to} » non atteint : la session est en mode « ${mode} »`, `"${to}" mode not reached: the session is in "${mode}" mode`), mode };
   }
 
   /** FERMER LE DIALOGUE DE LIMITE D'USAGE d'une session qui attend dessus : Échap, qui y vaut « s'arrêter et

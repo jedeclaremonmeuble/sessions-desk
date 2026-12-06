@@ -3301,25 +3301,25 @@ function permTag(mode) {
   const tail = T('\nMode de permission du dernier tour de la session.', '\nPermission mode of the session’s last turn.');
   return known ? { text: known[0], tip: known[1] + tail, cls: known[2] } : { text: String(mode), tip: T('Mode de permission : ', 'Permission mode: ') + mode + tail, cls: 'cl' };
 }
-// L'étiquette de mode de l'en-tête, cliquable : un clic envoie « /plan », qui fait entrer la session en mode plan
-// quel que soit son mode. permTagAct : (mode, peut écrire dans cette session) → null (rien à cliquer : lecture seule,
-// ou déjà en mode plan — en sortir passerait par des modes plus larges, cela reste un geste du clavier : Maj+Tab), ou
-// { text, tip, cls, hint } : ce qui est dessiné, `hint` étant la ligne ajoutée à l'infobulle. Le mode normal, que
-// permTag ne montre pas, a ici son étiquette : sans elle il n'y aurait rien à cliquer. Mode inconnu du transcript
-// (session qui n'a pas encore tourné) : rien. PURE (testée).
+// L'étiquette de mode de l'en-tête, cliquable : un clic bascule le mode plan (togglePlan) — y entrer par « /plan »,
+// en sortir vers le mode d'avant. permTagAct : (mode, peut écrire dans cette session) → null (rien à cliquer : lecture
+// seule, ou mode inconnu du transcript — session qui n'a pas encore tourné), ou { text, tip, cls, hint } : ce qui est
+// dessiné, `hint` étant la ligne ajoutée à l'infobulle. Le mode normal, que permTag ne montre pas, a ici son
+// étiquette : sans elle il n'y aurait rien à cliquer. PURE (testée).
 function permTagAct(mode, can) {
-  if (!can || !mode || mode === 'plan') return null;
+  if (!can || !mode) return null;
   const p = permTag(mode) || { text: T('mode normal', 'normal mode'), tip: T('Mode normal : la session demande avant de modifier un fichier ou de lancer une commande.', 'Normal mode: the session asks before editing a file or running a command.') + T('\nMode de permission du dernier tour de la session.', '\nPermission mode of the session’s last turn.'), cls: 'cl' };
-  return { ...p, hint: T('\nClic : passer en mode plan (/plan). L’étiquette suit au tour suivant.', '\nClick: switch to plan mode (/plan). The tag follows at the next turn.') };
+  return { ...p, hint: mode === 'plan' ? T('\nClic : sortir du mode plan, vers le mode d’avant (session inactive). L’étiquette suit au tour suivant.', '\nClick: leave plan mode, back to the mode before it (idle session). The tag follows at the next turn.')
+    : T('\nClic : passer en mode plan (/plan). L’étiquette suit au tour suivant.', '\nClick: switch to plan mode (/plan). The tag follows at the next turn.') };
 }
-// Maj+P dans la liste : passer la session sélectionnée en mode plan (« /plan » seul, comme un clic sur l'étiquette de
-// mode). planKeyWhy : pourquoi la touche ne fait rien — '' quand elle peut agir. `s` : { live, headless, mode } de la
-// session sélectionnée, ou null. Un mode pas encore connu du transcript n'empêche rien : /plan part quand même. PURE (testée).
+// Maj+P dans la liste : basculer le mode plan de la session sélectionnée (togglePlan, comme un clic sur l'étiquette de
+// mode). planKeyWhy : pourquoi la touche ne fait rien — '' quand elle peut agir. `s` : { live, headless } de la session
+// sélectionnée, ou null. Le mode n'entre pas en compte : c'est l'écran de la session qui dit, côté serveur, s'il faut
+// entrer en mode plan ou en sortir. PURE (testée).
 function planKeyWhy(s, write) {
   if (!s) return T('mode plan : sélectionne d’abord une session', 'plan mode: select a session first');
   if (!write) return T('mode plan : page en lecture seule', 'plan mode: read-only page');
   if (!s.live || s.headless) return T('mode plan : seulement sur une session ouverte dans un terminal', 'plan mode: only on a session open in a terminal');
-  if (s.mode === 'plan') return T('déjà en mode plan (en sortir : Maj+Tab dans la zone de réponse)', 'already in plan mode (to leave it: Shift+Tab in the reply box)');
   return '';
 }
 function effortLabel(effort) {
@@ -7956,6 +7956,20 @@ async function cycleMode(it) {
   catch { say(T('échec de la demande', 'request failed')); }
   modeBusy = false; refreshScreen();
 }
+// BASCULE DU MODE PLAN (Maj+P dans la liste, clic sur l'étiquette de mode). Le serveur lit le pied de l'écran de la
+// session, qui seul dit son mode à l'instant : en mode plan, il en sort (Maj+Tab jusqu'au mode d'avant le plan —
+// /api/plan-leave, Actions.leavePlan) ; sinon il ne tape rien et le dit (`notPlan`), et la page envoie « /plan ».
+async function togglePlan(it) {
+  if (!isLive(it) || modeBusy) return;
+  modeBusy = true; let enter = false;
+  try { const r = await post(sx(it, '/api/plan-leave?pid=' + it.pid));
+    if (r.notPlan) enter = true;
+    else say(r.error ? T('mode plan non quitté : ', 'plan mode not left: ') + r.error : T('« ' + label(it) + ' » sort du mode plan : ', '"' + label(it) + '" leaves plan mode: ') + modeName(r.mode)); }
+  catch { say(T('échec de la demande', 'request failed')); }
+  modeBusy = false;
+  if (enter) return void sendShortcut(it, '/plan');
+  refreshScreen();
+}
 // Nom affiché d'un mode de permission (perm-mode.ts côté serveur ; null : écran non relu). PURE (testée).
 function modeName(mode) {
   if (!mode) return T('mode changé (écran non relu)', 'mode changed (screen not read)');
@@ -10494,9 +10508,9 @@ function renderDetail(force) {
   if (it.model) sline.append(modelBadge(it.model, false, T('Modèle du dernier message de la session (suit un /model en cours de route)', 'Model of the last message of the session (follows a /model on the way)')));
   if (isLive(it) && it.effort) { const e = el('span', 'tok', '  ·  ' + effortLabel(it.effort)); e.title = T('Niveau d’effort de la dernière réponse (/effort pour le changer)', 'Effort level of the last answer (/effort to change it)'); sline.append(e); }
   { const live = isLive(it), act = live ? permTagAct(it.permMode, canWrite && !it.headless) : null, p = act || (live ? permTag(it.permMode) : null);
-    if (p) { const t = el('span', 'tag ' + p.cls + (act ? ' act' : ''), p.text); t.title = p.tip + (act ? act.hint : (it.permMode === 'plan' ? T('\nEn sortir : Maj+Tab dans la zone de réponse.', '\nTo leave it: Shift+Tab in the reply box.') : ''));
-      // Clic (ou Entrée) : « /plan » seul, comme le bouton « 📋 Plan » sur une zone vide.
-      if (act) { t.setAttribute('role', 'button'); t.tabIndex = 0; const go = () => sendShortcut(byKey(it.key) || it, '/plan'); t.onclick = go; t.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); go(); } }; }
+    if (p) { const t = el('span', 'tag ' + p.cls + (act ? ' act' : ''), p.text); t.title = p.tip + (act ? act.hint : '');
+      // Clic (ou Entrée) : bascule du mode plan — y entrer, ou en sortir vers le mode d'avant (togglePlan).
+      if (act) { t.setAttribute('role', 'button'); t.tabIndex = 0; const go = () => togglePlan(byKey(it.key) || it); t.onclick = go; t.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); go(); } }; }
       sline.append(t); } }
   if (it.tokens) { sline.append(el('span', 'tok', T('  ·  contexte ', '  ·  context ')), ctxGauge(it.tokens)); const hi = handoffInline(it); if (hi) sline.append(hi); }
   const meta = el('div', 'meta', [it.machine ? '🖧 ' + it.machine : null, it.name, short(it.cwd), it.pid ? 'pid ' + it.pid : null, it.sessionId, it.version ? 'v' + it.version + (versionLag(it.version, installedFor(it)) ? T(' (installée : v', ' (installed: v') + installedFor(it) + ')' : '') : null, it.startedAt ? T('lancée il y a ' + ago(data.now - it.startedAt), 'started ' + ago(data.now - it.startedAt) + ' ago') : null].filter(Boolean).join(' · '));
@@ -11001,7 +11015,7 @@ function notifPanel() {
 function keysHelp() {
   const keys = el('div', 'keys');
   for (const [k, d] of [['/', T('rechercher (titre, prompt, numéro de PR, dossier, identifiant) — le début d’un filtre (« ta », « do », « et »…) propose les filtres tag:, domaine:, etat:…, puis leurs valeurs ; Tab complète', 'search (title, prompt, PR number, folder, id) — the start of a filter ("ta", "do", "st"…) suggests the filters tag:, domaine:, state:…, then their values; Tab completes')], ['↑ ↓', T('parcourir les sessions — menu ouvert dans le terminal (pavé de touches affiché) : les flèches, Entrée, Espace et ⌫ vont au menu', 'move through the sessions — menu open in the terminal (key pad shown): the arrows, Enter, Space and ⌫ go to the menu')], [T('Entrée', 'Enter'), T('afficher l\'onglet de la session (ou rouvrir une session fermée)', 'show the session tab (or reopen a closed session)')],
-                        ['n', T('aller à la prochaine session à traiter et afficher son onglet', 'go to the next session to handle and show its tab')], ['r', T('répondre à la session sélectionnée (Entrée envoie)', 'reply to the selected session (Enter sends)')], ['/', T('zone de réponse : menu des commandes de la session — ↑ ↓ choisir, Tab ou Entrée compléter, Échap fermer', 'reply box: the session’s command menu — ↑ ↓ choose, Tab or Enter complete, Esc close')], ['p', T('reprendre la proposition de prompt de Claude Code dans la zone de réponse (Entrée l’envoie) — aussi Tab dans la zone vide', 'take the Claude Code prompt suggestion into the reply box (Enter sends it) — also Tab in the empty box')], [T('Maj+P', 'Shift+P'), T('passer la session sélectionnée en mode plan (/plan) — dans la zone de réponse : Alt+Entrée envoie le message en mode plan', 'switch the selected session to plan mode (/plan) — in the reply box: Alt+Enter sends the message in plan mode')],['f', T('mettre la session en favori, ou la retirer (★ à côté de la recherche : favoris seulement)', 'add the session to favourites, or remove it (★ next to the search: favourites only)')], ['c', T('copier la commande de reprise', 'copy the resume command')], ['1 – 9', T('session bloquée sur un dialogue : choisir l’option correspondante (tapée dans son terminal)', 'session waiting on a dialog: pick the matching option (typed into its terminal)')], ['+', T('lancer une nouvelle session (dossier, premier message, modèle)', 'start a new session (folder, first message, model)')], ['d', T('nouvelle session à partir de la session sélectionnée : elle reprend toute sa conversation (fork), l’originale n’est pas touchée', 'new session from the selected session: it carries over its whole conversation (fork), the original is not touched')],['h', T('basculer entre l’écran du terminal et la conversation complète (tout l’historique, relu dans le transcript)', 'switch between the terminal screen and the full conversation (the whole history, read from the transcript)')], ['b', T('revenir à la session consultée juste avant (liste « Consultées récemment » en tête)', 'go back to the session viewed just before ("Recently viewed" list at the top)')], ['x', T('fermer la session sélectionnée (avec confirmation ; elle reste reprenable) — sur une session déjà fermée : la masquer / ré-afficher', 'close the selected session (with confirmation; it can still be reopened) — on a session already closed: hide / show it again')], [T('Échap', 'Esc'), T('vider la recherche, puis revenir à cette vue', 'clear the search, then come back to this view')],
+                        ['n', T('aller à la prochaine session à traiter et afficher son onglet', 'go to the next session to handle and show its tab')], ['r', T('répondre à la session sélectionnée (Entrée envoie)', 'reply to the selected session (Enter sends)')], ['/', T('zone de réponse : menu des commandes de la session — ↑ ↓ choisir, Tab ou Entrée compléter, Échap fermer', 'reply box: the session’s command menu — ↑ ↓ choose, Tab or Enter complete, Esc close')], ['p', T('reprendre la proposition de prompt de Claude Code dans la zone de réponse (Entrée l’envoie) — aussi Tab dans la zone vide', 'take the Claude Code prompt suggestion into the reply box (Enter sends it) — also Tab in the empty box')], [T('Maj+P', 'Shift+P'), T('passer la session sélectionnée en mode plan (/plan) ; déjà en mode plan : en sortir, vers le mode d’avant (session inactive) — dans la zone de réponse : Alt+Entrée envoie le message en mode plan', 'switch the selected session to plan mode (/plan); already in plan mode: leave it, back to the mode before it (idle session) — in the reply box: Alt+Enter sends the message in plan mode')],['f', T('mettre la session en favori, ou la retirer (★ à côté de la recherche : favoris seulement)', 'add the session to favourites, or remove it (★ next to the search: favourites only)')], ['c', T('copier la commande de reprise', 'copy the resume command')], ['1 – 9', T('session bloquée sur un dialogue : choisir l’option correspondante (tapée dans son terminal)', 'session waiting on a dialog: pick the matching option (typed into its terminal)')], ['+', T('lancer une nouvelle session (dossier, premier message, modèle)', 'start a new session (folder, first message, model)')], ['d', T('nouvelle session à partir de la session sélectionnée : elle reprend toute sa conversation (fork), l’originale n’est pas touchée', 'new session from the selected session: it carries over its whole conversation (fork), the original is not touched')],['h', T('basculer entre l’écran du terminal et la conversation complète (tout l’historique, relu dans le transcript)', 'switch between the terminal screen and the full conversation (the whole history, read from the transcript)')], ['b', T('revenir à la session consultée juste avant (liste « Consultées récemment » en tête)', 'go back to the session viewed just before ("Recently viewed" list at the top)')], ['x', T('fermer la session sélectionnée (avec confirmation ; elle reste reprenable) — sur une session déjà fermée : la masquer / ré-afficher', 'close the selected session (with confirmation; it can still be reopened) — on a session already closed: hide / show it again')], [T('Échap', 'Esc'), T('vider la recherche, puis revenir à cette vue', 'clear the search, then come back to this view')],
                         [T('sélection', 'selection'), T('tout texte sélectionné à la souris est copié dans le presse-papier au relâchement', 'any text selected with the mouse is copied to the clipboard on release')], ['Ctrl+R', T('zone de réponse : chercher dans les prompts déjà tapés — Ctrl+R de nouveau : plus ancien, Entrée : le reprendre', 'reply box: search the prompts already typed — Ctrl+R again: older, Enter: use it')], ['↑ ↓', T('zone de réponse : rappeler les prompts déjà tapés (ceux de la session, puis ceux du même dossier), comme dans le terminal', 'reply box: recall the prompts already typed (the session’s, then those of the same folder), as in the terminal')], ['Échap', T('zone de réponse vide, session au travail : interrompre le tour en cours, comme dans le terminal (sinon : sortir de la zone)', 'empty reply box, session working: interrupt the current turn, as in the terminal (otherwise: leave the box)')], ['Maj+Tab', T('zone de réponse : passer au mode de permission suivant (normal → modifications acceptées → plan…), comme dans le terminal', 'reply box: switch to the next permission mode (normal → edits accepted → plan…), as in the terminal')], ['Ctrl+K Ctrl+U', T('zone de saisie : couper jusqu’à la fin / au début de la ligne', 'text box: cut to the end / start of the line')], ['Ctrl+Y', T('zone de saisie : recoller le dernier texte coupé', 'text box: paste back the last cut text')], ['Ctrl+E', T('zone de saisie : aller en fin de ligne', 'text box: go to the end of the line')], ['Alt+B Alt+F', T('zone de saisie : reculer / avancer d’un mot', 'text box: move back / forward one word')], ['Ctrl+_', T('zone de saisie : annuler (comme Ctrl+Z)', 'text box: undo (like Ctrl+Z)')]]) {
     const kk = el('span'); k.split(' ').forEach((x, i) => { if (i) kk.append(' '); kk.append(el('kbd', null, x)); }); keys.append(kk, el('span', null, d));
   }
@@ -13302,7 +13316,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'f') { const it = selected && byKey(selected); if (it && it.kind !== 'run') toggleFav(it); }
   else if (/^[1-9]$/.test(e.key) && $('dialog') && $('dialog').querySelectorAll('button.opt:not(.pk)')[+e.key - 1]) { e.preventDefault(); $('dialog').querySelectorAll('button.opt:not(.pk)')[+e.key - 1].click(); }
   else if (e.key === 'p' && suggestion && suggestKey === selected) { if (fillSuggestion()) e.preventDefault(); }
-  else if (e.key === 'P') { e.preventDefault(); const it = selected && byKey(selected), why = planKeyWhy(it ? { live: isLive(it), headless: !!it.headless, mode: it.permMode } : null, canWrite); if (why) say(why); else sendShortcut(it, '/plan'); }   // Maj+P : mode plan
+  else if (e.key === 'P') { e.preventDefault(); const it = selected && byKey(selected), why = planKeyWhy(it ? { live: isLive(it), headless: !!it.headless } : null, canWrite); if (why) say(why); else togglePlan(it); }   // Maj+P : entrer en mode plan, ou en sortir
   else if (e.key === 'r') { const i = $('sendtext'); if (i && !i.disabled) { e.preventDefault(); i.focus(); } }
   else if (e.key === 's' && chainOn && selected) { e.preventDefault(); chainSkip(); }
   else if (e.key === 'c') { const it = selected && byKey(selected); if (it) copyCmd(it); }
