@@ -2,10 +2,12 @@
 //
 // Chaque poste fait tourner son propre serveur, servi sur le tailnet par `tailscale serve`, qui ne répond à distance
 // qu'à son propriétaire (http.ts). Ce module s'appuie sur cet accès, DE SERVEUR À SERVEUR : aucun secret, aucun port
-// de plus. Il lit l'état des pairs (`/api/state`) tant qu'une page le demande, et relaie vers un pair une LISTE FERMÉE
-// de routes : lire un écran, une conversation ; répondre ; changer le modèle d'une session (`model` :
-// celle-là seulement) ; lancer une session neuve là-bas (`new`, dans un dossier que LE PAIR propose : `folders`). Fermer et relancer ne sont pas relayés — et le pair applique de toute façon ses
-// propres refus à distance.
+// de plus. Il lit l'état des pairs (`/api/state`) tant qu'une page le demande, et relaie vers un pair ce que ce pair
+// admet de son propriétaire à distance (`peerRelayed`, http.ts) : lire un écran, une conversation ; répondre,
+// interrompre, changer de mode ou de modèle ; fermer, relancer, passer la main ; lancer une session neuve là-bas
+// (`new`, dans un dossier que LE PAIR propose : `folders`). Pas de liste tenue ici route par route : c'est le pair qui
+// refuse (lecture seule, module éteint, ce qu'il n'admet jamais à distance). Ne se relaient pas : l'onglet mis au
+// premier plan, la configuration du poste, et les routes à plusieurs segments (lanceur, équipe, comptes).
 //
 // Module « teams » sur plusieurs postes (teams-watcher.ts, `hub`) : `teams-graph` fait lire Teams par le poste veilleur,
 // `teams-share` lui dit ce que les sessions d'ici ont écrit et attendent. Deux LECTURES ; la remise reste à chaque poste.
@@ -19,7 +21,8 @@
 //
 // De l'état d'un pair, on garde ses sessions et ce qui les éclaire (`peerHost`) : le quota du compte connecté LÀ-BAS
 // (c'est lui que ses sessions consomment), ses signes vitaux, sa version, et les tables par session — attentes et
-// validations Teams, fermeture automatique, passations. Tout cela se LIT d'ici ; rien ne s'y commande.
+// validations Teams, fermeture automatique, passations, fermetures et relances de fond. Cela se LIT dans l'état ; ce
+// qui se commande passe par le relais.
 //
 // Du DERNIER relevé réussi d'un poste, on garde de quoi le dire quand il ne répond plus (`last`, vue « Postes » de la
 // page) : le poste seul — quota, signes vitaux, version — et le nombre de ses sessions, sans aucune table par session.
@@ -37,9 +40,7 @@ import { MAX_UPLOAD, uploadedName } from './upload.ts';
 /** Nom d'un poste sur le tailnet : une étiquette DNS. */
 export const PEER_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 export const MAX_PEERS = 8;
-/** Routes relayées : `/api/peer/<poste>/<route>` ⇒ `/api/<route>` du pair. Rien d'autre. */
-export const PEER_GET = new Set(['screen', 'transcript', 'prompt-history', 'commands', 'image', 'files', 'file', 'indicators', 'explain', 'folders', 'teams-share', 'teams-conversations', 'teams-thread']);
-export const PEER_POST = new Set(['send', 'keys', 'ack', 'new', 'model', 'point', 'teams-graph', 'teams-wait', 'teams-seen', 'teams-reply', 'teams-digest', 'teams-link', 'teams-room', 'teams-room-icon', 'session-folder']);
+/** Routes relayées : `/api/peer/<poste>/<route>` ⇒ `/api/<route>` du pair. Lesquelles : `peerRelayed` (http.ts). */
 /** `/api/peer/<poste>/attach` : traitée ICI (recopie de pièces jointes vers le pair), jamais relayée telle quelle. */
 export const PEER_ATTACH = 'attach';
 export const MAX_ATTACH = 10;
@@ -113,6 +114,7 @@ function chatCounts(v: unknown): Record<string, unknown> | null {
   return { reply: n(c.reply), unseen: n(c.unseen), total: n(c.total), at: c.at, send: c.send === true };
 }
 const MAX_ACCOUNTS = 8;
+const MAX_JOBS = 50;
 
 /** Ce qu'on garde de l'état d'un pair en plus de ses sessions : le poste (quota du compte connecté là-bas, signes
  *  vitaux et leurs seuils, version du serveur) et, pour les sessions gardées (`ids`) seulement, ce que son état range
@@ -143,6 +145,9 @@ export function peerHost(state: unknown, ids: Set<string>, now: number): Record<
   if (obj(st.relaunchLater)) out.relaunchLater = own(st.relaunchLater, ids);   // absent d'un pair plus ancien
   if (obj(st.snoozed)) out.snoozed = own(st.snoozed, ids);                      // idem
   if (obj(st.folders)) out.folders = own(st.folders, ids);                      // dossiers de ses sessions (folders.ts) ; idem
+  // Fermetures et relances de fond demandées là-bas (actions.ts) : la page suit celles qu'elle a demandées par le relais.
+  // Pas filtrées par `ids` : une session fermée n'est plus dans la liste quand son résultat arrive.
+  for (const k of ['closes', 'relaunches']) if (Array.isArray(st[k])) out[k] = (st[k] as unknown[]).filter((j) => { const o = obj(j); return !!o && typeof o.id === 'number' && typeof o.sessionId === 'string'; }).slice(0, MAX_JOBS);
   const h = obj(st.handoffs);
   if (h) out.handoffs = {
     auto: (Array.isArray(h.auto) ? h.auto : []).filter((x) => typeof x === 'string' && ids.has(x)),

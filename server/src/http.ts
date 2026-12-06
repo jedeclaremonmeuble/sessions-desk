@@ -21,7 +21,7 @@ import { pairedOf } from './browser.ts';
 import { EventCommands } from './events.ts';
 import { activeAccountUuid, readClaudeUsage, usageFile } from './usage.ts';
 import { Consumption, consumptionReport } from './consumption.ts';
-import { PEER_ATTACH, PEER_GET, PEER_HEADER, PEER_POST, Peers, attachToPeer, peerRoute } from './peers.ts';
+import { PEER_ATTACH, PEER_HEADER, Peers, attachToPeer, peerRoute } from './peers.ts';
 import { relayHealth, tailscaleIdentity, tailscaleServePort, type RelayHealth } from './relay.ts';
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
 import { createServer as createTcpServer, connect, type Server as TcpServer, type Socket } from 'node:net';
@@ -117,6 +117,21 @@ export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/config/claude', '/
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login', '/api/mcp-host/login']);
 /** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
 export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders', '/api/config/channels', '/api/config/claude', '/api/config/claude/set']);
+/** Jamais relayé vers un autre poste (`/api/peer/<poste>/<route>`), bien que ce poste-là l'admette à distance : l'état
+ *  (lu par peers.ts, à son rythme), ce qui tient au navigateur qui regarde (`push`), un relais de relais, le dépôt d'un
+ *  fichier (`attach` recopie ceux d'ici, traitée à part), et l'onglet mis au premier plan — un geste d'écran, fait là-bas. */
+export const PEER_LOCAL = new Set(['state', 'ping', 'push', 'peer', 'upload', 'attach', 'focus']);
+/** Ce qui se relaie vers un autre poste du propriétaire : ce que ce poste-là admet de son propriétaire À DISTANCE — une
+ *  lecture de REMOTE_OK, une écriture hors de REMOTE_NEVER —, moins PEER_LOCAL et la configuration du poste. Pas de
+ *  liste tenue ici route par route : le pair applique de toute façon ses propres refus (lecture seule, module éteint,
+ *  route inconnue de sa version). `op` est un seul segment (peerRoute) : les routes à plusieurs segments (lanceur,
+ *  équipe, comptes, configuration) ne se relaient pas. PURE. */
+export function peerRelayed(method: string, op: string): boolean {
+  const path = `/api/${op}`;
+  if (PEER_LOCAL.has(op) || CONFIG_ROUTES.has(path)) return false;
+  if (method === 'GET') return REMOTE_OK.has(path);
+  return method === 'POST' && !REMOTE_NEVER.has(path);
+}
 export const ACTIONS = new Set(['/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/model', '/api/relaunch', '/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/notion-seen', '/api/notion-link', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/detach', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
@@ -591,7 +606,7 @@ export class Server {
     // À DISTANCE : le propriétaire du poste seulement, en lecture comme en écriture — un autre membre du tailnet ne lit rien.
     if (remote) {
       if (!owner) { req.resume(); json(res, 403, { error: T('accès distant réservé au propriétaire du poste', 'remote access is reserved for the owner of this machine') }); return; }
-      const readOk = method === 'GET' && (REMOTE_OK.has(path) || vendorFile(path) !== null || PEER_GET.has(peerRoute(path)?.op ?? ''));
+      const readOk = method === 'GET' && (REMOTE_OK.has(path) || vendorFile(path) !== null || peerRelayed('GET', peerRoute(path)?.op ?? ''));
       const writeOk = method === 'POST' && path.startsWith('/api/') && !REMOTE_NEVER.has(path) && this.remoteOrigin !== null && origin === this.remoteOrigin;
       if (!readOk && !writeOk) { req.resume(); json(res, 403, { error: T('action refusée à distance', 'action refused remotely') }); return; }
     }
@@ -793,13 +808,13 @@ export class Server {
     json(res, 200, { ...r, line, restart: this.cfg.configRestart, ...openConfig(file) });
   }
 
-  /** `/api/peer/<poste>/<route>` : relais vers un autre poste du propriétaire (peers.ts). Liste fermée de routes ;
+  /** `/api/peer/<poste>/<route>` : relais vers un autre poste du propriétaire (peers.ts). Ce que dit `peerRelayed` ;
    *  jamais pour une demande venue elle-même d'un serveur ; écriture aux mêmes conditions qu'une action d'ici. Traité
    *  hors de la boucle : un poste lent ne retarde ni l'état ni les actions locales. */
   async #peer(req: IncomingMessage, res: ServerResponse, peer: { name: string; op: string }, method: string, origin: string | undefined, remote: boolean, url: URL): Promise<void> {
     // `attach` n'est pas relayée : ce poste recopie chez le pair des pièces jointes déposées ici (peers.ts, attachToPeer).
     const attach = method === 'POST' && peer.op === PEER_ATTACH;
-    const get = method === 'GET' && PEER_GET.has(peer.op), post = attach || (method === 'POST' && PEER_POST.has(peer.op));
+    const get = peerRelayed('GET', peer.op) && method === 'GET', post = attach || peerRelayed(method, peer.op) && method === 'POST';
     if (header(req, PEER_HEADER) !== undefined) { req.resume(); json(res, 403, { error: T('un relais ne se relaie pas', 'a relayed request is not relayed again') }); return; }
     if (!this.peers.has(peer.name) || (!get && !post)) { req.resume(); json(res, 404, '{}'); return; }
     const fromPage = get ? origin === undefined || origin === this.cfg.origin

@@ -817,8 +817,9 @@ machine, name the others by their tailnet machine name:
 ```
 
 Each machine must run its own server on 8765 and be served on the tailnet (`tailscale serve --bg 8766`). The server
-then reads the session list of its peers while a page is open, and relays a closed list of requests to them: read a
-screen or a conversation, reply, answer a dialog, mark as seen, change the model of a session, start a new session, and the
+then reads the session list of its peers while a page is open, and relays to them what each of them accepts from you
+remotely: read a screen or a conversation, reply, answer a dialog, interrupt, change the permission mode or the model,
+mark as seen or unread, put off until later, close, restart, hand over to a fresh session, start a new session, and the
 Teams reads of [a hub machine](#sessions-of-several-machines-waiting-on-teams). Sessions of another machine carry a 🖧 badge; type
 `poste:laptop` in the search box (or click the badge) to show one machine only. In the detail of such a session, the
 status line opens with a "🖧 on laptop ↗" chip: its tooltip says what is done from here and what only that machine's
@@ -851,8 +852,9 @@ page does, and a click opens the session there.
   machine that receives it.
 - Nothing else is copied: transcripts, favourites and tags stay on the machine that runs the session.
 - No new secret and no new port: a peer answers only its owner, identified by `tailscale serve`, exactly as for a
-  browser. Closing or restarting a session, and attaching a file to a reply, are not relayed — do them on that
-  machine's own page.
+  browser. What a machine refuses remotely it refuses through the relay too, and its configuration is never relayed.
+  Showing a session's tab, attaching a file to a reply, forking a session, delegating to a child session, sending PR
+  feedback, detaching a subject and handing over to a colleague are done on that machine's own page.
 - A machine that is off or asleep simply has no session in the list; they come back as soon as it answers.
 - Keep the machines on close versions: a peer running an older server may not know a relayed route.
 
@@ -2358,7 +2360,8 @@ Read this before you run it.
   among the things that can: a session reading untrusted content could be talked into messaging another one. The
   message is marked and cannot answer a dialog, but the receiving session will read it as a request.
 - **With `peers` set, machines trust each other.** Whatever can call the local API of one machine can read and type
-  into the sessions of your other machines through the relay, change their model, and start a new session there in any folder that
+  into the sessions of your other machines through the relay, interrupt, close, restart or hand them over, change their
+  model, and start a new session there in any folder that
   machine offers, and copy to it a file already attached on this one. With the `teams` module, it can also act on the
   waits of their sessions and, on a machine that allows replies from the page, post in Teams in your name. List only machines you would let do that.
 - **Screens and transcripts contain secrets.** Whatever a session printed is readable through the dashboard.
