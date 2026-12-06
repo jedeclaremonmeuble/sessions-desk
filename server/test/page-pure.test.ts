@@ -151,13 +151,37 @@ describe('quotaWithPeers', () => {
     expect(quotaWithPeers!([], [marius({})])).toEqual([]);
   });
   test('pair injoignable : son dernier relevé (`last`) sert ; le plus récent des pairs gagne', () => {
-    const last = { name: 'poste-c', last: { quota: [{ uuid: 'u1', weeklyPct: 40, measuredAt: NOW - HOUR }] } };
+    const last = { name: 'poste-c', last: { at: NOW - HOUR, host: { quota: [{ uuid: 'u1', weeklyPct: 40, measuredAt: NOW - HOUR }] } } };
     expect(quotaWithPeers!([ici], [last])[0]).toMatchObject({ weeklyPct: 40, from: 'poste-c', alias: 'autre@example.com' });
     expect(quotaWithPeers!([ici], [last, marius({})])[0]).toMatchObject({ weeklyPct: 3, from: 'poste-b' });
   });
   test('sans pairs ni relevés : rien ne casse', () => {
     expect(quotaWithPeers!(null, null)).toEqual([]);
     expect(quotaWithPeers!([ici], [{ name: 'x' }, null])).toEqual([ici]);
+  });
+});
+
+describe('signedIn, hostsOfAccount', () => {
+  const { signedIn, hostsOfAccount } = load(grab('signedIn') + grab('hostsOfAccount'), ['signedIn', 'hostsOfAccount']);
+  const ici = [{ uuid: 'u1', alias: 'a@example.com', active: true }, { uuid: 'u2', alias: 'b@example.com', active: false }];
+  const b = { name: 'poste-b', ok: true, host: { quota: [{ uuid: 'u2', alias: 'b@example.com', active: true }, { uuid: 'u1', alias: 'a@example.com', active: false }] } };
+  const c = { name: 'poste-c', ok: false, last: { at: NOW - HOUR, host: { quota: [{ uuid: 'u1', alias: 'a@example.com', active: true }] } } };
+  test('ce poste d’abord, puis chaque pair : le compte connecté là-bas ; un pair qui ne répond plus donne la date de son dernier relevé', () => {
+    expect(signedIn!(ici, [b, c], 'poste-a')).toEqual([
+      { uuid: 'u1', alias: 'a@example.com', name: 'poste-a', self: true, at: 0 },
+      { uuid: 'u2', alias: 'b@example.com', name: 'poste-b', self: false, at: 0 },
+      { uuid: 'u1', alias: 'a@example.com', name: 'poste-c', self: false, at: NOW - HOUR }]);
+  });
+  test('les postes d’un compte : même uuid, sinon même adresse sans tenir compte de la casse', () => {
+    const s = signedIn!(ici, [b, c], '');
+    expect(hostsOfAccount!({ uuid: 'u1', alias: 'a@example.com' }, s).map((h: { name: string }) => h.name)).toEqual(['', 'poste-c']);
+    expect(hostsOfAccount!({ alias: 'B@example.com' }, s).map((h: { name: string }) => h.name)).toEqual(['poste-b']);
+    expect(hostsOfAccount!({ uuid: 'u9', alias: 'z@example.com' }, s)).toEqual([]);
+  });
+  test('sans quota ni pairs : rien ne casse', () => {
+    expect(signedIn!(null, null, 'x')).toEqual([]);
+    expect(signedIn!([null], [null, { name: 'p' }, { name: 'q', ok: true }], 'x')).toEqual([]);
+    expect(hostsOfAccount!(null, null)).toEqual([]);
   });
 });
 
