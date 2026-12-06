@@ -725,7 +725,7 @@ absent, without turning off the rest; the page lists those settings above the se
 
 The server watches the file. A change to the display settings (`ui`), `delays`, `claudeArgs`, `editor`, `newSession`,
 `autoLaunch`, `autoClose`, `autoReopen`, `modules.tickets`, `modules.events`, `modules.push`, `modules.connections` or `tagger` applies within a second, without a restart. A change to `modules.launcher`,
-`modules.teams`, `modules.quota`, `modules.automations`, `modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.environments`, `tailscaleExe` or `peers` waits for the next start, and the
+`modules.teams`, `modules.notion` (on or off; its databases are read by the watcher at each pass), `modules.quota`, `modules.automations`, `modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.environments`, `tailscaleExe` or `peers` waits for the next start, and the
 page says which. A file that becomes unreadable while the server runs leaves the previous settings in effect. A
 command-line option (`--claude-args`, `--closed-days`…) keeps precedence over the file. The tagger and the Teams
 watcher read the file again at each pass.
