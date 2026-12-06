@@ -1660,10 +1660,30 @@ function planRows(steps) {
 }
 // Lignes du bloc « Étapes » quand la session tient sa propre liste de tâches (it.tasks, tasks.ts côté serveur) : elle
 // passe avant la liste devinée. `state` vaut 'done' (terminée), 'cur' (en cours) ou '' (à faire) ; `at` date son dernier
-// changement d'état. Pure (testée).
+// changement d'état. Le détail d'une tâche, quand la session l'a écrit : `desc` (sa description), `links` (taskLinks)
+// et `wait`, les intitulés des tâches qu'elle attend et qui ne sont pas terminées. Pure (testée).
 function taskRows(tasks) {
   if (!tasks || !Array.isArray(tasks.items)) return [];
-  return tasks.items.filter(t => t && typeof t.text === 'string' && t.text).map(t => ({ id: String(t.id), text: t.text, form: typeof t.form === 'string' && t.form ? t.form : undefined, at: t.at || null, state: t.state === 'done' || t.state === 'cur' ? t.state : '', own: true }));
+  const items = tasks.items.filter(t => t && typeof t.text === 'string' && t.text), by = new Map(items.map(t => [String(t.id), t]));
+  return items.map(t => {
+    const links = taskLinks(t.links), wait = (Array.isArray(t.after) ? t.after : []).map(id => by.get(String(id))).filter(b => b && b !== t && b.state !== 'done').map(b => b.text);
+    return { id: String(t.id), text: t.text, form: typeof t.form === 'string' && t.form ? t.form : undefined, at: t.at || null, state: t.state === 'done' || t.state === 'cur' ? t.state : '', own: true,
+      desc: typeof t.desc === 'string' && t.desc.trim() ? t.desc : undefined, links: links.length ? links : undefined, wait: wait.length ? wait : undefined };
+  });
+}
+// Pastilles d'une tâche, depuis les quatre clés lues dans ses métadonnées (pr, ticket, doc, commit) : `label` court,
+// `title` la valeur entière, `url` seulement quand la valeur est une adresse http(s). Pure (testée).
+function taskLinks(links) {
+  if (!links || typeof links !== 'object') return [];
+  const out = [];
+  for (const k of ['pr', 'ticket', 'doc', 'commit']) {
+    const v = typeof links[k] === 'string' || typeof links[k] === 'number' ? String(links[k]).trim() : ''; if (!v) continue;
+    const url = /^https?:\/\/[^\s]+$/i.test(v) ? v : undefined, bare = (url ? v.replace(/[?#].*$/, '') : v).replace(/[\\/]+$/, ''), last = bare.split(/[\\/]/).pop() || v;
+    const pr = /(?:\/pull\/|^#?)(\d+)$/.exec(bare), sha = /(?:^|\/)([0-9a-f]{7,40})$/i.exec(bare);
+    const label = k === 'pr' ? '🔀 ' + (pr ? '#' + pr[1] : 'PR') : k === 'ticket' ? '🎫 ' + last : k === 'doc' ? '📄 ' + last : '⎇ ' + (sha ? sha[1].slice(0, 7) : last);
+    out.push({ k, label, title: v, url });
+  }
+  return out;
 }
 // La tâche que nomme la ligne d'activité du terminal (`verb` de it.spin, « ✳ Lot 2 — … ») : Claude Code y écrit
 // l'intitulé « en cours » de sa tâche en cours. Rend son identifiant, que le bloc « Étapes » anime comme le terminal ;
@@ -10500,6 +10520,7 @@ function stepsMsg(it) {
 // Bloc « Étapes » : la liste de tâches que la session tient elle-même (✓ terminée, ▶ en cours), sinon la liste numérotée
 // de Claude (✓ sur ce qu'un prompt a déjà lancé, ▶ sur ce que vise la proposition en cours). Redessiné seulement quand
 // il change.
+const STEP_OPEN = new Map();   // « session|tâche » → détail déplié ou replié à la main
 function stepsDraw(it) {
   const box = $('steps'); if (!box) return;
   const own = taskRows(it.tasks), rows = own.length ? own : planRows(it.steps), col = box.tagName !== 'DETAILS', ci = col && rows.length && !own.length ? stepsMsg(it) : -1;
@@ -10525,7 +10546,27 @@ function stepsDraw(it) {
       l.append(el('span', 'sn', live ? '' : r.state === 'cur' ? '▶' : r.state === 'done' ? '✓' : '·'), el('span', live ? 'sx spinv' : 'sx', r.text));
       l.title = [r.text, (live ? T('En cours, celle que le terminal anime en ce moment', 'In progress, the one the terminal is animating right now') : r.state === 'cur' ? T('En cours', 'In progress') : r.state === 'done' ? T('Terminée', 'Completed') : T('À faire', 'To do')) + when,
         T('Liste de tâches tenue par la session', 'Task list kept by the session')].join(' · ');
-      box.append(l); continue;
+      box.append(l);
+      // Détail du lot (description, pastilles, ce qu'il attend) : déplié d'un clic sur la ligne, le lot en cours l'est
+      // d'office. Le choix est gardé le temps de la page, par session et par tâche.
+      if (r.desc || r.links || r.wait) {
+        const key = it.key + '|' + r.id, d = el('div', 'sd'), tw = el('span', 'sc');
+        const set = open => { d.hidden = !open; tw.textContent = open ? '▾' : '▸'; l.setAttribute('aria-expanded', open ? 'true' : 'false'); };
+        if (r.wait) d.append(el('div', 'sw', '⏳ ' + T('Attend : ', 'Waits for: ') + r.wait.join(' · ')));
+        if (r.desc) d.append(mdBody('sdx', r.desc, it));
+        if (r.links) {
+          const ps = el('div', 'sl');
+          for (const k of r.links) { const a = el(k.url ? 'a' : 'span', 'sp', k.label); a.title = k.title; if (k.url) { a.href = k.url; a.target = '_blank'; a.rel = 'noopener'; } ps.append(a); }
+          d.append(ps);
+        }
+        l.classList.add('more'); l.tabIndex = 0; l.setAttribute('role', 'button'); l.append(tw);
+        l.title += ' · ' + T('Clic : son détail', 'Click: its detail');
+        set(STEP_OPEN.has(key) ? STEP_OPEN.get(key) : r.state === 'cur');
+        l.onclick = () => { const open = d.hidden; STEP_OPEN.set(key, open); set(open); };
+        l.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); l.onclick(); } };
+        box.append(d);
+      }
+      continue;
     }
     const name = r.n + (r.sub || '') + '. ' + r.text;
     l.append(el('span', 'sn', r.state === 'cur' ? '▶' : r.at ? '✓' : '·'), el('span', 'sx', name));
