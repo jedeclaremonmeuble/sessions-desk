@@ -29,6 +29,15 @@ describe('hook', () => {
     expect(w).toMatchObject({ sessionId: 'sess-1', chatId: '19:abc@thread.v2', messageId: String(SENT), sentAt: SENT, status: 'open' });
     expect(w.excerpt).toBe('Bonjour Camille 👋 Tu peux regarder ?');
   });
+  test('message long : extrait coupé, message entier gardé avec ses retours à la ligne ; court : pas de texte entier', () => {
+    const long = 'Bonjour Camille, ' + 'x'.repeat(250);
+    const w = waitFromHook(hook(`<p>${long}</p><p>Deuxième paragraphe ?</p><hr><p><sub><em>Suivi — Claude · session x</em></sub></p>`), SENT + 5)!;
+    expect(w.excerpt.length).toBe(200);
+    expect(w.full).toBe(`${long}
+Deuxième paragraphe ?`);
+    expect(waitFromHook(hook('<p>Une question ?</p>'), SENT + 5)!.full).toBeUndefined();
+    expect(summarize([w], true, SENT + 10).sessions['sess-1']![0]!.full).toBe(w.full);
+  });
   test('« sans réponse attendue » dans le pied ⇒ enregistré, mais pas attendu', () => {
     expect(waitFromHook(hook('<p>Merci !</p><hr><p><em>Suivi — Claude · sans réponse attendue</em></p>'), SENT)!.status).toBe('noreply');
     expect(noReplyExpected('SANS RÉPONSE ATTENDUE')).toBe(true);

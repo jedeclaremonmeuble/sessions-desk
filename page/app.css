@@ -114,6 +114,7 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 .twaits { margin-top:6px; font-size:calc(12px * var(--subk, 1)); display:flex; flex-direction:column; gap:2px; } .twaits[hidden] { display:none; }   /* display:flex l'emportait : les blocs vides (Étapes, Déploiement) s'affichaient en « Détails » */
 .twaits .tw { color:var(--ask); } .twaits .tw.rep { color:var(--done); } .twaits .tx { color:var(--mute); font-weight:400; }
 .tw.alert, .twaits .tw.alert { color:var(--waiting); font-weight:600; }
+.twaits .twfull { margin:2px 0 4px; font-weight:400; } .twaits .twfull > summary { cursor:pointer; color:var(--mute); width:max-content; } .twaits .twfull > .tx { white-space:pre-wrap; margin:4px 0 0 14px; padding-left:8px; border-left:2px solid var(--line); max-height:320px; overflow:auto; }
 /* Validations métier (lot 5) : ✅ tranchées, refus et « à préciser » distingués, retirées barrées. */
 .tw.val { color:var(--done); } .tw.val.ref { color:var(--waiting); } .tw.val.pre { color:var(--ask); }
 label.nf-mandate, label.nf-plan { display:flex; align-items:center; gap:6px; cursor:pointer; } label.nf-mandate input, label.nf-plan input { width:auto; margin:0; }

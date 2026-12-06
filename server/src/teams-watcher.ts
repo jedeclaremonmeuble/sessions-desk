@@ -170,6 +170,8 @@ export type WaitStatus = 'open' | 'replied' | 'injected' | 'taken-over' | 'super
 export interface Reply { id: string; at: number; from: string; text: string; files: string[]; /** Supprimée par son auteur après sa remise, et la session le sait. */ gone?: boolean }
 export interface Wait {
   v: 1; sessionId: string; chatId: string; messageId: string; sentAt: number; excerpt: string; cwd: string | null;
+  /** Le message en entier, retours à la ligne gardés, quand l'extrait le coupe (`fullText`) : la page le déplie. */
+  full?: string;
   status: WaitStatus; chatLabel?: string | null; replies?: Reply[]; repliedAt?: number; injectedAt?: number;
   /** TEAMS : dernière relecture des réponses déjà remises (corrigées ou supprimées depuis ? — `editedReplies`). */
   editCheckAt?: number;
@@ -229,7 +231,7 @@ export interface GraphMessage {
   body?: { contentType?: string; content?: string } | null; attachments?: { name?: string | null; contentUrl?: string | null; contentType?: string | null; content?: string | null }[] | null;
 }
 export interface SummaryWait {
-  messageId: string; chatId: string; chatLabel: string | null; status: 'open' | 'replied'; sentAt: number; excerpt: string; repliedAt: number | null; replyFrom: string | null; lastError: string | null;
+  messageId: string; chatId: string; chatLabel: string | null; status: 'open' | 'replied'; sentAt: number; excerpt: string; /** Message entier, quand l'extrait le coupe. */ full?: string; repliedAt: number | null; replyFrom: string | null; lastError: string | null;
   firstSentAt: number; reminders: number; next: { kind: Step['kind']; at: number } | null; alertedAt: number | null; snoozeUntil: number | null;
   channel?: 'mail' | 'ticket'; pendingSend?: boolean;
   /** Qui a vu la question — ticket : la note (absent : inconnu ; vide : personne) ; Teams : qui a réagi au message
@@ -364,6 +366,8 @@ export const noReplyExpected = (html: string): boolean => fold(htmlText(html)).i
 /** Corps sans le pied de suivi (tout ce qui suit le dernier <hr>), pour l'extrait affiché. */
 export const withoutFooter = (html: string): string => { const i = html.toLowerCase().lastIndexOf('<hr'); return i > 0 ? html.slice(0, i) : html; };
 export const clip = (s: string, n: number): string => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+/** Texte entier d'une attente, seulement quand l'extrait de 200 caractères le coupe (borné : un fichier d'attente reste petit). */
+export const fullText = (flat: string, lines: string): { full?: string } => (flat.length > 200 ? { full: clip(lines.replace(/\n{3,}/g, '\n\n').trim(), 8000) } : {});
 
 /** Id du message envoyé, lu dans la réponse de l'outil (« Message posted to chat.\nid: 1793084331324\n… »). */
 export function sentMessageId(toolResponse: unknown): string | null {
@@ -424,7 +428,7 @@ export function waitFromHook(hook: unknown, now: number): Wait | null {
   const sentAt = idMs > 1.5e12 && idMs < now + 3_600_000 ? idMs : now;
   return {
     v: 1, sessionId: h.session_id, chatId, messageId, sentAt, cwd: typeof h.cwd === 'string' ? h.cwd : null,
-    excerpt: clip(htmlText(withoutFooter(body)), 200), status: noReplyExpected(body) ? 'noreply' : 'open',
+    excerpt: clip(htmlText(withoutFooter(body)), 200), ...fullText(htmlText(withoutFooter(body)), htmlLines(withoutFooter(body))), status: noReplyExpected(body) ? 'noreply' : 'open',
   };
 }
 
@@ -587,7 +591,8 @@ export function mailWaitFromHook(hook: unknown, now: number, rnd?: number): Wait
   const respText = typeof h.tool_response === 'string' ? h.tool_response : JSON.stringify(h.tool_response ?? '');
   if (/^\s*"?\s*(error|erreur)\b/i.test(respText) || /\b(isError|"error")\b/.test(respText)) return null;
   const body = typeof input.body === 'string' ? input.body : typeof input.comment === 'string' ? input.comment : '';
-  const text = input.bodyType === 'html' || /<\w+[^>]*>/.test(body) ? htmlText(withoutFooter(body)) : body.replace(/\s+/g, ' ').trim();
+  const html = input.bodyType === 'html' || /<\w+[^>]*>/.test(body);
+  const text = html ? htmlText(withoutFooter(body)) : body.replace(/\s+/g, ' ').trim();
   const subject = typeof input.subject === 'string' ? input.subject : null;
   const mail: MailRef = { recordedAt: now, pendingSend: tool !== 'outlook_send_mail', subject };
   if (tool === 'outlook_send_mail') {
@@ -602,7 +607,7 @@ export function mailWaitFromHook(hook: unknown, now: number, rnd?: number): Wait
   }
   return {
     v: 1, sessionId: h.session_id, chatId: '', messageId: mailWaitKey(now, rnd), sentAt: now, cwd: typeof h.cwd === 'string' ? h.cwd : null,
-    excerpt: clip(text, 200), status: noReplyExpected(body) ? 'noreply' : 'open', channel: 'mail', mail,
+    excerpt: clip(text, 200), ...fullText(text, html ? htmlLines(withoutFooter(body)) : body.replace(/\r\n?/g, '\n')), status: noReplyExpected(body) ? 'noreply' : 'open', channel: 'mail', mail,
   };
 }
 
@@ -724,7 +729,7 @@ export function ticketTarget(ref: string, pattern: string): { id: string; ref: s
 export const ticketChat = (id: string): string => `ticket:${id}`;
 /** Attente sur un ticket. Clé numérique, comme pour un email (les boutons de la page valident ^\d+$). */
 export function ticketWait(sessionId: string, t: { id: string; ref: string }, excerpt: string, cwd: string | null, now: number, rnd?: number, status: WaitStatus = 'open'): Wait {
-  return { v: 1, sessionId, chatId: ticketChat(t.id), messageId: mailWaitKey(now, rnd), sentAt: now, cwd, excerpt: clip(excerpt, 200), status, channel: 'ticket', chatLabel: `ticket ${t.ref}`, ticket: { id: t.id, ref: t.ref } };
+  return { v: 1, sessionId, chatId: ticketChat(t.id), messageId: mailWaitKey(now, rnd), sentAt: now, cwd, excerpt: clip(excerpt, 200), ...fullText(excerpt, excerpt), status, channel: 'ticket', chatLabel: `ticket ${t.ref}`, ticket: { id: t.id, ref: t.ref } };
 }
 /** Hook PostToolUse d'un outil de notes déclaré → attente sur le ticket (null : autre outil, simulation, échec, note
  *  hors motif, aucun ticket dans l'entrée). Le ticket est la première valeur de l'entrée qui EST une référence. */
@@ -955,7 +960,7 @@ export function summarize(waits: Wait[], enabled: boolean, now: number, reminder
     const last = w.replies?.[w.replies.length - 1];
     const st = nextStep(w, cal);
     l.push({
-      messageId: w.messageId, chatId: w.chatId, chatLabel: w.chatLabel ?? null, status: w.status as 'open' | 'replied', sentAt: w.sentAt, excerpt: w.excerpt, repliedAt: w.repliedAt ?? null, replyFrom: last?.from ?? null, lastError: w.lastError ?? null,
+      messageId: w.messageId, chatId: w.chatId, chatLabel: w.chatLabel ?? null, status: w.status as 'open' | 'replied', sentAt: w.sentAt, excerpt: w.excerpt, ...(w.full ? { full: w.full } : {}), repliedAt: w.repliedAt ?? null, replyFrom: last?.from ?? null, lastError: w.lastError ?? null,
       firstSentAt: w.firstSentAt ?? w.sentAt, reminders: w.reminders ?? 0, next: st ? { kind: st.kind, at: st.at } : null, alertedAt: w.alertedAt ?? null, snoozeUntil: w.snoozeUntil ?? null,
       ...(w.channel === 'mail' ? { channel: 'mail' as const, pendingSend: !!w.mail?.pendingSend } : {}),
       ...(w.channel === 'ticket' ? { channel: 'ticket' as const, ...(w.ticket?.seen ? { seen: w.ticket.seen } : {}) } : {}),
