@@ -98,3 +98,14 @@ describe('« → session » sur une carte de la conversation', () => {
     expect(js).toContain('openBc({ from: it.key, text: cardQuote(Object.assign({ from: label(it) }, card), part) });');
   });
 });
+
+describe('message à plusieurs sessions en mode plan (📋 Plan, Ctrl+Alt+Entrée)', () => {
+  test('le message passe par planLine avant la confirmation, et un second essai forcé garde le mode plan', () => {
+    expect(js).toContain("const typed = withAttachments('bc', tx.value), text = plan ? planLine(typed) : typed;");
+    expect(js).toContain('return sendBc(true, plan); }');
+  });
+  test('le bouton et le raccourci envoient en mode plan', () => {
+    expect(js).toContain("pl.id = 'bc-plan'; pl.onclick = () => sendBc(false, true);");
+    expect(js).toContain('sendBc(false, e.altKey);');
+  });
+});
