@@ -12,6 +12,14 @@ const ID2 = '22222222-2222-4222-8222-222222222222';
 const FORM = { cwd: 'C:\\dev\\projet', prompt: '/cadrage HD-111111\nsuite', model: 'sonnet', branch: 'feat/x', tags: [{ axis: 'fonction', v: 'power-dial' }],
   attachments: [{ name: 'capture.png', path: 'C:\\up\\a.png', img: true, size: 2048 }] };
 
+describe('cleanDraft : poste visé', () => {
+  test('gardé quand c’est un nom de poste, absent sinon ; refusé s’il n’en a pas la forme', () => {
+    expect(cleanDraft({ prompt: 'x', host: 'portable' })).toMatchObject({ host: 'portable' });
+    for (const host of ['', undefined, null]) expect(cleanDraft({ prompt: 'x', host })).not.toHaveProperty('host');
+    for (const host of ['Portable', 'a b', 'x.example.com', '-x', 7, 'a'.repeat(64)]) expect(cleanDraft({ prompt: 'x', host }), String(host)).toMatch(/poste invalide|invalid machine/);
+  });
+});
+
 describe('cleanDraft', () => {
   test('formulaire complet : gardé tel quel, champs absents mis à vide', () => {
     expect(cleanDraft(FORM)).toEqual({ ...FORM, forkFrom: '', forkTitle: '', attachments: [{ name: 'capture.png', path: 'C:\\up\\a.png', img: true, size: 2048, pasted: 0 }] });

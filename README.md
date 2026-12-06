@@ -844,8 +844,9 @@ page does, and a click opens the session there.
   weekly quota already used by the account signed in there: choose one and the session starts
   there, in a terminal tab of that machine, in one of the folders it offers, with its starters, its account and its
   quota. The attachments of the first message are copied to that machine at launch, and the message names their
-  path there. Drafts stay on the machine you are on, and a fork starts on the machine that runs the session it
-  comes from: for a fork, open that machine's own page.
+  path there. A draft is kept on the machine you are on and remembers the machine and the folder it aimed at. A fork
+  or a child session starts on the machine that runs the session it comes from: from a session of another machine, the
+  form opens with that machine fixed, and the child sits under its mother in the list.
 - **Writing from one session to another** works across machines: "✉ Write to another session" (and the message to
   several sessions) lists the sessions of the other machines with their 🖧 badge, and the
   [`sd` command](#sessions-that-talk-to-each-other) reaches them too. Attachments of such a message are copied to the
@@ -853,9 +854,8 @@ page does, and a click opens the session there.
 - Nothing else is copied: transcripts, favourites and tags stay on the machine that runs the session.
 - No new secret and no new port: a peer answers only its owner, identified by `tailscale serve`, exactly as for a
   browser. What a machine refuses remotely it refuses through the relay too, and its configuration is never relayed.
-  Files attached to a reply are copied to that machine when the message is sent. Showing a session's tab, forking a
-  session, delegating to a child session, the delegation mandate and handing over to a colleague are done on that
-  machine's own page.
+  Files attached to a reply are copied to that machine when the message is sent. Showing a session's tab, the
+  delegation mandate and handing over to a colleague are done on that machine's own page.
 - A machine that is off or asleep simply has no session in the list; they come back as soon as it answers.
 - Keep the machines on close versions: a peer running an older server may not know a relayed route.
 

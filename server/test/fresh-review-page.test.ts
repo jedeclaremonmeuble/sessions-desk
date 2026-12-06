@@ -52,9 +52,12 @@ describe('actionsFor : le bouton', () => {
     expect(fr.actionsFor(sess()).find((a) => a.id === 'freshReview')!.label).toBe('🔎 Faire relire la PR par une session neuve');
     expect(ids(fr.actionsFor(sess({ status: 'busy', state: 'busy' })))).toContain('freshReview');
   });
-  test('absent sans PR, PR mergée, session fermée, d’un autre poste ou sans terminal', () => {
-    for (const it of [sess({ pr: null }), sess({ prInfo: { state: 'MERGED' } }), sess({ kind: 'closed' }), sess({ kind: 'peer' }), sess({ headless: true })])
+  test('absent sans PR, PR mergée, session fermée ou sans terminal', () => {
+    for (const it of [sess({ pr: null }), sess({ prInfo: { state: 'MERGED' } }), sess({ kind: 'closed' }), sess({ headless: true })])
       expect(ids(fr.actionsFor(it))).not.toContain('freshReview');
+  });
+  test('session d’un autre poste : proposé aussi — la session neuve est lancée sur son poste', () => {
+    expect(ids(fr.actionsFor(sess({ kind: 'peer', machine: 'portable' })))).toContain('freshReview');
   });
   test('à distance en lecture seule : il reste jouable — il ouvre un formulaire, que le serveur garde', () => {
     expect(fr.actionsFor(sess(), { remote: true, canWrite: false }).find((a) => a.id === 'freshReview')!.disabled).toBe(false);

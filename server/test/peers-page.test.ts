@@ -17,7 +17,7 @@ type Item = Record<string, unknown>;
 const page = new Function('const T = (fr, en) => fr;' + src + '\nreturn { isLive, sx, cmdKey, peerItems, badgeText, peerPage, peerHome, peerNote, actionsFor, hostOf, hostRows, newHosts, newBody, farRefs, hostQuota, hostLabel };')() as {
   hostQuota: (qs: unknown, now: number) => string; hostLabel: (name: string, quota: string) => string;
   farRefs: (refs: string, files: unknown) => string;
-  newHosts: (peers: unknown) => string[]; newBody: (host: string, f: Record<string, unknown>) => Record<string, unknown>;
+  newHosts: (peers: unknown) => string[]; newBody: (host: string, f: Record<string, unknown>, src?: boolean) => Record<string, unknown>;
   isLive: (it: unknown) => boolean; sx: (it: unknown, path: string) => string; cmdKey: (it: unknown) => string | number;
   peerItems: (peers: unknown, localIds: Set<string>) => Item[]; badgeText: (n: number) => string; peerPage: (self: unknown, it: unknown) => string | null; peerNote: (machine: string, hasPage: boolean) => { text: string; tip: string };peerHome: (self: unknown, name: unknown) => string;
   actionsFor: (it: object, ctx?: object) => { id: string; primary: boolean }[];
@@ -117,9 +117,38 @@ describe('« Nouvelle session » sur un autre poste', () => {
     expect(page.newHosts(peers)).toEqual(['portable']);
     for (const p of [undefined, null, [], [null], [{ ok: true }], [{ name: 'maison', ok: false }]]) expect(page.newHosts(p)).toEqual([]);
   });
-  test('ici : le formulaire tel quel ; ailleurs : ni dérivation ni brouillon', () => {
+  test('ici : le formulaire tel quel ; ailleurs : jamais le brouillon, et la session source seulement si elle tourne là-bas', () => {
     expect(page.newBody('', form)).toBe(form);
-    expect(page.newBody('portable', form)).toEqual({ cwd: 'C:\\work', prompt: 'bonjour', model: 'opus', branch: 'feat/x', tags: [{ axis: 'outil', v: 'x' }] });
+    const bare = { cwd: 'C:\\work', prompt: 'bonjour', model: 'opus', branch: 'feat/x', tags: [{ axis: 'outil', v: 'x' }] };
+    expect(page.newBody('portable', form)).toEqual(bare);
+    expect(page.newBody('portable', form, false)).toEqual(bare);
+    const src = page.newBody('portable', { ...form, forkFrom: A, parent: A, reportTo: A, draftId: 'd1' }, true);
+    expect(src).toEqual({ ...bare, forkFrom: A, parent: A, reportTo: A });
+    expect(page.newBody('portable', { ...form, forkFrom: '', parent: A, draftId: 'd1' }, true)).toEqual({ ...bare, forkFrom: '', parent: A });
+  });
+  test('sessions du poste d’une session source, et filiation de tous les postes', () => {
+    const fn = (name: string) => js.match(new RegExp('\\nfunction ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n'))![0];
+    const { sessionsOn, lineageAll } = new Function(fn('sessionsOn') + fn('lineageAll') + '\nreturn { sessionsOn, lineageAll };')() as { sessionsOn: (m: unknown, d: unknown) => unknown[]; lineageAll: (d: unknown) => Record<string, string> };
+    const d = { sessions: [{ sessionId: 'ici' }], lineage: { f1: 'm1' }, peers: [{ name: 'portable', ok: true, sessions: [{ sessionId: 'la-bas' }], host: { lineage: { f2: 'm2' } } }, { name: 'maison', ok: false, sessions: [{ sessionId: 'x' }], host: null }, null] };
+    expect(sessionsOn('', d)).toEqual([{ sessionId: 'ici' }]);
+    expect(sessionsOn(undefined, d)).toEqual([{ sessionId: 'ici' }]);
+    expect(sessionsOn('portable', d)).toEqual([{ sessionId: 'la-bas' }]);
+    for (const m of ['maison', 'inconnu']) expect(sessionsOn(m, d)).toEqual([]);
+    expect(sessionsOn('portable', null)).toEqual([]);
+    expect(lineageAll(d)).toEqual({ f1: 'm1', f2: 'm2' });
+    expect(lineageAll(null)).toEqual({});
+    expect(d.lineage).toEqual({ f1: 'm1' });
+  });
+  test('dériver, déléguer, faire relire la PR depuis une session d’ailleurs : le formulaire s’ouvre sur SON poste, qui reste fixé', () => {
+    expect(js).toContain("fork: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags, machine: it.machine || '' }),");
+    expect(js).toContain("note: true, report: true, machine: it.machine || '' }),");
+    expect(js).toContain("openNew(null, p, (it.git && it.git.top) || it.cwd, it.machine || '')");
+    expect(js).toContain("{ newHost = (fork && fork.machine) || host || ''; newCwdHost = newHost;");
+    expect(js).toContain('const hosts = pinned ? [pinned] : fork ? [] : newHosts(data && data.peers);');
+    expect(js).toContain('host.disabled = !!pinned;');
+    // La source ne part vers l'autre poste que si elle y tourne ; le dossier voulu ne vaut que sur son poste.
+    expect(js).toContain('!!(far && newFork && newFork.machine === far)))');
+    expect(js).toContain("(fork && fork.cwd && (fork.machine || '') === h ? fork.cwd : '')");
   });
   test('liste « Poste » : chaque poste avec la consommation hebdomadaire du compte connecté là-bas', () => {
     const NOW = 1_800_000_000_000, q = (over: object = {}) => ({ alias: 'moi@example.com', active: true, weeklyPct: 43.6, weeklyResetsAt: NOW + 864e5, ...over });
@@ -146,7 +175,8 @@ describe('« Nouvelle session » sur un autre poste', () => {
     expect(js).toMatch(/\nconst hx = path => sx\(newHost \? \{ machine: newHost \} : null, path\);\n/);
     for (const call of ["fetch(hx('/api/folders')", "fetch(hx('/api/commands'", "fetch(hx('/api/new')"]) expect(js, call).toContain(call);
     expect(js).not.toMatch(/fetch\('\/api\/new'/);
-    expect(js).toMatch(/function openNew\([^)]*\) \{ newHost = '';/);   // chaque ouverture repart de ce poste
+    // Chaque ouverture repart de ce poste, sauf demandée pour un autre : celui de la session source, ou celui qu'on lui nomme.
+    expect(js).toContain("function openNew(fork = null, prefill = null, cwd = null, host = '') { newHost = (fork && fork.machine) || host || '';");
   });
 });
 
@@ -246,11 +276,11 @@ describe('gestes', () => {
   test('barre d’actions : les gestes d’une session ouverte, par le relais — sauf son onglet et ce qui part de sa conversation ou d’un fichier d’ici', () => {
     const far = { kind: 'peer', key: A, machine: 'portable', status: 'idle', state: 'idle', pr: 12, prInfo: { state: 'OPEN' } };
     const l = page.actionsFor(far, { canWrite: true, team: true });
-    expect(l.map((a) => a.id)).toEqual(['copy', 'fav', 'folder', 'prFeedback', 'write', 'unread', 'later1h', 'later3h', 'laterDay', 'close', 'relaunch', 'handoff', 'handoffAuto', 'detach']);
+    expect(l.map((a) => a.id)).toEqual(['copy', 'fav', 'folder', 'delegate', 'fork', 'freshReview', 'prFeedback', 'write', 'unread', 'later1h', 'later3h', 'laterDay', 'close', 'relaunch', 'handoff', 'handoffAuto', 'detach']);
     expect(l.some((a) => a.primary)).toBe(false);
     // Les mêmes, moins ce qui reste sur la page de son poste.
     const here = page.actionsFor({ ...far, kind: 'open' }, { canWrite: true, team: true }).map((a) => a.id);
-    expect(here.filter((id) => !l.some((a) => a.id === id))).toEqual(['focus', 'delegate', 'fork', 'freshReview', 'delegation', 'transfer']);
+    expect(here.filter((id) => !l.some((a) => a.id === id))).toEqual(['focus', 'delegation', 'transfer']);
     expect(page.actionsFor({ ...far, status: 'busy', state: 'busy' }, { canWrite: true }).map((a) => a.id)).toContain('interrupt');
     expect(page.actionsFor({ ...far, done: true }, { canWrite: true }).map((a) => a.id)).toContain('seen');
     // Onglet introuvable : jamais dit d'une session d'ailleurs, et l'onglet n'y est pas le geste principal.
