@@ -1,7 +1,8 @@
 // TÂCHES PROGRAMMÉES D'UNE SESSION — une session peut se programmer elle-même du travail pour plus tard :
 //   · CronCreate (une fois ou récurrent) : son tool_result porte `toolUseResult` { id, recurring, durable, nextFireAt } ;
 //     CronDelete { id } l'annule ; une ligne « system » `scheduled_task_fire` (taskId) marque chaque déclenchement,
-//     après quoi une tâche « une fois » disparaît. Un récurrent expire de lui-même 7 jours après sa création.
+//     après quoi une tâche « une fois » disparaît. Un récurrent expire de lui-même : au bout de `maxAgeMs` quand le
+//     résultat le donne (30 jours depuis Claude Code 2.1.330), 7 jours après sa création sinon (versions d'avant).
 //   · ScheduleWakeup (boucle /loop) : un seul réveil en attente à la fois (`scheduledFor`), `stopped` l'annule.
 // Sauf `durable`, ces tâches vivent dans le PROCESS de la session : la fermer ou la relancer les annule. On rejoue
 // donc tout le transcript (pas seulement sa fin : l'opération est souvent programmée des heures avant) pour savoir ce
@@ -27,7 +28,14 @@ export interface Scheduled {
 const TOOLS = new Set(['CronCreate', 'CronDelete', 'ScheduleWakeup']);
 // Filtre grossier avant JSON.parse : appel d'un des trois outils, son résultat, ou un déclenchement.
 const USEFUL = /"name":"(?:CronCreate|CronDelete|ScheduleWakeup)"|"nextFireAt"|"scheduledFor"|"Cancelled job|"scheduled_task_fire"/;
-const RECURRING_TTL = 7 * 24 * 3600 * 1000;
+const DAY = 24 * 3600 * 1000;
+/** Durée de vie d'un récurrent d'après `maxAgeMs` du résultat de CronCreate, comme Claude Code la calcule : absent, 7
+ *  jours (tâche créée avant la 2.1.330) ; sinon cette durée, plafonnée à 30 jours — 0 ou illisible vaut le plafond. Pure. */
+export function recurringTtl(maxAgeMs: unknown): number {
+  if (maxAgeMs === undefined || maxAgeMs === null) return 7 * DAY;
+  const n = Number(maxAgeMs);
+  return Number.isFinite(n) && n > 0 ? Math.min(n, 30 * DAY) : 30 * DAY;
+}
 /** Une tâche « une fois » dont l'heure est passée depuis plus longtemps que ça sans trace de déclenchement : perdue. */
 const ONE_SHOT_GRACE = 15 * 60 * 1000;
 const WAKEUP_GRACE = 2 * 60 * 1000;
@@ -46,7 +54,7 @@ const ms = (v: unknown): number => { const t = Date.parse(String(v ?? '')); retu
  */
 export function pendingSchedules(lines: readonly string[], now: number, startedAt = 0): Scheduled[] {
   const calls = new Map<string, { name: string; input: J; at: number }>();
-  const jobs = new Map<string, Scheduled & { last: number }>();
+  const jobs = new Map<string, Scheduled & { last: number; ttl: number }>();
   let wakeup: Scheduled | null = null;
   for (const l of lines) {
     if (l.startsWith('{"type":"api-request')) continue;          // copies des messages envoyés à l'API : pas des faits
@@ -81,7 +89,7 @@ export function pendingSchedules(lines: readonly string[], now: number, startedA
         const next = Number(r.nextFireAt);
         jobs.set(id, {
           id, kind: 'cron', at: Number.isFinite(next) && next > 0 ? next : null, cron: str(call.input.cron) ?? str(r.humanSchedule),
-          recurring: r.recurring === true, durable: r.durable === true, prompt, since: call.at || at, last: 0,
+          recurring: r.recurring === true, durable: r.durable === true, prompt, since: call.at || at, last: 0, ttl: recurringTtl(r.maxAgeMs),
         });
       } else if (call.name === 'CronDelete') {
         const id = str(r.id) ?? str(call.input.id); if (id) jobs.delete(id);
@@ -96,10 +104,10 @@ export function pendingSchedules(lines: readonly string[], now: number, startedA
     }
   }
   const out: Scheduled[] = [];
-  for (const { last, ...job } of jobs.values()) {
+  for (const { last, ttl, ...job } of jobs.values()) {
     if (!job.durable && startedAt > 0 && job.since > 0 && job.since < startedAt) continue;
     if (job.recurring) {
-      if (job.since > 0 && now - job.since > RECURRING_TTL) continue;
+      if (job.since > 0 && now - job.since > ttl) continue;
       if (job.at === null || job.at <= Math.max(now, last)) job.at = job.cron ? nextCronFire(job.cron, Math.max(now, last)) : null;
     } else if (job.at !== null && job.at < now - ONE_SHOT_GRACE) continue;
     out.push(job);
