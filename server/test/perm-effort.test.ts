@@ -78,6 +78,16 @@ describe('page', () => {
     expect(permTagAct('bypassPermissions', false)).toBeNull();
     expect(permTagAct('default', false)).toBeNull();
   });
+  test('Maj+P dans la liste : la touche agit sur une session ouverte dans un terminal, sinon elle dit pourquoi', () => {
+    const planKeyWhy = new Function('const T = (fr, en) => fr;' + grab('planKeyWhy') + '; return planKeyWhy;')() as (s: unknown, write: boolean) => string;
+    expect(planKeyWhy({ live: true, headless: false, mode: 'bypassPermissions' }, true)).toBe('');
+    expect(planKeyWhy({ live: true, headless: false, mode: null }, true)).toBe('');   // mode pas encore connu : /plan part quand même
+    expect(planKeyWhy({ live: true, headless: false, mode: 'plan' }, true)).toMatch(/déjà en mode plan/);
+    expect(planKeyWhy({ live: false, headless: false, mode: 'default' }, true)).toMatch(/session ouverte/);
+    expect(planKeyWhy({ live: true, headless: true, mode: 'default' }, true)).toMatch(/session ouverte/);
+    expect(planKeyWhy({ live: true, headless: false, mode: 'default' }, false)).toMatch(/lecture seule/);
+    expect(planKeyWhy(null, true)).toMatch(/sélectionne/);
+  });
   test('effort : libellé connu, sinon le mot du transcript', () => {
     expect(effortLabel('medium')).toBe('effort moyen');
     expect(effortLabel('xhigh')).toBe('effort très élevé');
