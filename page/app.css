@@ -194,7 +194,9 @@ label.nf-mandate { display:flex; align-items:center; gap:6px; cursor:pointer; } 
 .pttab b { color:var(--ink); font-weight:600; margin-left:6px; font-variant-numeric:tabular-nums; } .pttab.none b { color:var(--mute); font-weight:400; }
 .pttab.on { background:var(--sel); color:var(--ink); border-color:var(--mute); } .pttab.pt-read:not(.none) b { color:var(--waiting); } .pttab.pt-ready:not(.none) b { color:var(--busy); }
 .pttools { margin-left:auto; display:flex; gap:6px; align-items:center; } .pttools .ptq { width:220px; max-width:100%; } .pttools .ptq, .pttools .ptord { font:inherit; font-size:calc(13px * var(--subk, 1)); padding:3px 8px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--ink); }
-@media (max-width: 820px) { .pttools { margin-left:0; flex-basis:100%; } .pttools .ptq { flex:1 1 0; width:auto; } }
+@media (max-width: 820px) { .pttools { margin-left:0; flex-basis:100%; min-width:0; } .pttools .ptq { flex:1 1 0; width:auto; min-width:0; } .pttools .ptord { flex:0 1 auto; min-width:0; max-width:50%; }
+  /* En-tête d'une session : titre, état, compteurs et « Tout fait » passent à la ligne au lieu de sortir de l'écran. */
+  .twaits.points.ptcard .vh { flex-wrap:wrap; row-gap:2px; } .twaits.points.ptcard .vh .ptn { white-space:normal; } }
 /* Sur l'écran « Points à traiter », une carte neutre par session. */
 .twaits.points.ptcard { margin:8px 0; max-width:1080px; font-size:calc(13px * var(--subk, 1)); gap:0; padding:0; border:1px solid var(--line); border-radius:8px; background:var(--card); overflow:hidden; }
 .twaits.points.ptcard .vh { display:flex; align-items:baseline; gap:6px; padding:5px 10px; background:color-mix(in srgb, var(--ink) 4%, transparent); color:var(--ink); } .twaits.points.ptcard .vh .tx { color:var(--mute); font-weight:400; }
@@ -535,7 +537,8 @@ mark { background:#fde68a; color:inherit; border-radius:2px; padding:0 1px; } @m
 .bcard .bt { font-weight:600; overflow-wrap:anywhere; } .bcard .bm { margin-top:4px; font-size:calc(12px * var(--subk, 1)); display:flex; flex-wrap:wrap; gap:4px; align-items:baseline; }
 .bcard .bm .tag { margin-left:0; white-space:normal; overflow-wrap:anywhere; max-width:100%; border-radius:10px; }   /* une étiquette longue revient à la ligne dans sa carte */
 .bcard .bs { margin-top:4px; color:var(--mute); font-size:calc(11px * var(--subk, 1)); }
-@media (max-width: 820px) { .board { grid-template-columns:repeat(5, 78vw); } }
+/* Téléphone : les colonnes s'empilent, chacune sous son en-tête — rien ne défile de côté. */
+@media (max-width: 820px) { .board { grid-template-columns:minmax(0, 1fr); overflow-x:visible; } .bcol { min-height:0; } }
 /* ── Colonne RÉDUITE (body.rail, posée par applyRail) : une bande étroite — déplier, nouvelle session, recherche, un
    compteur par état. body.peek : la colonne entière revient PAR-DESSUS le détail, sans le pousser, le temps d'y choisir.
    Jamais sur écran étroit : la liste y est déjà un écran à part. */
@@ -981,7 +984,6 @@ body.filewin #app, body.filewin #offline { display:none; }
   .tile { flex:1 1 calc(50% - 6px); min-width:0; }
   .keys { grid-template-columns:auto minmax(0, 1fr); }
   .achip { max-width:100%; } .qcard { flex-basis:100%; }
-  .board { grid-template-columns:repeat(5, 82vw); scroll-snap-type:x mandatory; } .bcol { scroll-snap-align:start; }
 }
 /* ── Fenêtre réduite sur ordinateur (zone étroite, souris) : la mise en page du téléphone (liste OU détail), mais pas
    ses cibles tactiles. Sans ce bloc, chaque bouton de l'en-tête (relances, ⤢, ↓ fin, onglets) prend 36 px de haut et
