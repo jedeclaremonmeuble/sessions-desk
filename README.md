@@ -691,13 +691,20 @@ the handoff by itself once the session is past the red threshold and has been id
 and no question waiting for you (when the "waits for the user?" judge is on, its verdict is awaited). A failed
 automatic handoff is not retried by itself. The setting moves to the fresh session.
 
-**Detach a subject** ("⑃ Detach a subject into a fresh session", in the actions of an idle session) is for a
+**Detach a subject** ("⑃ Detach a subject into a fresh session", in the actions of a session) is for a
 session that ended up carrying several subjects. You name one; the session writes a note on that subject only —
 where it stands, what is left, and what belongs to it (tickets, pull requests, branches, people a question was put
 to) — and a fresh session opens on it in the same folder, named after the subject. The original session is **not**
 closed: it keeps its other subjects and is told in one line that this one is no longer its concern. Tags and the
 favourite mark stay with it, and a detach is never started automatically. Both sessions show the link in their
 headers.
+
+A session that is working (or waiting on a question on screen) can be detached from too, without waiting for its
+turn to end: the fresh session then opens at once on a **copy** of the conversation (`claude --resume <id>
+--fork-session`) instead of a note, and takes over only the named subject. The copy stops in the middle of the
+current turn, so the fresh session first takes stock of the real state, and waits for you if that turn was about
+its subject. The original session goes on and is told, through a queued message read at the end of its turn, that
+the subject is no longer its concern.
 
 With the `teams` module, the dialog lists the discussion threads the session holds (a thread entrusted to it, one
 where it awaits an answer, its own thread, the request that opened it, the thread of a business question). The ones

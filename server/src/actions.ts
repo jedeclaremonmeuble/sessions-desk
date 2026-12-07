@@ -914,8 +914,10 @@ export class Actions {
    *  fichier. Le dossier n'a pas à figurer parmi ceux proposés : la session qui passe la main y tourne. `name` : son
    *  nom (`--name`, une ligne sans guillemet double : handoff.ts, sessionName) ; null, Claude Code la titre seul.
    *  `model` : son modèle (`--model`, handoff.ts, freshModel) ; null, le modèle par défaut. */
-  async startFresh(cwd: string, prompt: string, sid: string, name: string | null = null, model: string | null = null): Promise<string | null> {
+  async startFresh(cwd: string, prompt: string, sid: string, name: string | null = null, model: string | null = null, forkFrom: string | null = null): Promise<string | null> {
     if (!GUID.test(sid)) return T('identifiant de session invalide', 'invalid session id');
+    // Copie d'une conversation (sujet détaché d'une session au travail) : `--resume <id> --fork-session`, source intacte.
+    if (forkFrom !== null && !GUID.test(forkFrom)) return T('session source : identifiant invalide', 'source session: invalid id');
     if (!cwd || !isDir(cwd)) return T('dossier de lancement introuvable', 'launch folder not found');
     if (!this.posix && (cwd.includes(';') || cwd.includes('"'))) return semicolonRefused();
     if (this.d.trusted?.(cwd) === false) { const [fr, en] = UNTRUSTED_REFUSED(cwd); return T(fr, en); }
@@ -924,7 +926,7 @@ export class Actions {
     // Chaîne PowerShell entre apostrophes : seules les apostrophes sont à doubler, droites ET typographiques
     // (PowerShell lit ‘ ’ ‚ ‛ comme des apostrophes).
     const named = !name ? '' : this.posix ? ` --name ${shQuote(name)}` : ` --name '${name.replace(/['‘’‚‛]/g, (q) => q + q)}'`;
-    await this.#openTab(cwd, this.#withPrompt(`claude ${this.d.cfg.claudeArgs} --session-id ${sid}${model ? ` --model ${model}` : ''}${named}`, prompt));
+    await this.#openTab(cwd, this.#withPrompt(`claude ${this.d.cfg.claudeArgs} --session-id ${sid}${forkFrom ? ` --resume ${forkFrom} --fork-session` : ''}${model ? ` --model ${model}` : ''}${named}`, prompt));
     try { this.d.launches?.record({ cwd, worktree: false, prompt: prompt.trim(), sid }); } catch { /* surveillance seulement */ }
     return null;
   }

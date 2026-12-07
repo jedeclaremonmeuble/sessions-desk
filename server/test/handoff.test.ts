@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { autoDue, cannotStart, contextLevel, DEFAULT_CONTEXT, detachedLine, detachPrompt, detachResumePrompt, detachSubject, freshModel, HANDOFF_INSTALL, Handoffs, handoffPrompt, handoffSkill, nextStep, parseContextLevels, resumePrompt, sessionName, type Job } from '../src/handoff.ts';
+import { autoDue, cannotStart, contextLevel, DEFAULT_CONTEXT, detachedLine, detachForkPrompt, detachPrompt,detachResumePrompt, detachSubject, freshModel, HANDOFF_INSTALL, Handoffs, handoffPrompt, handoffSkill, nextStep, parseContextLevels, resumePrompt, sessionName, type Job } from '../src/handoff.ts';
 import { pickTitle, type Session } from '../src/state.ts';
 
 const NOW = 1_800_000_000_000;
@@ -255,6 +255,38 @@ describe('Handoffs : déroulé complet', () => {
     for (const v of ['', 'ab', 'x'.repeat(201), null, 3]) expect(detachSubject(v)).toBeNull();
     for (const p of [detachPrompt('/handoff', 'C:\\s\\a.md', 'les exports'), detachedLine('les exports', B)]) expect(p).not.toMatch(/[\r\n]/);
     expect(detachResumePrompt('C:\\s\\a.md', A, 'les exports')).toContain(`claude --resume ${A} --fork-session`);
+  });
+
+  test('sujet détaché d’une session au travail : copie de la conversation ouverte tout de suite, l’origine prévenue en file', async () => {
+    const chats = [{ id: '19:a@thread.v2', label: 'Camille MARTIN' }];
+    const { h, calls } = make('w');
+    h.deps.launchFork = async (cwd, prompt, sid, name, model, from) => { calls.push(['fork', cwd, prompt, sid, name, model, from]); return null; };
+    h.deps.send = async (pid, text, queue) => { calls.push(['send', pid, text, !!queue]); return null; };
+    const busy = (o: Record<string, unknown> = {}) => sess({ status: 'busy', ...o });
+    expect(cannotStart(busy(), [], true)).toBeNull();
+    expect(cannotStart(busy(), [])).toMatch(/pas inactive/);   // une passation de contexte, elle, attend le repos
+    expect(await h.start(busy(), false, 'les exports', chats)).toBeNull();
+    const j = h.jobs[0]!;
+    // Ni skill, ni note : la session neuve s'ouvre aussitôt sur la copie.
+    expect(calls.filter((c) => c[0] !== 'notify')).toEqual([['fork', 'C:\\code\\depot', detachForkPrompt(A, 'les exports', chats), B, 'les exports', null, A]]);
+    expect([j.stage, j.fork, j.file]).toEqual(['starting', true, '']);
+    expect(detachForkPrompt(A, 'les exports', chats)).toContain('« Camille MARTIN »');
+    // Session neuve apparue, origine devant une question à l'écran : la ligne attend.
+    await h.tick([busy({ status: 'waiting' }), sess({ sessionId: B, pid: 202 })]);
+    expect(j.stage).toBe('starting');
+    await h.tick([busy(), sess({ sessionId: B, pid: 202 })]);
+    expect(calls.filter((c) => c[0] !== 'notify').slice(-2)).toEqual([['part', A, B, ['19:a@thread.v2']], ['send', 101, detachedLine('les exports', B, chats, true), true]]);
+    expect(detachedLine('les exports', B, [], true)).toContain('copie de cette conversation');
+    expect([j.stage, j.note]).toEqual(['done', null]);
+  });
+
+  test('sujet détaché d’une session au travail : ouverture refusée ⇒ rien de noté ; sans lanceur de copie ⇒ refusé', async () => {
+    const { h } = make('x');
+    expect(await h.start(sess({ status: 'busy' }), false, 'les exports')).toMatch(/pas inactive/);
+    h.deps.launchFork = async () => 'dossier non approuvé';
+    expect(await h.start(sess({ status: 'busy' }), false, 'les exports')).toBe('dossier non approuvé');
+    expect(h.jobs).toEqual([]);
+    expect(cannotStart(sess({ status: 'shell' }), [], true)).toMatch(/pas inactive/);
   });
 
   test('bouton refusé (session au travail) : rien d’envoyé, rien de noté', async () => {

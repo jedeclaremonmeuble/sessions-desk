@@ -372,6 +372,16 @@ describe('passation : session neuve dans le dossier d’une session ouverte', ()
     expect(await a.startFresh(sain, 'reprends', SID, null, '-x')).toBe('modèle invalide');
     expect(calls).toHaveLength(1);
   });
+  test('copie d’une conversation (sujet détaché d’une session au travail) : --resume … --fork-session ; source invalide refusée', async () => {
+    const { a, calls } = make();
+    const SRC = '33333333-3333-4333-8333-333333333333';
+    expect(await a.startFresh(sain, 'reprends', SID, null, null, SRC)).toBeNull();
+    const m = /-EncodedCommand (\S+)$/.exec(calls[0]![1].args)!;
+    const script = Buffer.from(m[1]!, 'base64').toString('utf16le');
+    expect(script.endsWith(`; claude  --session-id ${SID} --resume ${SRC} --fork-session $p`)).toBe(true);
+    expect(await a.startFresh(sain, 'reprends', SID, null, null, 'x; calc')).toBe('session source : identifiant invalide');
+    expect(calls).toHaveLength(1);
+  });
 });
 
 describe('rappel des prompts (recall.ts)', () => {
