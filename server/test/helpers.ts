@@ -13,6 +13,16 @@ export const PAGE_DIR = existsSync(join(REPO, 'page')) ? join(REPO, 'page') : jo
 export const DRIVER_EXE = process.env.SD_DRIVER_EXE ?? join(REPO, '.build', 'driver', 'sessions-desk-driver.exe');
 
 export interface KeyEvent { at: number; vk: number; ch: string; ctrl: number }
+/** Codes que le pilote tape (ConScreen.cs) : 0 pour un caractère de texte, sinon une touche nommée de SendKeys. */
+const DRIVER_VK = new Set([0, 0x0d, 0x1b, 0x26, 0x28, 0x25, 0x27, 0x09, 0x20, 0x08]);
+/** États que le pilote pose (ENHANCED_KEY, SHIFT_PRESSED) : une touche PHYSIQUE porte aussi Ctrl, Alt ou un verrou
+ *  (NUMLOCK_ON…), que le pilote ne pose jamais. */
+const DRIVER_CTRL = 0x100 | 0x10;
+/** La touche vient-elle du pilote, et non du clavier de la machine qui fait tourner les tests (touche de volume, Ctrl
+ *  pressé pendant une passe CI) ? Une touche physique arrive dans la console de test qui a le focus. Pure. */
+export function fromDriver(k: KeyEvent): boolean {
+  return DRIVER_VK.has(k.vk) && (k.ctrl & ~DRIVER_CTRL) === 0;
+}
 export type Mode = 'empty' | 'suggestion' | 'draft';
 /** exe : autre exe que le pilote (ex. sa copie nommée claude.exe, pour passer pour une session) ; text : lignes affichées avant l'invite. */
 export interface ConsoleOpts { suggestion?: string; ttl?: number; exe?: string; text?: string; title?: string; noBanner?: boolean }
@@ -57,7 +67,7 @@ export class TestConsole {
   keys(): KeyEvent[] {
     const f = join(this.dir, 'keys.jsonl');
     if (!existsSync(f)) return [];
-    return readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as KeyEvent);
+    return readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as KeyEvent).filter(fromDriver);   // le clavier physique : écarté
   }
   typed(): string { return this.keys().map((k) => k.ch).join(''); }
 

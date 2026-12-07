@@ -3,7 +3,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { DriverClient, FocusCode, SendCode } from '../src/driver.ts';
-import { DRIVER_EXE, TestConsole } from './helpers.ts';
+import { DRIVER_EXE, fromDriver, TestConsole } from './helpers.ts';
 
 let c: DriverClient;
 const consoles: TestConsole[] = [];
@@ -16,6 +16,18 @@ async function open(...a: Parameters<typeof TestConsole.open>): Promise<TestCons
 }
 beforeAll(() => { c = new DriverClient({ exe: DRIVER_EXE, args: ['--test-ops'] }); });
 afterAll(() => { c.close(); for (const t of consoles) t.close(); });
+
+describe('touches relevées : celles du pilote seulement', () => {
+  // NON-RÉGRESSION (07/12/2026) : sur le runner CI, une touche de volume (vk 174, 175) ou Ctrl (vk 17) pressée sur la
+  // machine arrivait dans la console de test qui avait le focus, et faisait échouer une comparaison exacte.
+  const k = (vk: number, ctrl = 0, ch = '\0') => ({ at: 0, vk, ch, ctrl });
+  test('texte, Entrée et touches nommées du pilote : gardés', () => {
+    for (const e of [k(0, 0, 'é'), k(0x0d, 0, '\r'), k(0x28, 0x100), k(0x09, 0x10, '\t'), k(0x1b), k(0x08)]) expect(fromDriver(e), JSON.stringify(e)).toBe(true);
+  });
+  test('touches physiques : volume, Ctrl, lettre, ou touche nommée avec un verrou ou Ctrl — écartées', () => {
+    for (const e of [k(174), k(175), k(17, 0x08), k(0x41, 0, 'a'), k(0x0d, 0x20, '\r'), k(0x28, 0x120), k(0x09, 0x08)]) expect(fromDriver(e), JSON.stringify(e)).toBe(false);
+  });
+});
 
 describe('invite vide', () => {
   let t: TestConsole;
