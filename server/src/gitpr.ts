@@ -106,13 +106,14 @@ export function startGitRefresh(d: Dashboard, dirs: string[]): Promise<void> {
 
 /** Faut-il redemander cette PR ? Un état définitif (MERGED, CLOSED) n'est jamais redemandé — sauf une fois, quand son
  *  titre manque encore (relevé d'avant ce champ : il sert au sujet actuel d'une session, topic.ts), sauf une fois quand
- *  son niveau de risque n'a jamais été lu alors que le module « risk » est allumé (`risky`), et sauf une PR mergée
- *  dont la date de merge manque encore (relevé d'avant ce champ), pour celles dont on a besoin de la date (`dated` :
- *  les PR que des points attendent, point-prs.ts). Pure : testée. */
+ *  son niveau de risque n'a jamais été lu alors que le module « risk » est allumé (`risky`), ou lu sans ses critères
+ *  (relevé d'avant ce champ), et sauf une PR mergée dont la date de merge manque encore (relevé d'avant ce champ),
+ *  pour celles dont on a besoin de la date (`dated` : les PR que des points attendent, point-prs.ts). Pure : testée. */
 export function prRefreshDue(known: Record<string, unknown> | undefined, dated: boolean, risky = false): boolean {
   const st = String(known?.state ?? '').toUpperCase();
   if (known && !('title' in known)) return true;
   if (known && risky && !('risk' in known)) return true;
+  if (known && risky && known.risk && !Array.isArray((known.risk as { criteria?: unknown }).criteria)) return true;
   if (st === 'CLOSED') return false;
   if (st === 'MERGED') return dated && typeof known?.mergedAt !== 'number';
   return true;

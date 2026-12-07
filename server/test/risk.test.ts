@@ -37,7 +37,7 @@ describe('parseRisk', () => {
 
 describe('riskOf', () => {
   test('les trois niveaux, la ligne gardée telle qu’écrite', () => {
-    expect(riskOf(body('Risque : faible'), mod())).toEqual({ level: 'low', text: 'Risque : faible' });
+    expect(riskOf(body('Risque : faible'), mod())).toEqual({ level: 'low', text: 'Risque : faible', criteria: [] });
     expect(riskOf(body('Risque : moyen'), mod())!.level).toBe('medium');
     expect(riskOf(body('Risque : élevé'), mod())!.level).toBe('high');
   });
@@ -48,7 +48,7 @@ describe('riskOf', () => {
     expect(riskOf('Risque : faible\r\nautre', mod())!.level).toBe('low');
   });
   test('le mot commence le groupe : la suite est un commentaire', () => {
-    expect(riskOf(body('Risque : élevé (comportement d’un flag déjà allumé en prod)'), mod())).toEqual({ level: 'high', text: 'Risque : élevé (comportement d’un flag déjà allumé en prod)' });
+    expect(riskOf(body('Risque : élevé (comportement d’un flag déjà allumé en prod)'), mod())).toMatchObject({ level: 'high', text: 'Risque : élevé (comportement d’un flag déjà allumé en prod)' });
     expect(riskOf(body('Risque : faible, rien d’écrit en base'), mod())!.level).toBe('low');
   });
   test('un mot qui n’en commence qu’un autre ne compte pas', () => {
@@ -70,6 +70,44 @@ describe('riskOf', () => {
   });
   test('ligne gardée sur 200 caractères', () => {
     expect(riskOf('Risque : élevé ' + 'x'.repeat(400), mod())!.text).toHaveLength(200);
+  });
+});
+
+describe('critères de la grille (riskOf)', () => {
+  const full = [
+    '## Résumé', 'Corrige l’export des factures.', '',
+    '## Évaluation du risque', '',
+    'Risque : élevé', '',
+    '1. **Qui est touché si ça casse** : un parcours quotidien des agents (moyen).',
+    '2. **Retour arrière** : `git revert` rend l’état d’avant (faible).',
+    '3. **Effets de bord** : aucun appel nouveau ; rien de faiblement couvert.',
+    '4. **Zones sensibles** : un flag déjà allumé en prod : élevé d’office.',
+    '', '```plan', '{"gesture": "merge"}', '```', '',
+    'Refs HD-111111', '',
+    '## Recette', 'Pas d’effet à l’écran (faible).',
+  ].join('\n');
+  test('les lignes de la section, mise en forme effacée, chacune avec le niveau qu’elle dit', () => {
+    expect(riskOf(full, mod())!.criteria).toEqual([
+      { text: '1. Qui est touché si ça casse : un parcours quotidien des agents (moyen).', level: 'medium' },
+      { text: '2. Retour arrière : git revert rend l’état d’avant (faible).', level: 'low' },
+      { text: '3. Effets de bord : aucun appel nouveau ; rien de faiblement couvert.', level: null },
+      { text: '4. Zones sensibles : un flag déjà allumé en prod : élevé d’office.', level: 'high' },
+    ]);
+  });
+  test('un trait horizontal après la ligne du niveau clôt aussi la liste', () => {
+    expect(riskOf(body('Risque : faible', 'Retour arrière : revert', '---', 'Signature'), mod())!.criteria.map((c) => c.text)).toEqual(['Retour arrière : revert']);
+  });
+  test('le dernier mot rangé d’une ligne l’emporte', () => {
+    expect(riskOf(body('Risque : moyen', 'Effets de bord : élevé hors flag, faible sous flag éteint'), mod())!.criteria[0]!.level).toBe('low');
+  });
+  test('les lignes avant celle du niveau, dans la même section, en sont aussi', () => {
+    const r = riskOf(['## Évaluation du risque', 'Qui est touché : personne (faible)', 'Risque : faible'].join('\n'), mod())!;
+    expect(r.criteria).toEqual([{ text: 'Qui est touché : personne (faible)', level: 'low' }]);
+  });
+  test('sans titre : toute la description jusqu’au premier titre ; 10 critères au plus, 200 caractères chacun', () => {
+    const r = riskOf(['Risque : moyen', ...Array.from({ length: 15 }, (_, i) => `critère ${i} ` + 'x'.repeat(300))].join('\n'), mod())!;
+    expect(r.criteria).toHaveLength(10);
+    expect(r.criteria[0]!.text).toHaveLength(200);
   });
 });
 
@@ -101,7 +139,12 @@ describe('prRefreshDue avec le module « risk »', () => {
     expect(prRefreshDue({ ...closed, risk: null }, false, true)).toBe(false);
     expect(prRefreshDue({ ...closed, state: 'CLOSED' }, false, true)).toBe(true);
   });
+  test('niveau lu sans ses critères (relevé d’avant ce champ) : relu une fois', () => {
+    expect(prRefreshDue({ ...closed, risk: { level: 'high', text: 'Risque : élevé' } }, false, true)).toBe(true);
+    expect(prRefreshDue({ ...closed, risk: { level: 'high', text: 'Risque : élevé', criteria: [] } }, false, true)).toBe(false);
+  });
   test('module éteint : rien ne change', () => {
+    expect(prRefreshDue({ ...closed, risk: { level: 'high', text: '' } }, false, false)).toBe(false);
     expect(prRefreshDue(closed, false, false)).toBe(false);
     expect(prRefreshDue(closed, false)).toBe(false);
   });

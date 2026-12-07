@@ -1667,7 +1667,19 @@ When your sessions assess the risk of their own pull request — a section of it
 as `Risk: medium` —, the `risk` module turns that line into a gauge: ▰▱▱ low (green), ▰▰▱ medium (orange), ▰▰▰ high
 (red). It shows on the session's line (the bars alone in the simple view), next to the pull request in its header,
 and on its card of the board, while the pull request is open and once it is merged (one closed without merge has none). Its
-tooltip quotes the line it was read from.
+tooltip quotes the line it was read from, then lists the criteria of the assessment as the session answered them, each
+one with a small gauge of its own when it names a level:
+
+```
+Risk assessment written in the description of PR #42:
+« Risk: high »
+
+Criteria of the grid:
+▰▰▱ 1. Who is affected if it breaks: a daily screen of the support team (medium).
+▰▱▱ 2. Rollback: a plain revert restores the previous state (low).
+ ·   3. Side effects: none.
+▰▰▰ 4. Sensitive areas: changes a flag already on in production: high.
+```
 
 ```json
 "risk": {
@@ -1680,9 +1692,13 @@ tooltip quotes the line it was read from.
   italics, code, a bullet, a quote); the first line it matches decides. Its first group holds the level.
 - The level is the first word of that group (`high (touches billing)` is high), compared without case or accents
   with the words of `levels`. A word listed nowhere shows no gauge.
+- The criteria are the other non-empty lines of the section that holds that line: from the heading above it to the
+  next heading, or to the first code block or horizontal rule after it (a plan, a signature are not the assessment);
+  code blocks before it are left out. 10 lines at most. A criterion's level is the last word of `levels` it contains,
+  whole (`(medium)`, `high by default`).
 - The description is read with the state of the pull request (`gh pr view`, every 5 minutes while it is open), only
-  while the module is on, and is not kept: only the level is. A pull request merged before the module was turned on
-  is read once.
+  while the module is on, and is not kept: only the level and the criteria are. A pull request merged before the
+  module was turned on, or read before criteria were kept, is read once more.
 - How a session assesses the risk is up to your repository's instructions; the module only reads what they make it
   write.
 
