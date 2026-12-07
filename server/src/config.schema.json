@@ -403,6 +403,10 @@
                   "minimum": 0,
                   "maximum": 86400000,
                   "description": "How long the message waits before it is sent, so the owner can hold it from the page. Default 600000 (10 minutes)."
+                },
+                "holdWeekend": {
+                  "type": "boolean",
+                  "description": "A message whose sending time falls on a Saturday or a Sunday (Paris time) waits until Monday at calendar.dayStart. Default true."
                 }
               }
             },

@@ -1343,6 +1343,10 @@ the session never wrote in that chat (a first message), the chat is a meeting ch
 `delayTo` (`"*"`: every colleague of `inbound.domains`; `outbound.except` always wins), or the machine reads Teams
 through a hub. Off by default; the three settings are protected.
 
+Nothing leaves on a weekend: a message whose sending time falls on a Saturday or a Sunday (Paris time) waits until
+Monday at `calendar.dayStart` (9 a.m.), and the command says so. "Envoyer maintenant" still sends it at once.
+`outbound.holdWeekend: false` turns this off; it is protected like the rest of `outbound`.
+
 ### A mandate on a ticket
 
 A business validation is not a go: a session that gets a colleague's "yes" still waits for yours. A **mandate** is

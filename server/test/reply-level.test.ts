@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { defaultOutbound, delayedTo, loadWaits, outSend, type OutChat, type OutboundConfig } from '../src/teams-watcher.ts';
+import { defaultOutbound, delayedTo, loadWaits, outboundDue, outSend, parisAt, type OutChat, type OutboundConfig } from '../src/teams-watcher.ts';
 import { defaultInbound, flushReplies, holdReply, loadReplies, replyFoot, replyRoute, replySend, replyThreshold, setOwner, type GraphSend, type InboundConfig, type Summary } from '../src/teams-watcher.ts';
 
 setOwner('Alex');
@@ -120,7 +120,7 @@ describe('message sortant différé (« say send »)', () => {
     expect(delayedTo('quelquun@example.com', { delayTo: ['*'], except: [] }, ['interne.example.com'])).toBe(false);
     expect(delayedTo(LISTED, { delayTo: ['*', LISTED], except: [LISTED] }, ['example.com'])).toBe(false);
     expect(delayedTo(null, { delayTo: ['*'], except: [] }, ['example.com'])).toBe(false);
-    expect(defaultOutbound).toEqual({ delayTo: [], except: [], delayMs: 600_000 });
+    expect(defaultOutbound).toEqual({ delayTo: [], except: [], delayMs: 600_000, holdWeekend: true });
   });
   test('éteint par défaut, premier message, chat de réunion, poste sans envoi : brouillon, rien en file', async () => {
     wrote();
@@ -157,6 +157,32 @@ describe('message sortant différé (« say send »)', () => {
     expect(body.mentions).toHaveLength(2);   // fil de groupe : les deux collègues sont notifiés
     expect(loadReplies(dir, NOW + 600_000)[0]).toMatchObject({ state: 'sent', kind: 'out' });
     expect(loadWaits(dir).find((w) => w.messageId === String(NOW + 600_000))).toMatchObject({ sessionId: 'sess-1', chatId: CHAT, status: 'open' });
+  });
+  test('le week-end, rien ne part : le départ passe au lundi à l’heure d’ouverture (pur)', () => {
+    const fri = parisAt({ y: 2026, m: 12, d: 11 }, 23), sat = parisAt({ y: 2026, m: 12, d: 12 }, 10), sun = parisAt({ y: 2026, m: 12, d: 13 }, 23);
+    const mon9 = parisAt({ y: 2026, m: 12, d: 14 }, 9);
+    expect(outboundDue(fri, true)).toBe(fri);
+    expect(outboundDue(sat, true)).toBe(mon9);
+    expect(outboundDue(sun, true)).toBe(mon9);
+    expect(outboundDue(sat, true, { dayStart: 10 })).toBe(parisAt({ y: 2026, m: 12, d: 14 }, 10));
+    expect(outboundDue(sat, false)).toBe(sat);
+    // Heure d'été : un samedi de juillet passe au lundi 9 h de Paris, pas de UTC.
+    expect(outboundDue(parisAt({ y: 2026, m: 7, d: 4 }, 12), true)).toBe(Date.UTC(2026, 6, 6, 7));
+    // Un jour férié de semaine ne retient rien.
+    const xmas = parisAt({ y: 2026, m: 12, d: 25 }, 11);
+    expect(outboundDue(xmas, true)).toBe(xmas);
+  });
+  test('mis en file un vendredi soir dont le délai déborde sur samedi : il attend le lundi, et la commande le dit', async () => {
+    wrote();
+    const fri = parisAt({ y: 2026, m: 12, d: 11 }, 23) + 55 * 60_000;
+    const [code, out] = await outSend(dir, oc(), say(), fri, 'm1', ME, chat(one));
+    expect(code).toBe(0); expect(out).toContain('MIS EN FILE'); expect(out).toContain('il attend le lundi');
+    const mon9 = parisAt({ y: 2026, m: 12, d: 14 }, 9);
+    expect(loadReplies(dir, fri)[0]).toMatchObject({ id: 'm1', dueAt: mon9 });
+    expect(await flushReplies(dir, mon9 - 1, post)).toBe(0); expect(posted).toEqual([]);
+    expect(await flushReplies(dir, mon9, post)).toBe(1);
+    const [, off] = await outSend(dir, oc({ holdWeekend: false }), say({ text: 'autre' }), fri, 'm2', ME, chat(one));
+    expect(off).not.toContain('lundi'); expect(loadReplies(dir, fri).find((r) => r.id === 'm2')).toMatchObject({ dueAt: fri + 600_000 });
   });
   test('une nouvelle version remplace celle qui attendait ; la réponse d’une autre session dans ce chat reste', async () => {
     wrote(); wrote('sess-3');
