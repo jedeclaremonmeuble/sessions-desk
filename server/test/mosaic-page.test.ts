@@ -86,6 +86,27 @@ describe('mosaicTiles', () => {
     // Même date : départagées par la clé, pas par l'ordre d'arrivée.
     expect(keys(mosaicTiles([ses('z', 'ask', 7), ses('y', 'ask', 7)], [], NOW))).toEqual(['y', 'z']);
   });
+  test('propositions : session au repos déjà lue qui affiche une proposition 💡, après les sessions, avant le lanceur', () => {
+    const t = mosaicTiles([
+      run('run:1', { kind: 'go', text: 'go' }, { since: 1 }),
+      ses('i', 'idle', 30, { status: 'idle', suggestion: 'go merge #12' }), ses('s', 'shell', 20, { status: 'shell', suggestion: 'lance les tests' }),
+      ses('t', 'teams', 25, { status: 'idle', suggestion: 'ok, attends sa réponse' }), ses('p', 'sched', 26, { status: 'idle', suggestion: 'ok' }),
+      ses('d', 'done', 40, { status: 'idle', suggestion: 'go' }),
+    ], [], NOW);
+    expect(t.map((x: any) => [x.kind, x.key, x.state])).toEqual([
+      ['session', 'd', 'done'], ['sug', 's', 'shell'], ['sug', 't', 'teams'], ['sug', 'p', 'sched'], ['sug', 'i', 'idle'], ['run', 'run:1', 'ask'],
+    ]);
+    expect(t[1].text).toBe('réponse de s');
+  });
+  test('propositions : ni sans texte, ni remise à plus tard, ni au travail, ni automate, ni fermée', () => {
+    const t = mosaicTiles([
+      ses('vide', 'idle', 1, { status: 'idle', suggestion: '  ' }), ses('sans', 'idle', 2, { status: 'idle' }),
+      ses('tard', 'later', 3, { status: 'idle', suggestion: 'go' }), ses('trav', 'busy', 4, { status: 'busy', suggestion: 'go' }),
+      ses('auto', 'auto', 5, { status: 'idle', headless: true, suggestion: 'go' }), { kind: 'closed', key: 'f', state: 'closed', status: 'idle', since: 6, suggestion: 'go' },
+      ses('loin', 'idle', 7, { kind: 'peer', machine: 'poste-b', status: 'idle', suggestion: 'go' }),
+    ], [], NOW);
+    expect(t.map((x: any) => [x.kind, x.key])).toEqual([['sug', 'loin']]);
+  });
   test('une session masquée n’apparaît pas ; une réponse absente donne un texte vide', () => {
     const t = mosaicTiles([ses('m', 'done', 1, { hidden: true }), ses('v', 'done', 2, { reply: null })], [], NOW);
     expect(t.map((x: any) => [x.key, x.text])).toEqual([['v', '']]);
@@ -107,6 +128,8 @@ describe('filtre par sorte et tri (mosaicArrange, mosaicKindsToggle)', () => {
     expect(keys(mosaicArrange(tiles(), ['run'], 'kind'))).toEqual(['run:1', 'run:2']);
     expect(keys(mosaicArrange(tiles(), ['chat', 'session'], 'kind'))).toEqual(['b', 'a', 'chat:x', 'chat:y']);
     expect(mosaicArrange(tiles(), ['autre'], 'kind').length).toBe(6);
+    const withSug = tiles().concat(mosaicTiles([ses('p', 'idle', 3, { status: 'idle', suggestion: 'go' })], [], NOW));
+    expect(keys(mosaicArrange(withSug, ['sug'], 'kind'))).toEqual(['p']);
   });
   test('tri : plus ancienne attente d’abord ou plus récente d’abord, sortes mêlées ; même date : par la clé', () => {
     expect(keys(mosaicArrange(tiles(), [], 'old'))).toEqual(['run:1', 'chat:x', 'chat:y', 'b', 'run:2', 'a']);
