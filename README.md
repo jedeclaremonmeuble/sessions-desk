@@ -1507,6 +1507,10 @@ sessions by date. With the `search` module, the same box asks a [Typesense](http
 - punctuation separates words, so `111111` finds `HD-111111` and a file name finds its path;
 - when a word of the query is found nowhere, the others still answer.
 
+With or without that module, the index holds what was said — your messages and the agent's — and what the agent did:
+the commands it ran (`$ git push`) and the files it wrote (`✎ src/invoice.ts`), shown as 🔧 passages. What a tool
+printed is never indexed, and neither is a subagent's work.
+
 Sessions Desk neither installs nor starts Typesense. Run it yourself, for instance with Docker, published on the
 machine only and with a volume for its data:
 

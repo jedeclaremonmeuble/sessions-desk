@@ -9566,9 +9566,13 @@ function findEngine(r) {
   const why = { key: T('clé absente ou refusée', 'key missing or refused'), empty: T('index pas encore créé', 'index not created yet'), unreachable: T('serveur injoignable', 'server unreachable') }[r.fallback] || T('erreur du serveur', 'server error');
   return T(' · recherche locale (Typesense : ', ' · local search (Typesense: ') + why + ')';
 }
+// Qui a écrit un passage trouvé : la personne, l'agent, ou un appel d'outil (commande lancée, fichier écrit).
+function snipWho(role) {
+  return role === 'user' ? T('🧑 toi', '🧑 you') : role === 'tool' ? T('🔧 outil', '🔧 tool') : '🤖 Claude';
+}
 function snipEl(s, q) {
   const d = el('div', 'snip');
-  d.append(el('span', 'who', (s.role === 'user' ? T('🧑 toi', '🧑 you') : '🤖 Claude') + (s.at ? ' · ' + new Date(s.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '')), s.marks ? marked(s.text, s.marks) : highlight(s.text, q));
+  d.append(el('span', 'who', snipWho(s.role) + (s.at ? ' · ' + new Date(s.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '')), s.marks ? marked(s.text, s.marks) : highlight(s.text, q));
   return d;
 }
 function renderFind() {

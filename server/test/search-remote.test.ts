@@ -47,6 +47,7 @@ describe('ce qui part vers l\'index', () => {
     expect(d[1]!.text.length).toBe(TEXT_MAX);
     expect(d[2]!.text).toBe(`jeton ${REDACTED}`);
     expect(plain('l’un ‘et’ l\'autre')).toBe('l\'un \'et\' l\'autre');
+    expect(docsOf('poste', 'abc', ['T\ttool\t$ git status', 'T\tautre\tx'], 0).map((x) => x.role)).toEqual(['tool', 'assistant']);
   });
 });
 

@@ -87,6 +87,9 @@ export const plain = (s: string): string => s.replace(/[‘’ʼ]/g, "'");
 /** Longueur gardée d'un message : au-delà, la suite n'aide plus à retrouver une session. */
 export const TEXT_MAX = 8000;
 
+/** Rôle d'une ligne de l'index : la personne, l'agent, ou un appel d'outil (commande lancée, fichier écrit). */
+export const roleOf = (r: unknown): 'user' | 'assistant' | 'tool' => (r === 'user' || r === 'tool' ? r : 'assistant');
+
 /** Les lignes d'un <id>.txt (à partir de la ligne `from`) en documents. Une ligne qui ne se lit pas est sautée, son
  *  numéro reste pris : l'identifiant d'un document ne dépend que de sa place dans le fichier. */
 export function docsOf(machine: string, session: string, lines: string[], from: number): Doc[] {
@@ -94,7 +97,7 @@ export function docsOf(machine: string, session: string, lines: string[], from: 
   lines.forEach((l, i) => {
     const p = splitN(l, '\t', 3); if (p.length < 3 || !p[2]) return;
     const at = Date.parse(p[0]!);
-    out.push({ id: `${machine}.${session}.${from + i}`, session, machine, role: p[1] === 'user' ? 'user' : 'assistant', at: Number.isFinite(at) ? at : 0, n: from + i, text: plain(redact(p[2]!)).slice(0, TEXT_MAX) });
+    out.push({ id: `${machine}.${session}.${from + i}`, session, machine, role: roleOf(p[1]), at: Number.isFinite(at) ? at : 0, n: from + i, text: plain(redact(p[2]!)).slice(0, TEXT_MAX) });
   });
   return out;
 }
@@ -142,7 +145,7 @@ export function readGroups(body: unknown): { hits: RemoteHit[]; sessions: number
     const snippets = (g.hits ?? []).map((h) => {
       const m = marksOf(String(h.highlight?.text?.snippet ?? ''));
       const at = Number(h.document?.at) || 0;
-      return { at: at ? new Date(at).toISOString() : '', role: h.document?.role === 'user' ? 'user' : 'assistant', ...m };
+      return { at: at ? new Date(at).toISOString() : '', role: roleOf(h.document?.role), ...m };
     }).filter((s) => s.text);
     if (!snippets.length) continue;
     hits.push({ sessionId: id, count: Number(g.found) || snippets.length, last: snippets[0]!.at, snippets });
