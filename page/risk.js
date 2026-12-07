@@ -5,10 +5,10 @@
 // Le niveau vient de l'état de la PR (`it.prInfo.risk`), relu par le serveur avec elle (server/src/risk.ts).
 
 // riskGauge est PURE (testée par server/test/risk-page.test.ts) : ce que la jauge montre pour une session —
-// null tant que sa PR n'est pas ouverte, ou que sa description ne dit pas de niveau rangé. Une PR mergée ou fermée
-// n'en a plus : la décision est prise.
+// null sans PR ouverte ou mergée, ou quand sa description ne dit pas de niveau rangé. Une PR mergée garde le sien : ce
+// qui est parti en production, et à quel risque ; une PR fermée sans merge n'en a plus.
 function riskGauge(it) {
-  const p = it && it.pr ? it.prInfo : null, r = p && p.state === 'OPEN' ? p.risk : null;
+  const p = it && it.pr ? it.prInfo : null, r = p && (p.state === 'OPEN' || p.state === 'MERGED') ? p.risk : null;
   const n = r ? ['low', 'medium', 'high'].indexOf(r.level) + 1 : 0;
   if (!n) return null;
   return {
@@ -16,7 +16,7 @@ function riskGauge(it) {
     bars: '▰'.repeat(n) + '▱'.repeat(3 - n),
     text: n === 3 ? T('risque élevé', 'high risk') : n === 2 ? T('risque moyen', 'medium risk') : T('risque faible', 'low risk'),
     tip: T('Évaluation du risque écrite dans la description de la PR #' + it.pr, 'Risk assessment written in the description of PR #' + it.pr) + (r.text ? ' :\n« ' + r.text + ' »' : '')
-      + (p.draft ? T('\n(PR en brouillon : l’évaluation peut encore changer)', '\n(draft PR: the assessment may still change)') : ''),
+      + (p.state === 'MERGED' ? T('\n(PR mergée avec ce niveau)', '\n(PR merged at this level)') : p.draft ? T('\n(PR en brouillon : l’évaluation peut encore changer)', '\n(draft PR: the assessment may still change)') : ''),
   };
 }
 // La jauge en étiquette : `cls` = 'tw' sur la ligne d'une session (réduite à ses barres en vue épurée), 'tag' ailleurs.
