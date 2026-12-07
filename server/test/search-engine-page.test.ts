@@ -11,6 +11,7 @@ function extract(name: string, sig: string): (...a: unknown[]) => any {
 }
 const markParts = extract('markParts', 'text, marks');
 const findEngine = extract('findEngine', 'r');
+const snipWho = extract('snipWho', 'role');
 
 describe('markParts', () => {
   test('découpe le texte aux plages données, dans l’ordre', () => {
@@ -21,6 +22,12 @@ describe('markParts', () => {
     expect(markParts('abcdef', [[2, 2], [4, 99], [-1, 2], 'x', [0, 3], [1, 2]])).toEqual([['abc', true], ['def', false]]);
     expect(markParts('abc', null)).toEqual([['abc', false]]);
     expect(markParts('', [[0, 1]])).toEqual([]);
+  });
+});
+
+describe('snipWho', () => {
+  test('la personne, l’agent, un appel d’outil', () => {
+    expect([snipWho('user'), snipWho('assistant'), snipWho('tool'), snipWho(undefined)]).toEqual(['🧑 toi', '🤖 Claude', '🔧 outil', '🤖 Claude']);
   });
 });
 

@@ -76,8 +76,34 @@ export function autoTitle(cwd: string | null | undefined, tickets: string[]): st
 const ticketsOf = (tags: { axis: string; v: string }[] | null): string[] => (tags ?? []).filter((t) => t.axis === 'hd').map((t) => t.v);
 
 /** Format de l'index, noté par transcript dans le manifeste. À augmenter quand l'indexeur retient autre chose d'une
- *  même ligne (2 : les messages pris en cours de tour) : chaque poste relit alors ses transcripts, une fois. */
-export const INDEX_FORMAT = 2;
+ *  même ligne (2 : les messages pris en cours de tour ; 3 : les commandes lancées et les fichiers écrits) : chaque
+ *  poste relit alors ses transcripts, une fois. */
+export const INDEX_FORMAT = 3;
+
+/** Outils dont l'appel dit ce que la session a FAIT : une commande lancée, un fichier écrit. Le résultat d'un outil
+ *  n'est jamais indexé — c'est là que se trouvent les données lues, et le volume. */
+const RUN_TOOLS = new Set(['Bash', 'PowerShell']);
+const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+/** Longueur gardée d'une commande. */
+export const COMMAND_MAX = 1500;
+/** Ce que les appels d'outils d'une réponse donnent à chercher : « $ commande » et « ✎ chemin ». `seen` porte les
+ *  chemins déjà notés pour ce transcript dans la passe : un fichier modifié vingt fois de suite n'y est qu'une fois. */
+export function toolLines(content: unknown, seen: Set<string>): string[] {
+  const out: string[] = [];
+  if (!Array.isArray(content)) return out;
+  for (const b of content as { type?: unknown; name?: unknown; input?: Record<string, unknown> | null }[]) {
+    if (!b || b.type !== 'tool_use' || typeof b.name !== 'string' || !b.input || typeof b.input !== 'object') continue;
+    if (RUN_TOOLS.has(b.name)) {
+      const c = typeof b.input.command === 'string' ? netTrim(b.input.command.replace(/\s+/g, ' ')) : '';
+      if (c.length >= 2) out.push('$ ' + c.slice(0, COMMAND_MAX));
+    } else if (WRITE_TOOLS.has(b.name)) {
+      const raw = b.input.file_path ?? b.input.notebook_path;
+      const p = typeof raw === 'string' ? netTrim(raw.replace(/\s+/g, ' ')) : '';
+      if (p.length >= 2 && p.length <= 600 && !seen.has(p)) { seen.add(p); out.push('✎ ' + p); }
+    }
+  }
+  return out;
+}
 
 /** Un .norm gardé en mémoire : sa taille et sa date à la lecture, et ce que le manifeste disait alors de son transcript. */
 interface Cached { len: number; text: string; at: number; sig: number | undefined }
@@ -337,7 +363,7 @@ export class Search {
       } catch { continue; }
       const last = buf.lastIndexOf(10, got - 1);
       if (last < 0) continue;
-      const o: string[] = []; const nn: string[] = [];
+      const o: string[] = []; const nn: string[] = []; const written = new Set<string>();
       for (const l of buf.toString('utf8', 0, last + 1).split('\n')) {
         if (l.length < 20 || isRequestCopy(l) || l.includes('"isSidechain":true') || l.includes('"isMeta":true')) continue;
         const taken = maybeAbsorbed(l);   // message pris en cours de tour : pas de ligne « user », une pièce
@@ -360,6 +386,7 @@ export class Search {
             if (t.length < 2 || /^(<local-command|<system-reminder|<command-name>|Caveat:|\[Request interrupted)/i.test(t)) continue;
             o.push(`${ts}\t${role}\t${t}`); nn.push(norm(t));
           }
+          if (role === 'assistant') for (const t of toolLines(c, written)) { o.push(`${ts}\ttool\t${t}`); nn.push(norm(t)); }
         } catch { /* ligne cassée */ }
       }
       // File.WriteAllLines / AppendAllLines : une ligne = texte + CRLF.

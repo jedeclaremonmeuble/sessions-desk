@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { autoTitle, INDEX_FORMAT, Search, worksOn } from '../src/search.ts';
+import { autoTitle, COMMAND_MAX, INDEX_FORMAT, Search, toolLines, worksOn } from '../src/search.ts';
 import type { Dashboard } from '../src/state.ts';
 
 let dir = '';
@@ -141,6 +141,32 @@ describe('indexation des transcripts', () => {
       '2026-11-18T08:00:00.000Z\tuser\tpris en cours de tour',
       '2026-11-18T08:00:00.000Z\tuser\tavec une capture',
     ]);
+  });
+  it('les commandes lancées et les fichiers écrits sont indexés, jamais le résultat d\'un outil ni un sous-agent', async () => {
+    const projects = join(dir, 'projects'), index = join(dir, 'index');
+    mkdirSync(join(projects, 'p'), { recursive: true });
+    const says = (content: unknown[], more: Record<string, unknown> = {}): string => JSON.stringify({ type: 'assistant', timestamp: 'T', message: { content }, ...more });
+    const use = (name: string, input: unknown): unknown => ({ type: 'tool_use', id: 'x', name, input });
+    writeFileSync(join(projects, 'p', 'abc.jsonl'), [
+      says([{ type: 'text', text: 'Je regarde.' }, use('Bash', { command: 'git   status\n --short' }), use('Read', { file_path: 'C:/x/lu.ts' })]),
+      JSON.stringify({ type: 'user', timestamp: 'T', message: { content: [{ type: 'tool_result', tool_use_id: 'x', content: 'sortie de la commande' }] } }),
+      says([use('Edit', { file_path: 'C:/x/src/facture.ts' }), use('Edit', { file_path: 'C:/x/src/facture.ts' }), use('Write', { file_path: 'C:/x/notes.md' }), use('PowerShell', { command: 'npm test' })]),
+      says([use('Bash', { command: 'chez un sous-agent' })], { isSidechain: true }),
+    ].join('\n') + '\n', 'utf8');
+    const s = new Search({ sf: () => index, projectsDir: projects } as unknown as Dashboard);
+    await s.index();
+    expect(readFileSync(join(index, 'abc.txt'), 'utf8').split('\r\n').filter(Boolean)).toEqual([
+      'T\tassistant\tJe regarde.', 'T\ttool\t$ git status --short', 'T\ttool\t✎ C:/x/src/facture.ts', 'T\ttool\t✎ C:/x/notes.md', 'T\ttool\t$ npm test',
+    ]);
+    expect((await s.searchDir(['facture.ts'])).map((h) => h.id)).toEqual(['abc']);
+    expect(await s.searchDir(['sortie'])).toEqual([]);
+  });
+  it('toolLines : une commande est coupée, une entrée mal formée ne donne rien', () => {
+    const seen = new Set<string>();
+    expect(toolLines([{ type: 'tool_use', name: 'Bash', input: { command: 'x'.repeat(COMMAND_MAX + 10) } }], seen)[0]!.length).toBe(COMMAND_MAX + 2);
+    expect(toolLines([{ type: 'tool_use', name: 'Bash', input: { command: 7 } }, { type: 'tool_use', name: 'Write', input: null }, { type: 'tool_use', name: 'Bash' }, null, { type: 'text', text: '$ faux' }], seen)).toEqual([]);
+    expect(toolLines('texte seul', seen)).toEqual([]);
+    expect(toolLines([{ type: 'tool_use', name: 'NotebookEdit', input: { notebook_path: 'C:/x/a.ipynb' } }], seen)).toEqual(['✎ C:/x/a.ipynb']);
   });
   it('un transcript indexé sous un ancien format est relu en entier, une fois ; ensuite seule la suite est lue', async () => {
     const projects = join(dir, 'projects'), index = join(dir, 'index'), file = join(projects, 'p', 'abc.jsonl');
