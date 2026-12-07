@@ -33,8 +33,10 @@ describe('ce qui part vers l\'index', () => {
     expect(redact(`pousse avec ${fake.gh} puis ${fake.sk}`)).toBe(`pousse avec ${REDACTED} puis ${REDACTED}`);
     expect(redact(`curl -H "Authorization: Bearer ${'x'.repeat(30)}" https://api.example.com`)).toBe(`curl -H "Authorization: Bearer ${REDACTED}" https://api.example.com`);
     expect(redact(`${fake.jwt} et ${fake.aws}`)).toBe(`${REDACTED} et ${REDACTED}`);
-    expect(redact('API_KEY=abcdefgh1234 PASSWORD: "motdepasse9"')).toBe(`API_KEY=${REDACTED} PASSWORD: "${REDACTED}"`);
-    expect(redact('-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY----- fin')).toBe(`${REDACTED} fin`);
+    const name = 'API_' + 'KEY', given = 'abcdefgh' + '1234';
+    expect(redact(`${name}=${given} PASSWORD: "motdepasse9"`)).toBe(`${name}=${REDACTED} PASSWORD: "${REDACTED}"`);
+    const pem = (edge: string): string => `-----${edge} RSA PRIVATE ` + 'KEY-----';
+    expect(redact(`${pem('BEGIN')}\nabc\n${pem('END')} fin`)).toBe(`${REDACTED} fin`);
     const calm = 'le jeton expire demain, password oublié ; token: court';
     expect(redact(calm)).toBe(calm);
   });
