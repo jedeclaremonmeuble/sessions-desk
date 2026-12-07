@@ -720,7 +720,15 @@ const quotas = () => { const signed = signedIn(data && data.quota, data && data.
   return quotaWithPeers(data && data.quota, data && data.peers).map(q => ({ ...quotaView(q, Date.now()), ...acctLook(q.alias), hosts: hostsOfAccount(q, signed) })); };
 // Nom d'un poste pour l'affichage : celui-ci est dit « ce poste » quand son nom est inconnu.
 const signedName = h => h.name || T('ce poste', 'this machine');
-const liveHosts = v => (v.hosts || []).filter(h => !h.at);
+// Les postes d'un compte pour le bandeau : ceux lus en direct d'abord, puis ceux qui ne répondent plus, avec l'âge de
+// leur dernier relevé (« julien-1 (45 min) »). PURE (testée) : (postes de hostsOfAccount, maintenant) → { text, tip } ;
+// '' sans poste.
+function hostsLine(hs, now) {
+  const name = h => h.name || T('ce poste', 'this machine'), age = h => leftFr(now - h.at);
+  const live = (hs || []).filter(h => !h.at), old = (hs || []).filter(h => h.at);
+  return { text: [...live.map(name), ...old.map(h => name(h) + ' (' + age(h) + ')')].join(', '),
+    tip: [...live.map(name), ...old.map(h => name(h) + T(' — au dernier relevé, il y a ' + age(h) + ' (ne répond plus)', ' — at its last reading, ' + age(h) + ' ago (not answering)'))].join(', ') };
+}
 // TOUS COMPTES : un pourcentage global n'a pas de sens quand chaque compte a sa remise. Deux grandeurs en ont un :
 // - la MARGE : ce qui reste à chaque compte divisé par le temps jusqu'à sa remise, additionné (en % d'un compte par jour) ;
 // - la SIMULATION sur une semaine au rythme actuel : on puise d'abord dans le compte dont la remise vient le plus tôt (ce
@@ -1211,7 +1219,7 @@ function renderQuota() {
   const known = all.some(v => v.active), wait = all.find(v => v.active && !v.ok);   // compte connecté pas encore mesuré
   const named = v => vs.length > 1 || (known && !v.active);                       // le nom dès qu'un relevé n'est pas celui des sessions
   const sm = suggestionMode(data && data.quota, data && data.promptSuggestion, Date.now());
-  const sig = (wait ? 'wait:' + wait.alias + ':' + wait.name + wait.color + ':' + wait.status + '|' : '') + vs.map(v => [v.alias, v.name, v.color, v.pct, v.level, v.fullAt, v.stale, Math.round(v.elapsed || 0), v.reset ? leftFr(v.reset - Date.now()) : '', v.models.map(m => m.name + '=' + m.pct + m.level).join(','), liveHosts(v).map(signedName).join(',')].join(':')).join('|') + '|' + (sm ? sm.text + sm.back : '');
+  const sig = (wait ? 'wait:' + wait.alias + ':' + wait.name + wait.color + ':' + wait.status + '|' : '') + vs.map(v => [v.alias, v.name, v.color, v.pct, v.level, v.fullAt, v.stale, Math.round(v.elapsed || 0), v.reset ? leftFr(v.reset - Date.now()) : '', v.models.map(m => m.name + '=' + m.pct + m.level).join(','), hostsLine(v.hosts, Date.now()).text].join(':')).join('|') + '|' + (sm ? sm.text + sm.back : '');
   const sw = switchHintNow(), plan = quotaPlanNow(), pc = plan ? planChip(plan, Date.now()) : null;
   const sigA = sig + '|' + vs.map(v => v.active ? 1 : 0).join('') + '|' + (sw ? switchText(sw) + (canWrite ? 'w' : 'r') : '') + '|' + (pc ? pc.text + pc.tip : '')           // compte connecté : la mise en avant suit la bascule /login
     + '|' + (quotaProbeOk() ? (quotaProbeBusy() ? 'p1' : 'p0') : '');
@@ -1227,9 +1235,9 @@ function renderQuota() {
     const qx = el('span', 'qx' + (v.fullAt ? ' warn' : ''));
     // Les postes où ce compte est connecté en ce moment : à droite, devant le compte à rebours — cette colonne ne se
     // tronque pas, c'est le nom du compte qui cède la place (il est dans l'infobulle).
-    { const hs = liveHosts(v); if (hs.length && (named(v) || (data.peers || []).length)) {
-      qx.append(el('span', 'qh', '🖧 ' + hs.map(signedName).join(', ') + (info ? ' · ' : '')));
-      d.title += T('\nConnecté sur : ', '\nSigned in on: ') + hs.map(signedName).join(', '); } }
+    { const hl = hostsLine(v.hosts, Date.now()); if (hl.text && (named(v) || (data.peers || []).length)) {
+      qx.append(el('span', 'qh', '🖧 ' + hl.text + (info ? ' · ' : '')));
+      d.title += T('\nConnecté sur : ', '\nSigned in on: ') + hl.tip; } }
     qx.append(info);
     if (v.reset && !v.expired) qx.title = T('Remise du quota ', 'Quota reset ') + atFr(v.reset) + (v.fullAt ? T(' · 100 % atteint ', ' · 100% reached ') + atFr(v.fullAt) : '');
     const main = el('div', 'qcell'); main.append(txt, qx, quotaBar(v)); d.append(main);

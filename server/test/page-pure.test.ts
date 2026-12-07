@@ -185,6 +185,19 @@ describe('signedIn, hostsOfAccount', () => {
   });
 });
 
+describe('hostsLine', () => {
+  const { hostsLine } = load('const leftFr = ms => Math.round(ms / 60000) + \' min\';\n' + grab('hostsLine'), ['hostsLine']);   // leftFr tient sur deux lignes : substitut
+  test('les postes en direct d’abord, puis ceux qui ne répondent plus avec l’âge de leur dernier relevé', () => {
+    const hs = [{ name: 'poste-c', at: NOW - 45 * MIN }, { name: '', self: true, at: 0 }, { name: 'poste-b', at: 0 }];
+    expect(hostsLine!(hs, NOW)).toEqual({ text: 'ce poste, poste-b, poste-c (45 min)',
+      tip: 'ce poste, poste-b, poste-c — au dernier relevé, il y a 45 min (ne répond plus)' });
+  });
+  test('aucun poste : rien', () => {
+    expect(hostsLine!([], NOW).text).toBe('');
+    expect(hostsLine!(undefined, NOW).text).toBe('');
+  });
+});
+
 describe('quotaPlan', () => {
   const { quotaPlan } = load(grabConst('WEEK') + grab('quotaPlan'), ['quotaPlan']);
   const acc = (alias: string, pct: number, inDays: number, o: Record<string, unknown> = {}) =>
