@@ -656,6 +656,8 @@ h2.ibx-h { margin-top:22px; scroll-margin-top:12px; } .isub { margin:12px 0 4px;
 .irow .id { color:var(--mute); font-size:calc(12px * var(--subk, 1)); margin-top:3px; overflow-wrap:anywhere; } .irow .id.why { color:var(--ink); font-size:13px; } .irow .io { color:var(--ink); font-size:calc(12px * var(--subk, 1)); margin-top:3px; overflow-wrap:anywhere; }
 details.ibx-more { margin:8px 0; } details.ibx-more > summary { cursor:pointer; color:var(--mute); margin-bottom:6px; width:max-content; max-width:100%; }
 .tag.dep-live { color:var(--done); } .tag.dep-rolling { color:var(--busy); } .tag.dep-pending { color:var(--ask); }
+/* Jauge du niveau de risque d'une PR (module « risk », page/risk.js) : vert, orange, rouge. */
+.tw.risk, .tag.risk { white-space:nowrap; } .tw.risk.low, .tag.risk.low { color:var(--busy); } .tw.risk.medium, .tag.risk.medium { color:var(--ask); font-weight:600; } .tw.risk.high, .tag.risk.high { color:var(--waiting); font-weight:700; }
 .lfilter { width:100%; max-width:520px; margin:0 0 8px; padding:6px 10px; font:inherit; color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:6px; }
 .lruns { display:flex; flex-direction:column; gap:6px; }
 .lrun { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--c); border-radius:6px; padding:7px 12px; }

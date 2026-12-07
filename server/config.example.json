@@ -172,6 +172,14 @@
       ],
       "everyMinutes": 5
     },
+    "risk": {
+      "line": "^Risk\\s*:\\s*(.+)$",
+      "levels": {
+        "low": ["low"],
+        "medium": ["medium"],
+        "high": ["high"]
+      }
+    },
     "tracking": {
       "command": [
         "python",

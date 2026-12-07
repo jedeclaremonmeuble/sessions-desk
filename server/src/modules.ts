@@ -133,6 +133,10 @@
 //   sessions concernent, lu sur la sortie d'une commande du poste (flags.ts) : la fiche d'une session les montre par
 //   environnement, sa ligne signale un flag absent de l'outil. Lecture seule ; rechargé à chaud.
 //
+// - risk : `{ "line": "^Risque\s*:\s*(.+)$", "levels": { "low": ["faible"], "medium": ["moyen"], "high": ["élevé"] } }` —
+//   le niveau de risque qu'une session a écrit dans la description de sa pull request (risk.ts) : une jauge sur sa
+//   ligne, dans sa fiche et sur le tableau, tant que la PR est ouverte. Lecture seule ; rechargé à chaud.
+//
 // - tracking : `{ "command": ["python", "C:\outils\suivi.py"], "everyMinutes": 10 }` — les tableaux de suivi de ce que
 //   les sessions ont livré (indicateurs, lien), lus sur la sortie d'une commande du poste (tracking.ts) : la fiche d'une
 //   session les montre, sa ligne porte une pastille. Lecture seule ; rechargé à chaud.
@@ -159,6 +163,7 @@ import { parseTeam, type TeamModule } from './team.ts';
 import { parseEnvironments, type EnvironmentsModule } from './environments.ts';
 import { parseAidlc, type AidlcModule } from './aidlc.ts';
 import { parseFlags, type FlagsModule } from './flags.ts';
+import { parseRisk, type RiskModule } from './risk.ts';
 import { parseTracking, type TrackingModule } from './tracking.ts';
 import { parseEvents, type EventEntry } from './events.ts';
 import { parsePush, type PushModule } from './push.ts';
@@ -249,6 +254,8 @@ export interface Modules {
   aidlc: AidlcModule | null;
   /** État des feature flags que les sessions concernent, lu sur la sortie d'une commande du poste (flags.ts). */
   flags: FlagsModule | null;
+  /** Niveau de risque écrit dans la description des pull requests des sessions (risk.ts). */
+  risk: RiskModule | null;
   /** Tableaux de suivi de ce que les sessions ont livré, lus sur la sortie d'une commande du poste (tracking.ts). */
   tracking: TrackingModule | null;
   /** Commandes du poste lancées quand le serveur notifie (events.ts) ; liste vide : module éteint. */
@@ -258,11 +265,11 @@ export interface Modules {
   /** Outils en ligne de commande dont la connexion est vérifiée (connections.ts) ; liste vide : module éteint. */
   connections: ConnectionDef[];
 }
-export const NO_MODULES: Modules = { launcher: null, teams: false, notion: false, logos: {}, tickets: null, quota: null, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: null, flags: null, tracking: null, events: [], push: null, connections: [] };
+export const NO_MODULES: Modules = { launcher: null, teams: false, notion: false, logos: {}, tickets: null, quota: null, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: null, flags: null, risk: null, tracking: null, events: [], push: null, connections: [] };
 
 /** Ce que la page reçoit (`/api/state.modules`) : allumé ou non, jamais un chemin. */
 export const modulesView = (m: Modules): Record<string, boolean> =>
-  ({ launcher: !!m.launcher, teams: m.teams, notion: m.notion, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, gestures: !!m.gestures, workflows: !!m.workflows, team: !!m.team, environments: !!m.environments, aidlc: !!m.aidlc, flags: !!m.flags, tracking: !!m.tracking, events: m.events.length > 0, push: !!m.push, connections: m.connections.length > 0 });
+  ({ launcher: !!m.launcher, teams: m.teams, notion: m.notion, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, gestures: !!m.gestures, workflows: !!m.workflows, team: !!m.team, environments: !!m.environments, aidlc: !!m.aidlc, flags: !!m.flags, risk: !!m.risk, tracking: !!m.tracking, events: m.events.length > 0, push: !!m.push, connections: m.connections.length > 0 });
 
 export interface PathEnv { home: string; localAppData: string; temp: string }
 
@@ -358,6 +365,7 @@ export function parseModules(raw: unknown, env: PathEnv): Modules {
   out.environments = parseEnvironments(m.environments);
   out.aidlc = parseAidlc(m.aidlc);
   out.flags = parseFlags(m.flags);
+  out.risk = parseRisk(m.risk);
   out.tracking = parseTracking(m.tracking);
   out.events = parseEvents(m.events);
   out.push = parsePush(m.push);

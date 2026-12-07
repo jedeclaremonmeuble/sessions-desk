@@ -100,6 +100,7 @@ longer explanations.
 | `aidlc` | For a session working under [AI-DLC](#sessions-under-ai-dlc): its stage, its plan and its deliverables |
 | `flags` | The state of the [feature flags](#feature-flags-of-a-session) a session concerns, per environment |
 | `tracking` | The [tracking boards](#tracking-boards-of-a-session) of what a session delivered: the indicators that tell whether it works |
+| `risk` | The [risk level](#risk-level-of-a-pull-request) a session wrote in the description of its pull request, as a gauge |
 | `gestures` | The [engaging gestures](#gestures-journal) a session made that you did not ask for |
 | `team` | [Team handover](#team-handover) |
 | `events` | [Commands on events](#commands-on-events) |
@@ -941,6 +942,7 @@ machine itself, never remotely.
 | `environments` | The test environment set up for a session's branch, in the session's sheet: its name, its slot, when it expires, its addresses and whatever else your tooling says about it | `command`: the program and its arguments, run by the server; it prints the list as JSON (format below) · `everyMinutes` (default 5) |
 | `aidlc` | For a session working under AI-DLC: a tag with its current stage and its progress on its line, and in its sheet the plan of its work — the stages played, the one in progress or awaiting your approval — with a link to each deliverable — see [Sessions under AI-DLC](#sessions-under-ai-dlc) | `enabled`: `true`; or `command` (and `everySeconds`): a command of the machine reads the plan, for another framework |
 | `flags` | The feature flags a session concerns, in its sheet: one tag per environment (on, partial, off, unknown) and how each flag is tied to the session; on its line, a tag when a declared flag is missing from the flag tool, or still off in production once the pull request is merged. A command of yours reads them; nothing is written. | `command`: the program and its arguments, run by the server; it prints the flags as JSON (see [Feature flags of a session](#feature-flags-of-a-session)) · `everyMinutes` (default 5) |
+| `risk` | A gauge (▰▱▱ low, ▰▰▱ medium, ▰▰▰ high, in green, orange, red) of the risk level a session wrote in the description of its open pull request, on its line, in its header and on the board; the line it was read from in the tooltip. Read with the state of the pull request; nothing is written. | `line`: a regular expression tried on each line of the description, case ignored, whose first group is the level · `levels`: the words of each level, `{ "low": […], "medium": […], "high": […] }` (see [Risk level of a pull request](#risk-level-of-a-pull-request)) |
 | `tracking` | The tracking boards (dashboards) of what a session delivered, in its sheet: each board with its state (published, indicators proposed, being prepared, in review), since when, and the indicators that will tell whether the feature works, with their target; on its line, a 📊 link to the board once one is published, greyed until then. A command of yours reads them; nothing is written. | `command`: the program and its arguments, run by the server; it prints the boards as JSON (see [Tracking boards of a session](#tracking-boards-of-a-session)) · `everyMinutes` (default 10) |
 | `events` | Runs a command of yours when the server notifies — a session waits for an answer, a long turn is done — so that what reaches the desktop can reach a phone, with the page closed — see [Commands on events](#commands-on-events) | a list of `{ "label", "on", "command" }` |
 | `connections` | Whether the command-line tools your sessions rely on (a cloud, a code host, a registry…) are still signed in: one cell each in the signals line, and a notification when one loses its sign-in — see [Sign-in of command-line tools](#sign-in-of-command-line-tools) | a list of `{ "id", "label", "icon", "check", "login", "everyMinutes" }`, 12 at most |
@@ -1654,6 +1656,31 @@ the sessions that have one:
 
 A command that fails, runs longer than 30 seconds or prints something else keeps the previous reading. The command
 is a protected setting: the settings page does not change it. It applies without a restart.
+
+### Risk level of a pull request
+
+When your sessions assess the risk of their own pull request — a section of its description that ends on a line such
+as `Risk: medium` —, the `risk` module turns that line into a gauge: ▰▱▱ low (green), ▰▰▱ medium (orange), ▰▰▰ high
+(red). It shows on the session's line (the bars alone in the simple view), next to the pull request in its header,
+and on its card of the board, as long as the pull request is open: once merged or closed, the decision is made. Its
+tooltip quotes the line it was read from.
+
+```json
+"risk": {
+  "line": "^Risk\\s*:\\s*(.+)$",
+  "levels": { "low": ["low"], "medium": ["medium"], "high": ["high"] }
+}
+```
+
+- `line` is tried on each line of the description, case ignored, once the Markdown around it is set aside (bold,
+  italics, code, a bullet, a quote); the first line it matches decides. Its first group holds the level.
+- The level is the first word of that group (`high (touches billing)` is high), compared without case or accents
+  with the words of `levels`. A word listed nowhere shows no gauge.
+- The description is read with the state of the pull request (`gh pr view`, every 5 minutes while it is open), only
+  while the module is on, and is not kept: only the level is. A pull request merged before the module was turned on
+  is read once.
+- How a session assesses the risk is up to your repository's instructions; the module only reads what they make it
+  write.
 
 ### Feature flags of a session
 

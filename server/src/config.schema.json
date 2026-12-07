@@ -5,6 +5,12 @@
   "type": "object",
   "additionalProperties": false,
   "$defs": {
+    "riskWords": {
+      "type": "array",
+      "description": "Words of one risk level (10 at most), compared without case or accents.",
+      "items": { "type": "string", "minLength": 1, "maxLength": 40 },
+      "maxItems": 10
+    },
     "path": {
       "type": "string",
       "description": "Absolute path; ~, %USERPROFILE%, %LOCALAPPDATA% and %TEMP% are expanded.",
@@ -955,6 +961,30 @@
               "description": "How often the command runs, in minutes (5 by default).",
               "minimum": 1,
               "maximum": 1440
+            }
+          }
+        },
+        "risk": {
+          "description": "The risk level a session wrote in the description of its open pull request, shown as a gauge (low, medium, high) on its line, in its header and on the board. Read with the state of the pull request; nothing is written.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["line", "levels"],
+          "properties": {
+            "line": {
+              "type": "string",
+              "description": "A regular expression tried on each line of the description, case ignored, Markdown around it set aside; its first group holds the level. The first line it matches decides.",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "levels": {
+              "type": "object",
+              "description": "The words of each level, compared without case or accents with the first word of the group.",
+              "additionalProperties": false,
+              "properties": {
+                "low": { "$ref": "#/$defs/riskWords" },
+                "medium": { "$ref": "#/$defs/riskWords" },
+                "high": { "$ref": "#/$defs/riskWords" }
+              }
             }
           }
         },
