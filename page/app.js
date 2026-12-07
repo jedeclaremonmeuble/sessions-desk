@@ -721,7 +721,7 @@ const quotas = () => { const signed = signedIn(data && data.quota, data && data.
 // Nom d'un poste pour l'affichage : celui-ci est dit « ce poste » quand son nom est inconnu.
 const signedName = h => h.name || T('ce poste', 'this machine');
 // Les postes d'un compte pour le bandeau : ceux lus en direct d'abord, puis ceux qui ne répondent plus, avec l'âge de
-// leur dernier relevé (« julien-1 (45 min) »). PURE (testée) : (postes de hostsOfAccount, maintenant) → { text, tip } ;
+// leur dernier relevé (« poste-b (45 min) »). PURE (testée) : (postes de hostsOfAccount, maintenant) → { text, tip } ;
 // '' sans poste.
 function hostsLine(hs, now) {
   const name = h => h.name || T('ce poste', 'this machine'), age = h => leftFr(now - h.at);
