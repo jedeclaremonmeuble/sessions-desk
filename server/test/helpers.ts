@@ -12,16 +12,22 @@ export const HAS_LEGACY = existsSync(LEGACY_PS1);
 export const PAGE_DIR = existsSync(join(REPO, 'page')) ? join(REPO, 'page') : join(REPO, 'legacy', 'sessions-dashboard-page');
 export const DRIVER_EXE = process.env.SD_DRIVER_EXE ?? join(REPO, '.build', 'driver', 'sessions-desk-driver.exe');
 
-export interface KeyEvent { at: number; vk: number; ch: string; ctrl: number }
-/** Codes que le pilote tape (ConScreen.cs) : 0 pour un caractère de texte, sinon une touche nommée de SendKeys. */
-const DRIVER_VK = new Set([0, 0x0d, 0x1b, 0x26, 0x28, 0x25, 0x27, 0x09, 0x20, 0x08]);
-/** États que le pilote pose (ENHANCED_KEY, SHIFT_PRESSED) : une touche PHYSIQUE porte aussi Ctrl, Alt ou un verrou
- *  (NUMLOCK_ON…), que le pilote ne pose jamais. */
-const DRIVER_CTRL = 0x100 | 0x10;
+/** sc : scan code (wVirtualScanCode), journalisé par la console de test. */
+export interface KeyEvent { at: number; vk: number; sc: number; ch: string; ctrl: number }
+/** Ce que le pilote tape (ConScreen.cs), « vk:sc:ctrl » : un caractère de texte SANS scan code (0:0:0), l'Entrée de
+ *  send, et les touches nommées de SendKeys avec LEUR scan code et leur état (ENHANCED_KEY, SHIFT_PRESSED). */
+const DRIVER_KEYS = new Set([
+  '0:0:0', '13:28:0',                                    // texte, Entrée (send et SendKeys)
+  '27:1:0', '9:15:0', '9:15:16', '32:57:0', '8:14:0',    // Esc, Tab, Maj+Tab, Espace, Retour arrière
+  '38:72:256', '40:80:256', '37:75:256', '39:77:256',    // flèches (touche étendue)
+]);
 /** La touche vient-elle du pilote, et non du clavier de la machine qui fait tourner les tests (touche de volume, Ctrl
- *  pressé pendant une passe CI) ? Une touche physique arrive dans la console de test qui a le focus. Pure. */
+ *  pressé pendant une passe CI) ? Une touche physique arrive dans la console de test qui a le focus ; elle porte le
+ *  scan code de sa position sur le clavier, et souvent un état que le pilote ne pose jamais (Ctrl, Alt, NUMLOCK_ON…).
+ *  Seul le triplet exact d'une touche du pilote passe. Indiscernable : la même touche pressée au clavier sans aucun
+ *  verrou actif (Entrée, flèche du pavé étendu…). Pure. */
 export function fromDriver(k: KeyEvent): boolean {
-  return DRIVER_VK.has(k.vk) && (k.ctrl & ~DRIVER_CTRL) === 0;
+  return DRIVER_KEYS.has(`${k.vk}:${k.sc}:${k.ctrl}`);
 }
 export type Mode = 'empty' | 'suggestion' | 'draft';
 /** exe : autre exe que le pilote (ex. sa copie nommée claude.exe, pour passer pour une session) ; text : lignes affichées avant l'invite. */
