@@ -1666,7 +1666,7 @@ is a protected setting: the settings page does not change it. It applies without
 When your sessions assess the risk of their own pull request — a section of its description that ends on a line such
 as `Risk: medium` —, the `risk` module turns that line into a gauge: ▰▱▱ low (green), ▰▰▱ medium (orange), ▰▰▰ high
 (red). It shows on the session's line (the bars alone in the simple view), next to the pull request in its header,
-and on its card of the board, as long as the pull request is open: once merged or closed, the decision is made. Its
+and on its card of the board, while the pull request is open and once it is merged (one closed without merge has none). Its
 tooltip quotes the line it was read from.
 
 ```json

@@ -25,8 +25,13 @@ describe('riskGauge', () => {
     expect(g.tip).not.toContain('brouillon');
     expect(riskGauge(session({ level: 'low', text: '' }, { draft: true })).tip).toContain('brouillon');
   });
-  test('rien : PR mergée ou fermée, pas de PR, pas de niveau, niveau inconnu', () => {
-    expect(riskGauge(session({ level: 'high', text: '' }, { state: 'MERGED' }))).toBeNull();
+  test('PR mergée : la jauge reste, l’infobulle dit qu’elle est partie à ce niveau', () => {
+    const g = riskGauge(session({ level: 'high', text: 'Risque : élevé' }, { state: 'MERGED' }));
+    expect(g).toMatchObject({ level: 'high', bars: '▰▰▰' });
+    expect(g.tip).toContain('PR mergée avec ce niveau');
+    expect(riskGauge(session({ level: 'low', text: '' }, { state: 'MERGED', draft: true })).tip).not.toContain('brouillon');
+  });
+  test('rien : PR fermée sans merge, pas de PR, pas de niveau, niveau inconnu', () => {
     expect(riskGauge(session({ level: 'high', text: '' }, { state: 'CLOSED' }))).toBeNull();
     expect(riskGauge({ ...session({ level: 'high', text: '' }), pr: null })).toBeNull();
     expect(riskGauge({ pr: 42, prInfo: null })).toBeNull();

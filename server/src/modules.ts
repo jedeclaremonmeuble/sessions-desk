@@ -135,7 +135,7 @@
 //
 // - risk : `{ "line": "^Risque\s*:\s*(.+)$", "levels": { "low": ["faible"], "medium": ["moyen"], "high": ["élevé"] } }` —
 //   le niveau de risque qu'une session a écrit dans la description de sa pull request (risk.ts) : une jauge sur sa
-//   ligne, dans sa fiche et sur le tableau, tant que la PR est ouverte. Lecture seule ; rechargé à chaud.
+//   ligne, dans sa fiche et sur le tableau, PR ouverte ou mergée. Lecture seule ; rechargé à chaud.
 //
 // - tracking : `{ "command": ["python", "C:\outils\suivi.py"], "everyMinutes": 10 }` — les tableaux de suivi de ce que
 //   les sessions ont livré (indicateurs, lien), lus sur la sortie d'une commande du poste (tracking.ts) : la fiche d'une
