@@ -1152,7 +1152,7 @@ async function postReply(post: GraphSend, r: QueuedReply, dir: string, now: numb
 }
 /** « reply send » : la session remet sa réponse et son niveau de preuve ; le veilleur l'envoie, la met en file ou la
  *  laisse en brouillon. Seul le chat de la demande qui a ouvert CETTE session est accepté. Rend [code, texte]. */
-export async function replySend(dir: string, cfg: Pick<WatcherConfig, 'inbound'> & { hub?: string | null | undefined }, a: { chatId: string; sessionId: string; level: string; evidence: string; text: string }, now: number, id: string, post: GraphSend): Promise<[number, string]> {
+export async function replySend(dir: string, cfg: Pick<WatcherConfig, 'inbound'> & { hub?: string | null | undefined; outbound?: Pick<OutboundConfig, 'holdWeekend'>; calendar?: Pick<Calendar, 'dayStart'> }, a: { chatId: string; sessionId: string; level: string; evidence: string; text: string }, now: number, id: string, post: GraphSend): Promise<[number, string]> {
   const text = a.text.trim(), evidence = a.evidence.replace(/\s+/g, ' ').trim(), level = a.level.trim() as ReplyLevel;
   if (!safeSid(a.sessionId)) return [1, '--session : id de la session requis (ou CLAUDE_CODE_SESSION_ID)'];
   if (!REPLY_LEVELS.includes(level)) return [1, `--level : ${REPLY_LEVELS.join(', ')}`];
@@ -1161,14 +1161,18 @@ export async function replySend(dir: string, cfg: Pick<WatcherConfig, 'inbound'>
   if (evidence.length < 10) return [1, '--evidence : ce que tu as vérifié (fichier lu, requête faite, cas reproduit)'];
   const c = readJson<InboundState>(join(dir, '_inbound.json'))?.chats[a.chatId];
   if (!c || c.sessionId !== a.sessionId) return [1, `ce chat n'est pas celui de la demande qui a ouvert ta session : rien n'est parti, la réponse reste un brouillon pour ${OWNER}`];
-  const to = c.label ?? c.from ?? 'un collègue', min = replyThreshold(c.email, cfg.inbound), route = cfg.hub ? 'draft' : replyRoute(level, min);
-  if (route === 'draft') {
+  const to = c.label ?? c.from ?? 'un collègue', min = replyThreshold(c.email, cfg.inbound), routed = cfg.hub ? 'draft' : replyRoute(level, min);
+  if (routed === 'draft') {
     const why = cfg.hub ? 'ce poste ne poste pas lui-même dans Teams' : min === 'jamais' ? `${to} ne reçoit pas de réponse sans relecture` : level === 'deduit' ? 'une réponse déduite ne part pas seule' : `pour ${to}, seul le niveau « constate » part sans relecture`;
     return [0, `RESTE UN BROUILLON (${why}) : rien n'est parti. Montre ta réponse à ${OWNER}, qui décide.`];
   }
+  // Le week-end, rien ne part (`outbound.holdWeekend`) : même une réponse « constate » attend le lundi, en file.
+  const after = routed === 'now' ? now : now + Math.max(0, cfg.inbound.replyDelayMs);
+  const dueAt = outboundDue(after, cfg.outbound?.holdWeekend !== false, cfg.calendar ?? defaultCalendar);
+  const route = routed === 'now' && dueAt !== now ? 'delay' : routed, weekend = dueAt !== after ? ' (le week-end, rien ne part : elle attend le lundi)' : '';
   // Une nouvelle version remplace celle qui attendait encore dans ce chat.
   const items = loadReplies(dir, now).filter((r) => !(r.state === 'pending' && r.chatId === a.chatId));
-  const r: QueuedReply = { id, chatId: a.chatId, to, sessionId: a.sessionId, text, level, evidence: clip(evidence, 400), at: now, dueAt: route === 'now' ? now : now + Math.max(0, cfg.inbound.replyDelayMs), state: 'pending' };
+  const r: QueuedReply = { id, chatId: a.chatId, to, sessionId: a.sessionId, text, level, evidence: clip(evidence, 400), at: now, dueAt, state: 'pending' };
   if (route === 'now') {
     const err = await postReply(post, r, dir, now);
     if (err) return [1, `envoi refusé (${err}) : rien n'est parti, la réponse reste un brouillon pour ${OWNER}`];
@@ -1176,7 +1180,7 @@ export async function replySend(dir: string, cfg: Pick<WatcherConfig, 'inbound'>
     return [0, `PARTI : envoyé à ${to} dans son chat, avec la ligne « ${replyFoot(level)} ». Dis-le en tête de ton compte rendu : « Envoyé à ${to} », suivi du texte.`];
   }
   saveReplies(dir, [...items, r], now);
-  return [0, `MIS EN FILE : part à ${hhmm(r.dueAt)} si ${OWNER} ne le retient pas depuis Sessions Desk. Ne l'envoie pas toi-même. Dis-le en tête de ton compte rendu : « En attente d'envoi à ${to} (${hhmm(r.dueAt)}) », suivi du texte.`];
+  return [0, `MIS EN FILE : part à ${hhmm(r.dueAt)}${weekend} si ${OWNER} ne le retient pas depuis Sessions Desk. Ne l'envoie pas toi-même. Dis-le en tête de ton compte rendu : « En attente d'envoi à ${to} (${hhmm(r.dueAt)}) », suivi du texte.`];
 }
 /** Envoie les réponses en file dont le délai est écoulé. Rend le nombre d'envois. Un refus de Teams se garde, visible sur la page. */
 export async function flushReplies(dir: string, now: number, post: GraphSend): Promise<number> {
@@ -1209,7 +1213,8 @@ export interface OutboundConfig {
   except: string[];
   /** Délai avant le départ : le temps de retenir le message depuis la page. Protégé. */
   delayMs: number;
-  /** Un message dont le départ tomberait un samedi ou un dimanche (heure de Paris) part le lundi à `calendar.dayStart`.
+  /** Un message de session (« say send ») ou une réponse (« reply send ») dont le départ tomberait un samedi ou un
+   *  dimanche (heure de Paris) part le lundi à `calendar.dayStart`. Les relances autonomes, elles, suivent déjà les heures ouvrées.
    *  Allumé par défaut ; l'éteindre laisse partir le week-end : protégé, comme tout `outbound`. */
   holdWeekend: boolean;
 }

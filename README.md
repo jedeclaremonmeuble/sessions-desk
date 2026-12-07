@@ -1347,6 +1347,8 @@ through a hub. Off by default; the three settings are protected.
 
 Nothing leaves on a weekend: a message whose sending time falls on a Saturday or a Sunday (Paris time) waits until
 Monday at `calendar.dayStart` (9 a.m.), and the command says so. "Envoyer maintenant" still sends it at once.
+The same holds for a reply handed over by `reply send`, even one that would leave at once. Autonomous reminders
+already keep to business hours (`calendar`), so they never leave on a weekend either; "Relancer maintenant" does.
 `outbound.holdWeekend: false` turns this off; it is protected like the rest of `outbound`.
 
 ### A mandate on a ticket

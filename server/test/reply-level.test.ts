@@ -95,6 +95,22 @@ describe('reply send : la session remet, le veilleur décide', () => {
     expect((await run({ sessionId: 'pas une session !' }))[1]).toContain('--session');
     expect(posted).toHaveLength(0);
   });
+  test('le week-end, une réponse ne part pas : même « constate » attend le lundi 9 h, en file, et la commande le dit', async () => {
+    const sat = parisAt({ y: 2026, m: 12, d: 12 }, 11), mon9 = parisAt({ y: 2026, m: 12, d: 14 }, 9);
+    const [code, out] = await replySend(dir, { inbound: ic(), hub: null }, ask('constate'), sat, 'r1', post);
+    expect(code).toBe(0); expect(out).toContain('MIS EN FILE'); expect(out).toContain('elle attend le lundi');
+    expect(posted).toEqual([]); expect(loadReplies(dir, sat)[0]).toMatchObject({ id: 'r1', state: 'pending', dueAt: mon9 });
+    expect(await flushReplies(dir, mon9 - 1, post)).toBe(0);
+    expect(await flushReplies(dir, mon9, post)).toBe(1);
+    // « lu », vendredi 23 h 55 : le délai déborde sur samedi.
+    const fri = parisAt({ y: 2026, m: 12, d: 11 }, 23) + 55 * 60_000;
+    await replySend(dir, { inbound: ic(), hub: null }, ask('lu'), fri, 'r2', post);
+    expect(loadReplies(dir, fri).find((x) => x.id === 'r2')).toMatchObject({ dueAt: mon9 });
+    // Retenue éteinte : « constate » part tout de suite, comme avant.
+    posted = [];
+    expect((await replySend(dir, { inbound: ic(), hub: null, outbound: { holdWeekend: false } }, ask('constate'), sat, 'r3', post))[1]).toContain('PARTI');
+    expect(posted).toHaveLength(1);
+  });
   test('Teams refuse : rien n’est noté comme parti ; en file, le refus se voit', async () => {
     expect(await replySend(dir, { inbound: ic(), hub: null }, ask('constate'), NOW, 'r1', broken)).toEqual([1, expect.stringContaining('envoi refusé (403)')]);
     expect(loadReplies(dir, NOW)).toEqual([]);
