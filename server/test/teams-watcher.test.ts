@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { READ_MAX_AGE_MS, loginScope, runMarkRead, tokenTenant } from '../src/teams-watcher.ts';
 import { setOwner, defaultConfig, defaultInbound, inboundFollowUp, inboundPrompt, inboundSendRule, repliesAlone, isAck, judgeInbound, runInbound, type InboundDeps, type InboundState } from '../src/teams-watcher.ts';
-import { HOOK_MATCHER, MAIL_TOOLS, GROUP_MS, TOOL, addBusinessHours, applyAction, keepDelivery, businessClamp, chatLabel, htmlText, injectionText, installHook, isBusinessDay, judge, loadWaits, nextBusinessDayAt, nextStep, noReplyExpected, parisAt, quotedIds, record, reminderText, saveWait, sentMessageId, sharedNote, summarize, waitFromHook, type GraphMessage, type Wait } from '../src/teams-watcher.ts';
+import { HOOK_MATCHER, MAIL_TOOLS, GROUP_MS, TOOL, addBusinessHours, applyAction, keepDelivery, businessClamp, chatLabel, htmlText, injectionText, installHook, inBusinessHours, isBusinessDay, judge, loadWaits, nextBusinessDayAt, nextStep, noReplyExpected, parisAt, quotedIds, record, reminderText, saveWait, sentMessageId, sharedNote, summarize, waitFromHook, type GraphMessage, type Wait } from '../src/teams-watcher.ts';
 
 setOwner('Alex');   // le propriétaire du poste, tel que les invites le nomment
 
@@ -296,6 +296,12 @@ describe('calendrier (D7)', () => {
     expect(addBusinessHours(P(2026, 11, 20, 17), 4)).toBe(P(2026, 11, 23, 12));
     expect(addBusinessHours(P(2026, 11, 21, 11), 4)).toBe(P(2026, 11, 23, 13));
     expect(businessClamp(P(2026, 11, 19, 22))).toBe(P(2026, 11, 20, 9));
+  });
+  test('une relance autonome ne part jamais le week-end : la passe exige l’heure ouvrée, même échéance dépassée', () => {
+    expect(inBusinessHours(P(2026, 12, 11, 17))).toBe(true);
+    expect(inBusinessHours(P(2026, 12, 12, 11))).toBe(false);
+    expect(inBusinessHours(P(2026, 12, 13, 15))).toBe(false);
+    expect(nextStep(openWait({ sentAt: P(2026, 12, 11, 16), firstSentAt: P(2026, 12, 11, 16) }))).toMatchObject({ kind: 'remind', at: P(2026, 12, 14, 11) });
   });
 });
 

@@ -412,7 +412,7 @@
                 },
                 "holdWeekend": {
                   "type": "boolean",
-                  "description": "A message whose sending time falls on a Saturday or a Sunday (Paris time) waits until Monday at calendar.dayStart. Default true."
+                  "description": "A message (say send) or a reply (reply send) whose sending time falls on a Saturday or a Sunday (Paris time) waits until Monday at calendar.dayStart, even a reply that would leave at once. Default true."
                 }
               }
             },
