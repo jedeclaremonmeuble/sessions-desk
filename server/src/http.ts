@@ -323,8 +323,9 @@ export class Server {
     this.reports = new Reports(d.sf('sessions-dashboard-reports.json'));
     this.watch.reports = this.reports; this.watch.report = (pid, text) => this.actions.send(pid, text, false, true);
     this.handoffs = new Handoffs({
-      sf: (n) => d.sf(n), send: (pid, text) => this.actions.send(pid, text, false, false, true),
-      launch: (cwd, prompt, sid, name, model) => this.actions.startFresh(cwd, prompt, sid, name, model), close: (pid) => this.actions.close(pid, false),
+      sf: (n) => d.sf(n), send: (pid, text, queue) => this.actions.send(pid, text, false, !!queue, true),
+      launch: (cwd, prompt, sid, name, model) => this.actions.startFresh(cwd, prompt, sid, name, model),
+      launchFork: (cwd, prompt, sid, name, model, from) => this.actions.startFresh(cwd, prompt, sid, name, model, from), close: (pid) => this.actions.close(pid, false),
       copyFolder: (from, to) => { this.d.folders.copy(from, to, nowMs()); },
       copyTags: (from, to) => { for (const t of d.sessionTags(from) ?? []) d.setTag(to, t.axis, t.v, true); },
       follow: (from, to) => this.#handoffFollow(from, to),

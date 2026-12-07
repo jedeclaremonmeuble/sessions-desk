@@ -72,8 +72,10 @@ describe('actionsFor : session ouverte', () => {
   test('passation : grisée au travail ; la case « auto » dit son état ; lecture seule : grisées', () => {
     expect(get(actionsFor(open('busy')), 'handoff')).toMatchObject({ disabled: true, why: 'possible seulement quand la session est inactive' });
     expect(get(actionsFor(open('idle')), 'handoff').disabled).toBe(false);
-    // Détacher un sujet : même condition (la session doit pouvoir écrire sa note).
-    expect(get(actionsFor(open('busy')), 'detach').disabled).toBe(true); expect(get(actionsFor(open('idle')), 'detach').disabled).toBeFalsy();
+    // Détacher un sujet : aussi au travail ou devant une question (copie de la conversation, sans note) ; pas ailleurs.
+    for (const st of ['idle', 'busy', 'waiting']) expect(get(actionsFor(open(st)), 'detach').disabled, st).toBeFalsy();
+    expect(get(actionsFor(open('busy')), 'detach').title).toMatch(/COPIE de cette conversation/);
+    expect(get(actionsFor(open('shell')), 'detach')).toMatchObject({ disabled: true, why: 'possible quand la session est inactive ou au travail' });
     expect(get(actionsFor(open('idle')), 'handoffAuto').label).toBe('⟳ Passation auto : non');
     expect(get(actionsFor(open('idle'), { handoffAuto: true }), 'handoffAuto')).toMatchObject({ label: '⟳ Passation auto : oui', on: true });
     const ro = actionsFor(open('idle'), { remote: true, canWrite: false });

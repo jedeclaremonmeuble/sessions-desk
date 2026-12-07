@@ -1588,6 +1588,13 @@ describe('detachChatLine', () => {
   });
 });
 
+describe('detachForkable', () => {
+  const f = load(grab('detachForkable'), ['detachForkable']).detachForkable!;
+  test('au travail ou devant une question : copie de la conversation ; au repos : note', () => {
+    expect([f({ status: 'busy' }), f({ status: 'waiting' }), f({ status: 'idle' }), f({ status: 'shell' }), f(null)]).toEqual([true, true, false, false, false]);
+  });
+});
+
 describe('ctxLevel', () => {
   test('seuils absolus, inclus ; seuils absents ou incomplets : 150k / 300k', () => {
     expect(ctx.ctxLevel!(null)).toBe('ok');
