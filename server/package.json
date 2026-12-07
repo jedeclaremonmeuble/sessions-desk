@@ -16,6 +16,7 @@
     "init-config": "node scripts/init-config.ts",
     "install-hook": "node scripts/install-hook.ts",
     "doctor": "node scripts/doctor.ts",
+    "search-backup": "node scripts/search-backup.ts",
     "install-skill": "node scripts/install-skill.ts",
     "use-environment": "node scripts/use-environment.ts"
   },

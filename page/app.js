@@ -9594,6 +9594,11 @@ function findFiltersNote(r) {
 }
 // Une session trouvée hors de la liste : où elle se rouvre. Sur un autre poste, par son relais (le poste rouvre la
 // session chez lui) ; la commande de reprise n'a de sens que sur le poste qui tient le transcript.
+// Pourquoi une session trouvée ne se rouvre plus.
+function findPurgedNote(h) {
+  return T('Son transcript n’existe plus' + (h.machine ? ' sur ' + h.machine : '') + ' : la session ne se reprend plus. Ce que l’index en garde reste cherchable.',
+    'Its transcript no longer exists' + (h.machine ? ' on ' + h.machine : '') + ': the session cannot be resumed. What the index keeps of it stays searchable.');
+}
 // null : ce poste ne connaît pas ce poste-là parmi ses pairs (le nom donné à la recherche n'est pas son nom sur le tailnet).
 function findReopenPath(h, peers) {
   if (!h.machine) return '/api/reopen?id=' + encodeURIComponent(h.sessionId);
@@ -9622,6 +9627,7 @@ function renderFind() {
     if (!it && !h.title) t.children[1].textContent = (h.autoTitle ? '⚙ ' + h.autoTitle + T(' (lancement automatique) · ', ' (automatic launch) · ') : T('session sans titre (lancement automatique) · ', 'untitled session (automatic launch) · ')) + h.sessionId.slice(0, 8);
     if (h.worksOn) t.children[1].append(el('span', 'tag', T('a travaillé sur ce ticket', 'worked on this ticket')));
     if (h.machine) t.children[1].append(el('span', 'tag', '🖧 ' + h.machine));
+    if (h.purged) t.children[1].append(el('span', 'tag', T('transcript purgé', 'transcript purged')));
     if (it && it.hidden) t.children[1].append(el('span', 'tag hid', T('masquée', 'hidden')));
     c.append(t);
     if (h.cwd) c.append(el('div', 'meta', short(h.cwd)));
@@ -9630,7 +9636,10 @@ function renderFind() {
     if (it) { c.title = T('Ouvrir le détail de la session', 'Open the session details'); c.onclick = () => select(it.key, true); }
     else {
       const a = el('div', 'actions');
-      if (h.machine) {
+      if (h.purged) {
+        // Claude Code a supprimé le transcript : il n'y a plus rien à rouvrir ; ce que l'index en garde reste lisible ici.
+        a.append(el('span', 'hint', findPurgedNote(h))); c.append(a);
+      } else if (h.machine) {
         // Sur un autre poste : c'est lui qui rouvre la session, dans un onglet de son terminal ; elle rejoint la liste par ses pairs.
         const path = findReopenPath(h, data && data.peers);
         if (path) {

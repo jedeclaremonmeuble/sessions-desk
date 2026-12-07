@@ -79,7 +79,7 @@ export function repoOf(cwd: string | null | undefined, slug?: string | null): st
 
 /** Ce qu'une session EST, pour sa fiche dans l'index distant : titre, dossier, dépôt, dernier résumé, pull requests,
  *  tags, dernière activité indexée. */
-export interface SessionCard { title: string | null; cwd: string | null; repo: string; recap: string | null; prs: { pr: number; url: string }[]; tags: { axis: string; v: string }[] | null; last: number }
+export interface SessionCard { title: string | null; cwd: string | null; repo: string; recap: string | null; prs: { pr: number; url: string }[]; tags: { axis: string; v: string }[] | null; last: number; purged: boolean }
 
 /** Titre d'une session sans titre (lancée par un script, Claude Code ne lui en donne pas) : le rôle que dit le nom de
  *  son worktree (« auto-dev-hd-111111 » → « dev », « auto-analyse » → « analyse »), puis ses tickets. null s'il
@@ -145,6 +145,24 @@ export class Search {
   #tagScan: Promise<void> | null = null;
   /** Sessions dont le transcript n'a pas pu être lu pour leur fiche (purgé, déplacé) : pas relues avant cette heure. */
   #unread = new Map<string, number>();
+  /** Le transcript d'une session existe-t-il encore ? Regardé au plus une fois par heure et par session. */
+  #gone = new Map<string, { until: number; gone: boolean }>();
+  async #isGone(id: string): Promise<boolean> {
+    const path = this.#paths[id]; if (!path) return false;
+    const c = this.#gone.get(id); if (c && nowMs() < c.until) return c.gone;
+    // Seule une absence constatée compte : un disque qui ne répond pas ne fait pas d'une session une session purgée.
+    let gone = false; try { await stat(path); } catch (e) { gone = (e as NodeJS.ErrnoException).code === 'ENOENT'; }
+    this.#gone.set(id, { until: nowMs() + 3600000, gone });
+    return gone;
+  }
+  /** Parmi ces sessions, celles dont le transcript n'est plus sur ce poste (purgé par Claude Code) : trouvables,
+   *  plus reprenables. */
+  async gone(ids: string[]): Promise<Set<string>> {
+    await this.#manifest();
+    const out = new Set<string>();
+    for (const id of ids) if (await this.#isGone(id)) out.add(id);
+    return out;
+  }
 
   constructor(d: Dashboard) { this.d = d; this.dir = d.sf('search-index'); }
 
@@ -368,6 +386,7 @@ export class Search {
       out.set(id, {
         title: title ?? autoTitle(meta.cwd, ticketsOf(tags)), cwd: meta.cwd, repo: repoOf(meta.cwd, meta.cwd ? this.d.repoSlug?.(meta.cwd) ?? null : null),
         recap: meta.recap ?? null, prs: meta.prs ?? [], tags, last: this.#cache.get(join(this.dir, id + '.norm'))?.at ?? 0,
+        purged: await this.#isGone(id),
       });
     }
     return out;
