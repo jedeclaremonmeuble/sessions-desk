@@ -1505,7 +1505,13 @@ sessions by date. With the `search` module, the same box asks a [Typesense](http
 - sessions come by relevance first, then by date; each shows its three best passages, with the words found
   highlighted;
 - punctuation separates words, so `111111` finds `HD-111111` and a file name finds its path;
-- when a word of the query is found nowhere, the others still answer.
+- when a word of the query is found nowhere, the others still answer;
+- a session is also found by what it is — its title, its last summary, its pull requests, its tags, its folder —
+  even when none of its messages holds the word; it then comes first, with the field that matched;
+- filters narrow the search: `depuis:7j` / `since:2w` and `avant:2026-11` / `before:2026-11-30` (a number of days
+  `j`/`d`, weeks `s`/`w`, months `m`, or a date), `depot:my-app` / `repo:my-app` (the repository a session ran
+  in), `role:toi` / `role:claude` / `role:outil` (your messages, the agent's, or commands and files). The header
+  of the results repeats them; without Typesense they are set aside and the header says so.
 
 With or without that module, the index holds what was said — your messages and the agent's — and what the agent did:
 the commands it ran (`$ git push`) and the files it wrote (`✎ src/invoice.ts`), shown as 🔧 passages. What a tool
@@ -1528,7 +1534,8 @@ key itself is never written in `config.json` (`SD_SEARCH_KEY` in the server's en
 ```
 
 The setting applies without a restart and is protected: it sends the text of your conversations to that address.
-From then on the main server pushes its local index there, one document per message, every time the index moves
+From then on the main server pushes its local index there, one document per message and one card per session
+(title, summary, folder, repository, pull requests, tags), every time the index moves
 (a first push of thousands of sessions is spread over several minutes). Before a message leaves, the common shapes
 of tokens and keys are replaced by `[secret retiré]` — access tokens of code hosts and clouds, `Bearer …` headers,
 private keys, `password=…` assignments. That filter lowers the risk, it does not remove it: what you pasted in a

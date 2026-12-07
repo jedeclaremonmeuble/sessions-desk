@@ -12,6 +12,9 @@ function extract(name: string, sig: string): (...a: unknown[]) => any {
 const markParts = extract('markParts', 'text, marks');
 const findEngine = extract('findEngine', 'r');
 const snipWho = extract('snipWho', 'role');
+const matchedLabel = extract('matchedLabel', 'field');
+const findCount = new Function('T', 'matchedLabel', `${/\nfunction findCount\(h\) \{[\s\S]*?\n\}\n/.exec(js)![0]}; return findCount;`)((fr: string) => fr, matchedLabel) as (h: unknown) => string;
+const findFiltersNote = new Function('T', 'LOCALE', `${/\nfunction findFiltersNote\(r\) \{[\s\S]*?\n\}\n/.exec(js)![0]}; return findFiltersNote;`)((fr: string) => fr, 'fr-FR') as (r: unknown) => string;
 
 describe('markParts', () => {
   test('découpe le texte aux plages données, dans l’ordre', () => {
@@ -28,6 +31,31 @@ describe('markParts', () => {
 describe('snipWho', () => {
   test('la personne, l’agent, un appel d’outil', () => {
     expect([snipWho('user'), snipWho('assistant'), snipWho('tool'), snipWho(undefined)]).toEqual(['🧑 toi', '🤖 Claude', '🔧 outil', '🤖 Claude']);
+  });
+});
+
+describe('une session trouvée par sa fiche', () => {
+  test('findCount : ses messages, sinon le champ de sa fiche qui porte le mot', () => {
+    expect(findCount({ count: 1 })).toBe('1 message');
+    expect(findCount({ count: 3, matched: [{ field: 'title' }] })).toBe('3 messages');
+    expect(findCount({ count: 0, matched: [{ field: 'title' }, { field: 'recap' }, { field: 'title' }] })).toBe('par son titre, résumé');
+    expect(findCount({ count: 0 })).toBe('0 message');
+    expect(matchedLabel('cwd')).toBe('dossier'); expect(matchedLabel('autre')).toBe('autre');
+  });
+});
+
+describe('findFiltersNote', () => {
+  test('rien sans filtre', () => {
+    expect(findFiltersNote(null)).toBe(''); expect(findFiltersNote({ hits: [] })).toBe('');
+  });
+  test('les filtres appliqués, dans l’ordre : dates, dépôt, rôle', () => {
+    const since = new Date(2026, 10, 30).toISOString(), before = new Date(2026, 11, 7).toISOString();
+    expect(findFiltersNote({ filters: { since, before, repo: 'mon-appli', role: 'tool' } })).toBe(' · depuis le 30/11/2026, avant le 07/12/2026, dépôt mon-appli, commandes et fichiers');
+    expect(findFiltersNote({ filters: { role: 'user' } })).toBe(' · tes messages');
+  });
+  test('un filtre illisible, un filtre que la recherche locale ignore', () => {
+    expect(findFiltersNote({ badFilters: ['depuis:hier'] })).toBe(' · filtre illisible : depuis:hier');
+    expect(findFiltersNote({ ignored: ['depuis:7j', 'role:toi'] })).toBe(' · filtre ignoré par la recherche locale : depuis:7j role:toi');
   });
 });
 

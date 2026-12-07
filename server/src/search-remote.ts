@@ -6,16 +6,22 @@
 // messages regroupés par session. Le serveur Typesense n'est ni installé ni lancé d'ici : c'est un service du poste
 // (ou d'un autre poste du tailnet), décrit dans le README.
 //
+// Deux collections : les MESSAGES (ce qui a été dit et fait), et une FICHE par session (titre, résumé, dossier, dépôt,
+// pull requests, tags) — une session se retrouve aussi par ce qu'elle est, pas seulement par ce qui s'y est dit.
+//
 // - Aucune dépendance : l'API HTTP de Typesense, par `fetch`.
 // - La clé n'est jamais dans config.json : `keyFile` nomme un fichier qui la contient (ou SD_SEARCH_KEY).
 // - Ce qui part est d'abord passé par `redact` : les formes courantes de jetons sont remplacées.
 // - Typesense injoignable, clé absente, erreur : la recherche locale répond, et la réponse le dit (`fallback`).
-// - Les filtres de tags (« domaine:… ») restent à la recherche locale : les tags ne sont pas dans cet index.
+// - Les filtres de tags (« domaine:… ») restent à la recherche locale ; ceux de date, de dépôt et de rôle
+//   (`FIND_TOKEN`, search.ts) ne sont appliqués qu'ici.
+import { createHash } from 'node:crypto';
 import { readFile, stat, open, writeFile, rename } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
-import type { Search } from './search.ts';
-import { norm, TAG_TOKEN, splitN } from './search.ts';
+import type { Search, SessionCard } from './search.ts';
+import { FIND_TOKEN, norm, repoOf, TAG_TOKEN, tagSlug, splitN } from './search.ts';
+export { repoOf };
 import { nowMs, stripBom } from './util.ts';
 
 export interface SearchModule {
@@ -37,27 +43,52 @@ export function parseSearch(raw: unknown, keyFile: string): SearchModule | null 
   return { url, keyFile, machine: /^[a-z0-9][a-z0-9._-]{0,62}$/.test(machine) ? machine : '' };
 }
 
-/** Collection des messages. Le suffixe change avec le schéma : une nouvelle version repart d'une collection neuve. */
-export const COLLECTION = 'sd_messages_v1';
+// Sans séparateurs, Typesense colle ce que la ponctuation sépare : « l'export » devient « lexport », « HD-111111 »
+// un seul mot, un chemin un seul mot. Chaque signe ci-dessous coupe donc les mots, dans l'index comme dans la requête.
+// Typesense n'accepte ici que des caractères d'un octet : l'apostrophe typographique est ramenée à la droite (`plain`).
 const SEPARATORS = "-_/\\.:@()[]{}=,;'\"<>|#+*!?&`~%$^";
+
+/** Collection des messages. Le suffixe change avec le schéma : une nouvelle version repart d'une collection neuve, et
+ *  celles de `RETIRED` sont supprimées du serveur. */
+export const COLLECTION = 'sd_messages_v2';
 export const SCHEMA = {
   name: COLLECTION,
   fields: [
     { name: 'session', type: 'string', facet: true },
     { name: 'machine', type: 'string', facet: true },
     { name: 'role', type: 'string', facet: true },
+    { name: 'repo', type: 'string', facet: true },
     { name: 'at', type: 'int64' },
     { name: 'n', type: 'int32' },
     { name: 'text', type: 'string' },
   ],
   default_sorting_field: 'at',
-  // Sans séparateurs, Typesense colle ce que la ponctuation sépare : « l'export » devient « lexport », « HD-111111 »
-  // un seul mot, un chemin un seul mot. Chaque signe ci-dessous coupe donc les mots, dans l'index comme dans la requête.
-  // Typesense n'accepte ici que des caractères d'un octet : l'apostrophe typographique est ramenée à la droite (`plain`).
   token_separators: [...SEPARATORS],
 } as const;
+/** Collection des fiches de session. */
+export const SESSIONS = 'sd_sessions_v1';
+export const SESSIONS_SCHEMA = {
+  name: SESSIONS,
+  fields: [
+    { name: 'session', type: 'string' },
+    { name: 'machine', type: 'string', facet: true },
+    { name: 'repo', type: 'string', facet: true },
+    { name: 'title', type: 'string' },
+    { name: 'recap', type: 'string' },
+    { name: 'cwd', type: 'string' },
+    { name: 'prs', type: 'string[]' },
+    { name: 'tags', type: 'string[]', facet: true },
+    { name: 'last', type: 'int64' },
+    // Le transcript de la session n'existe plus sur son poste : trouvable, plus reprenable. Absent tant que rien ne le dit.
+    { name: 'purged', type: 'bool', optional: true },
+  ],
+  default_sorting_field: 'last',
+  token_separators: [...SEPARATORS],
+} as const;
+const RETIRED = ['sd_messages_v1'];
 
-export interface Doc { id: string; session: string; machine: string; role: string; at: number; n: number; text: string }
+export interface Doc { id: string; session: string; machine: string; role: string; repo: string; at: number; n: number; text: string }
+export interface SessionDoc { id: string; session: string; machine: string; repo: string; title: string; recap: string; cwd: string; prs: string[]; tags: string[]; last: number }
 
 /** Formes courantes de jetons et de clés, remplacées avant l'envoi. Ce filtre réduit le risque, il ne le supprime pas. */
 const SECRETS: RegExp[] = [
@@ -92,14 +123,26 @@ export const roleOf = (r: unknown): 'user' | 'assistant' | 'tool' => (r === 'use
 
 /** Les lignes d'un <id>.txt (à partir de la ligne `from`) en documents. Une ligne qui ne se lit pas est sautée, son
  *  numéro reste pris : l'identifiant d'un document ne dépend que de sa place dans le fichier. */
-export function docsOf(machine: string, session: string, lines: string[], from: number): Doc[] {
+export function docsOf(machine: string, session: string, lines: string[], from: number, repo = ''): Doc[] {
   const out: Doc[] = [];
   lines.forEach((l, i) => {
     const p = splitN(l, '\t', 3); if (p.length < 3 || !p[2]) return;
     const at = Date.parse(p[0]!);
-    out.push({ id: `${machine}.${session}.${from + i}`, session, machine, role: roleOf(p[1]), at: Number.isFinite(at) ? at : 0, n: from + i, text: plain(redact(p[2]!)).slice(0, TEXT_MAX) });
+    out.push({ id: `${machine}.${session}.${from + i}`, session, machine, role: roleOf(p[1]), repo, at: Number.isFinite(at) ? at : 0, n: from + i, text: plain(redact(p[2]!)).slice(0, TEXT_MAX) });
   });
   return out;
+}
+
+/** La fiche d'une session : ce qu'elle est, pour la retrouver sans se souvenir de ce qui s'y est dit. */
+export function sessionDoc(machine: string, session: string, c: SessionCard, repo: string): SessionDoc {
+  const short = (s: string | null | undefined, max: number): string => plain(redact(String(s ?? '').replace(/\s+/g, ' ').trim())).slice(0, max);
+  return {
+    id: `${machine}.${session}`, session, machine, repo,
+    title: short(c.title, 300), recap: short(c.recap, 2000), cwd: short(c.cwd, 400),
+    prs: c.prs.slice(-30).map((p) => `#${p.pr} ${p.url}`.slice(0, 300)),
+    tags: [...new Set((c.tags ?? []).map((t) => `${t.axis}:${tagSlug(t.v)}`))].slice(0, 60),
+    last: Math.round(c.last) || 0,
+  };
 }
 
 /** Bornes d'un passage rendu par Typesense, posées autour des mots trouvés. Caractères de contrôle : jamais dans un message. */
@@ -118,23 +161,78 @@ export function marksOf(snippet: string): { text: string; marks: [number, number
 /** Valeur d'un filtre Typesense, entre accents graves. */
 const fv = (s: string): string => '`' + s.replace(/`/g, '') + '`';
 
-/** Paramètres de la recherche : tous les mots, fautes tolérées sauf dans les nombres (un numéro de ticket se cherche
- *  tel quel), messages regroupés par session, la pertinence par paliers puis le plus récent. */
-export function searchParams(q: string, machine: string): URLSearchParams {
-  return new URLSearchParams({
-    q: plain(q), query_by: 'text', filter_by: `machine:=${fv(machine)}`,
-    group_by: 'session', group_limit: '3', per_page: '40',
+const DAY = 86400000;
+/** « depuis:7j », « since:2w », « avant:2026-11 », « before:2026-11-30 » → une date (ms). Une durée compte à rebours
+ *  de `now` (j/d jours, s/w semaines, m mois de 30 jours) ; une date est prise au début du jour (ou du mois), heure
+ *  du poste. null : illisible. */
+export function dateOf(v: string, now: number): number | null {
+  const d = /^(\d{1,4})(j|d|s|w|m)$/.exec(v);
+  if (d) return now - Number(d[1]) * (d[2] === 'j' || d[2] === 'd' ? DAY : d[2] === 'm' ? 30 * DAY : 7 * DAY);
+  const m = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(v); if (!m) return null;
+  const t = new Date(Number(m[1]), Number(m[2]) - 1, m[3] ? Number(m[3]) : 1).getTime();
+  return Number.isFinite(t) ? t : null;
+}
+const ROLES: Record<string, 'user' | 'assistant' | 'tool'> = { toi: 'user', moi: 'user', user: 'user', you: 'user', me: 'user', claude: 'assistant', agent: 'assistant', assistant: 'assistant', outil: 'tool', outils: 'tool', tool: 'tool', tools: 'tool' };
+
+export interface Filters {
+  /** Les mots à chercher, tels que tapés, filtres retirés. */
+  q: string;
+  /** Les mêmes, normalisés (pour reconnaître un ticket). */
+  words: string[];
+  since: number | null; before: number | null; repo: string; role: 'user' | 'assistant' | 'tool' | '';
+  /** Filtres dont la valeur ne se lit pas : dits à la page, jamais appliqués à moitié. */
+  bad: string[];
+}
+/** Sépare d'une requête ses filtres de date, de dépôt et de rôle. */
+export function findFilters(query: string, now: number): Filters {
+  const f: Filters = { q: '', words: [], since: null, before: null, repo: '', role: '', bad: [] };
+  const kept: string[] = [];
+  for (const raw of query.trim().split(/\s+/).filter(Boolean)) {
+    const n = norm(raw);
+    if (!FIND_TOKEN.test(n)) { kept.push(raw); if (n.length >= 2 && !f.words.includes(n)) f.words.push(n); continue; }
+    const axis = n.slice(0, n.indexOf(':')), v = n.slice(n.indexOf(':') + 1);
+    if (axis === 'depuis' || axis === 'since') { const t = dateOf(v, now); if (t === null) f.bad.push(raw); else f.since = t; }
+    else if (axis === 'avant' || axis === 'before') { const t = dateOf(v, now); if (t === null) f.bad.push(raw); else f.before = t; }
+    else if (axis === 'depot' || axis === 'repo') { const s = tagSlug(v); if (s) f.repo = s; else f.bad.push(raw); }
+    else { const r = ROLES[v]; if (r) f.role = r; else f.bad.push(raw); }
+  }
+  f.q = kept.join(' ');
+  return f;
+}
+
+/** Les deux recherches d'une requête, pour `/multi_search` : les messages de ce poste — groupés par session, tous
+ *  les mots, fautes tolérées sauf dans les nombres (un numéro de ticket se cherche tel quel), la pertinence par
+ *  paliers puis le plus récent — et les fiches de session. Un filtre de rôle ne concerne que les messages : les
+ *  fiches ne sont alors pas interrogées. */
+export function searchBody(f: Filters, machine: string): { searches: Record<string, unknown>[] } {
+  const base = [`machine:=${fv(machine)}`, ...(f.repo ? [`repo:=${fv(f.repo)}`] : [])];
+  const common = { q: plain(f.q), enable_typos_for_numerical_tokens: false, highlight_start_tag: M0, highlight_end_tag: M1 };
+  const messages = {
+    ...common, collection: COLLECTION, query_by: 'text',
+    filter_by: [...base, ...(f.role ? [`role:=${f.role}`] : []), ...(f.since !== null ? [`at:>=${Math.round(f.since)}`] : []), ...(f.before !== null ? [`at:<${Math.round(f.before)}`] : [])].join(' && '),
+    group_by: 'session', group_limit: 3, per_page: 40,
     sort_by: '_text_match(buckets: 10):desc,at:desc',
-    enable_typos_for_numerical_tokens: 'false',
-    highlight_start_tag: M0, highlight_end_tag: M1, highlight_affix_num_tokens: '22', snippet_threshold: '45',
+    highlight_affix_num_tokens: 22, snippet_threshold: 45,
     // Le texte entier ne revient pas (un message peut faire des milliers de caractères) : le passage suffit.
     include_fields: 'at,role', highlight_fields: 'text',
-  });
+  };
+  if (f.role) return { searches: [messages] };
+  const sessions = {
+    ...common, collection: SESSIONS, query_by: 'title,recap,prs,tags,cwd', query_by_weights: '8,3,3,2,1',
+    filter_by: [...base, ...(f.since !== null ? [`last:>=${Math.round(f.since)}`] : []), ...(f.before !== null ? [`last:<${Math.round(f.before)}`] : [])].join(' && '),
+    per_page: 20, sort_by: '_text_match(buckets: 10):desc,last:desc',
+    highlight_affix_num_tokens: 14, snippet_threshold: 40,
+    include_fields: 'session,last', highlight_fields: 'title,recap,prs,tags,cwd',
+    // Une fiche ne répond que si TOUS les mots s'y trouvent : un mot laissé de côté ferait remonter des titres sans rapport.
+    drop_tokens_threshold: 0,
+  };
+  return { searches: [messages, sessions] };
 }
 
 interface TsHit { document?: { at?: number; role?: string }; highlight?: { text?: { snippet?: string } } }
 interface TsGroup { group_key?: unknown[]; found?: number; hits?: TsHit[] }
-export interface RemoteHit { sessionId: string; count: number; last: string; snippets: { at: string; role: string; text: string; marks: [number, number][] }[] }
+export interface Snippet { at: string; role: string; text: string; marks: [number, number][] }
+export interface RemoteHit { sessionId: string; count: number; last: string; snippets: Snippet[] }
 
 /** La réponse de Typesense → les sessions trouvées, dans son ordre, avec leurs passages. */
 export function readGroups(body: unknown): { hits: RemoteHit[]; sessions: number; total: number } {
@@ -153,10 +251,51 @@ export function readGroups(body: unknown): { hits: RemoteHit[]; sessions: number
   return { hits, sessions: Number(b.found) || hits.length, total: Number(b.found_docs) || hits.reduce((t, h) => t + h.count, 0) };
 }
 
+/** Ce qu'une fiche a de commun avec la requête : le champ, son passage, les plages à surligner. */
+export interface Matched { field: 'title' | 'recap' | 'prs' | 'tags' | 'cwd'; text: string; marks: [number, number][] }
+export interface CardHit { sessionId: string; last: string; matched: Matched[] }
+const CARD_FIELDS = ['title', 'recap', 'prs', 'tags', 'cwd'] as const;
+/** La réponse de Typesense pour les fiches → les sessions trouvées par ce qu'elles sont, et par quel champ. */
+export function readCards(body: unknown): CardHit[] {
+  const b = (body ?? {}) as { hits?: { document?: { session?: unknown; last?: unknown }; highlight?: Record<string, unknown> }[] };
+  const out: CardHit[] = [];
+  for (const h of Array.isArray(b.hits) ? b.hits : []) {
+    const id = typeof h.document?.session === 'string' ? h.document.session : ''; if (!id) continue;
+    const matched: Matched[] = [];
+    for (const field of CARD_FIELDS) {
+      const hl = h.highlight?.[field];
+      for (const one of (Array.isArray(hl) ? hl : hl ? [hl] : []) as { snippet?: unknown }[]) {
+        const m = marksOf(String(one?.snippet ?? ''));
+        if (m.marks.length && matched.length < 4) matched.push({ field, ...m });
+      }
+    }
+    if (!matched.length) continue;
+    const last = Number(h.document?.last) || 0;
+    out.push({ sessionId: id, last: last ? new Date(last).toISOString() : '', matched });
+  }
+  return out;
+}
+
+export interface Merged { sessionId: string; count: number; last: string; snippets: Snippet[]; matched: Matched[] }
+/** Les sessions trouvées par leur fiche d'abord (dans l'ordre des fiches), avec leurs passages s'il y en a ; puis
+ *  celles trouvées par leurs messages ; enfin celles dont seul le dossier porte un mot cherché — un chemin contient
+ *  souvent le mot sans que la session en parle. 40 au plus. */
+export function mergeHits(groups: RemoteHit[], cards: CardHit[]): Merged[] {
+  const by = new Map(groups.map((g) => [g.sessionId, g]));
+  const strong = (c: CardHit): boolean => c.matched.some((m) => m.field !== 'cwd');
+  const weak = new Map(cards.filter((c) => !strong(c)).map((c) => [c.sessionId, c]));
+  const out: Merged[] = [];
+  for (const c of cards.filter(strong)) { const g = by.get(c.sessionId); out.push({ sessionId: c.sessionId, count: g?.count ?? 0, last: g?.last || c.last, snippets: g?.snippets ?? [], matched: c.matched }); by.delete(c.sessionId); }
+  for (const g of groups) if (by.has(g.sessionId)) { out.push({ ...g, matched: weak.get(g.sessionId)?.matched ?? [] }); weak.delete(g.sessionId); }
+  for (const c of weak.values()) out.push({ sessionId: c.sessionId, count: 0, last: c.last, snippets: [], matched: c.matched });
+  return out.slice(0, 40);
+}
+
 /** Ce que la passe d'envoi sait d'une session : la signature de l'index local quand elle a été lue, les octets et les
- *  lignes de son .txt déjà poussés, et la fin de ce qui a été poussé (un .txt réécrit ne finit plus pareil à cet endroit). */
-interface Sent { sig: number; bytes: number; lines: number; tail: string }
-interface Ledger { server: string; created: number; sessions: Record<string, Sent> }
+ *  lignes de son .txt déjà poussés, la fin de ce qui a été poussé (un .txt réécrit ne finit plus pareil à cet
+ *  endroit), le dépôt noté sur ses messages et l'empreinte de sa fiche envoyée. */
+interface Sent { sig: number; bytes: number; lines: number; tail: string; repo?: string; card?: string }
+interface Ledger { server: string; created: string; sessions: Record<string, Sent> }
 
 const TIMEOUT_FIND = 2500, TIMEOUT_PUSH = 20000;
 const PASS_MS = 90000, BATCH_DOCS = 400, TAIL = 48;
@@ -195,29 +334,39 @@ export class RemoteSearch {
   /** Recherche. Rend la forme de `Search.find`, avec `engine: 'typesense'` ; en cas d'échec, la recherche locale et
    *  `fallback` (pourquoi). Des filtres de tags dans la requête : recherche locale, sans le dire comme un échec. */
   async find(query: string, mod: SearchModule): Promise<Record<string, unknown>> {
-    const all = [...new Set(norm(query).split(' ').filter((x) => x.length >= 2))];
-    if (!all.length || all.some((x) => TAG_TOKEN.test(x))) return this.search.find(query);
+    const f = findFilters(query, Date.now());
+    if (!f.words.length || f.words.some((x) => TAG_TOKEN.test(x))) return this.search.find(query);
     const t0 = performance.now();
     let why = '';
     try {
       const key = await this.key(mod);
       if (!key) why = 'key';
       else {
-        const r = await this.#call(mod, key, 'GET', `/collections/${COLLECTION}/documents/search?${searchParams(query.trim(), this.machineOf(mod))}`, null, TIMEOUT_FIND);
-        if (r.status === 200) {
-          const g = readGroups(JSON.parse(r.text));
-          const heads = await this.search.heads(g.hits.map((h) => h.sessionId), all);
+        const r = await this.#call(mod, key, 'POST', '/multi_search', JSON.stringify(searchBody(f, this.machineOf(mod))), TIMEOUT_FIND);
+        const results = r.status === 200 ? (JSON.parse(r.text) as { results?: { code?: number }[] }).results ?? [] : [];
+        const first = results[0];
+        if (r.status === 200 && first && !first.code) {
+          const g = readGroups(first);
+          // Les fiches manquent (collection pas encore créée, erreur) : les messages répondent seuls.
+          const cards = results[1] && !results[1].code ? readCards(results[1]) : [];
+          const merged = mergeHits(g.hits, cards);
+          const heads = await this.search.heads(merged.map((h) => h.sessionId), f.words);
           // Comme la recherche locale : les sessions qui ont travaillé sur le ticket cherché d'abord, les lancements
-          // automatiques ensuite ; à rang égal, l'ordre de Typesense.
+          // automatiques ensuite ; à rang égal, l'ordre ci-dessus.
           const rank = (id: string): number => { const h = heads.get(id); return (h?.worksOn ? 0 : 2) + (h?.auto ? 1 : 0); };
-          const hits = g.hits.map((h, i) => ({ h, i })).sort((a, b) => rank(a.h.sessionId) - rank(b.h.sessionId) || a.i - b.i).map(({ h }) => {
+          const hits = merged.map((h, i) => ({ h, i })).sort((a, b) => rank(a.h.sessionId) - rank(b.h.sessionId) || a.i - b.i).map(({ h }) => {
             const x = heads.get(h.sessionId);
-            return { sessionId: h.sessionId, title: x?.title ?? null, cwd: x?.cwd ?? null, autoTitle: x?.autoTitle ?? null, worksOn: !!x?.worksOn, count: h.count, last: h.last, snippets: h.snippets };
+            return { sessionId: h.sessionId, title: x?.title ?? null, cwd: x?.cwd ?? null, autoTitle: x?.autoTitle ?? null, worksOn: !!x?.worksOn, count: h.count, last: h.last, snippets: h.snippets, ...(h.matched.length ? { matched: h.matched } : {}) };
           });
-          const on = hits.filter((h) => h.worksOn).length;
-          return { q: query, engine: 'typesense', indexed: this.search.indexedCount(), indexing: this.search.indexing || this.pushing, hits, total: g.total, sessions: g.sessions, ...(on ? { worksOn: on } : {}), ...(this.pushError ? { pushError: this.pushError } : {}), ms: Math.round(performance.now() - t0) };
+          const on = hits.filter((h) => h.worksOn).length, extra = merged.filter((h) => !h.count).length;
+          const filters = { ...(f.since !== null ? { since: new Date(f.since).toISOString() } : {}), ...(f.before !== null ? { before: new Date(f.before).toISOString() } : {}), ...(f.repo ? { repo: f.repo } : {}), ...(f.role ? { role: f.role } : {}) };
+          return {
+            q: query, engine: 'typesense', indexed: this.search.indexedCount(), indexing: this.search.indexing || this.pushing, hits, total: g.total, sessions: g.sessions + extra,
+            ...(on ? { worksOn: on } : {}), ...(Object.keys(filters).length ? { filters } : {}), ...(f.bad.length ? { badFilters: f.bad } : {}), ...(this.pushError ? { pushError: this.pushError } : {}), ms: Math.round(performance.now() - t0),
+          };
         }
-        why = r.status === 401 || r.status === 403 ? 'key' : r.status === 404 ? 'empty' : 'error';
+        const code = r.status === 200 ? first?.code ?? 500 : r.status;
+        why = code === 401 || code === 403 ? 'key' : code === 404 ? 'empty' : 'error';
       }
     } catch { why = 'unreachable'; }
     return { ...(await this.search.find(query)), engine: 'local', fallback: why };
@@ -233,8 +382,8 @@ export class RemoteSearch {
   #ledgerFile(): string { return join(this.search.dir, 'remote.json'); }
   async #loadLedger(): Promise<Ledger> {
     if (this.#ledger) return this.#ledger;
-    try { const j = JSON.parse(stripBom(await readFile(this.#ledgerFile(), 'utf8'))) as Ledger; if (j && typeof j.sessions === 'object' && j.sessions) return (this.#ledger = { server: String(j.server ?? ''), created: Number(j.created) || 0, sessions: j.sessions }); } catch { /* absent ou illisible : tout est à pousser */ }
-    return (this.#ledger = { server: '', created: 0, sessions: {} });
+    try { const j = JSON.parse(stripBom(await readFile(this.#ledgerFile(), 'utf8'))) as Ledger; if (j && typeof j.sessions === 'object' && j.sessions) return (this.#ledger = { server: String(j.server ?? ''), created: String(j.created ?? ''), sessions: j.sessions }); } catch { /* absent ou illisible : tout est à pousser */ }
+    return (this.#ledger = { server: '', created: '', sessions: {} });
   }
   async #saveLedger(): Promise<void> {
     if (!this.#ledger) return;
@@ -242,27 +391,35 @@ export class RemoteSearch {
     await writeFile(f + '.tmp', JSON.stringify(this.#ledger), 'utf8'); await rename(f + '.tmp', f);
   }
 
-  /** La collection existe-t-elle ? Sinon elle est créée. Rend sa date de création : une collection recréée (volume
+  /** Une collection existe-t-elle ? Sinon elle est créée. Rend sa date de création : une collection recréée (volume
    *  perdu, serveur changé) n'est plus celle que le registre décrit, et tout repart. */
-  async #ensure(mod: SearchModule, key: string): Promise<number> {
-    let r = await this.#call(mod, key, 'GET', `/collections/${COLLECTION}`, null, TIMEOUT_PUSH);
-    if (r.status === 404) r = await this.#call(mod, key, 'POST', '/collections', JSON.stringify(SCHEMA), TIMEOUT_PUSH);
+  async #ensureOne(mod: SearchModule, key: string, schema: { name: string }): Promise<number> {
+    let r = await this.#call(mod, key, 'GET', `/collections/${schema.name}`, null, TIMEOUT_PUSH);
+    if (r.status === 404) r = await this.#call(mod, key, 'POST', '/collections', JSON.stringify(schema), TIMEOUT_PUSH);
     if (r.status !== 200 && r.status !== 201) throw new Error(`Typesense : collection refusée (${r.status}) ${r.text.slice(0, 160)}`);
     return Number((JSON.parse(r.text) as { created_at?: unknown }).created_at) || 0;
   }
+  /** Les deux collections, et le retrait de celles d'un ancien schéma (une fois qu'elles n'existent plus : 404, sans suite). */
+  async #ensure(mod: SearchModule, key: string): Promise<string> {
+    const created = `${await this.#ensureOne(mod, key, SCHEMA)}/${await this.#ensureOne(mod, key, SESSIONS_SCHEMA)}`;
+    for (const old of RETIRED) try { await this.#call(mod, key, 'DELETE', `/collections/${old}`, null, TIMEOUT_PUSH); } catch { /* à la passe suivante */ }
+    return created;
+  }
 
-  async #import(mod: SearchModule, key: string, docs: Doc[]): Promise<void> {
+  async #import(mod: SearchModule, key: string, collection: string, docs: unknown[]): Promise<void> {
     for (let i = 0; i < docs.length; i += BATCH_DOCS) {
-      const r = await this.#call(mod, key, 'POST', `/collections/${COLLECTION}/documents/import?action=upsert`, docs.slice(i, i + BATCH_DOCS).map((d) => JSON.stringify(d)).join('\n'), TIMEOUT_PUSH);
+      const r = await this.#call(mod, key, 'POST', `/collections/${collection}/documents/import?action=upsert`, docs.slice(i, i + BATCH_DOCS).map((d) => JSON.stringify(d)).join('\n'), TIMEOUT_PUSH);
       if (r.status !== 200) throw new Error(`Typesense : envoi refusé (${r.status})`);
       const bad = r.text.split('\n').filter((l) => l && !l.includes('"success":true')).length;
       if (bad) throw new Error(`Typesense : ${bad} document(s) refusé(s)`);
     }
   }
 
-  /** Une passe d'envoi : les sessions dont l'index local a avancé, la suite de leur .txt seulement. Un .txt réécrit
-   *  (nouveau format d'index) est repoussé en entier, ses anciens documents retirés d'abord. Bornée dans le temps :
-   *  un premier envoi de milliers de sessions s'étale sur plusieurs passes. Rend le nombre de documents envoyés. */
+  /** Une passe d'envoi : les sessions dont l'index local a avancé, la suite de leur .txt seulement ; puis les fiches
+   *  qui ont changé. Un .txt réécrit (nouveau format d'index) est repoussé en entier, ses anciens documents retirés
+   *  d'abord. Bornée dans le temps : un premier envoi de milliers de sessions s'étale sur plusieurs passes. Une session
+   *  dont le serveur ne sait encore rien (`cards` n'en lit qu'un nombre borné par passe) attend la suivante. Rend le
+   *  nombre de documents envoyés, fiches comprises. */
   async push(mod: SearchModule): Promise<number> {
     const key = await this.key(mod); if (!key) throw new Error('clé absente');
     const machine = this.machineOf(mod);
@@ -270,12 +427,14 @@ export class RemoteSearch {
     const led = await this.#loadLedger();
     if (led.server !== mod.url + '#' + machine || led.created !== created) { led.server = mod.url + '#' + machine; led.created = created; led.sessions = {}; }
     const sigs = await this.search.indexedSigs();
+    const cards = await this.search.cards(Object.keys(sigs));
     const deadline = nowMs() + PASS_MS;
     let sent = 0, dirty = 0;
     try {
       for (const [id, sig] of Object.entries(sigs)) {
         let e = led.sessions[id];
         if (e && e.sig === sig) continue;
+        const card = cards.get(id); if (!card) continue;
         if (nowMs() > deadline) break;
         const file = join(this.search.dir, id + '.txt');
         let fd; try { fd = await open(file, 'r'); } catch { continue; }
@@ -291,24 +450,38 @@ export class RemoteSearch {
               e = undefined;
             }
           }
-          const from = e?.bytes ?? 0, lines0 = e?.lines ?? 0;
+          // Le dépôt noté sur les premiers messages d'une session vaut pour les suivants : un filtre la prend ou la laisse en entier.
+          const from = e?.bytes ?? 0, lines0 = e?.lines ?? 0, repo = e?.repo ?? card.repo;
           if (size > from) {
             const buf = Buffer.alloc(size - from); let got = 0;
             while (got < buf.length) { const r = await fd.read(buf, got, buf.length - got, from + got); if (r.bytesRead <= 0) break; got += r.bytesRead; }
             const end = buf.lastIndexOf(10, got - 1);
             if (end >= 0) {
               const lines = buf.toString('utf8', 0, end + 1).split('\n'); lines.pop();
-              const docs = docsOf(machine, id, lines.map((l) => l.replace(/\r$/, '')), lines0);
-              await this.#import(mod, key, docs);
+              const docs = docsOf(machine, id, lines.map((l) => l.replace(/\r$/, '')), lines0, repo);
+              await this.#import(mod, key, COLLECTION, docs);
               sent += docs.length;
               const upto = from + end + 1, n = Math.min(TAIL, upto);
               const tail = n <= end + 1 ? buf.subarray(end + 1 - n, end + 1) : await (async () => { const b = Buffer.alloc(n); await fd.read(b, 0, n, upto - n); return b; })();
-              led.sessions[id] = { sig, bytes: upto, lines: lines0 + lines.length, tail: tail.toString('base64') };
+              led.sessions[id] = { sig, bytes: upto, lines: lines0 + lines.length, tail: tail.toString('base64'), repo, ...(e?.card ? { card: e.card } : {}) };
             }
           } else if (e) e.sig = sig;
-          else led.sessions[id] = { sig, bytes: 0, lines: 0, tail: '' };
+          else led.sessions[id] = { sig, bytes: 0, lines: 0, tail: '', repo };
         } finally { await fd.close(); }
         if (++dirty % 50 === 0) await this.#saveLedger();
+      }
+      // Les fiches : celles des sessions déjà poussées, dont le contenu a changé depuis leur dernier envoi.
+      const docs: SessionDoc[] = []; const marks: [string, string][] = [];
+      for (const [id, card] of cards) {
+        const e = led.sessions[id]; if (!e) continue;
+        const doc = sessionDoc(machine, id, card, e.repo ?? card.repo);
+        const print = createHash('sha1').update(JSON.stringify(doc)).digest('base64');
+        if (e.card !== print) { docs.push(doc); marks.push([id, print]); }
+      }
+      if (docs.length && nowMs() <= deadline) {
+        await this.#import(mod, key, SESSIONS, docs);
+        for (const [id, print] of marks) led.sessions[id]!.card = print;
+        sent += docs.length; dirty += docs.length;
       }
       // Une session dont l'index local a disparu sort du registre ; ses documents restent dans Typesense.
       for (const id of Object.keys(led.sessions)) if (!(id in sigs)) { delete led.sessions[id]; dirty++; }
