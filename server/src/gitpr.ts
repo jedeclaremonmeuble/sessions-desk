@@ -6,6 +6,7 @@ import { setPriority, constants } from 'node:os';
 import type { Dashboard, GitInfo } from './state.ts';
 import { ieq, Mutex, nowMs, readJson, setContentAtomic } from './util.ts';
 import { splitN } from './search.ts';
+import { riskOf } from './risk.ts';
 
 interface Run { code: number; out: string }
 let nGit = 0;
@@ -104,12 +105,14 @@ export function startGitRefresh(d: Dashboard, dirs: string[]): Promise<void> {
 }
 
 /** Faut-il redemander cette PR ? Un état définitif (MERGED, CLOSED) n'est jamais redemandé — sauf une fois, quand son
- *  titre manque encore (relevé d'avant ce champ : il sert au sujet actuel d'une session, topic.ts), et sauf une PR mergée
+ *  titre manque encore (relevé d'avant ce champ : il sert au sujet actuel d'une session, topic.ts), sauf une fois quand
+ *  son niveau de risque n'a jamais été lu alors que le module « risk » est allumé (`risky`), et sauf une PR mergée
  *  dont la date de merge manque encore (relevé d'avant ce champ), pour celles dont on a besoin de la date (`dated` :
  *  les PR que des points attendent, point-prs.ts). Pure : testée. */
-export function prRefreshDue(known: Record<string, unknown> | undefined, dated: boolean): boolean {
+export function prRefreshDue(known: Record<string, unknown> | undefined, dated: boolean, risky = false): boolean {
   const st = String(known?.state ?? '').toUpperCase();
   if (known && !('title' in known)) return true;
+  if (known && risky && !('risk' in known)) return true;
   if (st === 'CLOSED') return false;
   if (st === 'MERGED') return dated && typeof known?.mergedAt !== 'number';
   return true;
@@ -117,12 +120,14 @@ export function prRefreshDue(known: Record<string, unknown> | undefined, dated: 
 /** -RefreshPrFrom : état des PR par gh (~0,6 s chacune), à la suite ; état définitif (MERGED, CLOSED) jamais redemandé. */
 export async function refreshPrs(d: Dashboard, urls: string[], dated: ReadonlySet<string> = new Set()): Promise<void> {
   const out = ((readJson(d.prFile) ?? {}) as Record<string, Record<string, unknown>>);
+  // Module « risk » allumé : la description est demandée aussi, pour le niveau de risque qu'elle dit (risk.ts).
+  const risk = d.cfg.modules.risk;
   for (const u of urls) {
     if (!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(u)) continue;
-    if (!prRefreshDue(out[u], dated.has(u))) continue;
-    const r = await run('gh', ['pr', 'view', u, '--json', 'state,isDraft,statusCheckRollup,mergedAt,reviewDecision,title'], 60000);
+    if (!prRefreshDue(out[u], dated.has(u), !!risk)) continue;
+    const r = await run('gh', ['pr', 'view', u, '--json', 'state,isDraft,statusCheckRollup,mergedAt,reviewDecision,title' + (risk ? ',body' : '')], 60000);
     if (r.code !== 0 || !r.out) continue;
-    let j: { state?: string; title?: string | null; isDraft?: boolean; mergedAt?: string | null; reviewDecision?: string | null; statusCheckRollup?: { conclusion?: string; status?: string; state?: string }[] };
+    let j: { state?: string; title?: string | null; body?: string | null; isDraft?: boolean; mergedAt?: string | null; reviewDecision?: string | null; statusCheckRollup?: { conclusion?: string; status?: string; state?: string }[] };
     try { j = JSON.parse(r.out); } catch { continue; }
     const c = (j.statusCheckRollup ?? []).map((x) => x.conclusion || x.status || x.state || null).map((x) => String(x ?? '').toUpperCase());
     const checks = c.some((x) => ['FAILURE', 'ERROR', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(x)) ? 'ko'
@@ -130,7 +135,9 @@ export async function refreshPrs(d: Dashboard, urls: string[], dated: ReadonlySe
     const merged = Date.parse(String(j.mergedAt ?? ''));
     out[u] = { state: j.state ?? null, title: typeof j.title === 'string' ? j.title.slice(0, 300) : null, draft: Boolean(j.isDraft), checks, mergedAt: Number.isFinite(merged) ? merged : null,
       // Décision de revue : seule « modifications demandées » sert à la page (bouton des retours de la PR, pr-feedback.ts).
-      review: j.reviewDecision === 'CHANGES_REQUESTED' ? 'changes' : j.reviewDecision === 'APPROVED' ? 'approved' : null };
+      review: j.reviewDecision === 'CHANGES_REQUESTED' ? 'changes' : j.reviewDecision === 'APPROVED' ? 'approved' : null,
+      // Module éteint : le niveau lu quand il était allumé reste, sans être relu.
+      ...(risk ? { risk: riskOf(j.body, risk) } : 'risk' in (out[u] ?? {}) ? { risk: out[u]!.risk } : {}) };
   }
   setContentAtomic(d.prFile, JSON.stringify(out));
 }

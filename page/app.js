@@ -5136,7 +5136,7 @@ function renderBoard(force) {
       const t = el('div', 'bt'); t.append(el('span', 'dot'), ' ', label(it)); card.append(t);
       const m = el('div', 'bm');
       if (c.hd) m.append(el('span', 'tag', c.hd));
-      if (c.pr) { const a = prLink(it); if (a) m.append(a); prTags(it).forEach(x => m.append(x)); const dt = deployTag(it); if (dt) m.append(dt); }
+      if (c.pr) { const a = prLink(it); if (a) m.append(a); prTags(it).forEach(x => m.append(x)); const rt = riskTagEl(it, 'tag'); if (rt) m.append(rt); const dt = deployTag(it); if (dt) m.append(dt); }
       if (closable(it)) m.append(el('span', 'tag merged', closableText(it)));
       card.append(m);
       const open = c.items.filter(i => i.kind === 'open').length;
@@ -7262,6 +7262,7 @@ function renderList() {
       { const x = browserTagEl(it, 'tw'); if (x) sig(x); }
       { const x = aidlcTagEl(it, 'tw'); if (x) sig(x); }
       { const x = flagTagEl(it, 'tw'); if (x) sig(x); }
+      { const x = riskTagEl(it, 'tw'); if (x) sig(x); }
       { const x = trackTagEl(it, 'tw'); if (x) sig(x); }
       { const x = accountTagEl(it, 'tw'); if (x) sig(x); }
       const vals = validationsOf(it), vb = validationBadge(vals);
@@ -10557,7 +10558,7 @@ function renderDetail(force) {
   // Une ligne : tags, PR, et « détails » qui déplie le chemin, le pid, l'identifiant, la version et le dernier commit
   // (repli retenu pour toutes les sessions : cc.headmore).
   const hrow = el('div', 'hrow'), dtags = tagChips(it, 'dtags'); if (dtags) hrow.append(dtags);
-  const a = prLink(it); if (a) { const pr = el('span', 'hpr'); pr.append(a); prTags(it).forEach(t => pr.append(t)); const dt = deployTag(it); if (dt) pr.append(dt); hrow.append(pr); }
+  const a = prLink(it); if (a) { const pr = el('span', 'hpr'); pr.append(a); prTags(it).forEach(t => pr.append(t)); const rt = riskTagEl(it, 'tag'); if (rt) pr.append(rt); const dt = deployTag(it); if (dt) pr.append(dt); hrow.append(pr); }
   { const more = otherPrLinks(it); if (more) hrow.append(more); }
   { const rq = ticketLink(it); if (rq) hrow.append(rq); }
   { const rh = roomHead(it); if (rh) hrow.append(rh); }
