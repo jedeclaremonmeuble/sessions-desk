@@ -9541,9 +9541,34 @@ function highlight(text, q) {
   for (const [s, e] of marks) { if (s < at) continue; span.append(text.slice(at, s), el('mark', null, text.slice(s, e))); at = e; }
   span.append(text.slice(at)); return span;
 }
+// Un passage dont le serveur donne lui-même les plages à surligner (recherche par Typesense : le mot trouvé peut
+// différer du mot tapé, à une faute près). Rend les morceaux, dans l'ordre : [texte, surligné ?].
+function markParts(text, marks) {
+  const out = []; let at = 0;
+  for (const m of (Array.isArray(marks) ? marks : []).filter(m => Array.isArray(m) && m[0] >= 0 && m[1] > m[0] && m[1] <= text.length).sort((a, b) => a[0] - b[0])) {
+    if (m[0] < at) continue;
+    if (m[0] > at) out.push([text.slice(at, m[0]), false]);
+    out.push([text.slice(m[0], m[1]), true]); at = m[1];
+  }
+  if (at < text.length) out.push([text.slice(at), false]);
+  return out;
+}
+function marked(text, marks) {
+  const span = el('span');
+  for (const [t, on] of markParts(text, marks)) span.append(on ? el('mark', null, t) : t);
+  return span;
+}
+// Ce que la ligne d'en-tête d'une recherche dit du moteur : rien pour la recherche locale seule, « Typesense », ou
+// pourquoi la recherche locale a répondu à sa place.
+function findEngine(r) {
+  if (!r || !r.engine) return '';
+  if (r.engine === 'typesense') return T(' · par pertinence (Typesense)', ' · by relevance (Typesense)') + (r.pushError ? T(' — index en retard : ', ' — index behind: ') + r.pushError : '');
+  const why = { key: T('clé absente ou refusée', 'key missing or refused'), empty: T('index pas encore créé', 'index not created yet'), unreachable: T('serveur injoignable', 'server unreachable') }[r.fallback] || T('erreur du serveur', 'server error');
+  return T(' · recherche locale (Typesense : ', ' · local search (Typesense: ') + why + ')';
+}
 function snipEl(s, q) {
   const d = el('div', 'snip');
-  d.append(el('span', 'who', (s.role === 'user' ? T('🧑 toi', '🧑 you') : '🤖 Claude') + (s.at ? ' · ' + new Date(s.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '')), highlight(s.text, q));
+  d.append(el('span', 'who', (s.role === 'user' ? T('🧑 toi', '🧑 you') : '🤖 Claude') + (s.at ? ' · ' + new Date(s.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '')), s.marks ? marked(s.text, s.marks) : highlight(s.text, q));
   return d;
 }
 function renderFind() {
@@ -9552,7 +9577,7 @@ function renderFind() {
   main.append(el('div', 'dtitle', byTags ? T('Sessions qui portent « ' + findQ + ' »', 'Sessions carrying "' + findQ + '"') : T('Dans les conversations — « ' + findQ + ' »', 'In conversations — "' + findQ + '"')));
   if (!r) { main.append(loader(T('recherche…', 'searching…'), true)); return; }
   if (byTags) main.append(el('div', 'meta', T((r.sessions || 0) + ' session' + (r.sessions > 1 ? 's' : '') + ', passées comprises · ' + r.ms + ' ms' + (r.sessions > r.hits.length ? ' · ' + r.hits.length + ' plus récentes affichées' : '') + ' · ajoute un mot pour chercher dans leurs conversations', (r.sessions || 0) + ' session' + (r.sessions > 1 ? 's' : '') + ', past ones included · ' + r.ms + ' ms' + (r.sessions > r.hits.length ? ' · ' + r.hits.length + ' most recent shown' : '') + ' · add a word to search their conversations')));
-  else main.append(el('div', 'meta', T((r.sessions || 0) + ' session' + (r.sessions > 1 ? 's' : '') + ' · ' + (r.total || 0) + ' message' + (r.total > 1 ? 's' : '') + ' · ' + r.ms + ' ms · ' + r.indexed + ' transcripts indexés' + (r.indexing ? ' — indexation en cours, résultats partiels' : '') + (r.sessions > r.hits.length ? ' · ' + r.hits.length + ' plus récentes affichées' : ''), (r.sessions || 0) + ' session' + (r.sessions > 1 ? 's' : '') + ' · ' + (r.total || 0) + ' message' + (r.total > 1 ? 's' : '') + ' · ' + r.ms + ' ms · ' + r.indexed + ' transcripts indexed' + (r.indexing ? ' — indexing in progress, partial results' : '') + (r.sessions > r.hits.length ? ' · ' + r.hits.length + ' most recent shown' : ''))));
+  else main.append(el('div', 'meta', T((r.sessions || 0) + ' session' + (r.sessions > 1 ? 's' : '') + ' · ' + (r.total || 0) + ' message' + (r.total > 1 ? 's' : '') + ' · ' + r.ms + ' ms · ' + r.indexed + ' transcripts indexés' + (r.indexing ? ' — indexation en cours, résultats partiels' : '') + (r.sessions > r.hits.length ? ' · ' + r.hits.length + (r.engine === 'typesense' ? ' meilleures affichées' : ' plus récentes affichées') : '') + findEngine(r), (r.sessions || 0) + ' session' + (r.sessions > 1 ? 's' : '') + ' · ' + (r.total || 0) + ' message' + (r.total > 1 ? 's' : '') + ' · ' + r.ms + ' ms · ' + r.indexed + ' transcripts indexed' + (r.indexing ? ' — indexing in progress, partial results' : '') + (r.sessions > r.hits.length ? ' · ' + r.hits.length + (r.engine === 'typesense' ? ' best shown' : ' most recent shown') : '') + findEngine(r))));
   if (!r.hits.length) { main.append(el('h2', null, byTags ? T('Aucune session ne porte ces tags', 'No session carries these tags') : T('Aucun message ne contient tous ces mots', 'No message contains all these words'))); return; }
   const box = el('div'); box.style.marginTop = '16px';
   for (const h of r.hits) {

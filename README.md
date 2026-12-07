@@ -749,7 +749,7 @@ checks the file the server reads, or the one given after `--`. The server reads 
 absent, without turning off the rest; the page lists those settings above the session list.
 
 The server watches the file. A change to the display settings (`ui`), `delays`, `claudeArgs`, `editor`, `newSession`,
-`autoLaunch`, `autoClose`, `autoReopen`, `modules.tickets`, `modules.events`, `modules.push`, `modules.connections` or `tagger` applies within a second, without a restart. A change to `modules.launcher`,
+`autoLaunch`, `autoClose`, `autoReopen`, `modules.tickets`, `modules.events`, `modules.push`, `modules.connections`, `modules.search` or `tagger` applies within a second, without a restart. A change to `modules.launcher`,
 `modules.teams`, `modules.notion` (on or off; its databases are read by the watcher at each pass), `modules.quota`, `modules.automations`, `modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.environments`, `tailscaleExe`, `peers` or `peerDiscovery` waits for the next start, and the
 page says which. A file that becomes unreadable while the server runs leaves the previous settings in effect. A
 command-line option (`--claude-args`, `--closed-days`…) keeps precedence over the file. The tagger and the Teams
@@ -760,7 +760,7 @@ an editor, the "New session" folders and the Claude Code settings. It opens on t
 tailnet: remotely for the owner of the machine only, under the same rule as any remote write. The server checks the text before writing it as typed: readable JSON, matching the schema, and no
 protected key changed. Protected keys run a program or widen who can act on the machine (`claudeArgs`,
 `tailscaleExe`, `editor`, `peers`, `peerDiscovery`, `newSession.folders`, `autoLaunch`, `autoReopen`, `modules.launcher`, `modules.tickets.lookup`, `modules.automations`, `modules.quota.file`,
-`modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.team`, `modules.environments`, `modules.flags`, `modules.tracking`, `modules.events`, `modules.push`, `modules.connections`,
+`modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.team`, `modules.environments`, `modules.flags`, `modules.tracking`, `modules.events`, `modules.push`, `modules.connections`, `modules.search`,
 `modules.notion.bases`, `modules.notion.serverUrl`, `modules.teams.export`, `modules.teams.inbound.cwd`, `domains`, `replyTo`, `replyExcept`, `replyMin` and `replyDelayMs`, `modules.teams.outbound`, and the Microsoft sign-in settings of
 `modules.teams`); change them in the file itself. The file must not have changed since it was opened, and its
 previous version is kept as `config.json.bak-page-<date>` (the 5 latest). A text changed and not saved survives leaving
@@ -955,6 +955,7 @@ machine itself, never remotely.
 | `risk` | A gauge (▰▱▱ low, ▰▰▱ medium, ▰▰▰ high, in green, orange, red) of the risk level a session wrote in the description of its open pull request, on its line, in its header and on the board; the line it was read from in the tooltip. Read with the state of the pull request; nothing is written. | `line`: a regular expression tried on each line of the description, case ignored, whose first group is the level · `levels`: the words of each level, `{ "low": […], "medium": […], "high": […] }` (see [Risk level of a pull request](#risk-level-of-a-pull-request)) |
 | `tracking` | The tracking boards (dashboards) of what a session delivered, in its sheet: each board with its state (published, indicators proposed, being prepared, in review), since when, and the indicators that will tell whether the feature works, with their target; on its line, a 📊 link to the board once one is published, greyed until then. A command of yours reads them; nothing is written. | `command`: the program and its arguments, run by the server; it prints the boards as JSON (see [Tracking boards of a session](#tracking-boards-of-a-session)) · `everyMinutes` (default 10) |
 | `events` | Runs a command of yours when the server notifies — a session waits for an answer, a long turn is done — so that what reaches the desktop can reach a phone, with the page closed — see [Commands on events](#commands-on-events) | a list of `{ "label", "on", "command" }` |
+| `search` | Search in conversations through a Typesense server you run: typo tolerance, ranking by relevance, a ticket number found on its own. The local search stays and answers whenever that server does not — see [Search through Typesense](#search-through-typesense) | `url`: the address of the Typesense server · `keyFile`: a file that holds its API key · `machine`: the name of this machine in the index (default: its host name) |
 | `connections` | Whether the command-line tools your sessions rely on (a cloud, a code host, a registry…) are still signed in: one cell each in the signals line, and a notification when one loses its sign-in — see [Sign-in of command-line tools](#sign-in-of-command-line-tools) | a list of `{ "id", "label", "icon", "check", "login", "everyMinutes" }`, 12 at most |
 
 The `launcher` module is published as an example of plugging an orchestrator in; it expects that orchestrator's
@@ -1493,6 +1494,47 @@ if (!r.ok) { console.error(`HTTP ${r.status}`); process.exit(1); }
 A command that fails (exit code, timeout, program not found) shows up once in the page's recent notifications, with
 the last line it wrote on its error output; the next success clears it. `text` holds the last lines a session
 wrote: what your command sends leaves your machine with them.
+
+### Search through Typesense
+
+The built-in search (**Find**, `/`) looks for the exact words you type, all in the same message, and lists the
+sessions by date. With the `search` module, the same box asks a [Typesense](https://typesense.org) server instead:
+
+- a typing mistake still finds the word (`invocie` finds `invoice`), except in numbers — a ticket number is looked up
+  as typed;
+- sessions come by relevance first, then by date; each shows its three best passages, with the words found
+  highlighted;
+- punctuation separates words, so `111111` finds `HD-111111` and a file name finds its path;
+- when a word of the query is found nowhere, the others still answer.
+
+Sessions Desk neither installs nor starts Typesense. Run it yourself, for instance with Docker, published on the
+machine only and with a volume for its data:
+
+```
+docker run -d --name sessions-desk-typesense --restart unless-stopped \
+  -p 127.0.0.1:8108:8108 -v sessions-desk-typesense:/data \
+  typesense/typesense:30.2 --data-dir /data --api-key=<a long random key>
+```
+
+Write the same key, alone on the first line, in a file only you can read, and name that file in the settings — the
+key itself is never written in `config.json` (`SD_SEARCH_KEY` in the server's environment works too):
+
+```json
+"modules": { "search": { "url": "http://127.0.0.1:8108", "keyFile": "~\\.claude\\sessions-desk\\typesense.key" } }
+```
+
+The setting applies without a restart and is protected: it sends the text of your conversations to that address.
+From then on the main server pushes its local index there, one document per message, every time the index moves
+(a first push of thousands of sessions is spread over several minutes). Before a message leaves, the common shapes
+of tokens and keys are replaced by `[secret retiré]` — access tokens of code hosts and clouds, `Bearer …` headers,
+private keys, `password=…` assignments. That filter lowers the risk, it does not remove it: what you pasted in a
+conversation is in the index.
+
+The header of the results says which engine answered. When Typesense does not answer, has no index yet or refuses
+the key, the local search answers and the header says why; a query with tag filters (`domaine:…`) always goes to the
+local search, since tags are not in that index. `npm run doctor` checks the key file and whether the server answers.
+What was pushed is kept in `remote.json` beside the local index; a Typesense whose data was lost is filled again by
+itself.
 
 ### Sign-in of command-line tools
 

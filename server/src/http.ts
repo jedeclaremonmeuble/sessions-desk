@@ -54,6 +54,7 @@ import { forgetHd, Launcher, lookupDeliveryDiff, lookupHd, runLauncherMode, runL
 import { transcriptQuestions, type Both as Questions } from './parked.ts';
 import { promptDraft } from './prompt.ts';
 import { Search } from './search.ts';
+import { RemoteSearch } from './search-remote.ts';
 import type { Dashboard } from './state.ts';
 import { readTranscript, subagentFile, subagentMeta } from './transcript.ts';
 import { IndicatorReader, resolveCited } from './indicators.ts';
@@ -224,6 +225,7 @@ export class Server {
   readonly worktrees: Worktrees;
   readonly review = new Review();
   readonly search: Search;
+  readonly remoteSearch: RemoteSearch;
   /** Consommation par compte, lue dans les transcripts à la demande (consumption.ts). */
   readonly consumption: Consumption;
   readonly actions: Actions;
@@ -313,7 +315,7 @@ export class Server {
     this.notion = new NotionHttp({ dir: () => d.sf('notion-tasks'), on: () => this.cfg.modules.notion, claude: this.cfg.claude, configFile: this.cfg.configFile, folders: () => d.newFolders() });
     d.moduleState.notion = () => this.notion.summary();
     d.waits = joinWaits(teamsWaits, [this.notion]);   // une session qui attend une réponse en commentaire Notion est retenue elle aussi
-    this.launcher = new Launcher(d); this.automations = new Automations(d); this.automations.openSession = (cwd, prompt, name) => this.actions.newSession(cwd, prompt, '', '', '', undefined, '', name); this.deployments = new Deployments(d); this.gestures = new Gestures(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); d.repoSlug = (p) => this.worktrees.slugOf(p); d.prodOf = (url) => this.deployments.stageOf(url); d.linkedWorktree = (p) => this.worktrees.linkedContaining(p); d.linkedGen = () => this.worktrees.generation; d.prWorktree = (u) => this.worktrees.prPlace(u); d.aidlcOf = (sid) => (this.cfg.modules.aidlc ? this.aidlc.of(sid) : null); d.flagsOf = (sid) => (this.cfg.modules.flags ? this.flags.of(sid) : null); this.launcher.flagsOf = (hd) => (this.cfg.modules.flags ? this.flags.ofTicket(hd) : null); d.trackingOf = (sid) => (this.cfg.modules.tracking ? this.tracking.of(sid) : null); this.launcher.trackingOf = (hd) => (this.cfg.modules.tracking ? this.tracking.ofTicket(hd) : null); this.search = new Search(d); this.consumption = new Consumption(() => d.projectsDir); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
+    this.launcher = new Launcher(d); this.automations = new Automations(d); this.automations.openSession = (cwd, prompt, name) => this.actions.newSession(cwd, prompt, '', '', '', undefined, '', name); this.deployments = new Deployments(d); this.gestures = new Gestures(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); d.repoSlug = (p) => this.worktrees.slugOf(p); d.prodOf = (url) => this.deployments.stageOf(url); d.linkedWorktree = (p) => this.worktrees.linkedContaining(p); d.linkedGen = () => this.worktrees.generation; d.prWorktree = (u) => this.worktrees.prPlace(u); d.aidlcOf = (sid) => (this.cfg.modules.aidlc ? this.aidlc.of(sid) : null); d.flagsOf = (sid) => (this.cfg.modules.flags ? this.flags.of(sid) : null); this.launcher.flagsOf = (hd) => (this.cfg.modules.flags ? this.flags.ofTicket(hd) : null); d.trackingOf = (sid) => (this.cfg.modules.tracking ? this.tracking.of(sid) : null); this.launcher.trackingOf = (hd) => (this.cfg.modules.tracking ? this.tracking.ofTicket(hd) : null); this.search = new Search(d); this.remoteSearch = new RemoteSearch(this.search); this.consumption = new Consumption(() => d.projectsDir); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
     this.watch.close = (pid) => this.actions.close(pid, false);
     this.watch.reopen = (ids) => this.actions.reopenMany(ids);
     this.later = new RelaunchLater(d.sf('sessions-dashboard-relaunch-later.json'));
@@ -682,7 +684,8 @@ export class Server {
         // ne retient ni les actions ni la boucle d'état.
         case '/api/find': {
           const qq = url.searchParams.get('q') ?? '';
-          try { json(res, 200, await this.search.find(qq.slice(0, Math.min(200, qq.length)))); } catch (e) { json(res, 500, { error: (e as Error).message }); }
+          const q = qq.slice(0, Math.min(200, qq.length)), remote = this.cfg.modules.search;
+          try { json(res, 200, remote ? await this.remoteSearch.find(q, remote) : await this.search.find(q)); } catch (e) { json(res, 500, { error: (e as Error).message }); }
           return;
         }
         case '/api/image': {
@@ -1088,7 +1091,7 @@ export class Server {
             if (this.cfg.primary) try { await this.handoffs.tick((st as { sessions: never[] }).sessions); } catch (e) { this.logError(`passation : ${(e as Error).message}`); }
             if (this.cfg.primary && this.cfg.modules.team) try { for (const run of this.transfers.tick((st as { sessions: never[] }).sessions)) void run.then(() => { this.#dirty = true; this.#wake?.(); }); } catch (e) { this.logError(`transfert : ${(e as Error).message}`); }
             try { this.teams.kick(st as { sessions?: unknown; teams?: unknown }, now); } catch { /* idem */ }
-            if (this.cfg.primary) this.search.maybeIndex();
+            if (this.cfg.primary) { this.search.maybeIndex(); const rs = this.cfg.modules.search; if (rs && !this.search.indexing) this.remoteSearch.maybePush(rs); }
             this.usageProbe?.maybeRun(now, this.usageProbe ? activeAccountUuid(this.cfg) : null);
             this.vitals?.maybeRun(now);
             void this.claudeCode?.maybeRun(now);
