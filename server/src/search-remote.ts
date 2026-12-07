@@ -79,6 +79,8 @@ export const SESSIONS_SCHEMA = {
     { name: 'prs', type: 'string[]' },
     { name: 'tags', type: 'string[]', facet: true },
     { name: 'last', type: 'int64' },
+    // Le transcript de la session n'existe plus sur son poste : trouvable, plus reprenable. Absent tant que rien ne le dit.
+    { name: 'purged', type: 'bool', optional: true },
   ],
   default_sorting_field: 'last',
   token_separators: [...SEPARATORS],
