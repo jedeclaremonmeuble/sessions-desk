@@ -69,7 +69,8 @@
       "outbound": {
         "delayTo": [],
         "except": [],
-        "delayMs": 600000
+        "delayMs": 600000,
+        "holdWeekend": true
       },
       "conversations": {
         "enabled": true,

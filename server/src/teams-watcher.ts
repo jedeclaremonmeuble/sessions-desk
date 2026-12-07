@@ -1209,8 +1209,19 @@ export interface OutboundConfig {
   except: string[];
   /** Délai avant le départ : le temps de retenir le message depuis la page. Protégé. */
   delayMs: number;
+  /** Un message dont le départ tomberait un samedi ou un dimanche (heure de Paris) part le lundi à `calendar.dayStart`.
+   *  Allumé par défaut ; l'éteindre laisse partir le week-end : protégé, comme tout `outbound`. */
+  holdWeekend: boolean;
 }
-export const defaultOutbound: OutboundConfig = { delayTo: [], except: [], delayMs: 600_000 };
+export const defaultOutbound: OutboundConfig = { delayTo: [], except: [], delayMs: 600_000, holdWeekend: true };
+/** L'heure de départ d'un message sortant différé : `at`, ou le lundi qui suit à `dayStart` si `at` tombe un samedi ou
+ *  un dimanche à Paris et que la retenue du week-end est allumée. Les jours fériés de semaine ne retiennent rien. Pure. */
+export function outboundDue(at: number, holdWeekend: boolean, cal: Pick<Calendar, 'dayStart'> = defaultCalendar): number {
+  if (!holdWeekend) return at;
+  const p = paris(at), wd = new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay();
+  if (wd !== 0 && wd !== 6) return at;
+  return parisAt(addDays(p, wd === 6 ? 2 : 1), cal.dayStart);
+}
 /** Ce collègue reçoit-il un message de session après le délai ? Inscrit (adresse entière, sans casse), ou couvert par
  *  « * » s'il est d'un domaine interne ; `except` l'emporte toujours. Pure. */
 export function delayedTo(email: string | null | undefined, oc: Pick<OutboundConfig, 'delayTo' | 'except'>, domains: readonly string[] | undefined): boolean {
@@ -1222,7 +1233,7 @@ export function delayedTo(email: string | null | undefined, oc: Pick<OutboundCon
 export interface OutChat { chatType?: string | null; members?: ({ userId?: string | null; displayName?: string | null; email?: string | null } | null)[] | null }
 /** « say send » : la session remet un message qu'elle écrit de son propre chef ; le veilleur le met en file ou le
  *  laisse en brouillon. `chat` lit le type du chat et ses membres chez Teams. Rend [code, texte]. */
-export async function outSend(dir: string, cfg: { outbound: OutboundConfig; inbound: Pick<InboundConfig, 'domains'>; hub?: string | null | undefined }, a: { chatId: string; sessionId: string; text: string; cwd?: string | null }, now: number, id: string, meId: string | null, chat: (chatId: string) => Promise<OutChat>): Promise<[number, string]> {
+export async function outSend(dir: string, cfg: { outbound: OutboundConfig; inbound: Pick<InboundConfig, 'domains'>; hub?: string | null | undefined; calendar?: Pick<Calendar, 'dayStart'> }, a: { chatId: string; sessionId: string; text: string; cwd?: string | null }, now: number, id: string, meId: string | null, chat: (chatId: string) => Promise<OutChat>): Promise<[number, string]> {
   const text = a.text.trim();
   if (!safeSid(a.sessionId)) return [1, '--session : id de la session requis (ou CLAUDE_CODE_SESSION_ID)'];
   if (!/^19:[\w@.:-]{1,200}$/.test(a.chatId)) return [1, '--chat : id du chat'];
@@ -1247,9 +1258,12 @@ export async function outSend(dir: string, cfg: { outbound: OutboundConfig; inbo
   const people = c.chatType === 'group' && others.length <= MENTIONS_MAX ? roomPeople(others, meId) : [];
   // Une nouvelle version remplace celle que cette session faisait encore attendre dans ce chat.
   const items = loadReplies(dir, now).filter((r) => !(r.state === 'pending' && r.chatId === a.chatId && r.sessionId === a.sessionId));
-  const r: QueuedReply = { id, chatId: a.chatId, to, sessionId: a.sessionId, text, level: 'lu', evidence: '', kind: 'out', ...(people.length ? { people } : {}), cwd: a.cwd ?? null, at: now, dueAt: now + Math.max(0, cfg.outbound.delayMs), state: 'pending' };
+  const r: QueuedReply = { id, chatId: a.chatId, to, sessionId: a.sessionId, text, level: 'lu', evidence: '', kind: 'out', ...(people.length ? { people } : {}), cwd: a.cwd ?? null, at: now, dueAt: 0, state: 'pending' };
+  const after = now + Math.max(0, cfg.outbound.delayMs);
+  r.dueAt = outboundDue(after, cfg.outbound.holdWeekend !== false, cfg.calendar ?? defaultCalendar);
+  const weekend = r.dueAt !== after ? ' (le week-end, rien ne part : il attend le lundi)' : '';
   saveReplies(dir, [...items, r], now);
-  return [0, `MIS EN FILE : part à ${hhmm(r.dueAt)} si ${OWNER} ne le retient pas depuis Sessions Desk. Ne l'envoie pas toi-même, et ne demande pas de go. La réponse de ${to} te sera remise comme pour un message que tu aurais posté. Dis-le en tête de ton compte rendu : « En attente d'envoi à ${to} (${hhmm(r.dueAt)}) », suivi du texte.`];
+  return [0, `MIS EN FILE : part à ${hhmm(r.dueAt)}${weekend} si ${OWNER} ne le retient pas depuis Sessions Desk. Ne l'envoie pas toi-même, et ne demande pas de go. La réponse de ${to} te sera remise comme pour un message que tu aurais posté. Dis-le en tête de ton compte rendu : « En attente d'envoi à ${to} (${hhmm(r.dueAt)}) », suivi du texte.`];
 }
 /** La règle d'envoi d'une demande entrante. Par défaut rien ne part sans le go. Pour un collègue de `inbound.replyTo`,
  *  la session poste elle-même une réponse qui INFORME, et garde en brouillon tout ce qui engage : un doute vaut brouillon. */
