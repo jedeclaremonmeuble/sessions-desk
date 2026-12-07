@@ -9592,6 +9592,14 @@ function findFiltersNote(r) {
   const off = (r.ignored || []).length ? T(' · filtre ignoré par la recherche locale : ', ' · filter ignored by the local search: ') + r.ignored.join(' ') : '';
   return (on.length ? ' · ' + on.join(', ') : '') + bad + off;
 }
+// Une session trouvée hors de la liste : où elle se rouvre. Sur un autre poste, par son relais (le poste rouvre la
+// session chez lui) ; la commande de reprise n'a de sens que sur le poste qui tient le transcript.
+// null : ce poste ne connaît pas ce poste-là parmi ses pairs (le nom donné à la recherche n'est pas son nom sur le tailnet).
+function findReopenPath(h, peers) {
+  if (!h.machine) return '/api/reopen?id=' + encodeURIComponent(h.sessionId);
+  if (!(peers || []).some(p => p && p.name === h.machine)) return null;
+  return '/api/peer/' + encodeURIComponent(h.machine) + '/reopen?id=' + encodeURIComponent(h.sessionId);
+}
 function snipEl(s, q) {
   const d = el('div', 'snip');
   d.append(el('span', 'who', snipWho(s.role) + (s.at ? ' · ' + new Date(s.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '')), s.marks ? marked(s.text, s.marks) : highlight(s.text, q));
@@ -9613,6 +9621,7 @@ function renderFind() {
       el('span', 'n', (byTags ? (h.last ? new Date(h.last).toLocaleDateString(LOCALE, { day:'2-digit', month:'2-digit', year:'numeric' }) + ' · ' : '') : findCount(h) + ' · ') + LABEL[st] + (it ? '' : T(', hors liste', ', not in the list'))));
     if (!it && !h.title) t.children[1].textContent = (h.autoTitle ? '⚙ ' + h.autoTitle + T(' (lancement automatique) · ', ' (automatic launch) · ') : T('session sans titre (lancement automatique) · ', 'untitled session (automatic launch) · ')) + h.sessionId.slice(0, 8);
     if (h.worksOn) t.children[1].append(el('span', 'tag', T('a travaillé sur ce ticket', 'worked on this ticket')));
+    if (h.machine) t.children[1].append(el('span', 'tag', '🖧 ' + h.machine));
     if (it && it.hidden) t.children[1].append(el('span', 'tag hid', T('masquée', 'hidden')));
     c.append(t);
     if (h.cwd) c.append(el('div', 'meta', short(h.cwd)));
@@ -9621,10 +9630,21 @@ function renderFind() {
     if (it) { c.title = T('Ouvrir le détail de la session', 'Open the session details'); c.onclick = () => select(it.key, true); }
     else {
       const a = el('div', 'actions');
-      const b1 = el('button', null, T('Rouvrir dans un nouvel onglet', 'Reopen in a new tab')); b1.onclick = () => reopen({ sessionId: h.sessionId, title: h.title });
-      const fake = { sessionId: h.sessionId, cwd: h.cwd };
-      const b2 = el('button', null, T('Copier la commande de reprise', 'Copy the resume command')); b2.title = resumeCmd(fake); b2.onclick = () => copyCmd(fake);
-      a.append(b1, b2); c.append(a);
+      if (h.machine) {
+        // Sur un autre poste : c'est lui qui rouvre la session, dans un onglet de son terminal ; elle rejoint la liste par ses pairs.
+        const path = findReopenPath(h, data && data.peers);
+        if (path) {
+          const b = el('button', null, T('Rouvrir sur ' + h.machine, 'Reopen on ' + h.machine));
+          b.onclick = async () => { b.disabled = true; say(T('réouverture sur ' + h.machine + '…', 'reopening on ' + h.machine + '…')); try { const r = await post(path); say(r.error ? T('refusé : ', 'refused: ') + r.error : T('rouverte sur ' + h.machine, 'reopened on ' + h.machine)); } finally { b.disabled = false; } };
+          a.append(b);
+        } else a.append(el('span', 'hint', T('Session du poste « ' + h.machine + ' », qui n’est pas parmi les postes affichés ici : rouvre-la depuis sa page.', 'Session of machine "' + h.machine + '", which is not among the machines shown here: reopen it from its page.')));
+        c.append(a);
+      } else {
+        const b1 = el('button', null, T('Rouvrir dans un nouvel onglet', 'Reopen in a new tab')); b1.onclick = () => reopen({ sessionId: h.sessionId, title: h.title });
+        const fake = { sessionId: h.sessionId, cwd: h.cwd };
+        const b2 = el('button', null, T('Copier la commande de reprise', 'Copy the resume command')); b2.title = resumeCmd(fake); b2.onclick = () => copyCmd(fake);
+        a.append(b1, b2); c.append(a);
+      }
     }
     box.append(c);
   }

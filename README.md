@@ -1547,6 +1547,21 @@ local search, since tags are not in that index. `npm run doctor` checks the key 
 What was pushed is kept in `remote.json` beside the local index; a Typesense whose data was lost is filled again by
 itself.
 
+**One server for all your machines.** Several machines can push to the same Typesense: each gives its `url` and its
+key file, and a search then answers with the sessions of all of them. A session of another machine shows that
+machine's name (🖧), its title and folder as that machine sent them, and its passages. Sessions Desk does not publish
+Typesense: reach it over your private network, for instance with `tailscale serve --bg --https 8108
+http://127.0.0.1:8108` on the machine that runs it, and `"url": "https://<that machine>.<your tailnet>.ts.net:8108"`
+on the others. Anyone holding the key reads every conversation in the index: keep it on your own machines only.
+
+- `machine` is the name a machine signs its documents with (default: its host name). Two machines must not share
+  one, and changing it pushes the index again under the new name; the documents of the former name stay until you
+  delete them.
+- "Reopen on <machine>" asks that machine to reopen the session at home, through the relay between your machines
+  (`peers`). It is offered when `machine` is the name that machine has in `peers` — its name on the tailnet;
+  otherwise the result says which machine holds the session. Reading the transcript of a closed session of another
+  machine from here is not offered.
+
 ### Sign-in of command-line tools
 
 A session that calls a cloud, a code host or a registry through its command line fails when that tool's sign-in has

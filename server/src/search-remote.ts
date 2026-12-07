@@ -200,39 +200,42 @@ export function findFilters(query: string, now: number): Filters {
   return f;
 }
 
-/** Les deux recherches d'une requête, pour `/multi_search` : les messages de ce poste — groupés par session, tous
+/** Les deux recherches d'une requête, pour `/multi_search` : les messages de tous les postes qui poussent vers ce
+ *  serveur (un seul serveur Typesense sert tous les postes de la même personne) — groupés par session, tous
  *  les mots, fautes tolérées sauf dans les nombres (un numéro de ticket se cherche tel quel), la pertinence par
  *  paliers puis le plus récent — et les fiches de session. Un filtre de rôle ne concerne que les messages : les
  *  fiches ne sont alors pas interrogées. */
-export function searchBody(f: Filters, machine: string): { searches: Record<string, unknown>[] } {
-  const base = [`machine:=${fv(machine)}`, ...(f.repo ? [`repo:=${fv(f.repo)}`] : [])];
+export function searchBody(f: Filters): { searches: Record<string, unknown>[] } {
+  const base = f.repo ? [`repo:=${fv(f.repo)}`] : [];
+  /** Typesense refuse un filtre vide : la clé n'est posée que s'il y en a un. */
+  const filter = (parts: string[]): Record<string, string> => (parts.length ? { filter_by: parts.join(' && ') } : {});
   const common = { q: plain(f.q), enable_typos_for_numerical_tokens: false, highlight_start_tag: M0, highlight_end_tag: M1 };
   const messages = {
     ...common, collection: COLLECTION, query_by: 'text',
-    filter_by: [...base, ...(f.role ? [`role:=${f.role}`] : []), ...(f.since !== null ? [`at:>=${Math.round(f.since)}`] : []), ...(f.before !== null ? [`at:<${Math.round(f.before)}`] : [])].join(' && '),
+    ...filter([...base, ...(f.role ? [`role:=${f.role}`] : []), ...(f.since !== null ? [`at:>=${Math.round(f.since)}`] : []), ...(f.before !== null ? [`at:<${Math.round(f.before)}`] : [])]),
     group_by: 'session', group_limit: 3, per_page: 40,
     sort_by: '_text_match(buckets: 10):desc,at:desc',
     highlight_affix_num_tokens: 22, snippet_threshold: 45,
     // Le texte entier ne revient pas (un message peut faire des milliers de caractères) : le passage suffit.
-    include_fields: 'at,role', highlight_fields: 'text',
+    include_fields: 'at,role,machine', highlight_fields: 'text',
   };
   if (f.role) return { searches: [messages] };
   const sessions = {
     ...common, collection: SESSIONS, query_by: 'title,recap,prs,tags,cwd', query_by_weights: '8,3,3,2,1',
-    filter_by: [...base, ...(f.since !== null ? [`last:>=${Math.round(f.since)}`] : []), ...(f.before !== null ? [`last:<${Math.round(f.before)}`] : [])].join(' && '),
+    ...filter([...base, ...(f.since !== null ? [`last:>=${Math.round(f.since)}`] : []), ...(f.before !== null ? [`last:<${Math.round(f.before)}`] : [])]),
     per_page: 20, sort_by: '_text_match(buckets: 10):desc,last:desc',
     highlight_affix_num_tokens: 14, snippet_threshold: 40,
-    include_fields: 'session,last', highlight_fields: 'title,recap,prs,tags,cwd',
+    include_fields: 'session,last,machine,title,cwd,purged', highlight_fields: 'title,recap,prs,tags,cwd',
     // Une fiche ne répond que si TOUS les mots s'y trouvent : un mot laissé de côté ferait remonter des titres sans rapport.
     drop_tokens_threshold: 0,
   };
   return { searches: [messages, sessions] };
 }
 
-interface TsHit { document?: { at?: number; role?: string }; highlight?: { text?: { snippet?: string } } }
+interface TsHit { document?: { at?: number; role?: string; machine?: unknown }; highlight?: { text?: { snippet?: string } } }
 interface TsGroup { group_key?: unknown[]; found?: number; hits?: TsHit[] }
 export interface Snippet { at: string; role: string; text: string; marks: [number, number][] }
-export interface RemoteHit { sessionId: string; count: number; last: string; snippets: Snippet[] }
+export interface RemoteHit { sessionId: string; machine: string; count: number; last: string; snippets: Snippet[] }
 
 /** La réponse de Typesense → les sessions trouvées, dans son ordre, avec leurs passages. */
 export function readGroups(body: unknown): { hits: RemoteHit[]; sessions: number; total: number } {
@@ -246,18 +249,22 @@ export function readGroups(body: unknown): { hits: RemoteHit[]; sessions: number
       return { at: at ? new Date(at).toISOString() : '', role: roleOf(h.document?.role), ...m };
     }).filter((s) => s.text);
     if (!snippets.length) continue;
-    hits.push({ sessionId: id, count: Number(g.found) || snippets.length, last: snippets[0]!.at, snippets });
+    const machine = (g.hits ?? []).map((h) => h.document?.machine).find((m) => typeof m === 'string' && m) as string | undefined;
+    hits.push({ sessionId: id, machine: machine ?? '', count: Number(g.found) || snippets.length, last: snippets[0]!.at, snippets });
   }
   return { hits, sessions: Number(b.found) || hits.length, total: Number(b.found_docs) || hits.reduce((t, h) => t + h.count, 0) };
 }
 
 /** Ce qu'une fiche a de commun avec la requête : le champ, son passage, les plages à surligner. */
 export interface Matched { field: 'title' | 'recap' | 'prs' | 'tags' | 'cwd'; text: string; marks: [number, number][] }
-export interface CardHit { sessionId: string; last: string; matched: Matched[] }
+/** Ce que la fiche dit d'une session : assez pour la nommer quand ce poste ne la connaît pas (autre poste, transcript purgé). */
+export interface CardInfo { machine: string; title: string; cwd: string; purged: boolean }
+export interface CardHit extends CardInfo { sessionId: string; last: string; matched: Matched[] }
+const infoOf = (d: { machine?: unknown; title?: unknown; cwd?: unknown; purged?: unknown } | undefined): CardInfo => ({ machine: typeof d?.machine === 'string' ? d.machine : '', title: typeof d?.title === 'string' ? d.title : '', cwd: typeof d?.cwd === 'string' ? d.cwd : '', purged: d?.purged === true });
 const CARD_FIELDS = ['title', 'recap', 'prs', 'tags', 'cwd'] as const;
 /** La réponse de Typesense pour les fiches → les sessions trouvées par ce qu'elles sont, et par quel champ. */
 export function readCards(body: unknown): CardHit[] {
-  const b = (body ?? {}) as { hits?: { document?: { session?: unknown; last?: unknown }; highlight?: Record<string, unknown> }[] };
+  const b = (body ?? {}) as { hits?: { document?: { session?: unknown; last?: unknown; machine?: unknown; title?: unknown; cwd?: unknown; purged?: unknown }; highlight?: Record<string, unknown> }[] };
   const out: CardHit[] = [];
   for (const h of Array.isArray(b.hits) ? b.hits : []) {
     const id = typeof h.document?.session === 'string' ? h.document.session : ''; if (!id) continue;
@@ -271,12 +278,19 @@ export function readCards(body: unknown): CardHit[] {
     }
     if (!matched.length) continue;
     const last = Number(h.document?.last) || 0;
-    out.push({ sessionId: id, last: last ? new Date(last).toISOString() : '', matched });
+    out.push({ sessionId: id, ...infoOf(h.document), last: last ? new Date(last).toISOString() : '', matched });
   }
   return out;
 }
+/** Des fiches demandées par leur identifiant (sans mot cherché) → ce qu'elles disent, par session. */
+export function readInfos(body: unknown): Map<string, CardInfo> {
+  const b = (body ?? {}) as { hits?: { document?: { session?: unknown; machine?: unknown; title?: unknown; cwd?: unknown; purged?: unknown } }[] };
+  const out = new Map<string, CardInfo>();
+  for (const h of Array.isArray(b.hits) ? b.hits : []) if (typeof h.document?.session === 'string') out.set(h.document.session, infoOf(h.document));
+  return out;
+}
 
-export interface Merged { sessionId: string; count: number; last: string; snippets: Snippet[]; matched: Matched[] }
+export interface Merged { sessionId: string; machine: string; count: number; last: string; snippets: Snippet[]; matched: Matched[]; card: CardInfo | null }
 /** Les sessions trouvées par leur fiche d'abord (dans l'ordre des fiches), avec leurs passages s'il y en a ; puis
  *  celles trouvées par leurs messages ; enfin celles dont seul le dossier porte un mot cherché — un chemin contient
  *  souvent le mot sans que la session en parle. 40 au plus. */
@@ -285,9 +299,10 @@ export function mergeHits(groups: RemoteHit[], cards: CardHit[]): Merged[] {
   const strong = (c: CardHit): boolean => c.matched.some((m) => m.field !== 'cwd');
   const weak = new Map(cards.filter((c) => !strong(c)).map((c) => [c.sessionId, c]));
   const out: Merged[] = [];
-  for (const c of cards.filter(strong)) { const g = by.get(c.sessionId); out.push({ sessionId: c.sessionId, count: g?.count ?? 0, last: g?.last || c.last, snippets: g?.snippets ?? [], matched: c.matched }); by.delete(c.sessionId); }
-  for (const g of groups) if (by.has(g.sessionId)) { out.push({ ...g, matched: weak.get(g.sessionId)?.matched ?? [] }); weak.delete(g.sessionId); }
-  for (const c of weak.values()) out.push({ sessionId: c.sessionId, count: 0, last: c.last, snippets: [], matched: c.matched });
+  const info = (c: CardHit): CardInfo => ({ machine: c.machine, title: c.title, cwd: c.cwd, purged: c.purged });
+  for (const c of cards.filter(strong)) { const g = by.get(c.sessionId); out.push({ sessionId: c.sessionId, machine: c.machine || g?.machine || '', count: g?.count ?? 0, last: g?.last || c.last, snippets: g?.snippets ?? [], matched: c.matched, card: info(c) }); by.delete(c.sessionId); }
+  for (const g of groups) if (by.has(g.sessionId)) { const w = weak.get(g.sessionId); out.push({ ...g, matched: w?.matched ?? [], card: w ? info(w) : null }); weak.delete(g.sessionId); }
+  for (const c of weak.values()) out.push({ sessionId: c.sessionId, machine: c.machine, count: 0, last: c.last, snippets: [], matched: c.matched, card: info(c) });
   return out.slice(0, 40);
 }
 
@@ -342,7 +357,8 @@ export class RemoteSearch {
       const key = await this.key(mod);
       if (!key) why = 'key';
       else {
-        const r = await this.#call(mod, key, 'POST', '/multi_search', JSON.stringify(searchBody(f, this.machineOf(mod))), TIMEOUT_FIND);
+        const mine = this.machineOf(mod);
+        const r = await this.#call(mod, key, 'POST', '/multi_search', JSON.stringify(searchBody(f)), TIMEOUT_FIND);
         const results = r.status === 200 ? (JSON.parse(r.text) as { results?: { code?: number }[] }).results ?? [] : [];
         const first = results[0];
         if (r.status === 200 && first && !first.code) {
@@ -350,13 +366,26 @@ export class RemoteSearch {
           // Les fiches manquent (collection pas encore créée, erreur) : les messages répondent seuls.
           const cards = results[1] && !results[1].code ? readCards(results[1]) : [];
           const merged = mergeHits(g.hits, cards);
-          const heads = await this.search.heads(merged.map((h) => h.sessionId), f.words);
+          // Une session d'un autre poste : ce poste n'en sait rien, sa fiche la nomme. Celles trouvées par leurs seuls
+          // messages n'ont pas encore la leur : une demande de plus, seulement dans ce cas.
+          const far = (h: Merged): boolean => !!h.machine && h.machine !== mine;
+          const lacking = merged.filter((h) => far(h) && !h.card);
+          if (lacking.length) {
+            try {
+              const ids = lacking.map((h) => fv(`${h.machine}.${h.sessionId}`)).join(',');
+              const more = await this.#call(mod, key, 'GET', `/collections/${SESSIONS}/documents/search?${new URLSearchParams({ q: '*', filter_by: `id:[${ids}]`, per_page: '40', include_fields: 'session,machine,title,cwd,purged' })}`, null, TIMEOUT_FIND);
+              const infos = more.status === 200 ? readInfos(JSON.parse(more.text)) : new Map<string, CardInfo>();
+              for (const h of lacking) h.card = infos.get(h.sessionId) ?? null;
+            } catch { /* sans fiche : la session s'affiche par son identifiant */ }
+          }
+          const heads = await this.search.heads(merged.filter((h) => !far(h)).map((h) => h.sessionId), f.words);
           // Comme la recherche locale : les sessions qui ont travaillé sur le ticket cherché d'abord, les lancements
           // automatiques ensuite ; à rang égal, l'ordre ci-dessus.
           const rank = (id: string): number => { const h = heads.get(id); return (h?.worksOn ? 0 : 2) + (h?.auto ? 1 : 0); };
           const hits = merged.map((h, i) => ({ h, i })).sort((a, b) => rank(a.h.sessionId) - rank(b.h.sessionId) || a.i - b.i).map(({ h }) => {
             const x = heads.get(h.sessionId);
-            return { sessionId: h.sessionId, title: x?.title ?? null, cwd: x?.cwd ?? null, autoTitle: x?.autoTitle ?? null, worksOn: !!x?.worksOn, count: h.count, last: h.last, snippets: h.snippets, ...(h.matched.length ? { matched: h.matched } : {}) };
+            const named = far(h) ? { title: h.card?.title || null, cwd: h.card?.cwd || null, autoTitle: null, worksOn: false, machine: h.machine } : { title: x?.title ?? null, cwd: x?.cwd ?? null, autoTitle: x?.autoTitle ?? null, worksOn: !!x?.worksOn };
+            return { sessionId: h.sessionId, ...named, count: h.count, last: h.last, snippets: h.snippets, ...(h.matched.length ? { matched: h.matched } : {}) };
           });
           const on = hits.filter((h) => h.worksOn).length, extra = merged.filter((h) => !h.count).length;
           const filters = { ...(f.since !== null ? { since: new Date(f.since).toISOString() } : {}), ...(f.before !== null ? { before: new Date(f.before).toISOString() } : {}), ...(f.repo ? { repo: f.repo } : {}), ...(f.role ? { role: f.role } : {}) };
