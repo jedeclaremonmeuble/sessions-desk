@@ -186,7 +186,7 @@ describe('envoi et recherche contre un serveur', () => {
   /** Un index local d'une ligne par session, et son .norm (les fiches en lisent la date). */
   const said = (id: string, text: string): void => { put(id + '.txt', `T\tuser\t${text}\r\n`); put(id + '.norm', text.toLowerCase() + '\r\n'); };
   const remote = (): RemoteSearch => {
-    const d = { sf: () => dir, metaCache: metas, meta: (id: string) => { read.push(id); const m = { len: 1, title: 'Lue ' + id, cwd: 'C:/code/lu' }; metas.set(id, m); return m; }, sessionTags: () => null, reloadTagsManual: () => undefined, tagsManual: new Map(), repoSlug: (p: string) => (p === 'C:/code/depot' ? 'moi/Depot' : null) };
+    const d = { sf: () => dir, metaCache: metas, meta: (id: string) => { read.push(id); const m = id.startsWith('z') ? { len: -1, title: null, cwd: null } : { len: 1, title: 'Lue ' + id, cwd: 'C:/code/lu' }; metas.set(id, m); return m; }, sessionTags: () => null, reloadTagsManual: () => undefined, tagsManual: new Map(), repoSlug: (p: string) => (p === 'C:/code/depot' ? 'moi/Depot' : null) };
     return new RemoteSearch(new Search(d as unknown as Dashboard));
   };
   const messages = (): string[] => [...fake.docs.keys()];
@@ -242,6 +242,22 @@ describe('envoi et recherche contre un serveur', () => {
     // Ce qui a été lu est gardé par le tableau de bord : la passe suivante ne lit que les cinq qui manquaient.
     await r.push(mod);
     expect(read.length).toBe(30); expect(fake.docs.size).toBe(30); expect(fake.cards.size).toBe(30);
+  });
+
+  it('des transcripts illisibles (purgés) ne prennent pas la place des autres : lus une fois, leur fiche part quand même', async () => {
+    const gone = Array.from({ length: 30 }, (_, i) => 'z' + String(i).padStart(2, '0'));
+    for (const id of [...gone, 'zz-apres']) said(id, 'bonjour ' + id);
+    said('n-lisible', 'bonjour');
+    manifest(Object.fromEntries([...gone, 'n-lisible'].map((id) => [id, 5])));
+    const r = remote();
+    await r.push(mod); await r.push(mod);
+    // Deux passes : les trente illisibles ont été demandés une fois chacun, puis la session lisible a eu son tour.
+    expect(read.filter((id) => id.startsWith('z')).length).toBe(30); expect(read).toContain('n-lisible');
+    expect(fake.cards.get('poste.n-lisible')).toMatchObject({ title: 'Lue n-lisible' });
+    expect(fake.cards.get('poste.z00')).toMatchObject({ title: '', cwd: '' }); expect(fake.docs.has('poste.z00.0')).toBe(true);
+    const before = read.length;
+    await r.push(mod);
+    expect(read.length).toBe(before);
   });
 
   it('le registre survit à un redémarrage : rien n\'est renvoyé', async () => {

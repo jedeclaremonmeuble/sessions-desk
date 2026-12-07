@@ -143,6 +143,8 @@ export class Search {
   #tags = new Map<string, { k: string; tags: SessionTag[] | null }>();
   #tagsAt = -1;
   #tagScan: Promise<void> | null = null;
+  /** Sessions dont le transcript n'a pas pu être lu pour leur fiche (purgé, déplacé) : pas relues avant cette heure. */
+  #unread = new Map<string, number>();
 
   constructor(d: Dashboard) { this.d = d; this.dir = d.sf('search-index'); }
 
@@ -352,9 +354,15 @@ export class Search {
       const path = this.#paths[id] ?? null;
       let meta = this.d.metaCache?.get(id);
       if (!meta || meta.len < 0) {
-        if (budget <= 0) continue;
-        budget--; meta = this.d.meta(id, path);
-        await new Promise((r) => setImmediate(r));
+        // Un transcript qui ne se lit pas (purgé) n'est pas redemandé à chaque passe : il prendrait la place des
+        // autres, pour toujours. Sa fiche part avec ce qu'on sait — au pire son dossier déduit des tags, ou rien.
+        if (nowMs() >= (this.#unread.get(id) ?? 0)) {
+          if (budget <= 0) continue;
+          budget--; meta = this.d.meta(id, path);
+          if (meta.len < 0) this.#unread.set(id, nowMs() + 3600000); else this.#unread.delete(id);
+          await new Promise((r) => setImmediate(r));
+        }
+        meta ??= { len: -1, title: null, cwd: null } as NonNullable<typeof meta>;
       }
       const title = meta.customTitle ?? meta.title ?? null, tags = this.#tagsOf(id);
       out.set(id, {
