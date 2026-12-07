@@ -13,6 +13,7 @@ const markParts = extract('markParts', 'text, marks');
 const findEngine = extract('findEngine', 'r');
 const snipWho = extract('snipWho', 'role');
 const findReopenPath = extract('findReopenPath', 'h, peers');
+const findPurgedNote = new Function('T', `${/\nfunction findPurgedNote\(h\) \{[\s\S]*?\n\}\n/.exec(js)![0]}; return findPurgedNote;`)((fr: string) => fr) as (h: unknown) => string;
 const matchedLabel = extract('matchedLabel', 'field');
 const findCount = new Function('T', 'matchedLabel', `${/\nfunction findCount\(h\) \{[\s\S]*?\n\}\n/.exec(js)![0]}; return findCount;`)((fr: string) => fr, matchedLabel) as (h: unknown) => string;
 const findFiltersNote = new Function('T', 'LOCALE', `${/\nfunction findFiltersNote\(r\) \{[\s\S]*?\n\}\n/.exec(js)![0]}; return findFiltersNote;`)((fr: string) => fr, 'fr-FR') as (r: unknown) => string;
@@ -57,6 +58,13 @@ describe('findFiltersNote', () => {
   test('un filtre illisible, un filtre que la recherche locale ignore', () => {
     expect(findFiltersNote({ badFilters: ['depuis:hier'] })).toBe(' · filtre illisible : depuis:hier');
     expect(findFiltersNote({ ignored: ['depuis:7j', 'role:toi'] })).toBe(' · filtre ignoré par la recherche locale : depuis:7j role:toi');
+  });
+});
+
+describe('findPurgedNote', () => {
+  test('dit que la session ne se reprend plus, et sur quel poste', () => {
+    expect(findPurgedNote({})).toBe('Son transcript n’existe plus : la session ne se reprend plus. Ce que l’index en garde reste cherchable.');
+    expect(findPurgedNote({ machine: 'bureau' })).toContain('n’existe plus sur bureau :');
   });
 });
 

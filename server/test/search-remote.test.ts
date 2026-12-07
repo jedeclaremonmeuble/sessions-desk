@@ -1,6 +1,6 @@
 // Recherche par un serveur Typesense (search-remote.ts) : ce qui part, ce qui est demandé, ce qui est rendu — contre
 // un faux serveur HTTP qui tient les documents en mémoire. Aucun Typesense n'est lancé par les tests.
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -57,9 +57,10 @@ describe('ce qui part vers l\'index', () => {
     expect([repoOf('C:\\'), repoOf(null), repoOf('')]).toEqual(['', '', '']);
   });
   it('sessionDoc : la fiche d\'une session, bornée, sans jeton', () => {
-    const doc = sessionDoc('poste', 'abc', { title: 'Export  des\nfactures', cwd: 'C:/code/depot', repo: 'depot', recap: `résumé avec ${fake.gh}`, prs: [{ pr: 42, url: 'https://github.com/exemple/depot/pull/42' }], tags: [{ axis: 'domaine', v: 'Tickets & vues' }, { axis: 'hd', v: 'HD-111111' }, { axis: 'hd', v: 'HD-111111' }], last: 1234.6 }, 'depot');
+    const doc = sessionDoc('poste', 'abc', { title: 'Export  des\nfactures', cwd: 'C:/code/depot', repo: 'depot', recap: `résumé avec ${fake.gh}`, prs: [{ pr: 42, url: 'https://github.com/exemple/depot/pull/42' }], tags: [{ axis: 'domaine', v: 'Tickets & vues' }, { axis: 'hd', v: 'HD-111111' }, { axis: 'hd', v: 'HD-111111' }], last: 1234.6, purged: false }, 'depot');
     expect(doc).toEqual({ id: 'poste.abc', session: 'abc', machine: 'poste', repo: 'depot', title: 'Export des factures', recap: `résumé avec ${REDACTED}`, cwd: 'C:/code/depot', prs: ['#42 https://github.com/exemple/depot/pull/42'], tags: ['domaine:tickets-vues', 'hd:hd-111111'], last: 1235 });
-    expect(sessionDoc('poste', 'abc', { title: null, cwd: null, repo: '', recap: null, prs: [], tags: null, last: 0 }, '')).toMatchObject({ title: '', recap: '', cwd: '', prs: [], tags: [], last: 0 });
+    // Transcript purgé : la fiche le dit ; sinon le champ est absent.
+    expect(sessionDoc('poste', 'abc', { title: null, cwd: null, repo: '', recap: null, prs: [], tags: null, last: 0, purged: true }, '')).toMatchObject({ title: '', recap: '', cwd: '', prs: [], tags: [], last: 0, purged: true });
   });
 });
 
@@ -154,7 +155,7 @@ async function fakeTypesense(): Promise<Fake> {
         return send(200, { results: searches.map((s) => {
           const q = String(s.q).toLowerCase(), mark = (t: string): string => t.replace(new RegExp(q, 'i'), (x) => `\u0001${x}\u0002`);
           if (!(String(s.collection) in f.created)) return { code: 404, error: 'Not found.' };
-          if (s.collection === SESSIONS) return { hits: [...f.cards.values()].filter((c) => c.title.toLowerCase().includes(q)).map((c) => ({ document: { session: c.session, last: c.last, machine: c.machine, title: c.title, cwd: c.cwd }, highlight: { title: { snippet: mark(c.title) } } })) };
+          if (s.collection === SESSIONS) return { hits: [...f.cards.values()].filter((c) => c.title.toLowerCase().includes(q)).map((c) => ({ document: { session: c.session, last: c.last, machine: c.machine, title: c.title, cwd: c.cwd, ...(c.purged ? { purged: true } : {}) }, highlight: { title: { snippet: mark(c.title) } } })) };
           const by = new Map<string, Doc[]>();
           for (const d of f.docs.values()) if (d.text.toLowerCase().includes(q)) by.set(d.session, [...(by.get(d.session) ?? []), d]);
           return { found: by.size, found_docs: [...by.values()].flat().length, grouped_hits: [...by].map(([k, ds]) => ({ group_key: [k], found: ds.length, hits: ds.map((d) => ({ document: { at: d.at, role: d.role, machine: d.machine }, highlight: { text: { snippet: mark(d.text) } } })) })) };
@@ -348,6 +349,29 @@ describe('envoi et recherche contre un serveur', () => {
     // Rien n'a été lu sur ce poste pour une session qui n'y est pas.
     expect(read).toEqual([]);
     expect(fake.calls.at(-1)).toBe(`GET /collections/${SESSIONS}/documents/search`);
+  });
+
+  it('une session dont le transcript a disparu reste trouvée, et dit qu’elle ne se reprend plus', async () => {
+    said('a', 'les factures de mars'); said('b', 'les factures d’avril');
+    const real = join(dir, 'a.jsonl'), lost = join(dir, 'b.jsonl');
+    writeFileSync(real, '{}'); writeFileSync(lost, '{}');
+    put('manifest.json', JSON.stringify({ [real]: { id: 'a', offset: 3 }, [lost]: { id: 'b', offset: 3 } }));
+    const r = remote();
+    await r.push(mod);
+    expect('purged' in fake.cards.get('poste.a')!).toBe(false); expect('purged' in fake.cards.get('poste.b')!).toBe(false);
+    // Claude Code purge le transcript de b : ses documents restent, sa fiche est renvoyée (une fois l'heure passée,
+    // ici un autre serveur de ce poste, qui regarde pour la première fois).
+    unlinkSync(lost);
+    const r2 = remote();
+    expect(await r2.push(mod)).toBe(1);
+    expect(fake.cards.get('poste.b')).toMatchObject({ purged: true }); expect('purged' in fake.cards.get('poste.a')!).toBe(false);
+    expect(fake.docs.has('poste.b.0')).toBe(true);
+    const hits = (await r2.find('factures', mod)).hits as { sessionId: string; purged?: boolean }[];
+    expect(hits.map((h) => [h.sessionId, h.purged ?? false]).sort()).toEqual([['a', false], ['b', true]]);
+    // Une session d'un autre poste : sa fiche le dit pour lui.
+    fake.cards.set('bureau.y', { id: 'bureau.y', session: 'y', machine: 'bureau', repo: '', title: 'Factures anciennes', recap: '', cwd: '', prs: [], tags: [], last: 1, purged: true });
+    const far = ((await r2.find('factures', mod)).hits as { sessionId: string; purged?: boolean; machine?: string }[]).find((h) => h.sessionId === 'y');
+    expect(far).toMatchObject({ machine: 'bureau', purged: true });
   });
 
   it('find : les fiches manquent encore — les messages répondent seuls', async () => {

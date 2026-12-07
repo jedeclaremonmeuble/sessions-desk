@@ -88,7 +88,7 @@ export const SESSIONS_SCHEMA = {
 const RETIRED = ['sd_messages_v1'];
 
 export interface Doc { id: string; session: string; machine: string; role: string; repo: string; at: number; n: number; text: string }
-export interface SessionDoc { id: string; session: string; machine: string; repo: string; title: string; recap: string; cwd: string; prs: string[]; tags: string[]; last: number }
+export interface SessionDoc { id: string; session: string; machine: string; repo: string; title: string; recap: string; cwd: string; prs: string[]; tags: string[]; last: number; purged?: boolean }
 
 /** Formes courantes de jetons et de clés, remplacées avant l'envoi. Ce filtre réduit le risque, il ne le supprime pas. */
 const SECRETS: RegExp[] = [
@@ -142,6 +142,7 @@ export function sessionDoc(machine: string, session: string, c: SessionCard, rep
     prs: c.prs.slice(-30).map((p) => `#${p.pr} ${p.url}`.slice(0, 300)),
     tags: [...new Set((c.tags ?? []).map((t) => `${t.axis}:${tagSlug(t.v)}`))].slice(0, 60),
     last: Math.round(c.last) || 0,
+    ...(c.purged ? { purged: true } : {}),
   };
 }
 
@@ -378,14 +379,18 @@ export class RemoteSearch {
               for (const h of lacking) h.card = infos.get(h.sessionId) ?? null;
             } catch { /* sans fiche : la session s'affiche par son identifiant */ }
           }
-          const heads = await this.search.heads(merged.filter((h) => !far(h)).map((h) => h.sessionId), f.words);
+          const near = merged.filter((h) => !far(h)).map((h) => h.sessionId);
+          const heads = await this.search.heads(near, f.words);
+          // Transcript purgé : ce poste le constate pour les siennes, la fiche le dit pour celles des autres.
+          const gone = await this.search.gone(near);
           // Comme la recherche locale : les sessions qui ont travaillé sur le ticket cherché d'abord, les lancements
           // automatiques ensuite ; à rang égal, l'ordre ci-dessus.
           const rank = (id: string): number => { const h = heads.get(id); return (h?.worksOn ? 0 : 2) + (h?.auto ? 1 : 0); };
           const hits = merged.map((h, i) => ({ h, i })).sort((a, b) => rank(a.h.sessionId) - rank(b.h.sessionId) || a.i - b.i).map(({ h }) => {
             const x = heads.get(h.sessionId);
             const named = far(h) ? { title: h.card?.title || null, cwd: h.card?.cwd || null, autoTitle: null, worksOn: false, machine: h.machine } : { title: x?.title ?? null, cwd: x?.cwd ?? null, autoTitle: x?.autoTitle ?? null, worksOn: !!x?.worksOn };
-            return { sessionId: h.sessionId, ...named, count: h.count, last: h.last, snippets: h.snippets, ...(h.matched.length ? { matched: h.matched } : {}) };
+            const purged = far(h) ? !!h.card?.purged : gone.has(h.sessionId);
+            return { sessionId: h.sessionId, ...named, count: h.count, last: h.last, snippets: h.snippets, ...(h.matched.length ? { matched: h.matched } : {}), ...(purged ? { purged: true } : {}) };
           });
           const on = hits.filter((h) => h.worksOn).length, extra = merged.filter((h) => !h.count).length;
           const filters = { ...(f.since !== null ? { since: new Date(f.since).toISOString() } : {}), ...(f.before !== null ? { before: new Date(f.before).toISOString() } : {}), ...(f.repo ? { repo: f.repo } : {}), ...(f.role ? { role: f.role } : {}) };

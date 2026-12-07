@@ -1562,6 +1562,19 @@ on the others. Anyone holding the key reads every conversation in the index: kee
   otherwise the result says which machine holds the session. Reading the transcript of a closed session of another
   machine from here is not offered.
 
+**Sessions whose transcript is gone.** Claude Code deletes old transcripts; a session found in Typesense whose
+transcript is no longer on its machine stays in the results, tagged "transcript purged": its passages are still
+there, it can no longer be reopened. Nothing is ever removed from Typesense by itself. To drop a session from it,
+delete its documents yourself (`filter_by=session:=<id>` on both collections).
+
+**Keeping a copy.** What a machine still has on disk is pushed again by itself; purged sessions, and those of a
+machine that is gone, live in Typesense only. `npm run search-backup -- export <folder>` (in `server/`, on a machine
+with the module on) writes one `.jsonl` file per collection, one document per line, as Typesense exports them;
+`npm run search-backup -- import <folder>` loads them back into the server of the settings, creating what is
+missing and replacing nothing. Those files hold the text of your conversations: store them as you would store the
+conversations. Sessions Desk does not schedule that copy; a snapshot of the Docker volume
+(`sessions-desk-typesense`) taken while the container is stopped works too, for the same Typesense version only.
+
 ### Sign-in of command-line tools
 
 A session that calls a cloud, a code host or a registry through its command line fails when that tool's sign-in has
