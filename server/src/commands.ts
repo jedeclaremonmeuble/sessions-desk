@@ -25,13 +25,14 @@ export interface SlashCommand {
 }
 interface Builtin { n: string; fr: string; en: string; a?: string; d?: 'bare' | 'always'; r?: true; p?: true; i?: true; f?: string[]; al?: string[] }
 
-// Relevé sur Claude Code 2.1.332, d'après la page « Commands » de sa documentation : toutes les commandes du terminal,
+// Relevé sur Claude Code 2.1.337, d'après la page « Commands » de sa documentation : toutes les commandes du terminal,
 // leurs autres noms (`al` : « /quit » pour /exit) et les skills livrés avec Claude Code (/ship, /simplify, /loop… :
 // aucun fichier sur le disque). N'y sont pas : les commandes retirées et celles de l'application de bureau seule.
 // Une commande de la table peut manquer dans une session (offre, système, réglage) : Claude Code répond alors
 // lui-même qu'il ne la connaît pas. Une commande qui manque ici n'est pas interdite : la page propose « Envoyer
 // quand même ».
 const BUILTINS: readonly Builtin[] = [
+  { n: '/access', fr: 'Programmes de vérification auxquels ton compte participe', en: 'Verification programs your account is in', d: 'always' },
   { n: '/add-dir', fr: 'Ajouter un dossier de travail', en: 'Add a working directory', a: '<chemin>' },
   { n: '/advisor', fr: 'Modèle conseiller, consulté aux moments clés', en: 'Advisor model, consulted at key moments', a: '[modèle|off]', d: 'bare' },
   { n: '/agents', fr: 'Sous-agents disponibles', en: 'Available subagents' },
