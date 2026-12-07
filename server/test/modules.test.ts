@@ -75,7 +75,7 @@ describe('réglages d\'affichage du poste (ui)', () => {
   });
   test('seules des adresses http(s) et un chemin absolu sont gardés', () => {
     expect(parseUi({ ui: { pathPrefix: '%USERPROFILE%\\code', prUrl: 'https://github.com/o/r/pull/' } }, env))
-      .toEqual({ pathPrefix: 'C:\\Users\\moi\\code', prUrl: 'https://github.com/o/r/pull/', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, vitals: { commitWarnGb: 12, commitAlertGb: 8, diskWarnGb: 20, diskAlertGb: 15 }, context: { warn: 150_000, alert: 300_000 }, shortcuts: null, mcpHidden: [], autoSubmitAnswers: false, accounts: [] });
+      .toEqual({ pathPrefix: 'C:\\Users\\moi\\code', prUrl: 'https://github.com/o/r/pull/', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, vitals: { commitWarnGb: 12, commitAlertGb: 8, diskWarnGb: 20, diskAlertGb: 15 }, context: { warn: 150_000, alert: 300_000 }, shortcuts: null, mcpHidden: [], mcpLogos: [], autoSubmitAnswers: false, accounts: [] });
     expect(parseUi({ ui: { prUrl: 'https://x/"onmouseover="y' } }, env).prUrl).toBe('');
   });
   test('ui.autoSubmitAnswers : seul true l’allume', () => {

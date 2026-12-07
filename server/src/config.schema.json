@@ -1440,6 +1440,15 @@
           "description": "MCP servers not to show nor flag: displayed name, case-insensitive, * = any run of characters.",
           "maxItems": 50
         },
+        "mcpLogos": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 65536
+          },
+          "description": "Logo shown before each MCP server in the page, by name pattern (as ui.mcpHidden: displayed name, case-insensitive, * = any run of characters, \"claude.ai \" may be left out; the first pattern that matches wins; 50 at most): an image address (https:, or a data:image/ URI without spaces) or a short text such as an emoji. A server without one shows its initial."
+        },
         "accounts": {
           "type": "array",
           "items": {

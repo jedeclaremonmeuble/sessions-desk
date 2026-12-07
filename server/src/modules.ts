@@ -68,6 +68,9 @@
 //   ["plugin:demo:*", "claude.ai Agenda"] : le nom tel que la page l'affiche, sans égard à la casse, `*` pour
 //   n'importe quelle suite de caractères ; 50 au plus. Absente ou vide : tous sont montrés. Ne change rien à Claude Code.
 //
+// - ui.mcpLogos : logo de chaque serveur MCP dans la page — { "notion": "https://…/favicon.ico", "crm-*": "📇" } : clé =
+//   motif du nom, comme ui.mcpHidden ; valeur = image https:, data:image/ ou texte court. Sans logo : l'initiale.
+//
 // - ui.autoSubmitAnswers : true ⇒ après plusieurs questions à la suite, le récapitulatif « Submit answers » est validé
 //   dès que la dernière réponse a été donnée depuis la page, s'il n'en manque aucune. false par défaut.
 //
@@ -196,6 +199,8 @@ export interface UiConfig { pathPrefix: string; prUrl: string; language: '' | 'e
   shortcuts: Shortcut[] | null;
   /** Motifs des serveurs MCP à ne pas montrer ni signaler (mcp.ts). */
   mcpHidden: string[];
+  /** Logo de chaque serveur MCP, par motif de nom (parseMcpLogos). */
+  mcpLogos: McpLogo[];
   /** Récapitulatif « Submit answers » validé seul après la dernière réponse donnée depuis la page. */
   autoSubmitAnswers: boolean;
   /** Nom court et couleur de chaque compte Claude (parseUiAccounts). */
@@ -218,7 +223,7 @@ export const DEFAULT_MODELS: readonly ModelCost[] = Object.freeze([
   { match: 'fable', label: 'Fable', cost: 2, note: '8 $ / 40 $', offer: true },
   { match: 'mythos', label: 'Mythos', cost: 2, note: '8 $ / 40 $', offer: false },
 ]);
-export const NO_UI: UiConfig = { pathPrefix: '', prUrl: '', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, vitals: { ...DEFAULT_VITALS }, context: { ...DEFAULT_CONTEXT }, shortcuts: null, mcpHidden: [], autoSubmitAnswers: false, accounts: [] };
+export const NO_UI: UiConfig = { pathPrefix: '', prUrl: '', language: '', models: [...DEFAULT_MODELS], quota: { ...DEFAULT_QUOTA }, vitals: { ...DEFAULT_VITALS }, context: { ...DEFAULT_CONTEXT }, shortcuts: null, mcpHidden: [], mcpLogos: [], autoSubmitAnswers: false, accounts: [] };
 /** Ordre « Lancer maintenant » d'un automate : `python <cli> <args…>`, ou, avec `session`, une session Claude
  *  INTERACTIVE ouverte dans `cwd` avec `prompt` pour premier message (un travail qu'on suit en direct). `confirm` non
  *  vide ⇒ la page demande avant. */
@@ -385,7 +390,25 @@ export function parseUi(raw: unknown, env: PathEnv): UiConfig {
   const u = obj(obj(raw)?.ui); if (!u) return { ...NO_UI };
   // language : langue de la page sur ce poste ('en' ou 'fr') ; vide = celle du navigateur. Un choix fait dans la page l'emporte.
   const language = u.language === 'en' || u.language === 'fr' ? u.language : '';
-  return { pathPrefix: absPath(u.pathPrefix, env), prUrl: httpUrl(u.prUrl), language, models: parseModels(u.models), quota: parseQuotaLevels(u.quota), vitals: parseVitalsLevels(u.vitals), context: parseContextLevels(u.context), shortcuts: parseShortcuts(u.shortcuts), mcpHidden: parseMcpHidden(u.mcpHidden), autoSubmitAnswers: u.autoSubmitAnswers === true, accounts: parseUiAccounts(u.accounts) };
+  return { pathPrefix: absPath(u.pathPrefix, env), prUrl: httpUrl(u.prUrl), language, models: parseModels(u.models), quota: parseQuotaLevels(u.quota), vitals: parseVitalsLevels(u.vitals), context: parseContextLevels(u.context), shortcuts: parseShortcuts(u.shortcuts), mcpHidden: parseMcpHidden(u.mcpHidden), mcpLogos: parseMcpLogos(u.mcpLogos), autoSubmitAnswers: u.autoSubmitAnswers === true, accounts: parseUiAccounts(u.accounts) };
+}
+
+/** Clé `ui.mcpLogos` : le logo posé devant chaque serveur MCP dans la page — `{ "notion": "https://…/favicon.ico",
+ *  "crm-*": "📇" }`. La clé est un motif du nom affiché, comme ceux de `ui.mcpHidden` (sans égard à la casse, `*` pour
+ *  n'importe quelle suite de caractères ; « claude.ai » peut être omis) ; le premier motif qui correspond l'emporte. Le
+ *  logo est validé comme celui d'un connecteur (chatLogo : https:, data:image/ ou texte court). 50 entrées au plus ;
+ *  une entrée invalide ou en double est ignorée sans éteindre les autres. Affichage seulement. */
+export interface McpLogo { match: string; logo: string }
+export function parseMcpLogos(v: unknown): McpLogo[] {
+  const o = obj(v); if (!o) return [];
+  const out: McpLogo[] = [];
+  for (const [k, x] of Object.entries(o)) {
+    if (out.length >= 50) break;
+    const match = k.replace(/[\u0000-\u001f\u007f]/g, '').trim(), logo = chatLogo(x);
+    if (!match || match.length > 100 || !logo || out.some((e) => e.match.toLowerCase() === match.toLowerCase())) continue;
+    out.push({ match, logo });
+  }
+  return out;
 }
 
 /** Clé `ui.accounts` : le nom court et la couleur sous lesquels la page montre un compte Claude —
