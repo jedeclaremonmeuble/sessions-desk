@@ -1492,13 +1492,16 @@ async function openMcpHost() {
   const reconnect = async name => { for (const it of mine(name)) await sendShortcut(it, '/mcp reconnect ' + name); };
   const show = v => {
     const m = mcpHostRows(v, allItems().filter(it => isLive(it) && !it.machine).map(it => ({ down: it.mcpDown || [] })));
-    const sig = JSON.stringify([m, v && v.state, v && v.at, asked]); if (sig === last) return; last = sig;
+    const sig = JSON.stringify([m, v && v.state, v && v.at, asked, mcpLogoSig()]); if (sig === last) return; last = sig;
     head.textContent = m.head + (v && v.at ? T(' · lu à ', ' · read at ') + new Date(v.at).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }) : '');
     re.disabled = !canWrite || !!(v && v.state === 'running');
     list.replaceChildren(...m.rows.map(r => {
-      const row = el('div', 'mcprow ' + r.status), nm = el('span', 'nm', r.icon + ' ' + r.name), st = el('span', 'st', r.text + (r.name === asked ? T(' — connexion demandée, en attente…', ' — sign-in asked, waiting…') : ''));
+      // Une grille commune à toutes les lignes (.mcplist, sous-grille) : état, logo, nom, état écrit, bouton — les noms et
+      // les états restent alignés, que la ligne ait un bouton ou non.
+      const row = el('div', 'mcprow ' + r.status), ic = el('span', 'ic', r.icon), nm = el('span', 'nm', r.name), st = el('span', 'st', r.text + (r.name === asked ? T(' — connexion demandée, en attente…', ' — sign-in asked, waiting…') : ''));
+      ic.setAttribute('aria-hidden', 'true');
       if (r.tip) row.title = r.tip;
-      row.append(nm, st);
+      row.append(ic, mcpLogoEl(r.name), nm, st);
       if (r.signIn && canWrite && !REMOTE) {
         const b = el('button', null, T('Se connecter', 'Sign in')); b.type = 'button';
         b.title = T('Ouvre un onglet de terminal sur « claude mcp login ' + r.name + ' », sur ce poste', 'Opens a terminal tab on "claude mcp login ' + r.name + '", on this machine');
@@ -3175,6 +3178,36 @@ const MCP_ORDER = ['local', 'project', 'user', 'claudeai', 'plugin', 'builtin', 
 const mcpBad = s => !!(s && s.alert);
 // Nom court d'un serveur pour une pastille : sans le préfixe « claude.ai ». Pure (testée).
 const mcpShort = name => String(name || '').replace(/^claude\.ai /, '');
+// LOGO d'un serveur MCP (`ui.mcpLogos` de config.json : { motif: logo }, rendu [{ match, logo }] par le serveur) : celui
+// du premier motif qui correspond au nom affiché ou à son nom court (sans « claude.ai »), sans égard à la casse, `*`
+// pour n'importe quelle suite de caractères — comme ui.mcpHidden. '' sans logo. PURE (testée : server/test/mcp-logos.test.ts).
+function mcpLogoOf(name, list) {
+  const full = String(name || '').toLowerCase(), short = full.replace(/^claude\.ai /, '');
+  for (const e of Array.isArray(list) ? list : []) {
+    if (!e || typeof e.match !== 'string' || !e.match || typeof e.logo !== 'string' || !e.logo.trim()) continue;
+    const rx = new RegExp('^' + e.match.toLowerCase().split('*').map(x => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$');
+    if (rx.test(full) || rx.test(short)) return e.logo.trim();
+  }
+  return '';
+}
+// L'initiale d'un serveur, à défaut de logo : la première lettre ou chiffre du nom court, sans « plugin:<x>: ». PURE (testée).
+function mcpInitial(name) {
+  const m = String(name || '').replace(/^claude\.ai /, '').replace(/^plugin:[^:]*:/i, '').match(/[\p{L}\p{N}]/u);
+  return m ? m[0].toUpperCase() : '?';
+}
+// La pastille posée devant un serveur : son logo (image ou texte court), sinon son initiale — et l'initiale aussi si
+// l'image ne se charge pas. Toujours de la même taille, pour que les noms restent alignés.
+function mcpLogoEl(name) {
+  const v = mcpLogoOf(name, ui().mcpLogos), k = logoKind(v);
+  const initial = () => { const s = el('span', 'mlogo mono', mcpInitial(name)); s.setAttribute('aria-hidden', 'true'); return s; };
+  if (k === 'img') {
+    const i = el('img', 'mlogo'); i.alt = ''; i.setAttribute('aria-hidden', 'true'); i.decoding = 'async';
+    i.onerror = () => i.replaceWith(initial()); i.src = v; return i;
+  }
+  if (k === 'text') { const s = el('span', 'mlogo txt', v); s.setAttribute('aria-hidden', 'true'); return s; }
+  return initial();
+}
+const mcpLogoSig = () => (ui().mcpLogos || []).map(e => e.match + '=' + e.logo.length).join(',');
 // Libellé de l'état d'un serveur. Pure (testée).
 function mcpStatusText(s) {
   return ({ connected: T('connecté', 'connected'), pending: T('connexion en cours', 'connecting'), 'needs-auth': T('à authentifier', 'needs sign-in'),
@@ -3473,8 +3506,13 @@ function mcpDraw(it) {
     // Les serveurs connectés tiennent sur la ligne du groupe (le détail de chacun au survol) ; ceux qui demandent
     // un geste ont chacun leur ligne.
     const okLine = mcpOkLine(g.servers), ok = s => s.status === 'connected' && !mcpBad(s);
-    if (okLine) { const l = el('span', 'ms connected', okLine); l.title = g.servers.filter(ok).map(mcpLine).join('\n'); h.append(' ', l); }
-    for (const s of g.servers.filter(s => !ok(s))) { const l = el('div', 'tw ms ' + s.status + (mcpBad(s) ? ' alert' : ''), mcpLine(s)); if (s.error) l.title = s.error; box.append(l); }
+    // Chaque serveur porte son logo (ui.mcpLogos), ou son initiale.
+    if (okLine) {
+      const l = el('span', 'ms connected', '✔ '); l.title = g.servers.filter(ok).map(mcpLine).join('\n');
+      g.servers.filter(ok).forEach((s, i) => { const n = el('span', 'mname'); n.append(mcpLogoEl(s.name), s.name); l.append(...(i ? [' · '] : []), n); });
+      h.append(' ', l);
+    }
+    for (const s of g.servers.filter(s => !ok(s))) { const l = el('div', 'tw ms ' + s.status + (mcpBad(s) ? ' alert' : ''), mcpLine(s)); l.prepend(mcpLogoEl(s.name)); if (s.error) l.title = s.error; box.append(l); }
   }
 }
 
