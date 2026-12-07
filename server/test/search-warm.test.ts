@@ -88,6 +88,8 @@ describe('préchauffage de l\'index de recherche', () => {
       writeFileSync(join(tags, 'b.json.tmp'), JSON.stringify({ tags: [] })); renameSync(join(tags, 'b.json.tmp'), join(tags, 'b.json'));
       utimesSync(tags, new Date(), new Date(Date.now() + 5000));
       expect(((await s.find('demandeur:martin-camille')).hits as { sessionId: string }[]).map((h) => h.sessionId)).toEqual(['a']);
+      // Un filtre que seul Typesense applique (date, dépôt, rôle) n'est pas cherché comme un mot : il est écarté, et dit.
+      expect(await s.find('demandeur:martin-camille depuis:7j')).toMatchObject({ byTags: true, sessions: 1, ignored: ['depuis:7j'] });
       // Sans filtre ni mot : rien, comme avant.
       expect(await s.find('x')).toMatchObject({ hits: [], total: 0 }); expect((await s.find('x')).byTags).toBeUndefined();
     } finally { rmSync(tags, { recursive: true, force: true }); }

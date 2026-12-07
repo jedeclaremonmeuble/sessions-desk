@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Search } from '../src/search.ts';
-import { COLLECTION, docsOf, marksOf, parseSearch, plain, readGroups, redact, REDACTED, RemoteSearch, searchParams, TEXT_MAX, type Doc, type SearchModule } from '../src/search-remote.ts';
+import { COLLECTION, dateOf, docsOf, findFilters, marksOf, mergeHits, parseSearch, plain, readCards, readGroups, redact, REDACTED, RemoteSearch, repoOf, searchBody, sessionDoc, SESSIONS, TEXT_MAX, type Doc, type SearchModule, type SessionDoc } from '../src/search-remote.ts';
 import { parseModules } from '../src/modules.ts';
 import type { Dashboard } from '../src/state.ts';
 
@@ -40,26 +40,62 @@ describe('ce qui part vers l\'index', () => {
     const calm = 'le jeton expire demain, password oublié ; token: court';
     expect(redact(calm)).toBe(calm);
   });
-  it('docsOf : un document par ligne lisible, numéroté par sa place dans le fichier', () => {
-    const d = docsOf('poste', 'abc', ['2026-11-01T10:00:00.000Z\tuser\tBonjour l’export', 'cassée', '\tassistant\t' + 'x'.repeat(TEXT_MAX + 50), `T\tuser\tjeton ${fake.gh}`], 7);
-    expect(d.map((x) => [x.id, x.n, x.role, x.at])).toEqual([['poste.abc.7', 7, 'user', Date.parse('2026-11-01T10:00:00.000Z')], ['poste.abc.9', 9, 'assistant', 0], ['poste.abc.10', 10, 'user', 0]]);
+  it('docsOf : un document par ligne lisible, numéroté par sa place dans le fichier, avec le dépôt de la session', () => {
+    const d = docsOf('poste', 'abc', ['2026-11-01T10:00:00.000Z\tuser\tBonjour l’export', 'cassée', '\tassistant\t' + 'x'.repeat(TEXT_MAX + 50), `T\tuser\tjeton ${fake.gh}`], 7, 'mon-appli');
+    expect(d.map((x) => [x.id, x.n, x.role, x.at, x.repo])).toEqual([['poste.abc.7', 7, 'user', Date.parse('2026-11-01T10:00:00.000Z'), 'mon-appli'], ['poste.abc.9', 9, 'assistant', 0, 'mon-appli'], ['poste.abc.10', 10, 'user', 0, 'mon-appli']]);
     expect(d[0]!.text).toBe('Bonjour l\'export');
     expect(d[1]!.text.length).toBe(TEXT_MAX);
     expect(d[2]!.text).toBe(`jeton ${REDACTED}`);
     expect(plain('l’un ‘et’ l\'autre')).toBe('l\'un \'et\' l\'autre');
-    expect(docsOf('poste', 'abc', ['T\ttool\t$ git status', 'T\tautre\tx'], 0).map((x) => x.role)).toEqual(['tool', 'assistant']);
+    expect(docsOf('poste', 'abc', ['T\ttool\t$ git status', 'T\tautre\tx'], 0).map((x) => [x.role, x.repo])).toEqual([['tool', ''], ['assistant', '']]);
+  });
+  it('repoOf : le dépôt distant connu, sinon le dossier — celui qui porte les worktrees', () => {
+    expect(repoOf('C:\\code\\Mon Appli', 'moi/Mon.Appli')).toBe('mon-appli');
+    expect(repoOf('C:\\code\\Mon Appli')).toBe('mon-appli');
+    expect(repoOf('C:/code/depot/.claude/worktrees/auto-dev-hd-111111/app')).toBe('depot');
+    expect(repoOf('/home/x/projets/outil/')).toBe('outil');
+    expect([repoOf('C:\\'), repoOf(null), repoOf('')]).toEqual(['', '', '']);
+  });
+  it('sessionDoc : la fiche d\'une session, bornée, sans jeton', () => {
+    const doc = sessionDoc('poste', 'abc', { title: 'Export  des\nfactures', cwd: 'C:/code/depot', repo: 'depot', recap: `résumé avec ${fake.gh}`, prs: [{ pr: 42, url: 'https://github.com/exemple/depot/pull/42' }], tags: [{ axis: 'domaine', v: 'Tickets & vues' }, { axis: 'hd', v: 'HD-111111' }, { axis: 'hd', v: 'HD-111111' }], last: 1234.6 }, 'depot');
+    expect(doc).toEqual({ id: 'poste.abc', session: 'abc', machine: 'poste', repo: 'depot', title: 'Export des factures', recap: `résumé avec ${REDACTED}`, cwd: 'C:/code/depot', prs: ['#42 https://github.com/exemple/depot/pull/42'], tags: ['domaine:tickets-vues', 'hd:hd-111111'], last: 1235 });
+    expect(sessionDoc('poste', 'abc', { title: null, cwd: null, repo: '', recap: null, prs: [], tags: null, last: 0 }, '')).toMatchObject({ title: '', recap: '', cwd: '', prs: [], tags: [], last: 0 });
+  });
+});
+
+describe('filtres d\'une requête', () => {
+  const now = new Date(2026, 11, 7, 12).getTime(), day = 86400000;
+  it('dateOf : une durée à rebours, ou une date au début du jour ou du mois', () => {
+    expect([dateOf('7j', now), dateOf('7d', now), dateOf('2s', now), dateOf('2w', now), dateOf('1m', now)]).toEqual([now - 7 * day, now - 7 * day, now - 14 * day, now - 14 * day, now - 30 * day]);
+    expect(dateOf('2026-11-30', now)).toBe(new Date(2026, 10, 30).getTime());
+    expect(dateOf('2026-11', now)).toBe(new Date(2026, 10, 1).getTime());
+    expect([dateOf('hier', now), dateOf('2026', now), dateOf('7', now), dateOf('', now)]).toEqual([null, null, null, null]);
+  });
+  it('findFilters : les filtres sortent de la requête, les mots restent tels que tapés', () => {
+    const f = findFilters('  Export depuis:7j des Factures  dépôt:Mon-Appli rôle:outil avant:2026-12 ', now);
+    expect(f).toEqual({ q: 'Export des Factures', words: ['export', 'des', 'factures'], since: now - 7 * day, before: new Date(2026, 11, 1).getTime(), repo: 'mon-appli', role: 'tool', bad: [] });
+    expect(findFilters('since:2w repo:x role:you facture', now)).toMatchObject({ q: 'facture', since: now - 14 * day, repo: 'x', role: 'user' });
+    expect(findFilters('role:claude x', now).role).toBe('assistant');
+  });
+  it('findFilters : un filtre illisible est dit, jamais appliqué ; un tag reste un mot de la requête', () => {
+    expect(findFilters('facture depuis:hier role:robot depot:---', now)).toMatchObject({ q: 'facture', since: null, role: '', repo: '', bad: ['depuis:hier', 'role:robot', 'depot:---'] });
+    expect(findFilters('domaine:compta facture', now)).toMatchObject({ q: 'domaine:compta facture', words: ['domaine:compta', 'facture'] });
   });
 });
 
 describe('ce qui est demandé et rendu', () => {
-  it('searchParams : ce poste, groupé par session, pertinence puis date, nombres sans faute tolérée', () => {
-    const p = searchParams('factrue l’export', 'po`ste');
-    expect(p.get('q')).toBe('factrue l\'export');
-    expect(p.get('filter_by')).toBe('machine:=`poste`');
-    expect([p.get('group_by'), p.get('group_limit'), p.get('per_page')]).toEqual(['session', '3', '40']);
-    expect(p.get('sort_by')).toBe('_text_match(buckets: 10):desc,at:desc');
-    expect(p.get('enable_typos_for_numerical_tokens')).toBe('false');
-    expect([p.get('include_fields'), p.get('highlight_fields')]).toEqual(['at,role', 'text']);
+  const none = { q: 'factrue l’export', words: [], since: null, before: null, repo: '', role: '' as const, bad: [] };
+  it('searchBody : les messages de ce poste, groupés par session, et les fiches', () => {
+    const [m, s] = searchBody(none, 'po`ste').searches as [Record<string, unknown>, Record<string, unknown>];
+    expect(m).toMatchObject({ collection: COLLECTION, q: 'factrue l\'export', query_by: 'text', filter_by: 'machine:=`poste`', group_by: 'session', group_limit: 3, per_page: 40, sort_by: '_text_match(buckets: 10):desc,at:desc', enable_typos_for_numerical_tokens: false, include_fields: 'at,role', highlight_fields: 'text' });
+    expect(s).toMatchObject({ collection: SESSIONS, q: 'factrue l\'export', query_by: 'title,recap,prs,tags,cwd', filter_by: 'machine:=`poste`', drop_tokens_threshold: 0, include_fields: 'session,last', highlight_fields: 'title,recap,prs,tags,cwd' });
+  });
+  it('searchBody : date et dépôt filtrent les deux, un rôle ne laisse que les messages', () => {
+    const [m, s] = searchBody({ ...none, since: 1000.4, before: 2000, repo: 'depot' }, 'poste').searches as [Record<string, unknown>, Record<string, unknown>];
+    expect(m.filter_by).toBe('machine:=`poste` && repo:=`depot` && at:>=1000 && at:<2000');
+    expect(s.filter_by).toBe('machine:=`poste` && repo:=`depot` && last:>=1000 && last:<2000');
+    const only = searchBody({ ...none, role: 'tool' }, 'poste').searches;
+    expect(only.length).toBe(1); expect(only[0]!.filter_by).toBe('machine:=`poste` && role:=tool');
   });
   it('marksOf : le passage balisé devient un texte et des plages', () => {
     expect(marksOf('les \u0001factures\u0002 de \u0001mars\u0002')).toEqual({ text: 'les factures de mars', marks: [[4, 12], [16, 20]] });
@@ -68,19 +104,37 @@ describe('ce qui est demandé et rendu', () => {
   });
   it('readGroups : les sessions dans l\'ordre reçu, leurs passages, les comptes', () => {
     const r = readGroups({ found: 2, found_docs: 5, grouped_hits: [
-      { group_key: ['b'], found: 4, hits: [{ document: { at: 1000, role: 'user' }, highlight: { text: { snippet: 'un \u0001mot\u0002' } } }, { document: { role: 'autre' }, highlight: { text: { snippet: 'deux' } } }] },
+      { group_key: ['b'], found: 4, hits: [{ document: { at: 1000, role: 'user' }, highlight: { text: { snippet: 'un \u0001mot\u0002' } } }, { document: { role: 'tool' }, highlight: { text: { snippet: 'deux' } } }] },
       { group_key: ['a'], found: 1, hits: [{ document: { at: 2000, role: 'assistant' }, highlight: {} }] },
       { group_key: [], hits: [] },
     ] });
-    expect(r).toEqual({ sessions: 2, total: 5, hits: [{ sessionId: 'b', count: 4, last: new Date(1000).toISOString(), snippets: [{ at: new Date(1000).toISOString(), role: 'user', text: 'un mot', marks: [[3, 6]] }, { at: '', role: 'assistant', text: 'deux', marks: [] }] }] });
+    expect(r).toEqual({ sessions: 2, total: 5, hits: [{ sessionId: 'b', count: 4, last: new Date(1000).toISOString(), snippets: [{ at: new Date(1000).toISOString(), role: 'user', text: 'un mot', marks: [[3, 6]] }, { at: '', role: 'tool', text: 'deux', marks: [] }] }] });
     expect(readGroups(null)).toEqual({ hits: [], sessions: 0, total: 0 });
+  });
+  it('readCards : les champs de la fiche qui portent un mot trouvé, une liste champ par champ', () => {
+    const r = readCards({ hits: [
+      { document: { session: 'a', last: 3000 }, highlight: { title: { snippet: 'Export des \u0001factures\u0002' }, recap: { snippet: 'sans rien' }, prs: [{ snippet: '#42 \u0001factures\u0002' }, { snippet: 'autre' }] } },
+      { document: { session: 'b' }, highlight: { cwd: { snippet: 'pas de marque' } } },
+      { document: {}, highlight: { title: { snippet: '\u0001x\u0002' } } },
+    ] });
+    expect(r).toEqual([{ sessionId: 'a', last: new Date(3000).toISOString(), matched: [{ field: 'title', text: 'Export des factures', marks: [[11, 19]] }, { field: 'prs', text: '#42 factures', marks: [[4, 12]] }] }]);
+    expect(readCards(undefined)).toEqual([]);
+  });
+  it('mergeHits : trouvées par leur fiche d\'abord, avec leurs passages ; puis par leurs messages seuls', () => {
+    const g = (id: string) => ({ sessionId: id, count: 2, last: 'L' + id, snippets: [{ at: '', role: 'user', text: id, marks: [] as [number, number][] }] });
+    const c = (id: string) => ({ sessionId: id, last: 'C' + id, matched: [{ field: 'title' as const, text: id, marks: [[0, 1]] as [number, number][] }] });
+    const m = mergeHits([g('x'), g('y'), g('z')], [c('w'), c('y')]);
+    expect(m.map((h) => [h.sessionId, h.count, h.last, h.snippets.length, h.matched.length])).toEqual([['w', 0, 'Cw', 0, 1], ['y', 2, 'Ly', 1, 1], ['x', 2, 'Lx', 1, 0], ['z', 2, 'Lz', 1, 0]]);
+    // Trouvée par son seul dossier : après les messages ; avec des messages, à leur place, le dossier en plus.
+    const path = (id: string) => ({ sessionId: id, last: 'C' + id, matched: [{ field: 'cwd' as const, text: id, marks: [[0, 1]] as [number, number][] }] });
+    expect(mergeHits([g('x'), g('y')], [path('p'), path('y'), c('w')]).map((h) => [h.sessionId, h.count, h.matched.map((k) => k.field).join()])).toEqual([['w', 0, 'title'], ['x', 2, ''], ['y', 2, 'cwd'], ['p', 0, 'cwd']]);
   });
 });
 
-// ── faux Typesense : la collection, l'import, le retrait par filtre, une recherche par mot entier ──
-interface Fake { server: Server; url: string; docs: Map<string, Doc>; created: number | null; calls: string[]; key: string; fail: number }
+// ── faux Typesense : les deux collections, l'import, le retrait par filtre, une recherche par sous-chaîne ──
+interface Fake { server: Server; url: string; docs: Map<string, Doc>; cards: Map<string, SessionDoc>; created: Record<string, number>; calls: string[]; key: string; fail: number; asked: Record<string, unknown>[] }
 async function fakeTypesense(): Promise<Fake> {
-  const f: Fake = { server: null as never, url: '', docs: new Map(), created: null, calls: [], key: 'cle-de-test', fail: 0 };
+  const f: Fake = { server: null as never, url: '', docs: new Map(), cards: new Map(), created: {}, calls: [], key: 'cle-de-test', fail: 0, asked: [] };
   f.server = createServer((req, res) => {
     const u = new URL(req.url ?? '/', 'http://x'); let body = '';
     req.on('data', (c) => { body += c; }).on('end', () => {
@@ -88,17 +142,29 @@ async function fakeTypesense(): Promise<Fake> {
       f.calls.push(`${req.method} ${u.pathname}`);
       if (req.headers['x-typesense-api-key'] !== f.key) return send(401, { message: 'clé' });
       if (f.fail) return send(f.fail, { message: 'panne' });
-      const base = `/collections/${COLLECTION}`;
-      if (req.method === 'GET' && u.pathname === base) return f.created === null ? send(404, {}) : send(200, { created_at: f.created });
-      if (req.method === 'POST' && u.pathname === '/collections') { f.created = 111; return send(201, { created_at: f.created, name: JSON.parse(body).name }); }
-      if (f.created === null) return send(404, {});
-      if (req.method === 'POST' && u.pathname === base + '/documents/import') { const out = body.split('\n').map((l) => { const d = JSON.parse(l) as Doc; f.docs.set(d.id, d); return '{"success":true}'; }); return send(200, out.join('\n')); }
-      if (req.method === 'DELETE' && u.pathname === base + '/documents') { const s = /session:=`([^`]+)`/.exec(u.searchParams.get('filter_by') ?? '')?.[1]; for (const [k, d] of f.docs) if (d.session === s) f.docs.delete(k); return send(200, { num_deleted: 1 }); }
-      if (req.method === 'GET' && u.pathname === base + '/documents/search') {
-        const q = (u.searchParams.get('q') ?? '').toLowerCase(), by = new Map<string, Doc[]>();
-        for (const d of f.docs.values()) if (d.text.toLowerCase().includes(q)) by.set(d.session, [...(by.get(d.session) ?? []), d]);
-        return send(200, { found: by.size, found_docs: [...by.values()].flat().length, grouped_hits: [...by].map(([k, ds]) => ({ group_key: [k], found: ds.length, hits: ds.map((d) => ({ document: { at: d.at, role: d.role }, highlight: { text: { snippet: d.text } } })) })) });
+      const one = /^\/collections\/([a-z0-9_]+)(\/documents(?:\/import)?)?$/.exec(u.pathname);
+      if (req.method === 'POST' && u.pathname === '/collections') { const n = JSON.parse(body).name as string; f.created[n] = n === COLLECTION ? 111 : 222; return send(201, { created_at: f.created[n], name: n }); }
+      if (req.method === 'POST' && u.pathname === '/multi_search') {
+        const searches = (JSON.parse(body) as { searches: Record<string, unknown>[] }).searches; f.asked = searches;
+        return send(200, { results: searches.map((s) => {
+          const q = String(s.q).toLowerCase(), mark = (t: string): string => t.replace(new RegExp(q, 'i'), (x) => `\u0001${x}\u0002`);
+          if (!(String(s.collection) in f.created)) return { code: 404, error: 'Not found.' };
+          if (s.collection === SESSIONS) return { hits: [...f.cards.values()].filter((c) => c.title.toLowerCase().includes(q)).map((c) => ({ document: { session: c.session, last: c.last }, highlight: { title: { snippet: mark(c.title) } } })) };
+          const by = new Map<string, Doc[]>();
+          for (const d of f.docs.values()) if (d.text.toLowerCase().includes(q)) by.set(d.session, [...(by.get(d.session) ?? []), d]);
+          return { found: by.size, found_docs: [...by.values()].flat().length, grouped_hits: [...by].map(([k, ds]) => ({ group_key: [k], found: ds.length, hits: ds.map((d) => ({ document: { at: d.at, role: d.role }, highlight: { text: { snippet: mark(d.text) } } })) })) };
+        }) });
       }
+      if (!one) return send(400, {});
+      const [, name, rest] = one as unknown as [string, string, string | undefined];
+      if (req.method === 'DELETE' && !rest) { const had = name in f.created; delete f.created[name]; return send(had ? 200 : 404, {}); }
+      if (!(name in f.created)) return send(404, {});
+      if (req.method === 'GET' && !rest) return send(200, { created_at: f.created[name] });
+      if (req.method === 'POST' && rest === '/documents/import') {
+        const out = body.split('\n').map((l) => { const d = JSON.parse(l) as Doc & SessionDoc; if (name === SESSIONS) f.cards.set(d.id, d); else f.docs.set(d.id, d); return '{"success":true}'; });
+        return send(200, out.join('\n'));
+      }
+      if (req.method === 'DELETE' && rest === '/documents') { const s = /session:=`([^`]+)`/.exec(u.searchParams.get('filter_by') ?? '')?.[1]; for (const [k, d] of f.docs) if (d.session === s) f.docs.delete(k); return send(200, { num_deleted: 1 }); }
       send(400, {});
     });
   });
@@ -109,6 +175,7 @@ async function fakeTypesense(): Promise<Fake> {
 
 describe('envoi et recherche contre un serveur', () => {
   let dir = '', fake: Fake, mod: SearchModule, bump = 0;
+  let metas: Map<string, Record<string, unknown>>, read: string[];
   const put = (name: string, text: string): void => writeFileSync(join(dir, name), text, 'utf8');
   /** Le manifeste de l'index local : les octets lus de chaque transcript, dont la somme sert de signature. La session
    *  « b » est rangée comme un lancement automatique. */
@@ -116,24 +183,31 @@ describe('envoi et recherche contre un serveur', () => {
     put('manifest.json', JSON.stringify(Object.fromEntries(Object.entries(o).map(([id, offset]) => [`C:/p/${id === 'b' ? 'C--x-worktrees-auto-dev' : 'dossier'}/${id}.jsonl`, { id, offset }]))));
     bump += 5000; utimesSync(join(dir, 'manifest.json'), new Date(), new Date(Date.now() + bump));
   };
+  /** Un index local d'une ligne par session, et son .norm (les fiches en lisent la date). */
+  const said = (id: string, text: string): void => { put(id + '.txt', `T\tuser\t${text}\r\n`); put(id + '.norm', text.toLowerCase() + '\r\n'); };
   const remote = (): RemoteSearch => {
-    const d = { sf: () => dir, metaCache: new Map([['a', { len: 1, title: 'Titre A', cwd: 'C:/x' }], ['b', { len: 1, title: null, cwd: 'C:/x/.claude/worktrees/auto-dev/app' }]]), meta: () => ({ title: null, cwd: null }), sessionTags: () => null, reloadTagsManual: () => undefined, tagsManual: new Map() };
+    const d = { sf: () => dir, metaCache: metas, meta: (id: string) => { read.push(id); const m = { len: 1, title: 'Lue ' + id, cwd: 'C:/code/lu' }; metas.set(id, m); return m; }, sessionTags: () => null, reloadTagsManual: () => undefined, tagsManual: new Map(), repoSlug: (p: string) => (p === 'C:/code/depot' ? 'moi/Depot' : null) };
     return new RemoteSearch(new Search(d as unknown as Dashboard));
   };
+  const messages = (): string[] => [...fake.docs.keys()];
   beforeEach(async () => {
-    dir = mkdtempSync(join(tmpdir(), 'sd-remote-')); fake = await fakeTypesense(); bump = 0;
+    dir = mkdtempSync(join(tmpdir(), 'sd-remote-')); fake = await fakeTypesense(); bump = 0; read = [];
+    metas = new Map([['a', { len: 1, title: 'Titre A', cwd: 'C:/code/depot', recap: 'Un résumé' }], ['b', { len: 1, title: null, cwd: 'C:/x/.claude/worktrees/auto-dev/app' }]]);
     writeFileSync(join(dir, 'cle.txt'), '\uFEFF' + fake.key + '\r\nautre ligne\r\n', 'utf8');
     mod = { url: fake.url, keyFile: join(dir, 'cle.txt'), machine: 'poste' };
     delete process.env.SD_SEARCH_KEY;
   });
   afterEach(async () => { await new Promise((ok) => fake.server.close(ok)); rmSync(dir, { recursive: true, force: true }); });
 
-  it('la collection est créée, puis seule la suite d\'un index part', async () => {
-    put('a.txt', 'T\tuser\tpremier message\r\nT\tassistant\tsecond message\r\n'); manifest({ a: 10 });
+  it('les collections sont créées, celle d\'un ancien schéma retirée, puis seule la suite d\'un index part', async () => {
+    fake.created.sd_messages_v1 = 1;
+    put('a.txt', 'T\tuser\tpremier message\r\nT\tassistant\tsecond message\r\n'); put('a.norm', 'x\r\n'); manifest({ a: 10 });
     const r = remote();
-    expect(await r.push(mod)).toBe(2);
-    expect(fake.calls.slice(0, 2)).toEqual([`GET /collections/${COLLECTION}`, 'POST /collections']);
-    expect([...fake.docs.keys()]).toEqual(['poste.a.0', 'poste.a.1']);
+    expect(await r.push(mod)).toBe(3);   // deux messages et la fiche
+    expect(fake.calls.slice(0, 5)).toEqual([`GET /collections/${COLLECTION}`, 'POST /collections', `GET /collections/${SESSIONS}`, 'POST /collections', 'DELETE /collections/sd_messages_v1']);
+    expect(Object.keys(fake.created).sort()).toEqual([COLLECTION, SESSIONS].sort());
+    expect(messages()).toEqual(['poste.a.0', 'poste.a.1']);
+    expect([...fake.docs.values()].map((d) => d.repo)).toEqual(['depot', 'depot']);
     expect(await r.push(mod)).toBe(0);
     appendFileSync(join(dir, 'a.txt'), 'T\tuser\ttroisième\r\nT\tuser\tligne sans fin'); manifest({ a: 20 });
     expect(await r.push(mod)).toBe(1);
@@ -144,56 +218,111 @@ describe('envoi et recherche contre un serveur', () => {
     expect(fake.docs.get('poste.a.3')!.text).toBe('ligne sans fin enfin');
   });
 
+  it('la fiche d\'une session part avec ses messages, et repart quand elle change', async () => {
+    said('a', 'premier message'); manifest({ a: 10 });
+    const r = remote();
+    await r.push(mod);
+    expect(fake.cards.get('poste.a')).toMatchObject({ session: 'a', machine: 'poste', repo: 'depot', title: 'Titre A', recap: 'Un résumé', cwd: 'C:/code/depot', tags: [] });
+    expect(fake.cards.get('poste.a')!.last).toBeGreaterThan(0);
+    expect(await r.push(mod)).toBe(0);
+    metas.set('a', { ...metas.get('a')!, customTitle: 'Renommée', prs: [{ pr: 7, url: 'https://github.com/exemple/depot/pull/7' }] });
+    expect(await r.push(mod)).toBe(1);
+    expect(fake.cards.get('poste.a')).toMatchObject({ title: 'Renommée', prs: ['#7 https://github.com/exemple/depot/pull/7'] });
+    expect(messages()).toEqual(['poste.a.0']);
+  });
+
+  it('une session que le serveur n\'a jamais lue : son transcript est lu, un nombre borné par passe', async () => {
+    const ids = Array.from({ length: 30 }, (_, i) => 'n' + String(i).padStart(2, '0'));
+    for (const id of ids) said(id, 'bonjour ' + id);
+    manifest(Object.fromEntries(ids.map((id) => [id, 5])));
+    const r = remote();
+    await r.push(mod);
+    expect(read.length).toBe(25); expect(fake.docs.size).toBe(25); expect(fake.cards.size).toBe(25);
+    expect(fake.cards.get('poste.n00')).toMatchObject({ title: 'Lue n00', repo: 'lu' });
+    // Ce qui a été lu est gardé par le tableau de bord : la passe suivante ne lit que les cinq qui manquaient.
+    await r.push(mod);
+    expect(read.length).toBe(30); expect(fake.docs.size).toBe(30); expect(fake.cards.size).toBe(30);
+  });
+
   it('le registre survit à un redémarrage : rien n\'est renvoyé', async () => {
-    put('a.txt', 'T\tuser\tpremier message\r\n'); manifest({ a: 10 });
-    expect(await remote().push(mod)).toBe(1);
+    said('a', 'premier message'); manifest({ a: 10 });
+    expect(await remote().push(mod)).toBe(2);
     expect(await remote().push(mod)).toBe(0);
     expect(Object.keys(JSON.parse(readFileSync(join(dir, 'remote.json'), 'utf8')).sessions)).toEqual(['a']);
   });
 
   it('un index réécrit est repoussé en entier, ses anciens documents retirés', async () => {
-    put('a.txt', 'T\tuser\tun\r\nT\tuser\tdeux\r\nT\tuser\ttrois\r\n'); manifest({ a: 10 });
+    put('a.txt', 'T\tuser\tun\r\nT\tuser\tdeux\r\nT\tuser\ttrois\r\n'); put('a.norm', 'x\r\n'); manifest({ a: 10 });
     const r = remote();
     await r.push(mod);
     put('a.txt', 'T\tuser\tautre contenu, plus long que le premier fichier\r\n'); manifest({ a: 11 });
-    expect(await r.push(mod)).toBe(1);
+    await r.push(mod);
     expect([...fake.docs.values()].map((d) => d.text)).toEqual(['autre contenu, plus long que le premier fichier']);
   });
 
   it('une collection recréée (volume perdu) : tout repart', async () => {
-    put('a.txt', 'T\tuser\tun\r\n'); manifest({ a: 10 });
+    said('a', 'un'); manifest({ a: 10 });
     const r = remote();
     await r.push(mod);
-    fake.docs.clear(); fake.created = 222;
-    expect(await r.push(mod)).toBe(1);
+    fake.docs.clear(); fake.cards.clear(); fake.created[COLLECTION] = 333;
+    expect(await r.push(mod)).toBe(2);
   });
 
   it('clé absente ou refusée, serveur en panne : l\'envoi échoue sans rien noter', async () => {
-    put('a.txt', 'T\tuser\tun\r\n'); manifest({ a: 10 });
+    said('a', 'un'); manifest({ a: 10 });
     await expect(remote().push({ ...mod, keyFile: join(dir, 'absent.txt') })).rejects.toThrow('clé absente');
     fake.key = 'autre'; await expect(remote().push(mod)).rejects.toThrow('401');
-    fake.key = 'cle-de-test'; fake.created = 1; fake.fail = 503;
+    fake.key = 'cle-de-test'; fake.fail = 503;
     await expect(remote().push(mod)).rejects.toThrow('503');
     fake.fail = 0;
-    expect(await remote().push(mod)).toBe(1);
+    expect(await remote().push(mod)).toBe(2);
   });
 
   it('find : la forme de la recherche locale, le moteur nommé, les sessions automatiques après les autres', async () => {
-    put('a.txt', 'T\tuser\tles factures de mars\r\n'); put('b.txt', '2026-11-01T10:00:00.000Z\tassistant\tfactures traitées\r\n'); manifest({ b: 5, a: 10 });
+    said('a', 'les factures de mars'); put('b.txt', '2026-11-01T10:00:00.000Z\tassistant\tfactures traitées\r\n'); put('b.norm', 'x\r\n'); manifest({ b: 5, a: 10 });
     const r = remote();
     await r.push(mod);
     const res = await r.find('Factures', mod);
     expect(res).toMatchObject({ q: 'Factures', engine: 'typesense', sessions: 2, total: 2 });
-    expect(res.fallback).toBeUndefined();
-    expect((res.hits as { sessionId: string; title: string | null; autoTitle: string | null; count: number; snippets: { role: string; text: string }[] }[]).map((h) => [h.sessionId, h.title, h.count, h.snippets[0]!.role, h.snippets[0]!.text]))
-      .toEqual([['a', 'Titre A', 1, 'user', 'les factures de mars'], ['b', null, 1, 'assistant', 'factures traitées']]);
+    expect(res.fallback).toBeUndefined(); expect(res.filters).toBeUndefined();
+    expect((res.hits as { sessionId: string; title: string | null; count: number; snippets: { role: string; text: string; marks: number[][] }[] }[]).map((h) => [h.sessionId, h.title, h.count, h.snippets[0]!.role, h.snippets[0]!.text, h.snippets[0]!.marks]))
+      .toEqual([['a', 'Titre A', 1, 'user', 'les factures de mars', [[4, 12]]], ['b', null, 1, 'assistant', 'factures traitées', [[0, 8]]]]);
   });
 
-  it('find : serveur injoignable, clé refusée ou filtre de tag — la recherche locale répond', async () => {
+  it('find : une session trouvée par son titre seul sort d\'abord, sans passage', async () => {
+    metas.set('c', { len: 1, title: 'Export des factures', cwd: 'C:/code/depot' });
+    said('a', 'les factures de mars'); said('c', 'rien à voir'); manifest({ a: 10, c: 10 });
+    const r = remote();
+    await r.push(mod);
+    const res = await r.find('factures', mod);
+    expect(res).toMatchObject({ engine: 'typesense', sessions: 2, total: 1 });
+    expect((res.hits as { sessionId: string; count: number; snippets: unknown[]; matched?: { field: string; text: string }[] }[]).map((h) => [h.sessionId, h.count, h.snippets.length, h.matched?.[0]?.field ?? null]))
+      .toEqual([['c', 0, 0, 'title'], ['a', 1, 1, null]]);
+  });
+
+  it('find : les filtres partent à Typesense et sont dits dans la réponse ; un filtre illisible aussi', async () => {
+    said('a', 'les factures de mars'); manifest({ a: 10 });
+    const r = remote();
+    await r.push(mod);
+    const res = await r.find('factures depot:depot role:toi depuis:hier', mod);
+    expect(res).toMatchObject({ engine: 'typesense', filters: { repo: 'depot', role: 'user' }, badFilters: ['depuis:hier'], sessions: 1 });
+    expect(fake.asked.length).toBe(1);
+    expect(fake.asked[0]).toMatchObject({ q: 'factures', filter_by: 'machine:=`poste` && repo:=`depot` && role:=user' });
+  });
+
+  it('find : les fiches manquent encore — les messages répondent seuls', async () => {
+    said('a', 'les factures de mars'); manifest({ a: 10 });
+    const r = remote();
+    await r.push(mod);
+    delete fake.created[SESSIONS];
+    expect(await r.find('factures', mod)).toMatchObject({ engine: 'typesense', sessions: 1 });
+  });
+
+  it('find : serveur injoignable, clé refusée, index absent ou filtre de tag — la recherche locale répond', async () => {
     put('a.norm', 'les factures de mars\r\n'); put('a.txt', 'T\tuser\tLes factures de mars\r\n'); manifest({ a: 10 });
     const r = remote();
-    const local = await r.find('factures', { ...mod, url: 'http://127.0.0.1:9' });
-    expect(local).toMatchObject({ engine: 'local', fallback: 'unreachable', sessions: 1 });
+    const local = await r.find('factures depuis:7j', { ...mod, url: 'http://127.0.0.1:9' });
+    expect(local).toMatchObject({ engine: 'local', fallback: 'unreachable', sessions: 1, ignored: ['depuis:7j'] });
     expect(await r.find('factures', mod)).toMatchObject({ engine: 'local', fallback: 'empty' });
     fake.key = 'autre';
     expect(await r.find('factures', mod)).toMatchObject({ engine: 'local', fallback: 'key' });

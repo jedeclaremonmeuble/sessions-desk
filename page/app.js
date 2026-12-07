@@ -2134,7 +2134,9 @@ const tagHay = it => (it.tags || []).map(t => tagToken(t) + ' tag:' + tagSlug(t.
 // il ne filtre que la liste et ne part jamais au serveur (voir scheduleFind).
 const STATE_TOKEN = /^(etat|state):([a-z]+)$/;
 const isStateToken = s => STATE_TOKEN.test(norm(s));
-const isBareFilter = s => /^(domaine|outil|fonction|origine|hd|demandeur|responsable|tag|etat|state|poste|machine|dossier|folder):$/.test(norm(s));   // axe choisi, valeur pas encore tapée
+// Filtres de la recherche dans les conversations (date, dépôt, rôle) : le serveur les applique, la liste les ignore.
+const isFindToken = s => /^(depuis|since|avant|before|depot|repo|role):/.test(norm(s));
+const isBareFilter = s => /^(domaine|outil|fonction|origine|hd|demandeur|responsable|tag|etat|state|poste|machine|dossier|folder|depuis|since|avant|before|depot|repo|role):$/.test(norm(s));   // axe choisi, valeur pas encore tapée
 const stateToken = st => T('etat:', 'state:') + st;
 // Filtre de dossier (« dossier:clients », « folder:clients » en anglais) : la session rangée dans ce dossier ou un de ses
 // sous-dossiers. Comme le filtre d'état, il ne filtre que la liste et ne part jamais au serveur (voir scheduleFind).
@@ -7094,7 +7096,7 @@ function kinTags(it, nested, all) {
 function renderList() {
   spinPhase();
   const simple = display.list === 'simple';
-  const tokens = norm($('q').value).split(/\s+/).filter(t => t && !isBareFilter(t));   // « tag: » en cours de frappe : pas encore un filtre
+  const tokens = norm($('q').value).split(/\s+/).filter(t => t && !isBareFilter(t) && !isFindToken(t));   // « tag: » en cours de frappe : pas encore un filtre
   // Les fermées masquées ne réapparaissent que dans une recherche (étiquetées « masquée »).
   const items = allItems().filter(it => (!favOnly || it.fav) && (!it.hidden || tokens.some(t => !isStateToken(t))) && tokens.every(t => tagMatch(it, t) ?? it.hay.includes(t)));
   $('favonly').className = favOnly ? 'on' : '';
@@ -9516,7 +9518,7 @@ function scheduleFind() {
   // Des filtres de tags seuls (« demandeur:martin-camille ») filtrent la liste et partent au serveur, qui rend les sessions
   // qui les portent, passées comprises ; avec des mots (« domaine:telephonie sms »), il ne cherche les mots que dans les
   // conversations portant ces tags.
-  clearTimeout(findTimer); const full = $('q').value.trim().split(/\s+/).filter(t => t && !isStateToken(t) && !isFolderToken(t) && !isBareFilter(t)).join(' '), words = full.split(/\s+/).filter(t => !isTagToken(t)).join(' ');
+  clearTimeout(findTimer); const full = $('q').value.trim().split(/\s+/).filter(t => t && !isStateToken(t) && !isFolderToken(t) && !isBareFilter(t)).join(' '), words = full.split(/\s+/).filter(t => !isTagToken(t) && !isFindToken(t)).join(' ');
   const q = words.length >= 3 || (!words && full.split(/\s+/).some(isTagToken)) ? full : '';
   if (q.length < 3) { const was = findMode; findMode = false; findRes = null; findQ = ''; if (was) renderDetail(true); return; }
   findTimer = setTimeout(() => runFind(q), 350);
@@ -9570,6 +9572,26 @@ function findEngine(r) {
 function snipWho(role) {
   return role === 'user' ? T('🧑 toi', '🧑 you') : role === 'tool' ? T('🔧 outil', '🔧 tool') : '🤖 Claude';
 }
+// Une session trouvée par ce qu'elle est (sa fiche dans l'index) : le champ qui porte le mot, nommé.
+function matchedLabel(field) {
+  return { title: T('titre', 'title'), recap: T('résumé', 'summary'), prs: T('pull request', 'pull request'), tags: 'tag', cwd: T('dossier', 'folder') }[field] || field;
+}
+// Ce que la ligne d'une session trouvée dit à droite de son titre : ses messages trouvés, ou qu'elle l'est par sa fiche.
+function findCount(h) {
+  if (h.count > 0) return h.count + ' message' + (h.count > 1 ? 's' : '');
+  const by = (h.matched || []).map(m => matchedLabel(m.field)).filter((x, i, a) => a.indexOf(x) === i);
+  return by.length ? T('par son ', 'by its ') + by.join(', ') : T('0 message', '0 messages');
+}
+// Les filtres appliqués par le serveur, pour l'en-tête ; ceux qu'il n'a pas pu lire, ou que la recherche locale ignore.
+function findFiltersNote(r) {
+  if (!r) return '';
+  const f = r.filters || {}, day = s => new Date(s).toLocaleDateString(LOCALE, { day:'2-digit', month:'2-digit', year:'numeric' });
+  const on = [f.since ? T('depuis le ', 'since ') + day(f.since) : '', f.before ? T('avant le ', 'before ') + day(f.before) : '', f.repo ? T('dépôt ', 'repository ') + f.repo : '',
+    f.role ? { user: T('tes messages', 'your messages'), assistant: T('messages de Claude', 'Claude\'s messages'), tool: T('commandes et fichiers', 'commands and files') }[f.role] || '' : ''].filter(Boolean);
+  const bad = (r.badFilters || []).length ? T(' · filtre illisible : ', ' · unreadable filter: ') + r.badFilters.join(' ') : '';
+  const off = (r.ignored || []).length ? T(' · filtre ignoré par la recherche locale : ', ' · filter ignored by the local search: ') + r.ignored.join(' ') : '';
+  return (on.length ? ' · ' + on.join(', ') : '') + bad + off;
+}
 function snipEl(s, q) {
   const d = el('div', 'snip');
   d.append(el('span', 'who', snipWho(s.role) + (s.at ? ' · ' + new Date(s.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '')), s.marks ? marked(s.text, s.marks) : highlight(s.text, q));
@@ -9581,19 +9603,20 @@ function renderFind() {
   main.append(el('div', 'dtitle', byTags ? T('Sessions qui portent « ' + findQ + ' »', 'Sessions carrying "' + findQ + '"') : T('Dans les conversations — « ' + findQ + ' »', 'In conversations — "' + findQ + '"')));
   if (!r) { main.append(loader(T('recherche…', 'searching…'), true)); return; }
   if (byTags) main.append(el('div', 'meta', T((r.sessions || 0) + ' session' + (r.sessions > 1 ? 's' : '') + ', passées comprises · ' + r.ms + ' ms' + (r.sessions > r.hits.length ? ' · ' + r.hits.length + ' plus récentes affichées' : '') + ' · ajoute un mot pour chercher dans leurs conversations', (r.sessions || 0) + ' session' + (r.sessions > 1 ? 's' : '') + ', past ones included · ' + r.ms + ' ms' + (r.sessions > r.hits.length ? ' · ' + r.hits.length + ' most recent shown' : '') + ' · add a word to search their conversations')));
-  else main.append(el('div', 'meta', T((r.sessions || 0) + ' session' + (r.sessions > 1 ? 's' : '') + ' · ' + (r.total || 0) + ' message' + (r.total > 1 ? 's' : '') + ' · ' + r.ms + ' ms · ' + r.indexed + ' transcripts indexés' + (r.indexing ? ' — indexation en cours, résultats partiels' : '') + (r.sessions > r.hits.length ? ' · ' + r.hits.length + (r.engine === 'typesense' ? ' meilleures affichées' : ' plus récentes affichées') : '') + findEngine(r), (r.sessions || 0) + ' session' + (r.sessions > 1 ? 's' : '') + ' · ' + (r.total || 0) + ' message' + (r.total > 1 ? 's' : '') + ' · ' + r.ms + ' ms · ' + r.indexed + ' transcripts indexed' + (r.indexing ? ' — indexing in progress, partial results' : '') + (r.sessions > r.hits.length ? ' · ' + r.hits.length + (r.engine === 'typesense' ? ' best shown' : ' most recent shown') : '') + findEngine(r))));
+  else main.append(el('div', 'meta', T((r.sessions || 0) + ' session' + (r.sessions > 1 ? 's' : '') + ' · ' + (r.total || 0) + ' message' + (r.total > 1 ? 's' : '') + ' · ' + r.ms + ' ms · ' + r.indexed + ' transcripts indexés' + (r.indexing ? ' — indexation en cours, résultats partiels' : '') + (r.sessions > r.hits.length ? ' · ' + r.hits.length + (r.engine === 'typesense' ? ' meilleures affichées' : ' plus récentes affichées') : '') + findEngine(r) + findFiltersNote(r), (r.sessions || 0) + ' session' + (r.sessions > 1 ? 's' : '') + ' · ' + (r.total || 0) + ' message' + (r.total > 1 ? 's' : '') + ' · ' + r.ms + ' ms · ' + r.indexed + ' transcripts indexed' + (r.indexing ? ' — indexing in progress, partial results' : '') + (r.sessions > r.hits.length ? ' · ' + r.hits.length + (r.engine === 'typesense' ? ' best shown' : ' most recent shown') : '') + findEngine(r) + findFiltersNote(r))));
   if (!r.hits.length) { main.append(el('h2', null, byTags ? T('Aucune session ne porte ces tags', 'No session carries these tags') : T('Aucun message ne contient tous ces mots', 'No message contains all these words'))); return; }
   const box = el('div'); box.style.marginTop = '16px';
   for (const h of r.hits) {
     const it = byKey(h.sessionId); const st = it ? it.state : 'closed';
     const c = el('div', 'fhit ' + st + (it ? ' go' : ''));
     const t = el('div', 'ft'); t.append(el('span', 'dot'), el('span', null, (it ? label(it) : h.title) || h.sessionId.slice(0, 8)),
-      el('span', 'n', (byTags ? (h.last ? new Date(h.last).toLocaleDateString(LOCALE, { day:'2-digit', month:'2-digit', year:'numeric' }) + ' · ' : '') : h.count + ' message' + (h.count > 1 ? 's' : '') + ' · ') + LABEL[st] + (it ? '' : T(', hors liste', ', not in the list'))));
+      el('span', 'n', (byTags ? (h.last ? new Date(h.last).toLocaleDateString(LOCALE, { day:'2-digit', month:'2-digit', year:'numeric' }) + ' · ' : '') : findCount(h) + ' · ') + LABEL[st] + (it ? '' : T(', hors liste', ', not in the list'))));
     if (!it && !h.title) t.children[1].textContent = (h.autoTitle ? '⚙ ' + h.autoTitle + T(' (lancement automatique) · ', ' (automatic launch) · ') : T('session sans titre (lancement automatique) · ', 'untitled session (automatic launch) · ')) + h.sessionId.slice(0, 8);
     if (h.worksOn) t.children[1].append(el('span', 'tag', T('a travaillé sur ce ticket', 'worked on this ticket')));
     if (it && it.hidden) t.children[1].append(el('span', 'tag hid', T('masquée', 'hidden')));
     c.append(t);
     if (h.cwd) c.append(el('div', 'meta', short(h.cwd)));
+    for (const m of h.matched || []) { const d = el('div', 'snip'); d.append(el('span', 'who', '🏷 ' + matchedLabel(m.field)), marked(m.text, m.marks)); c.append(d); }
     for (const s of h.snippets) c.append(snipEl(s, findQ));
     if (it) { c.title = T('Ouvrir le détail de la session', 'Open the session details'); c.onclick = () => select(it.key, true); }
     else {

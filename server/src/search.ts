@@ -61,6 +61,26 @@ export function worksOn(tags: { axis: string; v: string }[] | null, tokens: stri
   return false;
 }
 
+/** Filtres que seule la recherche par Typesense applique (search-remote.ts) : date, dépôt, rôle. La recherche locale
+ *  les écarte de la requête et le dit (`ignored`), plutôt que de les chercher comme des mots. */
+export const FIND_TOKEN = /^(depuis|since|avant|before|depot|repo|role):.+$/;
+
+/** Le dépôt d'une session, tel qu'un filtre l'écrit (« depot:mon-appli ») : le nom du dépôt distant quand le serveur
+ *  le connaît (`slug`, « proprietaire/nom »), sinon le nom du dossier — celui qui porte `.claude/worktrees` pour une
+ *  session lancée dans un worktree. '' : inconnu. */
+export function repoOf(cwd: string | null | undefined, slug?: string | null): string {
+  const named = slug ? slug.split('/').pop() ?? '' : '';
+  if (named) return tagSlug(named);
+  const segs = String(cwd ?? '').split(/[\\/]+/).filter(Boolean);
+  const i = segs.findIndex((s, k) => s.toLowerCase() === '.claude' && segs[k + 1]?.toLowerCase() === 'worktrees');
+  const leaf = (i > 0 ? segs[i - 1] : segs.at(-1)) ?? '';
+  return /^[a-z]:$/i.test(leaf) ? '' : tagSlug(leaf);
+}
+
+/** Ce qu'une session EST, pour sa fiche dans l'index distant : titre, dossier, dépôt, dernier résumé, pull requests,
+ *  tags, dernière activité indexée. */
+export interface SessionCard { title: string | null; cwd: string | null; repo: string; recap: string | null; prs: { pr: number; url: string }[]; tags: { axis: string; v: string }[] | null; last: number }
+
 /** Titre d'une session sans titre (lancée par un script, Claude Code ne lui en donne pas) : le rôle que dit le nom de
  *  son worktree (« auto-dev-hd-111111 » → « dev », « auto-analyse » → « analyse »), puis ses tickets. null s'il
  *  n'y a ni l'un ni l'autre. */
@@ -254,12 +274,14 @@ export class Search {
     const t0 = performance.now();
     // « domaine:telephonie sms » : les filtres de tags restreignent aux sessions qui portent CHACUN d'eux (valeur exacte),
     // les autres mots sont cherchés dans les conversations comme avant. Des filtres seuls : les sessions qui les portent.
-    const all = [...new Set(norm(query).split(' ').filter((x) => x.length >= 2))];
+    const typed = [...new Set(norm(query).split(' ').filter((x) => x.length >= 2))];
+    const all = typed.filter((x) => !FIND_TOKEN.test(x));
     const tagToks = all.filter((x) => TAG_TOKEN.test(x));
     const tokens = all.filter((x) => !TAG_TOKEN.test(x));
     await this.#manifest();
     const res: Record<string, unknown> = { q: query, indexed: Object.keys(this.#paths).length, indexing: this.indexing, hits: [], total: 0, ms: 0 };
     if (tagToks.length) res.tags = tagToks;
+    if (all.length < typed.length) res.ignored = typed.filter((x) => FIND_TOKEN.test(x));
     if (!tokens.length) return tagToks.length ? this.#findByTags(res, tagToks, t0) : res;
     let found = await this.searchDir(tokens);
     const paths = this.#paths;
@@ -316,6 +338,29 @@ export class Search {
       const meta = known && known.len >= 0 ? known : this.d.meta(id, path);
       const tags = this.#tagsOf(id);
       out.set(id, { title: meta.title, cwd: meta.cwd, autoTitle: meta.title ? null : autoTitle(meta.cwd, ticketsOf(tags)), worksOn: worksOn(tags, tokens), auto: !!imatch(leaf(parent(path ?? '')), /-worktrees-auto-|AppData/) });
+    }
+    return out;
+  }
+
+  /** Les fiches des sessions indexées. Ce que la boucle d'état sait déjà d'une session est pris tel quel ; le
+   *  transcript d'une session qu'elle n'a jamais lue l'est ici (lecture synchrone), `budget` au plus par appel, la
+   *  main rendue entre deux : les autres n'ont pas de fiche à cet appel et l'auront à un suivant. */
+  async cards(ids: string[], budget = 25): Promise<Map<string, SessionCard>> {
+    await Promise.all([this.sync(), this.scanTags()]); this.d.reloadTagsManual();
+    const out = new Map<string, SessionCard>();
+    for (const id of ids) {
+      const path = this.#paths[id] ?? null;
+      let meta = this.d.metaCache?.get(id);
+      if (!meta || meta.len < 0) {
+        if (budget <= 0) continue;
+        budget--; meta = this.d.meta(id, path);
+        await new Promise((r) => setImmediate(r));
+      }
+      const title = meta.customTitle ?? meta.title ?? null, tags = this.#tagsOf(id);
+      out.set(id, {
+        title: title ?? autoTitle(meta.cwd, ticketsOf(tags)), cwd: meta.cwd, repo: repoOf(meta.cwd, meta.cwd ? this.d.repoSlug?.(meta.cwd) ?? null : null),
+        recap: meta.recap ?? null, prs: meta.prs ?? [], tags, last: this.#cache.get(join(this.dir, id + '.norm'))?.at ?? 0,
+      });
     }
     return out;
   }
