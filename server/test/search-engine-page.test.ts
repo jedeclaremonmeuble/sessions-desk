@@ -12,6 +12,7 @@ function extract(name: string, sig: string): (...a: unknown[]) => any {
 const markParts = extract('markParts', 'text, marks');
 const findEngine = extract('findEngine', 'r');
 const snipWho = extract('snipWho', 'role');
+const findReopenPath = extract('findReopenPath', 'h, peers');
 const matchedLabel = extract('matchedLabel', 'field');
 const findCount = new Function('T', 'matchedLabel', `${/\nfunction findCount\(h\) \{[\s\S]*?\n\}\n/.exec(js)![0]}; return findCount;`)((fr: string) => fr, matchedLabel) as (h: unknown) => string;
 const findFiltersNote = new Function('T', 'LOCALE', `${/\nfunction findFiltersNote\(r\) \{[\s\S]*?\n\}\n/.exec(js)![0]}; return findFiltersNote;`)((fr: string) => fr, 'fr-FR') as (r: unknown) => string;
@@ -56,6 +57,16 @@ describe('findFiltersNote', () => {
   test('un filtre illisible, un filtre que la recherche locale ignore', () => {
     expect(findFiltersNote({ badFilters: ['depuis:hier'] })).toBe(' · filtre illisible : depuis:hier');
     expect(findFiltersNote({ ignored: ['depuis:7j', 'role:toi'] })).toBe(' · filtre ignoré par la recherche locale : depuis:7j role:toi');
+  });
+});
+
+describe('findReopenPath', () => {
+  test('sur ce poste, ou par le relais du poste qui tient la session', () => {
+    expect(findReopenPath({ sessionId: 'abc' })).toBe('/api/reopen?id=abc');
+    expect(findReopenPath({ sessionId: 'abc', machine: 'bureau 2' }, [null, { name: 'bureau 2' }])).toBe('/api/peer/bureau%202/reopen?id=abc');
+    // Un poste que celui-ci n'affiche pas : pas de relais vers lui.
+    expect(findReopenPath({ sessionId: 'abc', machine: 'ailleurs' }, [{ name: 'bureau 2' }])).toBeNull();
+    expect(findReopenPath({ sessionId: 'abc', machine: 'ailleurs' }, undefined)).toBeNull();
   });
 });
 

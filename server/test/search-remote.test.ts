@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Search } from '../src/search.ts';
-import { COLLECTION, dateOf, docsOf, findFilters, marksOf, mergeHits, parseSearch, plain, readCards, readGroups, redact, REDACTED, RemoteSearch, repoOf, searchBody, sessionDoc, SESSIONS, TEXT_MAX, type Doc, type SearchModule, type SessionDoc } from '../src/search-remote.ts';
+import { COLLECTION, dateOf, docsOf, findFilters, marksOf, mergeHits, parseSearch, plain, readCards, readGroups, readInfos, redact, REDACTED, RemoteSearch, repoOf, searchBody, sessionDoc, SESSIONS, TEXT_MAX, type Doc, type SearchModule, type SessionDoc } from '../src/search-remote.ts';
 import { parseModules } from '../src/modules.ts';
 import type { Dashboard } from '../src/state.ts';
 
@@ -85,17 +85,18 @@ describe('filtres d\'une requête', () => {
 
 describe('ce qui est demandé et rendu', () => {
   const none = { q: 'factrue l’export', words: [], since: null, before: null, repo: '', role: '' as const, bad: [] };
-  it('searchBody : les messages de ce poste, groupés par session, et les fiches', () => {
-    const [m, s] = searchBody(none, 'po`ste').searches as [Record<string, unknown>, Record<string, unknown>];
-    expect(m).toMatchObject({ collection: COLLECTION, q: 'factrue l\'export', query_by: 'text', filter_by: 'machine:=`poste`', group_by: 'session', group_limit: 3, per_page: 40, sort_by: '_text_match(buckets: 10):desc,at:desc', enable_typos_for_numerical_tokens: false, include_fields: 'at,role', highlight_fields: 'text' });
-    expect(s).toMatchObject({ collection: SESSIONS, q: 'factrue l\'export', query_by: 'title,recap,prs,tags,cwd', filter_by: 'machine:=`poste`', drop_tokens_threshold: 0, include_fields: 'session,last', highlight_fields: 'title,recap,prs,tags,cwd' });
+  it('searchBody : les messages de tous les postes, groupés par session, et les fiches ; sans filtre, pas de clé de filtre', () => {
+    const [m, s] = searchBody(none).searches as [Record<string, unknown>, Record<string, unknown>];
+    expect(m).toMatchObject({ collection: COLLECTION, q: 'factrue l\'export', query_by: 'text', group_by: 'session', group_limit: 3, per_page: 40, sort_by: '_text_match(buckets: 10):desc,at:desc', enable_typos_for_numerical_tokens: false, include_fields: 'at,role,machine', highlight_fields: 'text' });
+    expect(s).toMatchObject({ collection: SESSIONS, q: 'factrue l\'export', query_by: 'title,recap,prs,tags,cwd', drop_tokens_threshold: 0, include_fields: 'session,last,machine,title,cwd,purged', highlight_fields: 'title,recap,prs,tags,cwd' });
+    expect('filter_by' in m).toBe(false); expect('filter_by' in s).toBe(false);
   });
   it('searchBody : date et dépôt filtrent les deux, un rôle ne laisse que les messages', () => {
-    const [m, s] = searchBody({ ...none, since: 1000.4, before: 2000, repo: 'depot' }, 'poste').searches as [Record<string, unknown>, Record<string, unknown>];
-    expect(m.filter_by).toBe('machine:=`poste` && repo:=`depot` && at:>=1000 && at:<2000');
-    expect(s.filter_by).toBe('machine:=`poste` && repo:=`depot` && last:>=1000 && last:<2000');
-    const only = searchBody({ ...none, role: 'tool' }, 'poste').searches;
-    expect(only.length).toBe(1); expect(only[0]!.filter_by).toBe('machine:=`poste` && role:=tool');
+    const [m, s] = searchBody({ ...none, since: 1000.4, before: 2000, repo: 'de`pot' }).searches as [Record<string, unknown>, Record<string, unknown>];
+    expect(m.filter_by).toBe('repo:=`depot` && at:>=1000 && at:<2000');
+    expect(s.filter_by).toBe('repo:=`depot` && last:>=1000 && last:<2000');
+    const only = searchBody({ ...none, role: 'tool' }).searches;
+    expect(only.length).toBe(1); expect(only[0]!.filter_by).toBe('role:=tool');
   });
   it('marksOf : le passage balisé devient un texte et des plages', () => {
     expect(marksOf('les \u0001factures\u0002 de \u0001mars\u0002')).toEqual({ text: 'les factures de mars', marks: [[4, 12], [16, 20]] });
@@ -104,29 +105,33 @@ describe('ce qui est demandé et rendu', () => {
   });
   it('readGroups : les sessions dans l\'ordre reçu, leurs passages, les comptes', () => {
     const r = readGroups({ found: 2, found_docs: 5, grouped_hits: [
-      { group_key: ['b'], found: 4, hits: [{ document: { at: 1000, role: 'user' }, highlight: { text: { snippet: 'un \u0001mot\u0002' } } }, { document: { role: 'tool' }, highlight: { text: { snippet: 'deux' } } }] },
+      { group_key: ['b'], found: 4, hits: [{ document: { at: 1000, role: 'user', machine: 'autre' }, highlight: { text: { snippet: 'un \u0001mot\u0002' } } }, { document: { role: 'tool' }, highlight: { text: { snippet: 'deux' } } }] },
       { group_key: ['a'], found: 1, hits: [{ document: { at: 2000, role: 'assistant' }, highlight: {} }] },
       { group_key: [], hits: [] },
     ] });
-    expect(r).toEqual({ sessions: 2, total: 5, hits: [{ sessionId: 'b', count: 4, last: new Date(1000).toISOString(), snippets: [{ at: new Date(1000).toISOString(), role: 'user', text: 'un mot', marks: [[3, 6]] }, { at: '', role: 'tool', text: 'deux', marks: [] }] }] });
+    expect(r).toEqual({ sessions: 2, total: 5, hits: [{ sessionId: 'b', machine: 'autre', count: 4, last: new Date(1000).toISOString(), snippets: [{ at: new Date(1000).toISOString(), role: 'user', text: 'un mot', marks: [[3, 6]] }, { at: '', role: 'tool', text: 'deux', marks: [] }] }] });
     expect(readGroups(null)).toEqual({ hits: [], sessions: 0, total: 0 });
   });
   it('readCards : les champs de la fiche qui portent un mot trouvé, une liste champ par champ', () => {
     const r = readCards({ hits: [
-      { document: { session: 'a', last: 3000 }, highlight: { title: { snippet: 'Export des \u0001factures\u0002' }, recap: { snippet: 'sans rien' }, prs: [{ snippet: '#42 \u0001factures\u0002' }, { snippet: 'autre' }] } },
+      { document: { session: 'a', last: 3000, machine: 'autre', title: 'Export des factures', cwd: 'C:/x', purged: true }, highlight: { title: { snippet: 'Export des \u0001factures\u0002' }, recap: { snippet: 'sans rien' }, prs: [{ snippet: '#42 \u0001factures\u0002' }, { snippet: 'autre' }] } },
       { document: { session: 'b' }, highlight: { cwd: { snippet: 'pas de marque' } } },
       { document: {}, highlight: { title: { snippet: '\u0001x\u0002' } } },
     ] });
-    expect(r).toEqual([{ sessionId: 'a', last: new Date(3000).toISOString(), matched: [{ field: 'title', text: 'Export des factures', marks: [[11, 19]] }, { field: 'prs', text: '#42 factures', marks: [[4, 12]] }] }]);
+    expect(r).toEqual([{ sessionId: 'a', machine: 'autre', title: 'Export des factures', cwd: 'C:/x', purged: true, last: new Date(3000).toISOString(), matched: [{ field: 'title', text: 'Export des factures', marks: [[11, 19]] }, { field: 'prs', text: '#42 factures', marks: [[4, 12]] }] }]);
     expect(readCards(undefined)).toEqual([]);
+    expect([...readInfos({ hits: [{ document: { session: 'a', machine: 'autre', title: 'T', cwd: 'C:/x' } }, { document: { machine: 'x' } }] })]).toEqual([['a', { machine: 'autre', title: 'T', cwd: 'C:/x', purged: false }]]);
+    expect(readInfos(null).size).toBe(0);
   });
   it('mergeHits : trouvées par leur fiche d\'abord, avec leurs passages ; puis par leurs messages seuls', () => {
-    const g = (id: string) => ({ sessionId: id, count: 2, last: 'L' + id, snippets: [{ at: '', role: 'user', text: id, marks: [] as [number, number][] }] });
-    const c = (id: string) => ({ sessionId: id, last: 'C' + id, matched: [{ field: 'title' as const, text: id, marks: [[0, 1]] as [number, number][] }] });
+    const g = (id: string) => ({ sessionId: id, machine: 'poste', count: 2, last: 'L' + id, snippets: [{ at: '', role: 'user', text: id, marks: [] as [number, number][] }] });
+    const c = (id: string) => ({ sessionId: id, machine: 'autre', title: 'T' + id, cwd: '', purged: false, last: 'C' + id, matched: [{ field: 'title' as const, text: id, marks: [[0, 1]] as [number, number][] }] });
     const m = mergeHits([g('x'), g('y'), g('z')], [c('w'), c('y')]);
     expect(m.map((h) => [h.sessionId, h.count, h.last, h.snippets.length, h.matched.length])).toEqual([['w', 0, 'Cw', 0, 1], ['y', 2, 'Ly', 1, 1], ['x', 2, 'Lx', 1, 0], ['z', 2, 'Lz', 1, 0]]);
+    // Le poste et la fiche suivent : une session trouvée par ses seuls messages n'a pas encore de fiche.
+    expect(m.map((h) => [h.machine, h.card?.title ?? null])).toEqual([['autre', 'Tw'], ['autre', 'Ty'], ['poste', null], ['poste', null]]);
     // Trouvée par son seul dossier : après les messages ; avec des messages, à leur place, le dossier en plus.
-    const path = (id: string) => ({ sessionId: id, last: 'C' + id, matched: [{ field: 'cwd' as const, text: id, marks: [[0, 1]] as [number, number][] }] });
+    const path = (id: string) => ({ sessionId: id, machine: 'autre', title: '', cwd: id, purged: false, last: 'C' + id, matched: [{ field: 'cwd' as const, text: id, marks: [[0, 1]] as [number, number][] }] });
     expect(mergeHits([g('x'), g('y')], [path('p'), path('y'), c('w')]).map((h) => [h.sessionId, h.count, h.matched.map((k) => k.field).join()])).toEqual([['w', 0, 'title'], ['x', 2, ''], ['y', 2, 'cwd'], ['p', 0, 'cwd']]);
   });
 });
@@ -142,17 +147,17 @@ async function fakeTypesense(): Promise<Fake> {
       f.calls.push(`${req.method} ${u.pathname}`);
       if (req.headers['x-typesense-api-key'] !== f.key) return send(401, { message: 'clé' });
       if (f.fail) return send(f.fail, { message: 'panne' });
-      const one = /^\/collections\/([a-z0-9_]+)(\/documents(?:\/import)?)?$/.exec(u.pathname);
+      const one = /^\/collections\/([a-z0-9_]+)(\/documents(?:\/import|\/search)?)?$/.exec(u.pathname);
       if (req.method === 'POST' && u.pathname === '/collections') { const n = JSON.parse(body).name as string; f.created[n] = n === COLLECTION ? 111 : 222; return send(201, { created_at: f.created[n], name: n }); }
       if (req.method === 'POST' && u.pathname === '/multi_search') {
         const searches = (JSON.parse(body) as { searches: Record<string, unknown>[] }).searches; f.asked = searches;
         return send(200, { results: searches.map((s) => {
           const q = String(s.q).toLowerCase(), mark = (t: string): string => t.replace(new RegExp(q, 'i'), (x) => `\u0001${x}\u0002`);
           if (!(String(s.collection) in f.created)) return { code: 404, error: 'Not found.' };
-          if (s.collection === SESSIONS) return { hits: [...f.cards.values()].filter((c) => c.title.toLowerCase().includes(q)).map((c) => ({ document: { session: c.session, last: c.last }, highlight: { title: { snippet: mark(c.title) } } })) };
+          if (s.collection === SESSIONS) return { hits: [...f.cards.values()].filter((c) => c.title.toLowerCase().includes(q)).map((c) => ({ document: { session: c.session, last: c.last, machine: c.machine, title: c.title, cwd: c.cwd }, highlight: { title: { snippet: mark(c.title) } } })) };
           const by = new Map<string, Doc[]>();
           for (const d of f.docs.values()) if (d.text.toLowerCase().includes(q)) by.set(d.session, [...(by.get(d.session) ?? []), d]);
-          return { found: by.size, found_docs: [...by.values()].flat().length, grouped_hits: [...by].map(([k, ds]) => ({ group_key: [k], found: ds.length, hits: ds.map((d) => ({ document: { at: d.at, role: d.role }, highlight: { text: { snippet: mark(d.text) } } })) })) };
+          return { found: by.size, found_docs: [...by.values()].flat().length, grouped_hits: [...by].map(([k, ds]) => ({ group_key: [k], found: ds.length, hits: ds.map((d) => ({ document: { at: d.at, role: d.role, machine: d.machine }, highlight: { text: { snippet: mark(d.text) } } })) })) };
         }) });
       }
       if (!one) return send(400, {});
@@ -164,6 +169,7 @@ async function fakeTypesense(): Promise<Fake> {
         const out = body.split('\n').map((l) => { const d = JSON.parse(l) as Doc & SessionDoc; if (name === SESSIONS) f.cards.set(d.id, d); else f.docs.set(d.id, d); return '{"success":true}'; });
         return send(200, out.join('\n'));
       }
+      if (req.method === 'GET' && rest === '/documents/search') { const ids = [...(u.searchParams.get('filter_by') ?? '').matchAll(/`([^`]+)`/g)].map((x) => x[1]); return send(200, { hits: ids.filter((i) => f.cards.has(i!)).map((i) => ({ document: f.cards.get(i!) })) }); }
       if (req.method === 'DELETE' && rest === '/documents') { const s = /session:=`([^`]+)`/.exec(u.searchParams.get('filter_by') ?? '')?.[1]; for (const [k, d] of f.docs) if (d.session === s) f.docs.delete(k); return send(200, { num_deleted: 1 }); }
       send(400, {});
     });
@@ -323,7 +329,25 @@ describe('envoi et recherche contre un serveur', () => {
     const res = await r.find('factures depot:depot role:toi depuis:hier', mod);
     expect(res).toMatchObject({ engine: 'typesense', filters: { repo: 'depot', role: 'user' }, badFilters: ['depuis:hier'], sessions: 1 });
     expect(fake.asked.length).toBe(1);
-    expect(fake.asked[0]).toMatchObject({ q: 'factures', filter_by: 'machine:=`poste` && repo:=`depot` && role:=user' });
+    expect(fake.asked[0]).toMatchObject({ q: 'factures', filter_by: 'repo:=`depot` && role:=user' });
+  });
+
+  it('find : les sessions d\'un autre poste sont trouvées, nommées par leur fiche, et disent leur poste', async () => {
+    said('a', 'les factures de mars'); manifest({ a: 10 });
+    const r = remote();
+    await r.push(mod);
+    // Ce qu'un autre poste a poussé vers le même serveur : une session trouvée par ses messages, une par son titre.
+    fake.docs.set('bureau.x.0', { id: 'bureau.x.0', session: 'x', machine: 'bureau', role: 'user', repo: 'compta', at: 5000, n: 0, text: 'relance des factures impayées' });
+    fake.cards.set('bureau.x', { id: 'bureau.x', session: 'x', machine: 'bureau', repo: 'compta', title: 'Relances clients', recap: '', cwd: 'D:/code/compta', prs: [], tags: [], last: 5000 });
+    fake.cards.set('bureau.y', { id: 'bureau.y', session: 'y', machine: 'bureau', repo: 'compta', title: 'Factures récurrentes', recap: '', cwd: 'D:/code/compta', prs: [], tags: [], last: 4000 });
+    read.length = 0;
+    const res = await r.find('factures', mod);
+    expect(res).toMatchObject({ engine: 'typesense', sessions: 3, total: 2 });
+    expect((res.hits as { sessionId: string; machine?: string; title: string | null; cwd: string | null; count: number }[]).map((h) => [h.sessionId, h.machine ?? null, h.title, h.cwd, h.count]))
+      .toEqual([['y', 'bureau', 'Factures récurrentes', 'D:/code/compta', 0], ['a', null, 'Titre A', 'C:/code/depot', 1], ['x', 'bureau', 'Relances clients', 'D:/code/compta', 1]]);
+    // Rien n'a été lu sur ce poste pour une session qui n'y est pas.
+    expect(read).toEqual([]);
+    expect(fake.calls.at(-1)).toBe(`GET /collections/${SESSIONS}/documents/search`);
   });
 
   it('find : les fiches manquent encore — les messages répondent seuls', async () => {
