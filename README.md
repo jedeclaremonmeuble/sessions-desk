@@ -126,10 +126,13 @@ longer explanations.
 - **Mosaic** — everything that waits for you as tiles on a full window (`⊞`, key `g`, address `?view=mosaic`):
   sessions blocked on a question, waiting for a decision or done and unread, with the end of their last reply
   ("Whole message" unfolds the tile and shows the reply from its start);
+  pending suggestions — open sessions at rest, already read, on which Claude Code shows a suggestion (the ones of
+  the overview's "Pending suggestions"), to launch from the tile; not a session put off until later, and not on a
+  read-only page; chaining never goes to them;
   launcher requests that are your turn and Teams conversations to reply to (their last message unfolds the same
   way) when those modules are on. The bar at the top, which does not scroll, counts the tiles of each kind; a
   click on a counter shows that kind only (several can be picked), and a list beside them sets the order: by kind
-  (sessions, launcher, Teams) with the longest wait first, longest wait first, or most recent first. Both are
+  (sessions, suggestions, launcher, Teams) with the longest wait first, longest wait first, or most recent first. Both are
   remembered by the browser. A launcher tile shows, read-only, what the detail's header says: where the
   delivery stands and what the diagnosis concluded, the questions and options of its cards, the request (who asked,
   type, priority, start of the description); the note of its run and the orders to the launcher stay in the
