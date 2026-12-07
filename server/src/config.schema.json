@@ -848,6 +848,32 @@
             }
           }
         },
+        "search": {
+          "description": "Search in conversations through a Typesense server: typo tolerance, ranking by relevance, messages grouped by session. The main server pushes its local index there, one document per message, after replacing the common shapes of tokens and keys. When the server does not answer, the local search answers instead. Sessions Desk neither installs nor starts Typesense (see the README). Protected: it sends the text of conversations to that address.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "url"
+          ],
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "Address of the Typesense server, without a path: http://127.0.0.1:8108, or the https address another machine of the tailnet serves it at.",
+              "pattern": "^https?://[^\\s/?#]+/*$",
+              "maxLength": 300
+            },
+            "keyFile": {
+              "type": "string",
+              "description": "A file that holds the API key, alone on its first line. The key is never written in this file. Absent: the SD_SEARCH_KEY environment variable.",
+              "maxLength": 400
+            },
+            "machine": {
+              "type": "string",
+              "description": "The name of this machine in the index (lower case, digits, dot, dash, underscore). Absent: its host name.",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$"
+            }
+          }
+        },
         "connections": {
           "description": "Command-line tools of this machine whose sign-in is checked: one cell each in the signals line (signed in, sign-in needed, command not found), and a notification when a tool loses its sign-in. An entry gives either `check` (a command) or `probe` (a built-in check), never both.",
           "type": "array",

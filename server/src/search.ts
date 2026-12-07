@@ -275,6 +275,25 @@ export class Search {
     return res;
   }
 
+  /** Nombre de transcripts indexés (dernier manifeste lu). */
+  indexedCount(): number { return Object.keys(this.#paths).length; }
+  /** Par session indexée, la signature de son index (octets de transcript lus) : elle change quand son .txt a pu changer. */
+  async indexedSigs(): Promise<Record<string, number>> { await this.#manifest(); return { ...this.#sigs }; }
+  /** Pour des sessions trouvées ailleurs que dans cet index (search-remote.ts) : titre, dossier, titre d'une session
+   *  automatique, et si elle a travaillé sur le ticket cherché — ce que `find` dit de chacune des siennes. */
+  async heads(ids: string[], tokens: string[]): Promise<Map<string, { title: string | null; cwd: string | null; autoTitle: string | null; worksOn: boolean; auto: boolean }>> {
+    await Promise.all([this.#manifest(), this.scanTags()]); this.d.reloadTagsManual();
+    const out = new Map<string, { title: string | null; cwd: string | null; autoTitle: string | null; worksOn: boolean; auto: boolean }>();
+    for (const id of ids) {
+      const path = this.#paths[id] ?? null;
+      const known = this.d.metaCache?.get(id);
+      const meta = known && known.len >= 0 ? known : this.d.meta(id, path);
+      const tags = this.#tagsOf(id);
+      out.set(id, { title: meta.title, cwd: meta.cwd, autoTitle: meta.title ? null : autoTitle(meta.cwd, ticketsOf(tags)), worksOn: worksOn(tags, tokens), auto: !!imatch(leaf(parent(path ?? '')), /-worktrees-auto-|AppData/) });
+    }
+    return out;
+  }
+
   /** Start-SearchIndexer : au plus une passe par minute, jamais deux à la fois. */
   maybeIndex(): void {
     if (this.indexing || nowMs() - this.#lastRun < 60000) return;

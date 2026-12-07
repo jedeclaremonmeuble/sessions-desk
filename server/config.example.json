@@ -142,6 +142,10 @@
         "done"
       ]
     },
+    "search": {
+      "url": "http://127.0.0.1:8108",
+      "keyFile": "~\\.claude\\sessions-desk\\typesense.key"
+    },
     "connections": [
       {
         "id": "code-host",

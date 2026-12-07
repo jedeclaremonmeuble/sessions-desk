@@ -9,7 +9,7 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { NO_MODULES, type Modules } from '../src/modules.ts';
 import { hookUrl } from '../scripts/install-hook.ts';
 import {
-  BIG_JOURNAL_BYTES, configCheck, count, deployChecks, driverChecks, findOnPath, hookCheck, moduleChecks, nodeCheck, parseDecision, parseTasks,
+  BIG_JOURNAL_BYTES, configCheck, count, deployChecks, driverChecks, findOnPath, hookCheck, moduleChecks, nodeCheck, searchCheck, parseDecision, parseTasks,
   render, serverCheck, skillCheck, stateChecks, toolChecks, type Check, type DeployFacts, type Section, type ToolFacts,
 } from '../scripts/doctor.ts';
 
@@ -202,6 +202,15 @@ describe('doctor : modules', () => {
   const mods = (over: Partial<Modules>): Modules => ({ ...NO_MODULES, ...over });
   const launcher = { root: 'C:\\l', cli: 'C:\\l\\cli.py', python: 'python', cardsApi: '', abandonReasons: [], takeoverNote: '' };
   const automation = { id: 'menage', label: 'Ménage', icon: '', history: 'C:\\m\\h.jsonl', runs: '', cli: 'C:\\m\\cli.py', python: 'python', everyMinutes: null, orders: [], health: null };
+
+  test('search : fichier de clé présent ou absent, clé dans l\'environnement, serveur qui répond ou non', () => {
+    const search = { url: 'http://127.0.0.1:8108', keyFile: 'C:\\k.txt', machine: '' };
+    expect(levels(moduleChecks(mods({ search }), none, all))).toEqual(['ok']);
+    expect(levels(moduleChecks(mods({ search }), none, { exists: () => false, has: () => true }))).toEqual(['error']);
+    expect(levels(moduleChecks(mods({ search: { ...search, keyFile: '' } }), none, all))).toEqual(['info']);
+    expect(searchCheck(search.url, true).level).toBe('ok');
+    expect(searchCheck(search.url, false)).toMatchObject({ level: 'warn', text: expect.stringContaining('la recherche locale répond') });
+  });
 
   test('rien d\'allumé', () => {
     expect(moduleChecks(mods({}), none, all).map((c) => c.text)).toEqual(['aucun module allumé']);

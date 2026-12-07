@@ -249,6 +249,10 @@ export function moduleChecks(m: Modules, extra: { newFolders: string[]; pathPref
   if (m.tracking) fine([program('error', 'tracking.command', m.tracking.command[0])], 'tracking : commande présente');
   if (m.events.length) fine(m.events.map((e) => program('error', `events « ${e.label} »`, e.command[0])), `events : ${m.events.length} commande(s) présente(s)`);
   if (m.connections.length) fine(m.connections.map((c) => program('warn', `connections « ${c.id} »`, c.check[0])), `connections : ${m.connections.length} outil(s) présent(s)`);
+  if (m.search) {
+    if (m.search.keyFile) fine([need('error', 'search.keyFile', m.search.keyFile)], `search : fichier de clé présent (${m.search.url})`);
+    else out.push(info(`search : clé attendue dans SD_SEARCH_KEY (${m.search.url})`));
+  }
   for (const dir of extra.newFolders) need('warn', 'newSession.folders', dir);
   need('warn', 'ui.pathPrefix', extra.pathPrefix);
   const unchecked = [m.teams ? 'teams' : '', m.tickets ? 'tickets' : '', m.team ? 'team' : ''].filter(Boolean);
@@ -308,6 +312,11 @@ function behindOf(repo: string, commit: string | null): { behind: number | null;
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
+/** Le serveur Typesense du module « search » répond-il ? (`/health`, sans clé) */
+export function searchCheck(url: string, up: boolean): Check {
+  return up ? ok(`search : Typesense répond (${url})`) : warn(`search : Typesense ne répond pas (${url}) — la recherche locale répond à sa place`, 'démarrer le serveur Typesense (README, « Search through Typesense »)');
+}
+
 export async function collect(argv: string[]): Promise<{ port: number; sections: Section[] }> {
   const cfg = parseArgs(argv.includes('--port') ? argv : ['--port', '8765', ...argv]);
   if (!Number.isInteger(cfg.port) || cfg.port < 1 || cfg.port > 65535) throw new Error(`--port : ${cfg.port} n'est pas un port`);
@@ -356,6 +365,11 @@ export async function collect(argv: string[]): Promise<{ port: number; sections:
   }
 
   const modules = moduleChecks(cfg.modules, { newFolders: cfg.newFolders, pathPrefix: cfg.ui.pathPrefix }, { exists: existsSync, has });
+
+  if (cfg.modules.search) {
+    let up = false; try { up = (await fetch(cfg.modules.search.url + '/health', { signal: AbortSignal.timeout(3000) })).ok; } catch { /* injoignable */ }
+    modules.push(searchCheck(cfg.modules.search.url, up));
+  }
 
   return { port: cfg.port, sections: [
     { title: 'Environnement', checks: environment },
