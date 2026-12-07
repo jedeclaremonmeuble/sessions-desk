@@ -9,13 +9,18 @@
 // qui est parti en production, et à quel risque ; une PR fermée sans merge n'en a plus.
 function riskGauge(it) {
   const p = it && it.pr ? it.prInfo : null, r = p && (p.state === 'OPEN' || p.state === 'MERGED') ? p.risk : null;
-  const n = r ? ['low', 'medium', 'high'].indexOf(r.level) + 1 : 0;
+  const rank = lv => ['low', 'medium', 'high'].indexOf(lv) + 1, bars = k => '▰'.repeat(k) + '▱'.repeat(3 - k);
+  const n = r ? rank(r.level) : 0;
   if (!n) return null;
+  // Les critères de la grille, tels que la session y a répondu : chacun précédé de sa propre jauge quand il dit un niveau.
+  const crit = (Array.isArray(r.criteria) ? r.criteria : []).filter(c => c && typeof c.text === 'string' && c.text)
+    .map(c => (rank(c.level) ? bars(rank(c.level)) : ' ·  ') + ' ' + c.text);
   return {
     level: r.level,
-    bars: '▰'.repeat(n) + '▱'.repeat(3 - n),
+    bars: bars(n),
     text: n === 3 ? T('risque élevé', 'high risk') : n === 2 ? T('risque moyen', 'medium risk') : T('risque faible', 'low risk'),
     tip: T('Évaluation du risque écrite dans la description de la PR #' + it.pr, 'Risk assessment written in the description of PR #' + it.pr) + (r.text ? ' :\n« ' + r.text + ' »' : '')
+      + (crit.length ? T('\n\nCritères de la grille :\n', '\n\nCriteria of the grid:\n') + crit.join('\n') : '')
       + (p.state === 'MERGED' ? T('\n(PR mergée avec ce niveau)', '\n(PR merged at this level)') : p.draft ? T('\n(PR en brouillon : l’évaluation peut encore changer)', '\n(draft PR: the assessment may still change)') : ''),
   };
 }

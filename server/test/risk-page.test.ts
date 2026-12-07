@@ -25,6 +25,19 @@ describe('riskGauge', () => {
     expect(g.tip).not.toContain('brouillon');
     expect(riskGauge(session({ level: 'low', text: '' }, { draft: true })).tip).toContain('brouillon');
   });
+  test('l’infobulle liste les critères de la grille, chacun avec sa jauge quand il dit un niveau', () => {
+    const g = riskGauge(session({ level: 'high', text: 'Risque : élevé', criteria: [
+      { text: '1. Qui est touché : un parcours quotidien (moyen).', level: 'medium' },
+      { text: '2. Retour arrière : git revert (faible).', level: 'low' },
+      { text: '3. Effets de bord : aucun.', level: null },
+      { text: '4. Zones sensibles : élevé d’office.', level: 'high' },
+    ] }));
+    expect(g.tip).toContain('Critères de la grille :\n▰▰▱ 1. Qui est touché : un parcours quotidien (moyen).\n▰▱▱ 2. Retour arrière : git revert (faible).\n ·   3. Effets de bord : aucun.\n▰▰▰ 4. Zones sensibles : élevé d’office.');
+  });
+  test('sans critère (ou relevé d’avant ce champ) : pas de liste', () => {
+    expect(riskGauge(session({ level: 'low', text: 'Risque : faible', criteria: [] })).tip).not.toContain('Critères');
+    expect(riskGauge(session({ level: 'low', text: 'Risque : faible' })).tip).not.toContain('Critères');
+  });
   test('PR mergée : la jauge reste, l’infobulle dit qu’elle est partie à ce niveau', () => {
     const g = riskGauge(session({ level: 'high', text: 'Risque : élevé' }, { state: 'MERGED' }));
     expect(g).toMatchObject({ level: 'high', bars: '▰▰▰' });
