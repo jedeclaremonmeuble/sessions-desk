@@ -20,12 +20,17 @@ afterAll(() => { c.close(); for (const t of consoles) t.close(); });
 describe('touches relevées : celles du pilote seulement', () => {
   // NON-RÉGRESSION (07/12/2026) : sur le runner CI, une touche de volume (vk 174, 175) ou Ctrl (vk 17) pressée sur la
   // machine arrivait dans la console de test qui avait le focus, et faisait échouer une comparaison exacte.
-  const k = (vk: number, ctrl = 0, ch = '\0') => ({ at: 0, vk, ch, ctrl });
-  test('texte, Entrée et touches nommées du pilote : gardés', () => {
-    for (const e of [k(0, 0, 'é'), k(0x0d, 0, '\r'), k(0x28, 0x100), k(0x09, 0x10, '\t'), k(0x1b), k(0x08)]) expect(fromDriver(e), JSON.stringify(e)).toBe(true);
+  const k = (vk: number, sc: number, ctrl = 0, ch = '\0') => ({ at: 0, vk, sc, ch, ctrl });
+  test('texte (sans scan code), Entrée et touches nommées du pilote avec leur scan code : gardés', () => {
+    for (const e of [k(0, 0, 0, 'é'), k(0x0d, 0x1c, 0, '\r'), k(0x28, 0x50, 0x100), k(0x09, 0x0f, 0x10, '\t'), k(0x1b, 0x01), k(0x08, 0x0e)]) expect(fromDriver(e), JSON.stringify(e)).toBe(true);
   });
-  test('touches physiques : volume, Ctrl, lettre, ou touche nommée avec un verrou ou Ctrl — écartées', () => {
-    for (const e of [k(174), k(175), k(17, 0x08), k(0x41, 0, 'a'), k(0x0d, 0x20, '\r'), k(0x28, 0x120), k(0x09, 0x08)]) expect(fromDriver(e), JSON.stringify(e)).toBe(false);
+  test('touches physiques : volume, Ctrl, lettre, verrou ou Ctrl sur une touche nommée — écartées', () => {
+    for (const e of [k(174, 0x2e), k(175, 0x30), k(17, 0x1d, 0x08), k(0x41, 0x1e, 0, 'a'), k(0x0d, 0x1c, 0x20, '\r'), k(0x28, 0x50, 0x120), k(0x09, 0x0f, 0x08)]) expect(fromDriver(e), JSON.stringify(e)).toBe(false);
+  });
+  test('scan code physique : un caractère qui en porte un, ou une touche nommée au scan code d’une autre position — écartés', () => {
+    // Caractère sans code virtuel mais avec scan code (saisie par méthode d'entrée), Entrée du pavé numérique (étendue),
+    // flèche du pavé numérique (non étendue), Espace au scan code d'une autre touche.
+    for (const e of [k(0, 0x1e, 0, 'a'), k(0x0d, 0x1c, 0x100, '\r'), k(0x28, 0x50, 0), k(0x20, 0x1e)]) expect(fromDriver(e), JSON.stringify(e)).toBe(false);
   });
 });
 

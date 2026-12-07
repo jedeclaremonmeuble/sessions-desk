@@ -96,6 +96,7 @@ static class FakeConsole
                 {
                     ["at"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                     ["vk"] = (int)r.wVirtualKeyCode,
+                    ["sc"] = (int)r.wVirtualScanCode,
                     ["ch"] = r.UnicodeChar.ToString(),
                     ["ctrl"] = (long)r.dwControlKeyState,
                 }));
