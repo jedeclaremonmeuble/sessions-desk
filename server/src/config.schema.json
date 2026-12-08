@@ -216,7 +216,7 @@
             },
             "markRead": {
               "type": "boolean",
-              "description": "Mark a thread read in Teams once a session has read it (asks Chat.ReadWrite)."
+              "description": "Mark a thread read in Teams once a session has read it, or once you marked it \"Seen\" in the conversations view (asks Chat.ReadWrite)."
             },
             "digest": {
               "type": "object",

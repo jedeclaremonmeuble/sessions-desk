@@ -49,16 +49,17 @@
 // modules.teams de config.json ne dit pas { "mail": true } ; allumé, « login » demande aussi Mail.Read (à refaire une fois).
 // FILS LUS : lire un fil par Graph ne le marque pas « lu » — Teams garde son compteur de non-lus alors qu'une session
 // a lu et traité les messages. La passe marque donc le fil lu (markChatReadForUser) quand une session vient d'y ÉCRIRE,
-// quand une réponse lui est REMISE, et quand une demande entrante lui est confiée. Jamais pour un message écarté ou pas
-// encore remis. Éteint tant que modules.teams de config.json ne dit pas { "markRead": true } ; allumé, « login » demande
-// aussi Chat.ReadWrite (à refaire une fois) — sans lui, la surveillance continue et la passe le dit.
+// quand une réponse lui est REMISE, quand une demande entrante lui est confiée, et quand l'utilisateur pointe « Vu » dans
+// la vue par conversation le dernier message connu du fil. Jamais pour un message écarté ou pas encore remis. Éteint
+// tant que modules.teams de config.json ne dit pas { "markRead": true } ; allumé, « login » demande aussi
+// Chat.ReadWrite (à refaire une fois) — sans lui, la surveillance continue et la passe le dit.
 //
 // CONVERSATIONS : la page ne montrait les fils que session par session. La passe liste désormais TOUS les chats
 // actifs de l'utilisateur (1:1, groupes, réunions — qu'une session y soit abonnée ou non) avec leur dernier message, et la
 // page en fait une vue par conversation : « à toi de répondre », « à voir » (il s'y est passé quelque chose depuis le
 // dernier pointage « Vu » de l'utilisateur : message d'un collègue OU message envoyé par une session en son nom), « à jour ».
-// L'état lu de Teams ne sert pas (« fils lus » marque lu ce qu'une session a traité). Chat.Read suffit. Éteint tant que
-// modules.teams de config.json ne dit pas { "conversations": { "enabled": true } }.
+// L'état lu de Teams ne sert pas (« fils lus » marque lu ce qu'une session a traité ou que l'utilisateur a pointé
+// « Vu »). Chat.Read suffit. Éteint tant que modules.teams de config.json ne dit pas { "conversations": { "enabled": true } }.
 // CANAUX : un canal d'équipe n'est pas un chat — c'est une liste de CONVERSATIONS (un post et ses réponses), et Graph n'y
 // tient aucun état « lu ». Avec { "channels": { "enabled": true, "list": [{ "team", "channel", "level" }] } } dans
 // modules.teams, la passe lit les canaux choisis (un appel par canal, toutes les `everyMinutes`, 15 canaux au plus) et la
@@ -143,7 +144,7 @@
 //   _conv-seen.json               pointages « Vu » de l'utilisateur par chat — écrit par les boutons de la page seulement
 //   _digests.json                 récaps groupés : proposés (un par fil) et envoyés (30 jours), avec le lien point → attente
 //   _rooms.json                   fils dédiés : session + personnes → chat créé pour elles (ids et titre, jamais de texte de message)
-//   _read.json                    fils à marquer lus, rejoués 30 min après un échec (ids de chat seulement)
+//   _read.json                    fils à marquer lus, rejoués 30 min après un échec (ids de chat seulement) — écrit par la passe et par « Vu »
 //   _peer-<poste>.json            autres postes : envois et attentes Teams de leurs sessions (foreignShares), tels que lus la dernière fois
 //   _hub.json                     poste veilleur : dernière lecture réussie par lui, et son erreur en cours
 //   _session-mandates.json        sessions sous mandat (posés depuis la page) : le merge de la PR de leur branche
@@ -2616,7 +2617,9 @@ export async function runLinks(dir: string, cfg: Pick<WatcherConfig, 'inbound'>,
 }
 
 /** Boutons « Vu » / « Remettre à voir » / « Tout marquer vu » de la page. Le pointage porte l'heure du dernier message
- *  AFFICHÉ (`at`), pas celle du clic : un message arrivé entre-temps reste à voir. chatId '*' = toutes les conversations. */
+ *  AFFICHÉ (`at`), pas celle du clic : un message arrivé entre-temps reste à voir. chatId '*' = toutes les conversations.
+ *  Un chat dont le pointage AVANCE jusqu'à son dernier message connu part dans la file des fils à marquer lus dans Teams
+ *  (`_read.json`, vidée par la passe si « markRead » est allumé) ; « Remettre à voir » l'en retire. Jamais un canal. */
 export function markConversationSeen(dir: string, chatId: string, action: string, at: number, now: number): string | null {
   const conv = readJson<ConvState>(join(dir, '_conversations.json'));
   if (!conv || conv.v !== 1) return T('vue par conversation éteinte', 'conversations view is off');
@@ -2632,12 +2635,26 @@ export function markConversationSeen(dir: string, chatId: string, action: string
     if (action !== 'seen' && ids.length !== 1) return T('action inconnue', 'unknown action');
     for (const id of ids) { const t = chan!.threads[id]!; seen.chats[id] = action === 'seen' ? Math.max(seen.chats[id] ?? 0, Math.min(t.lastAt, shown)) : t.lastAt - 1; }
   }
+  const toRead: string[] = [];
+  /** Pointe un chat ; il est à marquer lu dans Teams si ce clic l'amène à son dernier message connu. */
+  const point = (id: string, c: ConvChat) => {
+    const before = seen.chats[id] ?? conv.since, next = Math.max(seen.chats[id] ?? 0, Math.min(c.lastAt, shown));
+    if (next > before && next >= c.lastAt) toRead.push(id);
+    seen.chats[id] = next;
+  };
   if (chatId === '*') {
-    for (const [id, c] of Object.entries(conv.chats)) seen.chats[id] = Math.max(seen.chats[id] ?? 0, Math.min(c.lastAt, shown));
+    for (const [id, c] of Object.entries(conv.chats)) point(id, c);
   } else if (!chatId.startsWith(CHANNEL_PREFIX)) {
     const c = conv.chats[chatId];
     if (!c) return T('conversation introuvable', 'conversation not found');
-    seen.chats[chatId] = action === 'seen' ? Math.max(seen.chats[chatId] ?? 0, Math.min(c.lastAt, shown)) : c.lastAt - 1;
+    if (action === 'seen') point(chatId, c); else seen.chats[chatId] = c.lastAt - 1;
+  }
+  const readFile = join(dir, '_read.json'), queue = readJson<ReadQueue>(readFile);
+  if (toRead.length || (action === 'unseen' && queue?.chats[chatId] !== undefined)) {
+    const q: ReadQueue = queue ?? { v: 1, chats: {} };
+    for (const id of toRead) q.chats[id] = now;
+    if (action === 'unseen') delete q.chats[chatId];
+    if (Object.keys(q.chats).length) writeAtomic(readFile, JSON.stringify(q, null, 1)); else rmSync(readFile, { force: true });
   }
   // Les pointages de chats sortis de la fenêtre ne servent plus.
   for (const id of Object.keys(seen.chats)) if (!conv.chats[id] && !chan?.threads[id]) delete seen.chats[id];
@@ -3923,11 +3940,13 @@ export interface ReadQueue { v: 1; chats: Record<string, number> }
 /** Passé ce délai on renonce : marquer lu plus tard couvrirait des messages arrivés depuis, qu'aucune session n'a vus. */
 export const READ_MAX_AGE_MS = 30 * 60_000;
 export interface ReadResult { marked: number; errors: string[] }
-/** Marque lus les fils demandés par cette passe et ceux qu'une passe précédente n'a pas réussi à marquer. */
+/** Marque lus les fils demandés par cette passe, ceux qu'une passe précédente n'a pas réussi à marquer, et ceux que
+ *  l'utilisateur a pointés « Vu » depuis. La file est relue avant d'être réécrite : un « Vu » cliqué pendant la passe reste. */
 export async function runMarkRead(dir: string, chats: Iterable<string>, now: number, mark: (chatId: string) => Promise<void>): Promise<ReadResult> {
   const file = join(dir, '_read.json');
   const q: ReadQueue = readJson<ReadQueue>(file) ?? { v: 1, chats: {} };
   for (const c of chats) q.chats[c] = now;
+  const taken = { ...q.chats };
   const errors = new Set<string>();
   let marked = 0;
   for (const [c, at] of Object.entries(q.chats)) {
@@ -3935,6 +3954,7 @@ export async function runMarkRead(dir: string, chats: Iterable<string>, now: num
     try { await mark(c); delete q.chats[c]; marked++; }
     catch (e) { errors.add(`fil lu : ${String((e as Error).message)}`); }
   }
+  for (const [c, at] of Object.entries(readJson<ReadQueue>(file)?.chats ?? {})) if (at > (taken[c] ?? 0)) q.chats[c] = at;
   if (Object.keys(q.chats).length) writeAtomic(file, JSON.stringify(q, null, 1)); else rmSync(file, { force: true });
   return { marked, errors: [...errors] };
 }
@@ -3991,7 +4011,7 @@ export function shareWaits(dir: string, now: number): Share {
   const all = loadWaits(dir), teams = all.filter((w) => w.channel === undefined && w.chatId);
   const recent = teams.filter((w) => now - w.sentAt < FOREIGN_MAX_AGE_MS).sort((a, b) => b.sentAt - a.sentAt);
   return readShare({ v: 1, at: now, sent: [...teams.map((w) => w.messageId), ...digestMessageIds(dir)], mailSent: all.map((w) => w.mail?.sentId).filter(Boolean),
-    waits: [...recent.filter((w) => LIVE.has(w.status)), ...recent.filter((w) => !LIVE.has(w.status))], read: readJson<ReadQueue>(join(dir, '_read.json'))?.chats ?? {},
+    waits: [...recent.filter((w) => LIVE.has(w.status)), ...recent.filter((w) => !LIVE.has(w.status))], read: Object.fromEntries(Object.entries(readJson<ReadQueue>(join(dir, '_read.json'))?.chats ?? {}).filter(([, at]) => now - at <= READ_MAX_AGE_MS)),
     hub: readJson<HubState>(join(dir, '_hub.json'))?.name ?? null,
     links: Object.fromEntries(Object.entries(readJson<LinkState>(linksFile(dir))?.chats ?? {}).filter(([, l]) => l.machine).map(([k, l]) => [k, { at: l.at, sessionId: l.sessionId, upTo: l.upTo, n: l.n ?? 0, lastError: l.lastError ?? null }])) })!;
 }
@@ -5479,7 +5499,7 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
     });
     if (r.marked) res.read = r.marked;
     res.errors.push(...r.errors);
-  }
+  } else if (!cfg.hub && !opts.dryRun) rmSync(join(dir, '_read.json'), { force: true });   // marquage éteint : les « Vu » de la page ne s'accumulent pas
   if (cfg.rooms.enabled && cfg.rooms.hide && !opts.dryRun) {
     // Fils des sessions fermées : masqués dans Teams pour l'utilisateur. Serveur injoignable : rien — une liste absente ne dit pas qui est fermé.
     const open = await getSessions();

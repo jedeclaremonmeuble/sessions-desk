@@ -1065,7 +1065,9 @@ because a machine answered badly, and a machine that was off catches up when it 
   you taking a thread over, and a reply it waits for opens no session for an incoming request. The price is a delay:
   a message of yours is acted on once it is five minutes old (thirty when a machine stopped answering).
 - Incoming requests, the conversations view, followed channels and grouped digests are the hub's; email waits need `"mail": true` on both.
-  Reminders follow the settings of each machine, automatic ones off by default. Reading marks (`markRead`) are the hub's.
+  Reminders follow the settings of each machine, automatic ones off by default. Reading marks (`markRead`) are the hub's:
+  a chat is marked read in Teams once a session wrote in it or was given its reply, and when you mark it "Seen" in the
+  conversations view up to its last known message (a channel has no read state in Teams).
 - The hub off or unreachable: nothing is read nor reminded, the page says so on each waiting session, and the waits
   go on when it is back.
 - The conversations view (💬) opens on any of these machines: it is the hub's, and a reply, a digest or "seen" goes

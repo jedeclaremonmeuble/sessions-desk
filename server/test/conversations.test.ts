@@ -207,6 +207,25 @@ describe('passe et fichiers', () => {
     expect(markConversationSeen(dir, 'c1', 'unseen', 0, NOW)).toBeNull();
     expect(conversationsView(dir, NOW)!.rows[0]).toMatchObject({ chatId: 'c1', ball: 'reply', unseen: true });
   });
+
+  test('« Vu » met le chat dans la file des fils à marquer lus dans Teams, seulement s’il couvre son dernier message', () => {
+    const queue = () => { try { return (JSON.parse(readFileSync(join(dir, '_read.json'), 'utf8')) as { chats: Record<string, number> }).chats; } catch { return null; } };
+    writeFileSync(join(dir, '_conversations.json'), JSON.stringify(state({ c1: chat(), c2: chat({ type: 'group', lastAt: T0 + MIN }), c3: chat({ lastAt: T0 + 2 * MIN }) })));
+    // c3 affiché à T0, son dernier message est plus récent : rien à marquer lu.
+    expect(markConversationSeen(dir, 'c3', 'seen', T0, NOW)).toBeNull();
+    expect(queue()).toBeNull();
+    expect(markConversationSeen(dir, 'c1', 'seen', T0, NOW)).toBeNull();
+    expect(queue()).toEqual({ c1: NOW });
+    // Déjà pointé : un second clic ne redemande rien.
+    expect(markConversationSeen(dir, 'c1', 'seen', T0, NOW + MIN)).toBeNull();
+    expect(queue()).toEqual({ c1: NOW });
+    // « Tout marquer vu » : les chats que ce clic amène à leur dernier message, pas ceux déjà pointés.
+    expect(markConversationSeen(dir, '*', 'seen', NOW + 2 * MIN, NOW + 2 * MIN)).toBeNull();
+    expect(queue()).toEqual({ c1: NOW, c2: NOW + 2 * MIN, c3: NOW + 2 * MIN });
+    // « Remettre à voir » avant la passe : le chat sort de la file.
+    expect(markConversationSeen(dir, 'c2', 'unseen', 0, NOW + 3 * MIN)).toBeNull();
+    expect(queue()).toEqual({ c1: NOW, c3: NOW + 2 * MIN });
+  });
 });
 
 // ─────────────── fil relu, messages en entier, réponse depuis la page ───────────────
