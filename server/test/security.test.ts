@@ -40,6 +40,9 @@ describe('module teams sur plusieurs postes', () => {
     // Fil dédié créé pour une session d'un autre poste : même traitement, il attend Microsoft lui aussi.
     expect(REMOTE_OK.has('/api/teams-room')).toBe(false);
     expect(ACTIONS.has('/api/teams-room')).toBe(false);
+    // Pièces d'un message lues pour une session d'un autre poste : pareil.
+    expect(REMOTE_OK.has('/api/teams-attachment')).toBe(false);
+    expect(ACTIONS.has('/api/teams-attachment')).toBe(false);
   });
 });
 

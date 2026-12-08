@@ -17,9 +17,11 @@ import { exists, isObjBody, nowMs, pget, psArray as arr, psString, psTruthy, rea
 export const TEAMS_GRAPH = '/api/teams-graph';
 /** Fil dédié d'une session d'un autre poste, créé par le poste veilleur : hors de la file aussi (jeton, puis Graph). */
 export const TEAMS_ROOM = '/api/teams-room';
+/** Pièces d'un message (captures collées, pièces d'un email) lues par le poste veilleur pour une session d'un autre poste : hors de la file. */
+export const TEAMS_ATTACHMENT = '/api/teams-attachment';
 const GRAPH_MAX = 8 * 1024 * 1024;
 /** Les routes du module : refusées par le serveur quand il est éteint (404), servies par `TeamsHttp.handle` sinon. */
-export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-mandates', '/api/teams-reply-queue', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', '/api/teams-room-icon', TEAMS_GRAPH, TEAMS_ROOM]);
+export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-mandates', '/api/teams-reply-queue', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', '/api/teams-room-icon', TEAMS_GRAPH, TEAMS_ROOM, TEAMS_ATTACHMENT]);
 
 /** Ce que le serveur donne au module. */
 export interface TeamsHttpDeps {
@@ -162,6 +164,10 @@ export class TeamsHttp {
   /** /api/teams-room : le fil dédié qu'une session d'un autre poste demande (ce poste-ci a le jeton) — créé ou retrouvé
    *  par le veilleur, qui vérifie la demande et dit si les fils dédiés sont allumés ici ; sa réponse, ou son erreur. */
   room(raw: string): Promise<{ status: number; body: string }> { return this.#ask(['room', '--stdin'], raw); }
+
+  /** /api/teams-attachment : la liste des pièces d'un message, ou l'une d'elles, lues par le veilleur de ce poste (il a le
+   *  jeton, et ne rend que ce que le message désigne) ; sa réponse, ou son erreur. */
+  attachment(raw: string): Promise<{ status: number; body: string }> { return this.#ask(['attachment', '--stdin'], raw); }
 
   /** Une demande au veilleur installé, dont la réponse (JSON sur stdout) est rendue telle quelle ; 502 et son erreur sinon. */
   #ask(args: string[], raw: string): Promise<{ status: number; body: string }> {
