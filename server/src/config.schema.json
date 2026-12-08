@@ -1744,6 +1744,19 @@
         }
       }
     },
+    "autoUpdate": {
+      "description": "Read by server/watchdog/Auto-Update.ps1, at each of its passes.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repos": {
+          "description": "Clones kept up to date on their main branch at each pass (git fetch, then a fast-forward), with no check read: skills, rules or scripts loaded live by the sessions. Absolute paths; ~ and %VARIABLES% allowed. A clone on another branch or with local commits is never touched; git itself refuses an update that would overwrite a modified file.",
+          "type": "array",
+          "maxItems": 20,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
     "autoAccountCopy": {
       "description": "A session continued under another account than the one it started on (a restart after an account switch): the main server answers Claude Code's dialog by itself, continuing in a copy under the current account. That copy shares the conversation's history with that account. Off by default: the page shows the dialog and you answer it.",
       "type": "boolean"

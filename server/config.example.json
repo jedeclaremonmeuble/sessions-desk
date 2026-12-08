@@ -285,6 +285,9 @@
   "peers": [],
   "peerDiscovery": false,
   "autoAccountCopy": false,
+  "autoUpdate": {
+    "repos": []
+  },
   "newSession": {
     "folders": [
       "~\\code\\my-repo"

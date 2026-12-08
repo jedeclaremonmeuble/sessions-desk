@@ -34,6 +34,11 @@
   Sur un poste où Deploy.ps1 n'a jamais posé l'étiqueteur ni le surveillant Teams (serveur installé seul), la passe
   ne les pose pas non plus : Deploy.ps1 -ServerOnly.
 
+  Dossiers suivis (réglage `autoUpdate.repos` de config.json, protégé) : avant tout le reste, chaque passe avance
+  aussi ces clones sur leur `main` (git fetch puis merge --ff-only), sans lire aucun contrôle. Un dossier qui n'est
+  pas sur main ou qui a des commits locaux n'est jamais touché ; git refuse lui-même une avance qui écraserait un
+  fichier modifié. Une ligne par dossier dans %LOCALAPPDATA%\sessions-desk\auto-update-repos.txt.
+
   À savoir avant de l'allumer : le poste exécutera, sans relecture, ce qui arrive sur `main`. À réserver à un dépôt
   où toi seul peux pousser sur `main`.
 
@@ -97,6 +102,27 @@ function Save-Decision([string]$Action, [string]$Why) {
     if ($Action -ne 'none' -and $line -ne $last) { Write-DeployLog 8765 "mise à jour automatique — $line" }
     Write-Host $line
 }
+
+# Dossiers suivis en plus du serveur (autoUpdate.repos de config.json), avant lui et quoi qu'il décide : une ligne par
+# dossier dans auto-update-repos.txt, et au journal ce qui change (une mise à jour, un refus nouveau).
+function Update-ExtraRepos {
+    $reposFile = Join-Path (Split-Path $stateFile -Parent) 'auto-update-repos.txt'
+    try {
+        $paths = Get-ExtraRepos (Join-Path $env:USERPROFILE '.claude\sessions-desk\config.json')
+        if (-not $paths.Count) { Remove-Item $reposFile -ErrorAction SilentlyContinue; return }
+        $before = if (Test-Path $reposFile) { @(Get-Content $reposFile | Select-Object -Skip 1) } else { @() }
+        $lines = foreach ($p in $paths) {
+            $res = Sync-ExtraRepo $p -DryRun:$DryRun
+            $line = "$($res.Path) — $($res.Action) : $($res.Why)"
+            if ($res.Action -ne 'none' -and $before -notcontains $line -and -not $DryRun) { Write-DeployLog 8765 "mise à jour automatique — $line" }
+            Write-Host $line
+            $line
+        }
+        if (-not $DryRun) { $null = New-Item -ItemType Directory -Force (Split-Path $reposFile -Parent); Set-Content $reposFile @((Get-Date -Format s), $lines) -Encoding utf8 }
+    } catch { Write-DeployLog 8765 "mise à jour automatique — dossiers suivis : $($_.Exception.Message)" }
+}
+
+Update-ExtraRepos
 
 $top = git -C $repo rev-parse --show-toplevel 2>$null
 if ($LASTEXITCODE -or -not $top) { throw "Auto-Update.ps1 se lance depuis un clone du dépôt, pas depuis $PSScriptRoot." }
