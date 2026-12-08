@@ -247,3 +247,54 @@ function Get-UpdateDecision([string]$Branch, [bool]$Dirty, [int]$Ahead, [string]
         default { return & $r 'wait' "contrôles de $to illisibles (réseau, quota de l'API, ou aucun contrôle)" }
     }
 }
+
+# ── Dossiers suivis en plus du serveur (réglage autoUpdate.repos de config.json) ──
+# Des clones que la passe d'Auto-Update.ps1 tient à jour sur leur `main` : skills, règles, scripts chargés en direct
+# par les sessions. Aucun contrôle n'est lu : ce qui arrive sur `main` est pris tel quel (réglage protégé).
+
+<# Les dossiers de config.json : `~` et les variables %X% développés ; un chemin relatif est ignoré (il dépendrait du
+   dossier de la tâche planifiée). Fichier absent, illisible ou sans réglage : aucun. #>
+function Get-ExtraRepos([string]$ConfigFile) {
+    if (-not (Test-Path -LiteralPath $ConfigFile)) { return @() }
+    try { $c = Get-Content -LiteralPath $ConfigFile -Raw | ConvertFrom-Json -AsHashtable } catch { return @() }
+    $list = if ($c -is [hashtable] -and $c.autoUpdate -is [hashtable]) { @($c.autoUpdate.repos) } else { @() }
+    return @($list | Where-Object { $_ -is [string] -and $_.Trim() } | ForEach-Object {
+        $p = [Environment]::ExpandEnvironmentVariables($_.Trim())
+        if ($p -match '^~([\\/]|$)') { $p = $env:USERPROFILE + $p.Substring(1) }
+        if ([IO.Path]::IsPathRooted($p)) { [IO.Path]::GetFullPath($p) }
+    } | Select-Object -Unique)
+}
+
+<# Que faire d'un dossier suivi ? 'none' (à jour), 'update' (avance rapide possible) ou 'refuse' (pas sur main, ou des
+   commits locaux absents de main : jamais touché). Des fichiers modifiés n'empêchent rien : git refuse lui-même une
+   avance qui écraserait l'un d'eux. Pure. #>
+function Get-RepoSyncDecision([string]$Branch, [int]$Ahead, [int]$Behind) {
+    $r = { param($a, $w) [pscustomobject]@{ Action = $a; Why = $w } }
+    if ($Branch -ne 'main') { return & $r 'refuse' "sur « $Branch », pas main" }
+    if ($Ahead -gt 0) { return & $r 'refuse' "$Ahead commit(s) local(aux) absents de main" }
+    if ($Behind -le 0) { return & $r 'none' 'à jour' }
+    return & $r 'update' "$Behind commit(s) à prendre"
+}
+
+<# Une passe sur un dossier suivi : fetch de main, décision, avance rapide. Ne lève jamais : rend
+   { Path; Action; Why }, Action parmi none, update (avec -DryRun), updated, refuse, wait (réseau), failed. #>
+function Sync-ExtraRepo([string]$Path, [switch]$DryRun) {
+    $r = { param($a, $w) [pscustomobject]@{ Path = $Path; Action = $a; Why = $w } }
+    $said = { param($o) $s = ((@($o) | ForEach-Object { "$_".Trim() } | Where-Object { $_ }) -join ' | '); if ($s.Length -gt 300) { $s.Substring(0, 300) + '…' } else { $s } }
+    try {
+        if (-not (Test-Path -LiteralPath $Path -PathType Container)) { return & $r 'refuse' 'dossier introuvable' }
+        $top = git -C $Path rev-parse --show-toplevel 2>$null
+        if ($LASTEXITCODE -or -not $top) { return & $r 'refuse' "pas un dépôt git" }
+        $branch = "$(git -C $Path rev-parse --abbrev-ref HEAD 2>$null)".Trim()
+        $out = git -C $Path fetch -q origin '+refs/heads/main:refs/remotes/origin/main' 2>&1
+        if ($LASTEXITCODE) { $s = & $said $out; return & $r 'wait' "git fetch en échec$(if ($s) { " : $s" } else { ' (réseau ?)' })" }
+        $ahead = [int]"$(git -C $Path rev-list --count origin/main..HEAD 2>$null)"
+        $behind = [int]"$(git -C $Path rev-list --count HEAD..origin/main 2>$null)"
+        $d = Get-RepoSyncDecision $branch $ahead $behind
+        if ($d.Action -ne 'update' -or $DryRun) { return & $r $d.Action $d.Why }
+        $to = "$(git -C $Path rev-parse --short=10 origin/main)".Trim()
+        $out = git -C $Path merge -q --ff-only origin/main 2>&1
+        if ($LASTEXITCODE) { return & $r 'failed' "git merge --ff-only refusé vers $to : $(& $said $out)" }
+        return & $r 'updated' "$to ($behind commit(s))"
+    } catch { return & $r 'failed' $_.Exception.Message }
+}

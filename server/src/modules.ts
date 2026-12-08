@@ -47,6 +47,8 @@
 // - autoAccountCopy : true — une session reprise sous un autre compte que celui où elle a commencé (relance après un
 //   changement de compte) : le serveur valide seul le dialogue de Claude Code qui le demande (account-copy.ts).
 //   Absent ou false : la page le montre et l'utilisateur y répond.
+// - autoUpdate.repos : ["~\\.claude"] — clones qu'Auto-Update.ps1 avance sur leur main à chaque passe, sans lire de
+//   contrôle (Sync-ExtraRepo, Deploy-Plan.ps1). Le serveur ne le lit pas ; seul le schéma le connaît.
 // - peerDiscovery : true — tes autres postes connectés au tailnet (même utilisateur Tailscale) qui font tourner ce
 //   serveur s'y ajoutent d'eux-mêmes, sans les nommer dans `peers`. Absente ou false : seuls ceux de `peers`.
 // - newSession.folders : dossiers TOUJOURS proposés par le formulaire « Nouvelle session », même sans session récente

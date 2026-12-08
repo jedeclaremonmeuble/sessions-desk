@@ -244,5 +244,47 @@ else {
     } finally { Remove-Item $sk -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
+# ── Dossiers suivis (autoUpdate.repos) ──
+Check 'dossiers suivis : en retard ⇒ update' ((Get-RepoSyncDecision main 0 3).Action -eq 'update')
+Check 'dossiers suivis : à jour ⇒ none' ((Get-RepoSyncDecision main 0 0).Action -eq 'none')
+Check 'dossiers suivis : autre branche ⇒ refuse' ((Get-RepoSyncDecision 'feat/x' 0 3).Action -eq 'refuse')
+Check 'dossiers suivis : tête détachée ⇒ refuse' ((Get-RepoSyncDecision 'HEAD' 0 3).Action -eq 'refuse')
+Check 'dossiers suivis : commits locaux ⇒ refuse, même en retard' ((Get-RepoSyncDecision main 1 3).Action -eq 'refuse')
+
+$xr = Join-Path ([IO.Path]::GetTempPath()) "sd-extra-repos-$PID"
+try {
+    $null = New-Item -ItemType Directory -Force $xr
+    $cfg = Join-Path $xr 'config.json'
+    Check 'dossiers suivis : config absente ⇒ aucun' ((Get-ExtraRepos $cfg).Count -eq 0)
+    Set-Content $cfg '{ "autoUpdate": { "repos": ["~/.claude", "%TEMP%\\x", "relatif\\y", "", 3] } }'
+    $got = Get-ExtraRepos $cfg
+    Check 'dossiers suivis : ~ et %X% développés, relatif et non-texte ignorés' ($got.Count -eq 2 -and $got[0] -eq [IO.Path]::GetFullPath("$env:USERPROFILE\.claude") -and $got[1] -eq [IO.Path]::GetFullPath("$env:TEMP\x")) "$got"
+    Set-Content $cfg '{ illisible'
+    Check 'dossiers suivis : config illisible ⇒ aucun' ((Get-ExtraRepos $cfg).Count -eq 0)
+
+    # Un dépôt « distant » nu, un clone qui le suit, un autre clone qui pousse.
+    $bare = Join-Path $xr 'bare.git'; $live = Join-Path $xr 'live'; $dev = Join-Path $xr 'dev'
+    $q = { param($d) git -C $d -c user.name=t -c user.email=t@example.com @args 2>&1 | Out-Null }
+    git init -q --bare -b main $bare 2>&1 | Out-Null
+    git clone -q $bare $dev 2>&1 | Out-Null; git -C $dev checkout -q -B main 2>&1 | Out-Null
+    Set-Content (Join-Path $dev 'a.txt') 'v1'; & $q $dev add -A; & $q $dev commit -q -m v1; & $q $dev push -q origin main
+    git clone -q $bare $live 2>&1 | Out-Null
+    Check 'dossiers suivis : clone à jour ⇒ none' ((Sync-ExtraRepo $live).Action -eq 'none')
+    Set-Content (Join-Path $dev 'a.txt') 'v2'; & $q $dev commit -q -am v2; & $q $dev push -q origin main
+    Check 'dossiers suivis : à blanc ⇒ update, rien de fait' ((Sync-ExtraRepo $live -DryRun).Action -eq 'update' -and (Get-Content (Join-Path $live 'a.txt')) -eq 'v1')
+    Set-Content (Join-Path $live 'local.txt') 'à moi'
+    $res = Sync-ExtraRepo $live
+    Check 'dossiers suivis : en retard ⇒ updated, fichier non suivi gardé' ($res.Action -eq 'updated' -and (Get-Content (Join-Path $live 'a.txt')) -eq 'v2' -and (Test-Path (Join-Path $live 'local.txt'))) "$($res.Action) $($res.Why)"
+    Set-Content (Join-Path $dev 'a.txt') 'v3'; & $q $dev commit -q -am v3; & $q $dev push -q origin main
+    Set-Content (Join-Path $live 'a.txt') 'modifié ici'
+    $res = Sync-ExtraRepo $live
+    Check 'dossiers suivis : fichier modifié que main change ⇒ failed, modification gardée' ($res.Action -eq 'failed' -and (Get-Content (Join-Path $live 'a.txt')) -eq 'modifié ici') "$($res.Action) $($res.Why)"
+    git -C $live checkout -q -- a.txt
+    & $q $live commit -q --allow-empty -m locale
+    Check 'dossiers suivis : commit local ⇒ refuse' ((Sync-ExtraRepo $live).Action -eq 'refuse')
+    Check 'dossiers suivis : dossier introuvable ⇒ refuse, sans exception' ((Sync-ExtraRepo (Join-Path $xr 'nulle-part')).Action -eq 'refuse')
+    Check 'dossiers suivis : dossier hors git ⇒ refuse' ((Sync-ExtraRepo $xr).Action -eq 'refuse')
+} finally { Remove-Item $xr -Recurse -Force -ErrorAction SilentlyContinue }
+
 if ($script:fail) { Write-Host "$($script:fail) échec(s)"; exit 1 }
 Write-Host 'tous les tests passent'
