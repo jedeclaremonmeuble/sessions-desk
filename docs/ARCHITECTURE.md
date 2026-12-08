@@ -173,7 +173,9 @@ the search index. A new reader of transcripts does the same.
    the screen shows: automatic launches and the grouped panel ignore a kept one.
    **Suggestion history**: Claude Code does not write its suggestion in the transcript, so the server also keeps, per
    session, the one read on screen at the end of each turn (`SuggestionHistory`, `sessions-suggestions.json`, keyed by
-   the turn's line uuid, 300 per session, 30 days). `/api/transcript` returns them as `sugs` (turn → text) and gives
+   the turn's line uuid, 300 per session, 30 days) — failing that, the likely reply of the turn (💭, `guessed`), which
+   Claude Code's own replaces, never the reverse. `/api/transcript` returns them as `sugs` (turn → `{ t, g? }`, `g` for a
+   likely reply; an older peer sends the text alone) and gives
    each reply of Claude the uuid of its line (`id`); the full conversation draws the suggestion under that reply
    (`convSugLine`) with its fate (`convSugFates`, pure): followed when the next message is that text (its start when
    it was cut off), not followed when another one went, nothing while none did; a local command does not count.
