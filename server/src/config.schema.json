@@ -210,6 +210,10 @@
               "type": "boolean",
               "description": "Also watch replies to Outlook emails (asks Mail.Read)."
             },
+            "files": {
+              "type": "boolean",
+              "description": "Let the attachment command read the files attached to a Teams message, in OneDrive and SharePoint (asks Files.Read.All)."
+            },
             "markRead": {
               "type": "boolean",
               "description": "Mark a thread read in Teams once a session has read it (asks Chat.ReadWrite)."
@@ -273,6 +277,10 @@
               "maxLength": 400
             },
             "mailScope": {
+              "type": "string",
+              "maxLength": 400
+            },
+            "fileScope": {
               "type": "string",
               "maxLength": 400
             },

@@ -1093,8 +1093,10 @@ node server/src/teams-watcher.ts attachment --mail <id>[,<id>…]
   its usual tools.
 - No new permission: pasted pictures are read with the right to read the chat, email attachments with `Mail.Read`
   (`"mail": true`).
-- Files attached to a Teams message live in OneDrive or SharePoint, not in the message: the command names them and
-  says it did not read them.
+- Files attached to a Teams message live in OneDrive or SharePoint, not in the message. Reading them is off by
+  default: `"files": true` in `modules.teams`, then `login` once, which asks `Files.Read.All` — the right to read
+  every file you can open, nothing written. Without it the command names them and says why it did not read them.
+  The setting cannot be changed from the page. With a hub, it is the hub's.
 - Only what the message itself points to is downloaded, never an address given by the caller. A file is refused above
   25 MB, a message gives at most 20 files.
 - The text handed to a session names the command, with the ids of the messages that carry something, when one does.

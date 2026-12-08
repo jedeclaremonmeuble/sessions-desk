@@ -43,6 +43,7 @@
       "reminders": false,
       "ownerName": "Alex",
       "mail": false,
+      "files": false,
       "markRead": false,
       "digest": {
         "enabled": false,

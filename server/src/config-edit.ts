@@ -22,7 +22,7 @@ export const PROTECTED = [
   'claudeArgs', 'tailscaleExe', 'editor', 'peers', 'peerDiscovery', 'autoAccountCopy', 'newSession.folders', 'autoLaunch', 'autoReopen',
   'modules.launcher', 'modules.tickets.lookup', 'modules.automations', 'modules.quota.file', 'modules.deployments', 'modules.gestures', 'modules.workflows', 'modules.team', 'modules.environments', 'modules.aidlc.command', 'modules.flags', 'modules.tracking', 'modules.events', 'modules.push', 'modules.connections', 'modules.search',
   'modules.teams.export', 'modules.teams.ticketWatch','modules.teams.inbound.cwd', 'modules.teams.inbound.domains', 'modules.teams.inbound.replyTo', 'modules.teams.inbound.replyExcept', 'modules.teams.inbound.replyMin', 'modules.teams.outbound', 'modules.teams.inbound.replyDelayMs',
-  'modules.teams.tenant', 'modules.teams.clientId', 'modules.teams.scope', 'modules.teams.mailScope',
+  'modules.teams.tenant', 'modules.teams.clientId', 'modules.teams.scope', 'modules.teams.mailScope', 'modules.teams.files', 'modules.teams.fileScope',
   'modules.teams.readScope', 'modules.teams.sendScope', 'modules.teams.roomScope', 'modules.teams.serverUrl',
   // Écrire dans un canal, c'est écrire en public : ce réglage ne se change pas depuis la page.
   'modules.teams.channels.reply',
