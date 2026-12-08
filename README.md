@@ -1074,6 +1074,29 @@ because a machine answered badly, and a machine that was off catches up when it 
 - What another machine may ask the hub for is a closed list of reads: the messages and members of a chat, a message of
   a mail conversation. Like every relayed request, it answers its owner only.
 - A thread per session (`rooms`) is created by the hub, which holds the sign-in: turn it on on both machines.
+- The pictures and attachments of a message (`attachment`, below) are read by the hub and handed over one at a time,
+  up to 5 MB each. A larger one is read from the hub itself.
+
+### Reading the pictures and attachments of a message
+
+A session is given the text of a message and the names of what comes with it. To read the rest, it runs:
+
+```
+node server/src/teams-watcher.ts attachment --chat <chatId> --message <id>[,<id>…]
+node server/src/teams-watcher.ts attachment --mail <id>[,<id>…]
+```
+
+- It writes the pictures pasted into a Teams message (a chat, or a channel conversation named by its key
+  `canal:<team>:<channel>:<post>`) and the attachments of an email into a folder of the temporary directory, one per
+  session and per message (`--out <folder>` to choose it), and prints their paths. The session then opens them with
+  its usual tools.
+- No new permission: pasted pictures are read with the right to read the chat, email attachments with `Mail.Read`
+  (`"mail": true`).
+- Files attached to a Teams message live in OneDrive or SharePoint, not in the message: the command names them and
+  says it did not read them.
+- Only what the message itself points to is downloaded, never an address given by the caller. A file is refused above
+  25 MB, a message gives at most 20 files.
+- The text handed to a session names the command, with the ids of the messages that carry something, when one does.
 
 ### A thread per session
 

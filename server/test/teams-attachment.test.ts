@@ -1,0 +1,158 @@
+// Pièces d'un message (teams-watcher.ts, « attachment ») : une session lit les images collées d'un message Teams et les
+// pièces d'un email. Aucun de ces cas n'appelle Graph : les lectures sont de fausses `deps`.
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import {
+  ATT_LIST_MAX, ATT_RELAY_MAX, attDir, attFileName, attFolder, attHint, attMessagePath, attReport, attTarget, convMsgFrom, inboundFollowUp, injectionText, linkFollowUp, mailAttachments,
+  mailInjectionText, pastedIds, saveAttachments, serveAttachment, teamsAttachments,
+  type AttDeps, type AttScope, type ConvMsg, type GraphMessage, type Reply, type Wait,
+} from '../src/teams-watcher.ts';
+
+const CHAT = '19:abc@thread.v2', MSG = '1700000000001', ME = '11111111-aaaa-4bbb-8ccc-222222222222', CAMILLE = '33333333-aaaa-4bbb-8ccc-444444444444';
+const TEAM = '55555555-aaaa-4bbb-8ccc-666666666666', CHANNEL = '19:0123456789abcdef0123456789abcdef@thread.tacv2';
+const img = (id: string) => `<img src="https://graph.microsoft.com/v1.0/chats/${CHAT}/messages/${MSG}/hostedContents/${id}/$value" width="400" alt="image">`;
+const message = (html: string, attachments: GraphMessage['attachments'] = []): GraphMessage =>
+  ({ id: MSG, createdDateTime: '2026-11-20T10:00:00Z', from: { user: { id: CAMILLE, displayName: 'Camille Martin' } }, body: { contentType: 'html', content: html }, attachments } as GraphMessage);
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+
+describe('le message visé', () => {
+  test('un message de chat, le post d’un canal, une réponse sous ce post, un email', () => {
+    expect(attTarget({ chat: CHAT, message: MSG })).toEqual({ kind: 'chat', chatId: CHAT, message: MSG });
+    expect(attTarget({ chat: `canal:${TEAM}:${CHANNEL}:${MSG}`, message: '1700000000002' })).toEqual({ kind: 'channel', team: TEAM, channel: CHANNEL, root: MSG, message: '1700000000002' });
+    expect(attTarget({ mail: 'AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0A' })).toEqual({ kind: 'mail', message: 'AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0A' });
+    expect(attMessagePath({ kind: 'chat', chatId: CHAT, message: MSG })).toBe(`/chats/${encodeURIComponent(CHAT)}/messages/${MSG}`);
+    expect(attMessagePath({ kind: 'channel', team: TEAM, channel: CHANNEL, root: MSG, message: MSG })).toBe(`/teams/${TEAM}/channels/${encodeURIComponent(CHANNEL)}/messages/${MSG}`);
+    expect(attMessagePath({ kind: 'channel', team: TEAM, channel: CHANNEL, root: MSG, message: '1700000000002' })).toBe(`/teams/${TEAM}/channels/${encodeURIComponent(CHANNEL)}/messages/${MSG}/replies/1700000000002`);
+  });
+  test('rien d’autre n’entre dans une adresse Graph', () => {
+    for (const bad of [null, {}, { chat: CHAT }, { chat: CHAT, message: '../x' }, { chat: CHAT, message: `${MSG}/hostedContents` }, { chat: '../me', message: MSG }, { chat: '19:abc@thread.v2/../x', message: MSG },
+      { chat: `canal:${TEAM}:${CHANNEL}`, message: MSG }, { mail: '../me/messages' }, { mail: 'court' }, { mail: 42 }]) expect(typeof attTarget(bad), JSON.stringify(bad)).toBe('string');
+  });
+});
+
+describe('les pièces d’un message', () => {
+  test('les images collées dans l’ordre, sans doublon, puis les fichiers joints — cités, pas lus', () => {
+    const m = message(`<p>Voir ${img('aWQ9MQ==')} et ${img('aWQ9Mg==')} puis ${img('aWQ9MQ==')}</p><img src="https://example.com/emoji.png">`, [
+      { name: 'export.xlsx', contentType: 'reference', contentUrl: 'https://example.com/sites/x/export.xlsx' },
+      { name: null, contentType: 'messageReference', content: '{"messageId":"1"}' },
+    ]);
+    expect(pastedIds(m.body!.content)).toEqual(['aWQ9MQ==', 'aWQ9Mg==']);
+    const items = teamsAttachments({ kind: 'chat', chatId: CHAT, message: MSG }, m);
+    expect(items.map((x) => [x.n, x.kind, x.name, !!x.skip])).toEqual([[1, 'image', 'image-1', false], [2, 'image', 'image-2', false], [3, 'file', 'export.xlsx', true]]);
+    // L'adresse lue est reconstruite depuis le message visé : celle écrite dans le corps n'est pas suivie.
+    expect(items[0]!.path).toBe(`/chats/${encodeURIComponent(CHAT)}/messages/${MSG}/hostedContents/aWQ9MQ==/$value`);
+    const evil = message('<img src="https://graph.microsoft.com/v1.0/chats/19:autre@thread.v2/messages/1/hostedContents/aWQ9Mw==/$value">');
+    expect(teamsAttachments({ kind: 'chat', chatId: CHAT, message: MSG }, evil)[0]!.path).toContain(`/chats/${encodeURIComponent(CHAT)}/messages/${MSG}/`);
+    expect(pastedIds('<img src="https://graph.microsoft.com/v1.0/chats/x/messages/1/hostedContents/../../me/$value">')).toEqual([]);
+  });
+  test('au plus vingt pièces par message ; un corps en texte brut n’a pas d’image', () => {
+    const many = message(Array.from({ length: 30 }, (_, i) => img(`aWQ9${i}`)).join(''));
+    expect(teamsAttachments({ kind: 'chat', chatId: CHAT, message: MSG }, many)).toHaveLength(ATT_LIST_MAX);
+    expect(teamsAttachments({ kind: 'chat', chatId: CHAT, message: MSG }, { ...message(img('aWQ9MQ==')), body: { contentType: 'text', content: img('aWQ9MQ==') } })).toEqual([]);
+  });
+  test('les pièces d’un email', () => {
+    const items = mailAttachments('AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0A', [{ id: 'AAMk/1=', name: 'devis.pdf', size: 2048 }, { id: null, name: 'sans id' }, { id: 'AAMk2', name: null }]);
+    expect(items.map((x) => [x.n, x.kind, x.name, x.size])).toEqual([[1, 'mail', 'devis.pdf', 2048], [2, 'mail', 'piece', undefined]]);
+    expect(items[0]!.path).toBe('/me/messages/AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0A/attachments/AAMk%2F1%3D/$value');
+  });
+});
+
+describe('le veilleur rend la liste, puis une pièce à la fois', () => {
+  const reads: [AttScope, string][] = [];
+  const deps = (m: GraphMessage, data = PNG): AttDeps => ({
+    json: async <T>(scope: AttScope, path: string) => { reads.push([scope, path]); return (scope === 'mail' ? { value: [{ id: 'A1', name: 'devis.pdf', size: 7 }] } : m) as T; },
+    bytes: async (scope, path, max) => { reads.push([scope, path]); if (data.length > max) throw new Error('pièce trop grosse'); return { data, type: scope === 'mail' ? 'application/pdf' : 'image/png' }; },
+  });
+  beforeEach(() => { reads.length = 0; });
+
+  test('la liste ne dit pas d’où se lit une pièce ; la pièce est celle que le message désigne', async () => {
+    const d = deps(message(`<p>${img('aWQ9MQ==')}</p>`));
+    expect(await serveAttachment({ hub: null }, { chat: CHAT, message: MSG }, d)).toEqual({ v: 1, files: [{ n: 1, kind: 'image', name: 'image-1' }] });
+    expect(await serveAttachment({ hub: null }, { chat: CHAT, message: MSG, n: 1 }, d)).toEqual({ v: 1, file: { n: 1, name: 'image-1', type: 'image/png', b64: PNG.toString('base64') } });
+    expect(reads.at(-1)).toEqual(['chat', `/chats/${encodeURIComponent(CHAT)}/messages/${MSG}/hostedContents/aWQ9MQ==/$value`]);
+    expect(await serveAttachment({ hub: null }, { mail: 'AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0A', n: 1 }, d)).toMatchObject({ file: { name: 'devis.pdf', type: 'application/pdf' } });
+  });
+  test('refus : demande invalide, pièce absente, fichier joint, pièce trop grosse, poste qui n’est pas le veilleur', async () => {
+    const d = deps(message(`<p>${img('aWQ9MQ==')}</p>`, [{ name: 'export.xlsx', contentType: 'reference', contentUrl: 'https://example.com/x' }]));
+    expect(await serveAttachment({ hub: null }, { chat: '../x', message: MSG }, d)).toMatchObject({ error: expect.stringMatching(/chat invalide/) });
+    expect(reads).toEqual([]);
+    for (const n of [0, 1.5, '1', ATT_LIST_MAX + 1]) expect(await serveAttachment({ hub: null }, { chat: CHAT, message: MSG, n }, d)).toEqual({ error: 'numéro de pièce invalide' });
+    expect(await serveAttachment({ hub: null }, { chat: CHAT, message: MSG, n: 5 }, d)).toEqual({ error: 'pièce introuvable dans ce message' });
+    expect(await serveAttachment({ hub: null }, { chat: CHAT, message: MSG, n: 2 }, d)).toMatchObject({ error: expect.stringMatching(/fichier joint/) });
+    expect(await serveAttachment({ hub: null }, { chat: CHAT, message: MSG, n: 1 }, deps(message(img('aWQ9MQ==')), Buffer.alloc(ATT_RELAY_MAX + 1)))).toEqual({ error: 'pièce trop grosse' });
+    expect(await serveAttachment({ hub: 'portable' }, { chat: CHAT, message: MSG }, d)).toMatchObject({ error: expect.stringMatching(/pas le veilleur/) });
+  });
+});
+
+describe('les pièces écrites sur ce poste', () => {
+  let dir: string;
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'sd-pieces-')); });
+  afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+
+  test('chaque pièce lisible est écrite sous un nom sûr ; les autres sont dites', async () => {
+    const files = [{ n: 1, kind: 'image', name: 'image-1' }, { n: 2, kind: 'mail', name: '..\\..\\devis.pdf' }, { n: 3, kind: 'mail', name: 'devis.pdf' }, { n: 4, kind: 'file', name: 'export.xlsx', skip: 'fichier joint' }, { n: 5, kind: 'mail', name: 'perdu.txt' }];
+    const asked: unknown[] = [];
+    const ask = async (req: Record<string, unknown>) => {
+      asked.push(req);
+      if (req.n === undefined) return { v: 1, files };
+      if (req.n === 5) return { error: 'Graph 404 sur une pièce jointe' };
+      return { v: 1, file: { n: req.n, name: 'ignoré', type: req.n === 1 ? 'image/png' : 'application/pdf', b64: PNG.toString('base64') } };
+    };
+    const out = join(dir, 'pieces');
+    const r = await saveAttachments(ask, { chat: CHAT, message: MSG }, out);
+    expect(readdirSync(out).sort()).toEqual(['devis-2.pdf', 'devis.pdf', 'image-1.png']);
+    expect(readFileSync(join(out, 'image-1.png')).equals(PNG)).toBe(true);
+    expect(r.saved.map((s) => [s.name, s.bytes, s.type])).toEqual([['image-1.png', 7, 'image/png'], ['devis.pdf', 7, 'application/pdf'], ['devis-2.pdf', 7, 'application/pdf']]);
+    expect(r.skipped).toEqual([{ name: 'export.xlsx', why: 'fichier joint' }, { name: 'perdu.txt', why: 'Graph 404 sur une pièce jointe' }]);
+    expect(asked[0]).toEqual({ chat: CHAT, message: MSG });
+    expect(attReport(`message ${MSG}`, r)).toEqual([expect.stringContaining('image-1.png  (image/png, 1 Ko)'), expect.stringContaining('devis.pdf'), expect.stringContaining('devis-2.pdf'), 'non lu — export.xlsx : fichier joint', 'non lu — perdu.txt : Graph 404 sur une pièce jointe']);
+  });
+  test('veilleur injoignable ou réponse inattendue : dit, rien n’est écrit', async () => {
+    expect(await saveAttachments(async () => { throw new Error('poste absent'); }, { mail: 'x' }, join(dir, 'a'))).toEqual({ saved: [], skipped: [], error: 'poste absent' });
+    expect(await saveAttachments(async () => ({ v: 2 }), { mail: 'x' }, join(dir, 'b'))).toEqual({ saved: [], skipped: [], error: 'réponse inattendue' });
+    expect(readdirSync(dir)).toEqual([]);
+    expect(attReport('email', { saved: [], skipped: [] })).toEqual(['email : ni capture ni pièce jointe']);
+  });
+  test('nom de fichier et dossier', () => {
+    expect(attFileName('rapport final.pdf')).toBe('rapport final.pdf');
+    expect(attFileName('C:\\Users\\x\\a<b>:c?.txt')).toBe('a_b__c_.txt');
+    expect(attFileName('../../etc/passwd')).toBe('passwd');
+    expect(attFileName('...', 'image/jpeg')).toBe('piece.jpg');
+    expect(attFileName('CON.txt')).toBe('_CON.txt');
+    expect(attFileName('image-1', 'image/png')).toBe('image-1.png');
+    expect(attFileName('image-1', 'application/x-inconnu')).toBe('image-1');
+    expect(attFileName(`${'a'.repeat(300)}.xlsx`)).toHaveLength(120);
+    expect(attFileName(`${'a'.repeat(300)}.xlsx`).endsWith('.xlsx')).toBe(true);
+    expect(attFolder(MSG)).toBe(MSG);
+    expect(attFolder('AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0A/../x')).toMatch(/^[0-9a-f]{12}$/);
+    expect(attDir(dir, 'aaaa-1111', MSG)).toBe(join(dir, 'sessions-desk-pieces', 'aaaa-1111', MSG));
+    expect(attDir(dir, '../ailleurs', MSG)).toBe(join(dir, 'sessions-desk-pieces', 'hors-session', MSG));
+  });
+});
+
+describe('la session apprend comment lire les pièces des messages remis', () => {
+  const CMD = 'node teams-watcher.ts';
+  const wait = { sessionId: 'aaaa-1111', messageId: '1', chatId: CHAT, chatLabel: 'Camille Martin', sentAt: Date.UTC(2026, 10, 20, 9, 0), excerpt: 'Peux-tu confirmer ?' } as Wait;
+  const reply = (id: string, o: Partial<Reply> = {}): Reply => ({ id, at: Date.UTC(2026, 10, 20, 10, 0), from: 'Camille Martin', text: 'Voici', files: [], ...o });
+
+  test('seulement quand un message en porte, et pour ceux-là', () => {
+    expect(attHint(CMD, '--mail', [])).toBe('');
+    expect(attHint(undefined, '--mail', ['a'])).toBe('');
+    expect(injectionText(wait, [reply('10')], CMD)).not.toContain('attachment');
+    expect(injectionText(wait, [reply('10'), reply('11', { images: 1 }), reply('12', { files: ['export.xlsx'] })], CMD)).toContain(`« ${CMD} attachment --chat ${CHAT} --message 11,12 »`);
+    expect(mailInjectionText({ ...wait, channel: 'mail' } as Wait, [reply('AAk-1', { files: ['devis.pdf'] })], CMD)).toContain(`« ${CMD} attachment --mail AAk-1 »`);
+    expect(inboundFollowUp('Camille Martin', [reply('11', { images: 2 })], CMD, 'aaaa-1111', false, CHAT)).toContain(`attachment --chat ${CHAT} --message 11 »`);
+    expect(inboundFollowUp('Camille Martin', [reply('11', { images: 2 })], CMD, 'aaaa-1111')).not.toContain('attachment');
+  });
+  test('fil confié : le message qui porte une image collée ou un fichier est marqué', () => {
+    const withImage = convMsgFrom(message(`<p>Regarde ${img('aWQ9MQ==')}</p>`), ME)!, plain = convMsgFrom(message('<p>Bonjour</p>'), ME)!;
+    expect(withImage.att).toBe(true);
+    expect('att' in plain).toBe(false);
+    expect(convMsgFrom(message('<p>Le fichier</p>', [{ name: 'export.xlsx', contentType: 'reference' }]), ME)!.att).toBe(true);
+    const burst: ConvMsg[] = [{ ...plain, id: '20' }, { ...withImage, id: '21' }];
+    expect(linkFollowUp(CHAT, 'Camille Martin', 'oneOnOne', burst, false, CMD)).toContain(`attachment --chat ${CHAT} --message 21 »`);
+    expect(linkFollowUp(CHAT, 'Camille Martin', 'oneOnOne', [burst[0]!], false, CMD)).not.toContain('attachment');
+  });
+});

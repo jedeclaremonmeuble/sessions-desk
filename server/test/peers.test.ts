@@ -77,7 +77,7 @@ describe('routes relayées', () => {
   test('se relaie ce que le pair admet de son propriétaire à distance : les lectures de REMOTE_OK, les écritures hors de REMOTE_NEVER', () => {
     // Ce qui se relayait déjà, route par route.
     for (const op of ['commands', 'explain', 'file', 'files', 'folders', 'image', 'indicators', 'prompt-history', 'screen', 'teams-conversations', 'teams-share', 'teams-thread', 'transcript']) expect(peerRelayed('GET', op), op).toBe(true);
-    for (const op of ['ack', 'keys', 'model', 'new', 'point', 'send', 'session-folder', 'teams-digest', 'teams-graph', 'teams-link', 'teams-reply', 'teams-room', 'teams-room-icon', 'teams-seen', 'teams-wait']) expect(peerRelayed('POST', op), op).toBe(true);
+    for (const op of ['ack', 'keys', 'model', 'new', 'point', 'send', 'session-folder', 'teams-attachment', 'teams-digest', 'teams-graph', 'teams-link', 'teams-reply', 'teams-room', 'teams-room-icon', 'teams-seen', 'teams-wait']) expect(peerRelayed('POST', op), op).toBe(true);
     // Ce que la règle ajoute : les gestes d'une session, comme sur la page de son poste.
     for (const op of ['interrupt', 'mode', 'close', 'relaunch', 'handoff', 'handoff-auto', 'snooze', 'close-many', 'relaunch-many', 'send-many', 'detach', 'tags']) expect(peerRelayed('POST', op), op).toBe(true);
     for (const op of ['closed', 'find', 'detach-options', 'worktrees', 'review']) expect(peerRelayed('GET', op), op).toBe(true);
