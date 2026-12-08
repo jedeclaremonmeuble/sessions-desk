@@ -29,3 +29,5 @@ function teamsOpenLink() {}
 function businessAskBox() {}
 function businessAskLive() {}
 function businessAskPoint() {}
+// Carte d'un message remis : pas de captures ni de pièces.
+function relayPiecesBox() {}

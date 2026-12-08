@@ -1,20 +1,20 @@
 // Les routes du module « teams » hors de http.ts (teams-http.ts) : ce que `TeamsHttp.handle` répond sur un dossier
 // d'état vide, les demandes qu'il refuse sans rien lancer, et ce qu'il ne fait pas quand le module est éteint.
 // Aucun de ces cas ne lance le veilleur : il posterait pour de vrai.
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { TEAMS_ROUTES, TeamsHttp } from '../src/teams-http.ts';
+import { TEAMS_ROUTES, TeamsHttp, listPieces } from '../src/teams-http.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-teams-http-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-function make(on = true, run?: (args: string[], text: string) => Promise<string | null>, ask?: (args: string[], raw: string) => Promise<{ status: number; body: string }>): { t: TeamsHttp; changed: () => number; dir: string; notes: string[][] } {
+function make(on = true, run?: (args: string[], text: string) => Promise<string | null>, ask?: (args: string[], raw: string) => Promise<{ status: number; body: string }>, temp?: string): { t: TeamsHttp; changed: () => number; dir: string; notes: string[][] } {
   let n = 0;
   const dir = mkdtempSync(join(root, 'd-')), notes: string[][] = [];
   const t = new TeamsHttp({ dir: () => dir, on: () => on, primary: false, claude: join(dir, 'claude'), configFile: join(dir, 'config.json'),
-    folders: async () => [{ path: 'C:\\code\\depot' }], changed: () => { n++; }, notify: (a, b) => { notes.push([a, b]); }, ...(run ? { run } : {}), ...(ask ? { ask } : {}) });
+    folders: async () => [{ path: 'C:\\code\\depot' }], changed: () => { n++; }, notify: (a, b) => { notes.push([a, b]); }, ...(run ? { run } : {}), ...(ask ? { ask } : {}), ...(temp ? { temp: () => temp } : {}) });
   return { t, changed: () => n, dir, notes };
 }
 const none = new URLSearchParams();
@@ -23,7 +23,7 @@ const INVALID = { error: 'demande invalide' };
 
 describe('TeamsHttp : les routes du module teams', () => {
   test('les routes du module, et elles seules', () => {
-    expect([...TEAMS_ROUTES].sort()).toEqual(['/api/teams-attachment', '/api/teams-conversations', '/api/teams-digest', '/api/teams-graph', '/api/teams-link', '/api/teams-mandate', '/api/teams-mandates', '/api/teams-reply', '/api/teams-reply-queue', '/api/teams-room', '/api/teams-room-icon', '/api/teams-seen', '/api/teams-share', '/api/teams-thread', '/api/teams-validation-ticket', '/api/teams-wait']);
+    expect([...TEAMS_ROUTES].sort()).toEqual(['/api/teams-attachment', '/api/teams-conversations', '/api/teams-digest', '/api/teams-graph', '/api/teams-link', '/api/teams-mandate', '/api/teams-mandates', '/api/teams-pieces', '/api/teams-pieces-read', '/api/teams-reply', '/api/teams-reply-queue', '/api/teams-room', '/api/teams-room-icon', '/api/teams-seen', '/api/teams-share', '/api/teams-thread', '/api/teams-validation-ticket', '/api/teams-wait']);
   });
 
   test('lectures sur un dossier d\'état vide : liste absente, fil inconnu', async () => {
@@ -165,4 +165,56 @@ test('écran « Canaux suivis » : le veilleur relit les équipes et les canaux 
   const { t } = make(true, async (args) => { calls.push(args); return null; });
   t.listChannels();
   expect(calls).toEqual([['channels', '--save']]);
+});
+
+describe('TeamsHttp : captures et pièces d\'un message, sur sa carte', () => {
+  const SID = '0b3c1d2e-1111-4222-8333-444455556666';
+  /** Écrit ce que la commande `attachment` aurait écrit pour ce message de cette session. */
+  const put = (temp: string, msg: string, names: string[]) => {
+    const d = join(temp, 'sessions-desk-pieces', SID, msg); mkdirSync(d, { recursive: true });
+    for (const n of names) writeFileSync(join(d, n), 'x');
+  };
+
+  test('la liste suit l\'ordre des messages puis des noms ; une capture est une image ; un id douteux ne lit rien', () => {
+    const temp = mkdtempSync(join(root, 't-'));
+    put(temp, '1700000000002', ['image-10.png', 'image-2.jpg', 'devis.xlsx']);
+    put(temp, '1700000000001', ['image-1.png']);
+    const l = listPieces(temp, SID, ['1700000000001', '1700000000002', '1700000000009']);
+    expect(l.map((p) => [p.message, p.name, p.image])).toEqual([
+      ['1700000000001', 'image-1.png', true], ['1700000000002', 'devis.xlsx', false], ['1700000000002', 'image-2.jpg', true], ['1700000000002', 'image-10.png', true]]);
+    expect(l[0]!.path).toBe(join(temp, 'sessions-desk-pieces', SID, '1700000000001', 'image-1.png'));
+    expect(listPieces(temp, 'pas-une-session', ['1700000000001'])).toEqual([]);
+    expect(listPieces(temp, SID, ['..'])).toEqual([]);
+  });
+
+  test('GET /api/teams-pieces : ce qui est déjà écrit, sans lancer le veilleur', async () => {
+    const temp = mkdtempSync(join(root, 't-')), runs: string[][] = [];
+    put(temp, '1700000000003', ['image-1.png']);
+    const { t } = make(true, async (a) => { runs.push(a); return null; }, undefined, temp);
+    const r = await t.handle('/api/teams-pieces', new URLSearchParams({ session: SID, ids: '1700000000003' }), body(null));
+    expect(JSON.parse(r.body).pieces.map((p: { name: string }) => p.name)).toEqual(['image-1.png']);
+    expect(runs).toEqual([]);
+  });
+
+  test('« Afficher les pièces » : la commande attachment du veilleur, pour CETTE session, puis ce qu\'elle a écrit', async () => {
+    const temp = mkdtempSync(join(root, 't-')), runs: string[][] = [];
+    const { t } = make(true, async (a) => { runs.push(a); put(temp, '1700000000004', ['image-1.png']); return null; }, undefined, temp);
+    const r = JSON.parse((await t.readPieces(JSON.stringify({ sessionId: SID, chat: '19:abc@thread.v2', ids: ['1700000000004'] }))).body);
+    expect(runs).toEqual([['attachment', '--chat', '19:abc@thread.v2', '--message', '1700000000004', '--session', SID]]);
+    expect(r.error).toBeNull();
+    expect(r.pieces.map((p: { name: string }) => p.name)).toEqual(['image-1.png']);
+  });
+
+  test('« Afficher les pièces » : un email, une erreur du veilleur, rien d\'écrit, une demande douteuse, le module éteint', async () => {
+    const temp = mkdtempSync(join(root, 't-')), runs: string[][] = [], MAIL = 'AAMkAGI2TG93AAA=';
+    const { t } = make(true, async (a) => { runs.push(a); return a.includes('--mail') ? null : 'le veilleur n\'est pas connecté (login)'; }, undefined, temp);
+    expect(JSON.parse((await t.readPieces(JSON.stringify({ sessionId: SID, mail: true, ids: [MAIL] }))).body)).toEqual({ error: 'ni capture ni pièce lisible dans ce message', pieces: [] });
+    expect(runs.at(-1)).toEqual(['attachment', '--mail', MAIL, '--session', SID]);
+    expect(JSON.parse((await t.readPieces(JSON.stringify({ sessionId: SID, chat: '19:abc@thread.v2', ids: ['1700000000005'] }))).body).error).toBe('le veilleur n\'est pas connecté (login)');
+    const n = runs.length;
+    for (const bad of [{ sessionId: 'x', chat: '19:abc@thread.v2', ids: ['1700000000005'] }, { sessionId: SID, chat: '19:a b', ids: ['1700000000005'] }, { sessionId: SID, chat: '19:abc@thread.v2', ids: ['--out'] }, { sessionId: SID, chat: '19:abc@thread.v2', ids: [] }])
+      expect(JSON.parse((await t.readPieces(JSON.stringify(bad))).body).error).toBe('demande invalide');
+    expect(runs.length).toBe(n);
+    expect(await make(false, async () => null, undefined, temp).t.readPieces('{}')).toEqual({ status: 404, body: '{}' });
+  });
 });

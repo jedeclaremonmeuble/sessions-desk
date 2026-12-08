@@ -43,6 +43,12 @@ describe('module teams sur plusieurs postes', () => {
     // Pièces d'un message lues pour une session d'un autre poste : pareil.
     expect(REMOTE_OK.has('/api/teams-attachment')).toBe(false);
     expect(ACTIONS.has('/api/teams-attachment')).toBe(false);
+    // Pièces d'un message montrées sur sa carte : la liste se lit à distance (et se relaie) ; les faire lire au veilleur
+    // attend Microsoft, hors de la file, avec les contrôles d'origine des lectures Teams.
+    expect(REMOTE_OK.has('/api/teams-pieces')).toBe(true);
+    expect(ACTIONS.has('/api/teams-pieces')).toBe(false);
+    expect(REMOTE_OK.has('/api/teams-pieces-read')).toBe(false);
+    expect(ACTIONS.has('/api/teams-pieces-read')).toBe(false);
   });
 });
 

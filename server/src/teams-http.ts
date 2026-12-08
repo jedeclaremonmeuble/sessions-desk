@@ -5,12 +5,13 @@
 
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { T } from './i18n.ts';
 import { DeliveryKick, linkedPending, type KickSession, type KickSummary } from './teams-kick.ts';
-import { ROOM_ICONS, applyAction, conversationThread, conversationsView, dismissDigest, linkConversation, mandateJournal, markConversationSeen, moveSession, nameTicket, sessionChats, setMandate, setOwnMandate, holdReply, type SessionChat, readDigests, sessionRooms, shareWaits, unlinkConversation } from './teams-watcher.ts';
+import { ROOM_ICONS, applyAction, attDir, conversationThread, conversationsView, dismissDigest, linkConversation, mandateJournal, markConversationSeen, moveSession, nameTicket, sessionChats, setMandate, setOwnMandate, holdReply, type SessionChat, readDigests, sessionRooms, shareWaits, unlinkConversation } from './teams-watcher.ts';
 import { exists, isObjBody, nowMs, pget, psArray as arr, psString, psTruthy, readJson } from './util.ts';
 
 /** Lectures Graph qu'un autre poste demande au poste veilleur : servie hors de la file (elle attend Microsoft). */
@@ -19,9 +20,39 @@ export const TEAMS_GRAPH = '/api/teams-graph';
 export const TEAMS_ROOM = '/api/teams-room';
 /** Pièces d'un message (captures collées, pièces d'un email) lues par le poste veilleur pour une session d'un autre poste : hors de la file. */
 export const TEAMS_ATTACHMENT = '/api/teams-attachment';
+/** Captures et pièces d'un message remis à une session, déjà écrites sur ce poste (par la session ou par la page) :
+ *  leur liste, pour que la carte du message les montre. Lecture rapide (un dossier par message), dans la file. */
+export const TEAMS_PIECES = '/api/teams-pieces';
+/** « Afficher les captures » d'une carte : le veilleur les lit (Graph) et les écrit là où la session les aurait mises.
+ *  Hors de la file : il attend Microsoft. */
+export const TEAMS_PIECES_READ = '/api/teams-pieces-read';
 const GRAPH_MAX = 8 * 1024 * 1024;
+/** Une pièce écrite sur le poste, telle que la page la reçoit. */
+export interface Piece { message: string; name: string; path: string; size: number; image: boolean }
+const PIECE_SID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** Id d'un message Teams (chiffres) ; id Graph d'un email (lettres, chiffres, =+/-). */
+const PIECE_MSG = /^\d{6,20}$/, PIECE_MAIL = /^[\w=+/-]{16,600}$/;
+const PIECE_IMG = /\.(?:png|jpe?g|gif|webp|bmp)$/i;
+/** Les pièces déjà écrites pour ces messages d'une session (dossier de la commande `attachment` : attDir), dans
+ *  l'ordre des messages puis des noms (image-2 avant image-10). 20 messages, 40 pièces au plus. */
+export function listPieces(root: string, sessionId: string, ids: readonly string[]): Piece[] {
+  if (!PIECE_SID.test(sessionId)) return [];
+  const out: Piece[] = [];
+  for (const id of ids.slice(0, 20)) {
+    if (!PIECE_MSG.test(id) && !PIECE_MAIL.test(id)) continue;
+    const d = attDir(root, sessionId, id);
+    let names: string[];
+    try { names = readdirSync(d); } catch { continue; }
+    for (const name of names.sort((a, b) => a.localeCompare(b, 'fr', { numeric: true }))) {
+      const path = join(d, name);
+      try { const st = statSync(path); if (!st.isFile()) continue; out.push({ message: id, name, path, size: st.size, image: PIECE_IMG.test(name) }); } catch { continue; }
+      if (out.length >= 40) return out;
+    }
+  }
+  return out;
+}
 /** Les routes du module : refusées par le serveur quand il est éteint (404), servies par `TeamsHttp.handle` sinon. */
-export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-mandates', '/api/teams-reply-queue', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', '/api/teams-room-icon', TEAMS_GRAPH, TEAMS_ROOM, TEAMS_ATTACHMENT]);
+export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-mandates', '/api/teams-reply-queue', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', '/api/teams-room-icon', TEAMS_GRAPH, TEAMS_ROOM, TEAMS_ATTACHMENT, TEAMS_PIECES, TEAMS_PIECES_READ]);
 
 /** Ce que le serveur donne au module. */
 export interface TeamsHttpDeps {
@@ -43,6 +74,8 @@ export interface TeamsHttpDeps {
   run?: (args: string[], text: string) => Promise<string | null>;
   /** Tests : remplace une demande au veilleur qui rend sa réponse (args, demande sur stdin → statut et corps). */
   ask?: (args: string[], raw: string) => Promise<{ status: number; body: string }>;
+  /** Tests : le dossier temporaire où vont les pièces (sessions-desk-pieces) ; le vrai sinon. */
+  temp?: () => string;
 }
 
 export class TeamsHttp {
@@ -53,6 +86,8 @@ export class TeamsHttp {
   readonly #digestSends = new Set<string>();
   /** Sessions dont les fils sont en cours de renommage (« Changer l'emoji ») : même règle, un clic à la fois. */
   readonly #iconSets = new Set<string>();
+  /** Pièces en cours de lecture (session et messages) : un second clic pendant ce temps est refusé. */
+  readonly #pieceReads = new Set<string>();
   constructor(deps: TeamsHttpDeps) { this.#c = deps; }
   #dir(): string { return this.#c.dir(); }
 
@@ -104,15 +139,16 @@ export class TeamsHttp {
   }
   /** Envoi d'une réponse Teams par le veilleur. Texte sur stdin. */
   #send(chatId: string, text: string): Promise<string | null> { return this.#run(['send', chatId], text); }
-  /** Une commande du veilleur qui écrit dans Teams, attendue : sa demande sur stdin, son erreur (dernière ligne) en retour. */
-  #run(args: string[], text: string): Promise<string | null> {
+  /** Une commande du veilleur qui écrit dans Teams, attendue : sa demande sur stdin, son erreur (dernière ligne) en retour.
+   *  `late` : l'erreur dite au bout des 45 s. */
+  #run(args: string[], text: string, late = T('délai dépassé (45 s) : vérifier dans Teams avant de renvoyer', 'timed out (45 s): check in Teams before sending again')): Promise<string | null> {
     if (this.#c.run) return this.#c.run(args, text);
     const script = this.#script();
     return new Promise((done) => {
       let err = '', over = false;
       const end = (v: string | null) => { if (!over) { over = true; clearTimeout(timer); done(v); } };
       const p = spawn(process.execPath, [script, ...args], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'], env: { ...process.env, SD_CONFIG: this.#c.configFile, SD_TEAMS_WAITS_DIR: this.#dir() } });
-      const timer = setTimeout(() => { try { p.kill(); } catch { /* déjà fini */ } end(T('délai dépassé (45 s) : vérifier dans Teams avant de renvoyer', 'timed out (45 s): check in Teams before sending again')); }, 45_000);
+      const timer = setTimeout(() => { try { p.kill(); } catch { /* déjà fini */ } end(late); }, 45_000);
       p.stderr.on('data', (b: Buffer) => { if (err.length < 2000) err += b.toString('utf8'); });
       p.on('error', (e) => end(T(`veilleur injoignable : ${e.message}`, `watcher unreachable: ${e.message}`)));
       p.on('close', (code) => end(code === 0 ? null : err.trim().split(/\r?\n/).pop() || T(`échec (code ${code})`, `failed (code ${code})`)));
@@ -168,6 +204,27 @@ export class TeamsHttp {
   /** /api/teams-attachment : la liste des pièces d'un message, ou l'une d'elles, lues par le veilleur de ce poste (il a le
    *  jeton, et ne rend que ce que le message désigne) ; sa réponse, ou son erreur. */
   attachment(raw: string): Promise<{ status: number; body: string }> { return this.#ask(['attachment', '--stdin'], raw); }
+
+  /** /api/teams-pieces-read : les captures et pièces des messages d'une carte, lues par le veilleur (commande
+   *  `attachment`, celle que la session aurait lancée : même dossier) ; l'erreur éventuelle et ce qui est écrit. */
+  async readPieces(raw: string): Promise<{ status: number; body: string }> {
+    if (!this.#c.on()) return { status: 404, body: '{}' };
+    let j: unknown; try { j = JSON.parse(raw); } catch { j = null; }
+    if (!isObjBody(j)) return { status: 400, body: '{}' };
+    const sid = psString(pget(j, 'sessionId')).trim().toLowerCase(), chat = psString(pget(j, 'chat')), mail = psTruthy(pget(j, 'mail'));
+    const ids = arr(pget(j, 'ids')).map((x) => psString(x)).filter(Boolean);
+    const ok = PIECE_SID.test(sid) && ids.length > 0 && ids.length <= 20 && (mail ? ids.every((x) => PIECE_MAIL.test(x)) : chat.length <= 240 && /^[\w:@.-]+$/.test(chat) && ids.every((x) => PIECE_MSG.test(x)));
+    if (!ok) return { status: 200, body: JSON.stringify({ error: T('demande invalide', 'invalid request'), pieces: [] }) };
+    const key = `${sid}|${ids.join(',')}`;
+    if (this.#pieceReads.has(key)) return { status: 200, body: JSON.stringify({ error: T('lecture déjà en cours', 'already being read'), pieces: [] }) };
+    this.#pieceReads.add(key);
+    try {
+      const err = await this.#run(['attachment', ...(mail ? ['--mail', ids.join(',')] : ['--chat', chat, '--message', ids.join(',')]), '--session', sid], '', T('délai dépassé (45 s)', 'timed out (45 s)'));
+      const pieces = listPieces(this.#temp(), sid, ids);
+      return { status: 200, body: JSON.stringify({ error: err ?? (pieces.length ? null : T('ni capture ni pièce lisible dans ce message', 'no readable picture or file in this message')), pieces }) };
+    } finally { this.#pieceReads.delete(key); }
+  }
+  #temp(): string { return this.#c.temp ? this.#c.temp() : tmpdir(); }
 
   /** Une demande au veilleur installé, dont la réponse (JSON sur stdout) est rendue telle quelle ; 502 et son erreur sinon. */
   #ask(args: string[], raw: string): Promise<{ status: number; body: string }> {
@@ -242,6 +299,11 @@ export class TeamsHttp {
     case '/api/teams-conversations': {               // vue par conversation : tous les chats actifs, calculée à la demande
       const v = conversationsView(this.#dir(), nowMs());
       body = JSON.stringify(v ?? { at: 0, since: 0, rows: null });
+      break;
+    }
+    case TEAMS_PIECES: {                             // captures et pièces des messages d'une carte, déjà écrites sur ce poste
+      const ids = (q.get('ids') ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+      body = JSON.stringify({ pieces: listPieces(this.#temp(), (q.get('session') ?? '').trim().toLowerCase(), ids) });
       break;
     }
     case '/api/teams-thread': {                      // fil d'une conversation : derniers messages lus par le veilleur, en entier

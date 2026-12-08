@@ -73,7 +73,7 @@ import { LoopWatch } from './loop-watch.ts';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { TEAMS_ATTACHMENT, TEAMS_GRAPH, TEAMS_ROOM, TEAMS_ROUTES, TeamsHttp } from './teams-http.ts';
+import { TEAMS_ATTACHMENT, TEAMS_GRAPH, TEAMS_PIECES_READ, TEAMS_ROOM, TEAMS_ROUTES, TeamsHttp } from './teams-http.ts';
 import { TeamsWaits } from './teams-waits.ts';
 import { joinWaits } from './waits.ts';
 import { NOTION_ROUTES, NotionHttp } from './notion-http.ts';
@@ -115,7 +115,7 @@ export function vendorFile(path: string): [string, string] | null {
   return m ? [`vendor/monaco/${m[1]}`, m[2] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8'] : null;
 }
 const JSON_TYPE = 'application/json; charset=utf-8';
-export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/config/claude', '/api/config/channels', '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/notion-tasks', '/api/teams-mandates', '/api/teams-thread', '/api/teams-share', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/transcript', '/api/prompt-history', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/mcp-host', '/api/config', '/config.schema.json']);
+export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/config/claude', '/api/config/channels', '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/notion-tasks', '/api/teams-mandates', '/api/teams-thread', '/api/teams-share', '/api/teams-pieces', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/transcript', '/api/prompt-history', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/mcp-host', '/api/config', '/config.schema.json']);
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login', '/api/mcp-host/login']);
 /** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
 export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders', '/api/config/channels', '/api/config/claude', '/api/config/claude/set']);
@@ -628,11 +628,11 @@ export class Server {
     if (method === 'POST' && path !== '/api/upload' && Number(header(req, 'content-length') ?? 0) > MAX_BODY) { tooBig(req, res); return; }
     const peer = peerRoute(path);
     if (peer) { await this.#peer(req, res, peer, method, origin, remote, url); return; }
-    if (path === TEAMS_GRAPH || path === TEAMS_ROOM || path === TEAMS_ATTACHMENT) {   // lectures Teams, fil dédié ou pièces d'un message, demandés par un autre poste : hors de la file, ils attendent Microsoft
+    if (path === TEAMS_GRAPH || path === TEAMS_ROOM || path === TEAMS_ATTACHMENT || path === TEAMS_PIECES_READ) {   // lectures Teams, fil dédié ou pièces d'un message (demandés par un autre poste, ou par la carte d'un message) : hors de la file, ils attendent Microsoft
       const fromPage = origin !== undefined && (origin === this.cfg.origin || (remote && this.remoteOrigin !== null && origin === this.remoteOrigin));
       if (method !== 'POST' || !fromPage || !this.cfg.allowWrite) { req.resume(); json(res, 403, '{}'); return; }
       const raw = await readBody(req); if (raw === null) { tooBig(req, res); return; }
-      const r = path === TEAMS_ROOM ? await this.teams.room(raw) : path === TEAMS_ATTACHMENT ? await this.teams.attachment(raw) : await this.teams.graph(raw); reply(res, r.status, JSON_TYPE, r.body); return;
+      const r = path === TEAMS_ROOM ? await this.teams.room(raw) : path === TEAMS_ATTACHMENT ? await this.teams.attachment(raw) : path === TEAMS_PIECES_READ ? await this.teams.readPieces(raw) : await this.teams.graph(raw); reply(res, r.status, JSON_TYPE, r.body); return;
     }
     if (path === '/api/hook') {
       if (method === 'POST' && origin === undefined) { await this.#hook(req, res); } else { req.resume(); json(res, 403, '{}'); }
@@ -1018,7 +1018,9 @@ export class Server {
     if (!GUID.test(id)) return null;
     // Session inconnue du cache : lue seulement si son transcript existe (un identifiant inventé n'entre pas au cache).
     const tempDir = process.env.TEMP || tmpdir(), m = this.d.metaCache.has(id) || this.d.findTranscript(id) ? this.d.meta(id) : null;
-    const dirs = [m?.wt, m?.cwd].filter((d): d is string => !!d);
+    // Captures et pièces des messages Teams ou email remis à la session (commande `attachment` du veilleur).
+    // Dossier absent : resolveFile l'écarte.
+    const dirs = [m?.wt, m?.cwd, join(tmpdir(), 'sessions-desk-pieces', id)].filter((d): d is string => !!d);
     return { dirs: [...new Set([...dirs, ...await scratchpads(tempDir, id, parseHints(q.get('hints')))])], tempDir, claudeDir: this.cfg.claude, known: this.#indicatorReader.known(id) };
   }
   /** `/api/files?id=…&names=a%0Ab&hints=6d193f22` : ceux des noms (un par ligne) qui désignent un fichier de la session,

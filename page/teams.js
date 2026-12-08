@@ -823,3 +823,51 @@ async function openMandates() {
   });
 }
 $('mandatesbtn').onclick = () => { void openMandates(); };
+
+// ── Captures et pièces d'un message remis à une session ──
+// La carte d'un message Teams ou email montre ce qu'il porte, dès que c'est écrit sur le poste de la session (par la
+// session elle-même, commande `attachment` du veilleur, ou par « Afficher les pièces » ici) : les captures en vignettes,
+// les autres pièces en liens. Rien d'écrit encore : le bouton les fait lire par le veilleur, au même endroit.
+const piecesSeen = new Map();   // poste|session|messages → { at, pieces, busy } : la conversation se redessine à chaque lecture
+function relayPiecesBox(d, pc) {
+  const c = conv; if (!c || !c.id) return;
+  const key = (c.machine || '') + '|' + c.id + '|' + (pc.mail ? 'mail:' : pc.chat + ':') + pc.ids.join(',');
+  const box = el('div', 'rpieces'); box.dataset.key = key; d.append(box);
+  const hit = piecesSeen.get(key);
+  if (hit && hit.pieces) piecesDraw(box, c, pc, hit);
+  // Encore rien : relu de temps en temps, la session peut les lire entre-temps.
+  if (!hit || (!hit.busy && !(hit.pieces && hit.pieces.length) && Date.now() - hit.at > 20000)) void piecesLoad(c, pc, key);
+}
+async function piecesLoad(c, pc, key, read) {
+  const was = piecesSeen.get(key) || {};
+  piecesSeen.set(key, { ...was, at: Date.now(), busy: true });
+  let v = { pieces: was.pieces || [] }, err = null;
+  try {
+    const r = read
+      ? await fetch(sx(c, '/api/teams-pieces-read'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ sessionId: c.id, chat: pc.chat, mail: pc.mail, ids: pc.ids }) })
+      : await fetch(sx(c, '/api/teams-pieces?session=' + encodeURIComponent(c.id) + '&ids=' + encodeURIComponent(pc.ids.join(','))), { cache:'no-store' });
+    const j = r.ok ? await r.json() : { error: 'HTTP ' + r.status };
+    if (Array.isArray(j.pieces)) v = { pieces: j.pieces }; err = j.error || null;
+  } catch { err = T('serveur injoignable', 'server unreachable'); }
+  const now = { at: Date.now(), pieces: v.pieces, busy: false, ...(read && err ? { err } : {}) };
+  piecesSeen.set(key, now);
+  if (read && err) say(T('pièces non lues : ', 'attachments not read: ') + err);
+  for (const b of document.querySelectorAll('.rpieces')) if (b.dataset.key === key) piecesDraw(b, c, pc, now);
+}
+function piecesDraw(box, c, pc, v) {
+  box.replaceChildren();
+  const ps = v.pieces || [], imgs = imageFigures(ps.filter(p => p.image).map(p => p.path));
+  if (imgs) box.append(imgs);
+  const files = ps.filter(p => !p.image);
+  if (files.length) withFiles({ sessionId: c.id, machine: c.machine }, '', () => {
+    for (const f of files) { const r = el('div', 'rpfile'); r.title = f.path; r.append('📎 ', fileCode(f.path, f.name)); box.append(r); }
+  });
+  if (ps.length) return;
+  if (v.busy) { box.append(el('div', 'rpnote', T('lecture des pièces…', 'reading the attachments…'))); return; }
+  if (!canWrite) return;
+  const b = el('button', 'quick', T('🖼 Afficher les pièces du message', '🖼 Show the message’s attachments'));
+  b.title = v.err || T('Le veilleur Teams les lit et les écrit sur le poste de la session, là où elle les aurait mises', 'The Teams watcher reads them and writes them on the session’s machine, where the session would have put them');
+  b.onclick = () => { b.disabled = true; b.textContent = T('lecture des pièces…', 'reading the attachments…'); void piecesLoad(c, pc, box.dataset.key, true); };
+  box.append(b);
+  if (v.err) box.append(el('div', 'rpnote', v.err));
+}

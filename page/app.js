@@ -12101,8 +12101,10 @@ function imagePaths(text) {
 }
 const imgUrl = p => sx(conv && conv.machine ? { machine: conv.machine } : null, '/api/image?path=' + encodeURIComponent(p));   // image citée par une session d'un autre poste : lue là-bas
 const imgBad = new Set();   // illisibles (capture purgée…) : plus redessinées, sinon chaque lecture ferait sauter la liste
-function convImages(text) {
-  const paths = imagePaths(text).filter(p => !imgBad.has(p)); if (!paths.length) return null;
+function convImages(text) { return imageFigures(imagePaths(text)); }
+// Vignettes de ces images (chemins absolus), un clic les agrandit ; null s'il n'y en a aucune de lisible.
+function imageFigures(list) {
+  const paths = list.filter(p => !imgBad.has(p)); if (!paths.length) return null;
   const w = el('div', 'cimgs');
   for (const p of paths) {
     const f = el('figure', 'cimg'), img = el('img'), name = p.split(/[\\/]/).pop();
@@ -12629,6 +12631,14 @@ function relayMsg(t) {
   }) : [];
   if (own) msgs.unshift(own);
   return { title, ctx, msgs, rest };
+}
+// Les messages d'une remise qui portent une capture ou une pièce : la veille donne à la session la commande qui les lit
+// (« … attachment --chat <chatId> --message <id>,<id> » ou « … attachment --mail <id> »). PURE (testée) : { chat, mail,
+// ids } ou null — de quoi les montrer sur la carte (relayPiecesBox, module teams).
+function relayPieces(rest) {
+  const x = /\battachment (?:--chat (\S+) --message|(--mail)) ([^\s»]+)/u.exec(String(rest == null ? '' : rest));
+  const ids = x ? x[3].split(',').filter(Boolean).slice(0, 20) : [];
+  return ids.length ? { chat: x[1] || '', mail: !!x[2], ids } : null;
 }
 // Message tapé par une AUTRE SESSION (commande `sd`, sd.ts : « 📨 Session « titre » (début d'identifiant[@poste]) :
 // texte », le tout sur une ligne). Claude Code en range souvent une partie dans un bloc <pasted_content> (coupé au
@@ -13221,6 +13231,7 @@ function relayDraw(d, og, when, raw) {
     d.append(b);
   }
   const imgs = convImages(r.msgs.map(g => g.text).join(' ')); if (imgs) d.append(imgs);
+  const pc = relayPieces(r.rest); if (pc) relayPiecesBox(d, pc);
   if (r.rest) { const k = el('details', 'rrest'); k.append(el('summary', null, T('Consigne transmise à Claude', 'Instructions passed to Claude')), el('pre', null, r.rest)); d.append(k); }
   const k = el('details', 'rrest'); k.append(el('summary', null, T('Texte brut', 'Raw text')), el('pre', null, raw)); d.append(k);
 }
