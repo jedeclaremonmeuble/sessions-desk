@@ -16,9 +16,9 @@ type Row = { hd: string; kind: string; since: number; why: string; pill?: string
 type Given = { at: number; hd: string; order: string; value: string; text: string; adopt: boolean; answers: unknown; said: string; src: string };
 type Fns = { inboxOf: (items: unknown[] | null, now: number) => { mine: Row[]; moving: Row[]; others: Row[]; rest: Row[] };
   givenRows: (given: unknown[] | null, runs: unknown[] | null, now: number) => Given[]; givenLine: (x: unknown) => { head: string; more: string };
-  originText: (r: unknown, now: number) => string };
-const fns = new Function(konst('ago') + konst('TODO_ORDER') + konst('GIVEN_RUN') + konst('GIVEN_FR') + ['inboxOf', 'givenRows', 'givenLine', 'originText'].map(grab).join('\n')
-  + '\nreturn { inboxOf, givenRows, givenLine, originText };')() as Fns;
+  originText: (r: unknown, now: number) => string; inboxSession: (it: unknown) => string | null };
+const fns = new Function(konst('ago') + konst('TODO_ORDER') + konst('GIVEN_RUN') + konst('GIVEN_FR') + ['inboxOf', 'givenRows', 'givenLine', 'originText', 'inboxSession'].map(grab).join('\n')
+  + '\nreturn { inboxOf, givenRows, givenLine, originText, inboxSession };')() as Fns;
 
 const NOW = Date.UTC(2026, 10, 25, 9, 0, 0), MIN = 60000, HOUR = 60 * MIN;
 const item = (hd: string, o: Record<string, unknown> = {}, run: Record<string, unknown> = {}) => ({ kind: 'run', key: 'hd:' + hd, since: NOW - HOUR, run: { hd, at: NOW - 2 * HOUR, view: { ball: 'none' }, ...run }, ...o });
@@ -107,5 +107,16 @@ describe('originText : qui a fait la demande, et depuis quand', () => {
     expect(fns.originText({ requester: 'MARTIN Camille', askedAt: null }, NOW)).toBe('demandée par MARTIN Camille');
     expect(fns.originText({ requester: null, askedAt: NOW - 3 * HOUR }, NOW)).toBe('demandée il y a 3 h 00');
     for (const r of [{}, null, { requester: '', askedAt: 0 }]) expect(fns.originText(r, NOW)).toBe('');
+  });
+});
+
+describe('inboxSession : la session qui traite la demande, pour le bouton de la ligne', () => {
+  test('sujet repris ou cadrage mené dans une session ouverte : son identifiant', () => {
+    expect(fns.inboxSession(item('1', { carried: { kind: 'resumed', text: '↪ Reprise en session', sid: 's-1' } }))).toBe('s-1');
+  });
+  test('rien sans session : demande ordinaire, ou session de cadrage lancée mais pas encore listée', () => {
+    expect(fns.inboxSession(item('1'))).toBeNull();
+    expect(fns.inboxSession(item('1', { carried: { kind: 'resumed', text: '⏳', sid: 's-1', starting: true } }))).toBeNull();
+    expect(fns.inboxSession(null)).toBeNull();
   });
 });
