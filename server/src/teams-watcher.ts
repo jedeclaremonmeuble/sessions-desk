@@ -4153,7 +4153,9 @@ export type AttTarget = { kind: 'chat'; chatId: string; message: string } | { ki
 export interface AttRef { n: number; kind: 'image' | 'file' | 'mail'; name: string; size?: number; /** Pourquoi elle ne se lit pas. */ skip?: string }
 /** La même, avec de quoi la lire : jamais rendu à un autre poste. */
 interface AttItem extends AttRef { scope: AttScope; path: string; /** Autres adresses du même fichier, essayées quand la première est refusée. */ alt?: string[] }
-export interface AttFile { n: number; name: string; type: string | null; b64: string }
+export interface AttFile { n: number; name: string; type: string | null; b64: string; /** Fichier joint : l'adresse qui l'a rendu, et celles que Graph a refusées avant elle. */ via?: string }
+/** L'adresse d'un fichier joint, dite en clair : par où il a été lu. Pur. */
+export const fileVia = (path: string): string => (path.startsWith('/shares/') ? 'adresse de partage' : path.startsWith('/users/') ? 'OneDrive de son expéditeur' : path.startsWith('/groups/') ? 'lecteur de son équipe' : path.startsWith('/sites/') ? 'site SharePoint' : 'adresse inconnue');
 export type AttAnswer = { v: 1; files: AttRef[] } | { v: 1; file: AttFile };
 export interface AttDeps {
   json: <T>(scope: AttScope, path: string) => Promise<T>;
@@ -4238,13 +4240,18 @@ export async function serveAttachment(cfg: Pick<WatcherConfig, 'hub'> & { files?
     if (it.skip) return { error: it.skip };
     // Un fichier joint a plusieurs adresses : la suivante n'est essayée que sur un refus de Graph (droit, chemin), jamais sur une pièce trop grosse.
     const paths = [it.path, ...(it.alt ?? [])];
-    let got: { data: Buffer; type: string | null } | undefined;
+    let got: { data: Buffer; type: string | null } | undefined, used = it.path;
+    const refused: string[] = [];
     for (const [i, p] of paths.entries()) {
-      try { got = await deps.bytes(it.scope, p, max); break; }
-      catch (e) { if (i === paths.length - 1 || typeof (e as { status?: unknown }).status !== 'number') throw e; }
+      try { got = await deps.bytes(it.scope, p, max); used = p; break; }
+      catch (e) {
+        const st = (e as { status?: unknown }).status;
+        if (i === paths.length - 1 || typeof st !== 'number') throw e;
+        refused.push(`${fileVia(p)} refusée, ${st}`);
+      }
     }
     const { data, type } = got!;
-    return { v: 1, file: { n: it.n, name: it.name, type, b64: data.toString('base64') } };
+    return { v: 1, file: { n: it.n, name: it.name, type, b64: data.toString('base64'), ...(it.kind === 'file' ? { via: fileVia(used) + (refused.length ? ` (${refused.join(' ; ')})` : '') } : {}) } };
   } catch (e) { return { error: String((e as Error).message) }; }
 }
 const ATT_EXT: Record<string, string> = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp', 'image/bmp': '.bmp', 'image/svg+xml': '.svg' };
@@ -4257,7 +4264,7 @@ export function attFileName(name: string, type: string | null = null): string {
   return /\.[A-Za-z0-9]{1,8}$/.test(s) ? s : s + (ATT_EXT[(type ?? '').toLowerCase()] ?? '');
 }
 const mo = (n: number): string => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1).replace('.', ',')} Mo` : `${Math.max(1, Math.round(n / 1024))} Ko`);
-export interface AttSaved { saved: { name: string; path: string; bytes: number; type: string | null }[]; skipped: { name: string; why: string }[]; error?: string }
+export interface AttSaved { saved: { name: string; path: string; bytes: number; type: string | null; /** Fichier joint : par où il a été lu. */ via?: string }[]; skipped: { name: string; why: string }[]; error?: string }
 /** Les pièces d'UN message écrites dans `outDir`. `ask` : le veilleur d'ici (`serveAttachment`) ou celui d'un autre poste. */
 export async function saveAttachments(ask: (req: Record<string, unknown>) => Promise<unknown>, target: { chat?: string; mail?: string; message?: string }, outDir: string): Promise<AttSaved> {
   const res: AttSaved = { saved: [], skipped: [] };
@@ -4276,7 +4283,7 @@ export async function saveAttachments(ask: (req: Record<string, unknown>) => Pro
     let name = attFileName(f.name, type);
     for (let k = 2; used.has(name.toLowerCase()); k++) name = attFileName(f.name, type).replace(/(\.[^.]*)?$/, (ext) => `-${k}${ext}`);
     used.add(name.toLowerCase());
-    try { mkdirSync(outDir, { recursive: true }); writeFileSync(join(outDir, name), data); res.saved.push({ name, path: join(outDir, name), bytes: data.length, type }); }
+    try { mkdirSync(outDir, { recursive: true }); writeFileSync(join(outDir, name), data); res.saved.push({ name, path: join(outDir, name), bytes: data.length, type, ...(typeof got.file.via === 'string' && got.file.via ? { via: clip(got.file.via, 200) } : {}) }); }
     catch (e) { res.skipped.push({ name: f.name, why: `écriture impossible : ${String((e as Error).message)}` }); }
   }
   return res;
@@ -4285,7 +4292,7 @@ export async function saveAttachments(ask: (req: Record<string, unknown>) => Pro
 export function attReport(label: string, r: AttSaved): string[] {
   if (r.error) return [`${label} : ${r.error}`];
   if (!r.saved.length && !r.skipped.length) return [`${label} : ni capture ni pièce jointe`];
-  return [...r.saved.map((s) => `${s.path}  (${s.type ?? 'type inconnu'}, ${mo(s.bytes)})`), ...r.skipped.map((s) => `non lu — ${s.name} : ${s.why}`)];
+  return [...r.saved.map((s) => `${s.path}  (${s.type ?? 'type inconnu'}, ${mo(s.bytes)}${s.via ? `, lu par : ${s.via}` : ''})`), ...r.skipped.map((s) => `non lu — ${s.name} : ${s.why}`)];
 }
 /** Dossier où vont les pièces d'un message : un par session et par message, hors de tout dépôt. Pur. */
 export const attDir = (root: string, sessionId: string, target: string): string => join(root, 'sessions-desk-pieces', safeSid(sessionId) ? sessionId : 'hors-session', attFolder(target));
