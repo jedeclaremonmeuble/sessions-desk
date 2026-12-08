@@ -66,6 +66,8 @@ export interface Config {
   peers: string[];
   /** Les autres postes du propriétaire vus sur le tailnet s'y ajoutent d'eux-mêmes (peers.ts, `setDiscovered`). */
   peerDiscovery: boolean;
+  /** Le dialogue de reprise sous un autre compte validé par le serveur (`autoAccountCopy`, account-copy.ts). */
+  autoAccountCopy: boolean;
   /** config.json illisible : le message (affiché par la page). */
   configError: string | null;
   /** config.json lu mais pas conforme au schéma : une ligne par réglage ignoré (affiché par la page). */
@@ -106,7 +108,7 @@ export function restartKeys(s: Settings): Record<string, string> {
 export function applySettings(cfg: Config, s: Settings): void {
   if (s.error) { cfg.configError = s.error; cfg.configErrorKept = true; return; }
   cfg.configError = null; cfg.configErrorKept = false; cfg.configWarnings = s.warnings;
-  cfg.ui = s.ui; cfg.editor = s.editor; cfg.tagVocab = s.tagVocab; cfg.newFolders = s.newFolders; cfg.newAccounts = s.newAccounts; cfg.newStarters = s.newStarters; cfg.autoLaunch = s.autoLaunch; cfg.autoClose = s.autoClose; cfg.autoReopen = s.autoReopen;
+  cfg.ui = s.ui; cfg.editor = s.editor; cfg.tagVocab = s.tagVocab; cfg.newFolders = s.newFolders; cfg.newAccounts = s.newAccounts; cfg.newStarters = s.newStarters; cfg.autoLaunch = s.autoLaunch; cfg.autoClose = s.autoClose; cfg.autoReopen = s.autoReopen; cfg.autoAccountCopy = s.autoAccountCopy;
   cfg.modules = { ...cfg.modules, logos: s.modules.logos, tickets: s.modules.tickets, team: s.modules.team, events: s.modules.events, push: s.modules.push, connections: s.modules.connections, aidlc: s.modules.aidlc, flags: s.modules.flags, tracking: s.modules.tracking, search: s.modules.search };
   if (cfg.modules.launcher && s.modules.launcher) cfg.modules.launcher = { ...cfg.modules.launcher, abandonReasons: s.modules.launcher.abandonReasons, takeoverNote: s.modules.launcher.takeoverNote };
   if (!cfg.pinned.claudeArgs) cfg.claudeArgs = s.claudeArgs;
@@ -204,6 +206,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env, 
     newStarters: settings.newStarters,
     peers: settings.peers,
     peerDiscovery: settings.peerDiscovery,
+    autoAccountCopy: settings.autoAccountCopy,
     configError: settings.error,
     configWarnings: settings.warnings,
     configErrorKept: false,

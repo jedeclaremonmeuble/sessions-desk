@@ -1744,6 +1744,10 @@
         }
       }
     },
+    "autoAccountCopy": {
+      "description": "A session continued under another account than the one it started on (a restart after an account switch): the main server answers Claude Code's dialog by itself, continuing in a copy under the current account. That copy shares the conversation's history with that account. Off by default: the page shows the dialog and you answer it.",
+      "type": "boolean"
+    },
     "peerDiscovery": {
       "description": "Your other machines connected to the tailnet (same Tailscale user) that run this server join the list by themselves, without being named in peers. Off by default: it lets this machine act on every one of them.",
       "type": "boolean"

@@ -44,6 +44,9 @@
 //   ["<chemin absolu du programme>", "--goto", "{path}"]. Absente : pas de bouton. Voir parseEditor.
 // - peers : ["autre-poste"] — noms, sur le tailnet, de tes autres postes qui font tourner ce serveur : leurs sessions
 //   s'ajoutent à la liste de celui-ci (peers.ts). Absente : rien ne change.
+// - autoAccountCopy : true — une session reprise sous un autre compte que celui où elle a commencé (relance après un
+//   changement de compte) : le serveur valide seul le dialogue de Claude Code qui le demande (account-copy.ts).
+//   Absent ou false : la page le montre et l'utilisateur y répond.
 // - peerDiscovery : true — tes autres postes connectés au tailnet (même utilisateur Tailscale) qui font tourner ce
 //   serveur s'y ajoutent d'eux-mêmes, sans les nommer dans `peers`. Absente ou false : seuls ceux de `peers`.
 // - newSession.folders : dossiers TOUJOURS proposés par le formulaire « Nouvelle session », même sans session récente
@@ -569,12 +572,14 @@ export interface Settings { modules: Modules; ui: UiConfig; claudeArgs: string; 
   peers: string[];
   /** Découverte des autres postes du propriétaire sur le tailnet (relay.ts, `parseMachines`). */
   peerDiscovery: boolean;
+  /** Le dialogue de reprise sous un autre compte validé par le serveur (account-copy.ts). */
+  autoAccountCopy: boolean;
   /** Fichier présent mais illisible (JSON invalide) : le message, avec la position. null : lu, ou absent. */
   error: string | null;
   /** Lu, mais pas conforme au schéma (config.schema.json) : une ligne par réglage ignoré ou refusé. */
   warnings: string[] }
 export function loadSettings(file: string, env: PathEnv): Settings {
-  const none = (error: string | null): Settings => ({ modules: { ...NO_MODULES }, ui: { ...NO_UI }, claudeArgs: '', editor: null, delays: {}, tagVocab: { domaines: [], outils: [] }, autoLaunch: parseAutoLaunch(null), autoClose: parseAutoClose(null), autoReopen: parseAutoReopen(null), newFolders: [], newAccounts: [], newStarters: null, peers: [], peerDiscovery: false, error, warnings: [] });
+  const none = (error: string | null): Settings => ({ modules: { ...NO_MODULES }, ui: { ...NO_UI }, claudeArgs: '', editor: null, delays: {}, tagVocab: { domaines: [], outils: [] }, autoLaunch: parseAutoLaunch(null), autoClose: parseAutoClose(null), autoReopen: parseAutoReopen(null), newFolders: [], newAccounts: [], newStarters: null, peers: [], peerDiscovery: false, autoAccountCopy: false, error, warnings: [] });
   let text: string;
   try { text = readFileSync(file, 'utf8'); } catch { return none(null); }   // absent : rien d'allumé, ce n'est pas une erreur
   let raw: unknown;
@@ -582,7 +587,7 @@ export function loadSettings(file: string, env: PathEnv): Settings {
   try { raw = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text); } catch (e) { return none(`${file} : ${(e as Error).message}`); }
   const ts = parseTailscale(raw, env);
   const modules = parseModules(raw, env), peers = parsePeers(raw), peerDiscovery = obj(raw)?.peerDiscovery === true;
-  return { modules, ui: parseUi(raw, env), claudeArgs: parseClaudeArgs(raw), editor: parseEditor(raw, env), delays: parseDelays(raw), tagVocab: parseTagVocab(raw), autoLaunch: parseAutoLaunch(raw), autoClose: parseAutoClose(raw), autoReopen: parseAutoReopen(raw), newFolders: parseNewSessionFolders(raw, env), newAccounts: parseNewSessionAccounts(raw, env), newStarters: parseStarters(obj(obj(raw)?.newSession)?.starters), peers, peerDiscovery, error: null, warnings: [...configWarnings(raw), ...moduleWarnings(modules, { peers, peerDiscovery })], ...(ts !== undefined ? { tailscaleExe: ts } : {}) };
+  return { modules, ui: parseUi(raw, env), claudeArgs: parseClaudeArgs(raw), editor: parseEditor(raw, env), delays: parseDelays(raw), tagVocab: parseTagVocab(raw), autoLaunch: parseAutoLaunch(raw), autoClose: parseAutoClose(raw), autoReopen: parseAutoReopen(raw), newFolders: parseNewSessionFolders(raw, env), newAccounts: parseNewSessionAccounts(raw, env), newStarters: parseStarters(obj(obj(raw)?.newSession)?.starters), peers, peerDiscovery, autoAccountCopy: obj(raw)?.autoAccountCopy === true, error: null, warnings: [...configWarnings(raw), ...moduleWarnings(modules, { peers, peerDiscovery })], ...(ts !== undefined ? { tailscaleExe: ts } : {}) };
 }
 /** Modules allumés qui en attendent un autre pour bien faire. `net` : les autres postes que ce poste lit. PURE. */
 export function moduleWarnings(m: Modules, net: { peers: string[]; peerDiscovery: boolean } = { peers: [], peerDiscovery: true }): string[] {

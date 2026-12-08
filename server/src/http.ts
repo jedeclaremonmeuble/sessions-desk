@@ -30,6 +30,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Actions } from './actions.ts';
 import { RelaunchLater } from './relaunch-later.ts';
+import { AccountCopy } from './account-copy.ts';
 import { Reports } from './report-back.ts';
 import { DELEGATION_MAX, delegationNotice, delegationRefusal } from './delegation.ts';
 import { Snoozes, snoozeUntil } from './snooze.ts';
@@ -301,6 +302,8 @@ export class Server {
   onStop: (() => void) | null = null;
   /** Sessions à relancer à la fin de leur tour (relaunch-later.ts). */
   readonly later: RelaunchLater;
+  /** Dialogue de reprise sous un autre compte, validé par le serveur (account-copy.ts, réglage autoAccountCopy). */
+  readonly accountCopy: AccountCopy;
   readonly reports: Reports;
   /** Sessions remises à plus tard (snooze.ts). */
   readonly snoozes: Snoozes;
@@ -320,6 +323,11 @@ export class Server {
     this.watch.close = (pid) => this.actions.close(pid, false);
     this.watch.reopen = (ids) => this.actions.reopenMany(ids);
     this.later = new RelaunchLater(d.sf('sessions-dashboard-relaunch-later.json'));
+    this.accountCopy = new AccountCopy({
+      read: async (pid) => { try { const s: unknown = await d.driver.call('read', { pid }); return typeof s === 'string' ? s : null; } catch { return null; } },
+      press: async (pid, key) => { try { return (await d.driver.call('sendKeys', { pid, items: ['\u0001' + key] })) === 0; } catch { return false; } },
+      log: (o) => { try { addContent(this.actions.sentLog, JSON.stringify({ at: nowMs(), ...o })); } catch { /* journal seulement */ } },
+    });
     this.snoozes = new Snoozes(d.sf('sessions-dashboard-snooze.json')); this.watch.snoozes = this.snoozes;
     this.push = new Push(d.sf('sessions-dashboard-push.json'), (label, why) => this.watch.note('event', T(`Notification poussée vers « ${label} » en échec`, `Push notification to “${label}” failed`), why));
     this.watch.later = this.later; this.watch.relaunch = (pid) => this.actions.relaunchMany([pid]); this.watch.closeQuota = (pid) => this.actions.closeQuotaDialog(pid);
@@ -1087,6 +1095,8 @@ export class Server {
           if (!this.cfg.noBackground && now - lastWatch >= 2000) {
             lastWatch = now; setPhase('veille'); lw.step('veille');
             try { await this.watch.tick(st as never); } catch { /* idem */ }
+            // Réglage `autoAccountCopy` : le dialogue de reprise sous un autre compte, validé seul (account-copy.ts).
+            if (this.cfg.primary && this.cfg.allowWrite && this.cfg.autoAccountCopy) try { await this.accountCopy.tick((st as { sessions: never[] }).sessions, now); } catch (e) { this.logError(`reprise sous un autre compte : ${(e as Error).message}`); }
             if (this.cfg.primary) try { this.worktrees.tick((st as { sessions: never[] }).sessions); } catch { /* idem */ }   // passe détachée (worktrees.ts), principal seulement
             lw.step('passation');
             if (this.cfg.primary) try { await this.handoffs.tick((st as { sessions: never[] }).sessions); } catch (e) { this.logError(`passation : ${(e as Error).message}`); }
