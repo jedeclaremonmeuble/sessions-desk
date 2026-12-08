@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { PROTECTED } from '../src/config-edit.ts';
 import {
-  ATT_LIST_MAX, ATT_RELAY_MAX, defaultConfig, filePaths, loginScope, sharePath, attDir, attFileName, attFolder, attHint, attMessagePath, attReport, attTarget, convMsgFrom, inboundFollowUp, injectionText, linkFollowUp, mailAttachments,
+  ATT_LIST_MAX, ATT_RELAY_MAX, fileVia, defaultConfig, filePaths, loginScope, sharePath, attDir, attFileName, attFolder, attHint, attMessagePath, attReport, attTarget, convMsgFrom, inboundFollowUp, injectionText, linkFollowUp, mailAttachments,
   mailInjectionText, pastedIds, saveAttachments, serveAttachment, teamsAttachments,
   type AttDeps, type AttScope, type ConvMsg, type GraphMessage, type Reply, type Wait,
 } from '../src/teams-watcher.ts';
@@ -114,10 +114,15 @@ describe('les fichiers joints à un message Teams (réglage files)', () => {
       return { r, tried };
     };
     const refused = (status: number) => Object.assign(new Error(`Graph ${status} sur une pièce jointe`), { status });
-    expect((await run(() => null)).tried).toEqual(['file shares']);
+    const first = await run(() => null);
+    expect(first.tried).toEqual(['file shares']);
+    expect(first.r).toMatchObject({ file: { via: 'adresse de partage' } });
     const second = await run((p) => (p.startsWith('/shares/') ? refused(403) : null));
     expect(second.tried).toEqual(['file shares', 'file groups']);
-    expect(second.r).toMatchObject({ file: { name: 'devis.pdf', type: 'application/pdf' } });
+    expect(second.r).toMatchObject({ file: { name: 'devis.pdf', type: 'application/pdf', via: 'lecteur de son équipe (adresse de partage refusée, 403)' } });
+    const third = await run((p) => (p.startsWith('/sites/') ? null : refused(p.startsWith('/shares/') ? 403 : 404)));
+    expect(third.r).toMatchObject({ file: { via: 'site SharePoint (adresse de partage refusée, 403 ; lecteur de son équipe refusée, 404)' } });
+    expect(fileVia(filePaths({ kind: 'chat', chatId: CHAT, message: MSG }, 'https://contoso-my.sharepoint.com/personal/c/Documents/a/b.pdf', CAMILLE)![1]!)).toBe('OneDrive de son expéditeur');
     const none = await run(() => refused(404));
     expect(none.tried).toEqual(['file shares', 'file groups', 'file sites']);
     expect(none.r).toEqual({ error: 'Graph 404 sur une pièce jointe' });
@@ -168,7 +173,7 @@ describe('les pièces écrites sur ce poste', () => {
       asked.push(req);
       if (req.n === undefined) return { v: 1, files };
       if (req.n === 5) return { error: 'Graph 404 sur une pièce jointe' };
-      return { v: 1, file: { n: req.n, name: 'ignoré', type: req.n === 1 ? 'image/png' : 'application/pdf', b64: PNG.toString('base64') } };
+      return { v: 1, file: { n: req.n, name: 'ignoré', type: req.n === 1 ? 'image/png' : 'application/pdf', b64: PNG.toString('base64'), ...(req.n === 3 ? { via: 'lecteur de son équipe (adresse de partage refusée, 403)' } : {}) } };
     };
     const out = join(dir, 'pieces');
     const r = await saveAttachments(ask, { chat: CHAT, message: MSG }, out);
@@ -177,7 +182,7 @@ describe('les pièces écrites sur ce poste', () => {
     expect(r.saved.map((s) => [s.name, s.bytes, s.type])).toEqual([['image-1.png', 7, 'image/png'], ['devis.pdf', 7, 'application/pdf'], ['devis-2.pdf', 7, 'application/pdf']]);
     expect(r.skipped).toEqual([{ name: 'export.xlsx', why: 'fichier joint' }, { name: 'perdu.txt', why: 'Graph 404 sur une pièce jointe' }]);
     expect(asked[0]).toEqual({ chat: CHAT, message: MSG });
-    expect(attReport(`message ${MSG}`, r)).toEqual([expect.stringContaining('image-1.png  (image/png, 1 Ko)'), expect.stringContaining('devis.pdf'), expect.stringContaining('devis-2.pdf'), 'non lu — export.xlsx : fichier joint', 'non lu — perdu.txt : Graph 404 sur une pièce jointe']);
+    expect(attReport(`message ${MSG}`, r)).toEqual([expect.stringContaining('image-1.png  (image/png, 1 Ko)'), `${join(out, 'devis.pdf')}  (application/pdf, 1 Ko)`, `${join(out, 'devis-2.pdf')}  (application/pdf, 1 Ko, lu par : lecteur de son équipe (adresse de partage refusée, 403))`, 'non lu — export.xlsx : fichier joint', 'non lu — perdu.txt : Graph 404 sur une pièce jointe']);
   });
   test('veilleur injoignable ou réponse inattendue : dit, rien n’est écrit', async () => {
     expect(await saveAttachments(async () => { throw new Error('poste absent'); }, { mail: 'x' }, join(dir, 'a'))).toEqual({ saved: [], skipped: [], error: 'poste absent' });
