@@ -1117,7 +1117,7 @@ function signalsNow() {
     ((data && data.peers) || []).filter(Boolean).map(p => ({ name: p.name, ok: p.ok, at: p.at, error: p.error, since: p.since, n: (p.sessions || []).length })), claudeNow());
   // Les versions de ce poste se rangent après la santé et la production, avant la CI et les connexions.
   const srv = data && data.server, peerSrv = p => (p.ok ? p.host : p.last && p.last.host) || {};
-  const vers = versionCells({ launcher: launcherOff() ? null : data && data.launcherVersion,
+  const vers = versionCells({ launcher: launcherOff() ? null : data && hostOf({ machine: data.launcherHost }, data).launcherVersion,
     desk: srv && srv.version ? { version: srv.version, commit: srv.commit, deployedAt: srv.deployedAt,
       peers: ((data && data.peers) || []).filter(p => p && p.name).map(p => { const s = peerSrv(p).server || {}; return { name: p.name, ok: !!p.ok, version: s.version || '', deployedAt: s.deployedAt }; }) } : null }, Date.now() - skew);
   if (!vers.length) return v;

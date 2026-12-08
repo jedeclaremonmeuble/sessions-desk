@@ -394,6 +394,17 @@ discoverable). The state then carries `modules.launcher: true` and `launcherHost
 (`page-modules.ts`): the page reads and commands that machine's launcher through the relay (`PEER_DEEP`, "Remote" in
 the module table). The chaining modes (`/api/launcher/mode`) are changed on the launcher's machine only.
 
+Page side (`page/launcher.js`): `launcherHost(d)` (pure) reads the name from the state and
+`launcherApi(path)` gives the path to call — the local one, or the relay (`sx`), as `teamsApi` does for the Teams hub.
+**Every call to the launcher goes through `launcherApi`**, the mode route excepted (`launcher-host-page.test.ts` pins
+it). When the launcher is elsewhere: the sessions it is matched with are that machine's (`sessionsOn`, `hostOf` for
+its handoffs; `sessionRequest` takes the machine as its fourth argument), a run item carries `machine`, so what the
+page reads of it through a session route is relayed too, a session opened from a request (takeover, scoping,
+delegated action) is started there (`openNew(…, host)`), the chaining buttons are not offered, and the 🤖 version cell
+reads that machine's `launcherVersion`. A failed read keeps the last view, and `launcherFarNote` (pure) says where
+the launcher runs and whether it answers. A headless session is never listed for another machine (`peerSessions`),
+so a running run shows from the launcher's own view only.
+
 **A request is a ticket.** Its id is numeric (the launcher's protocol); how it is written — in a title, a notification,
 the name of its runs folder — comes from the `tickets` module (`ticketRef`; `refOf` and `citedIds` in the page). No
 reference format is written in the launcher's code, server or page; the page warns when the launcher is on without

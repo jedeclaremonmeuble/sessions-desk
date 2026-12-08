@@ -383,6 +383,16 @@ describe('relais', () => {
     expect(h['content-type']).toBe('application/json');
     expect(calls[0]!.init.body).toBe('{"text":"go"}');
   });
+  test('lanceur d’un autre poste : la route à deux segments arrive telle quelle chez lui, lecture comme ordre', async () => {
+    const { peers, calls } = make(['fixe'], () => answer({ ok: true }));
+    const op = peerRoute('/api/peer/fixe/launcher/file')!.op;
+    await peers.forward('fixe', op, 'GET', 'path=C%3A%5Cruns%5Ca.txt', '', undefined);
+    expect(calls[0]!.url).toBe('https://fixe.example.ts.net/api/launcher/file?path=C%3A%5Cruns%5Ca.txt');
+    await peers.forward('fixe', peerRoute('/api/peer/fixe/launcher/order')!.op, 'POST', '', '{"hd":"111111","order":"go"}', undefined);
+    expect(calls[1]!.url).toBe('https://fixe.example.ts.net/api/launcher/order');
+    expect((calls[1]!.init.headers as Record<string, string>).origin).toBe('https://fixe.example.ts.net');
+    expect(calls[1]!.init.body).toBe('{"hd":"111111","order":"go"}');
+  });
   test('session neuve sur le pair : ses dossiers lus là-bas, le lancement posté chez lui avec son origine', async () => {
     const A = 'aaaaaaaa-0000-4000-8000-000000000001';
     const { peers, calls } = make(['portable'], (c) => answer(c.url.endsWith('/api/folders') ? { folders: [{ path: 'C:\\work' }] } : { error: null, sessionId: A }));
