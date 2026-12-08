@@ -859,7 +859,7 @@ body.filewin #app, body.filewin #offline { display:none; }
 .cm.sughist { margin:-4px 0 0 4px; padding:4px 10px; display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 8px; font-size:calc(12px * var(--subk, 1)); color:var(--mute); border-left:2px dashed var(--line); }
 .cm.sughist .sgk { white-space:nowrap; } .cm.sughist .sgt { flex:1 1 20em; min-width:0; color:var(--ink); white-space:pre-wrap; overflow-wrap:anywhere; }
 .cm.sughist .sgf { white-space:nowrap; padding:0 6px; border-radius:8px; border:1px solid var(--line); } .cm.sughist.followed .sgf { color:var(--busy); border-color:currentColor; }
-.cm.sughist.other .sgt { color:var(--mute); } .cm.sughist button { padding:1px 8px; font-size:inherit; }
+.cm.sughist.other .sgt { color:var(--mute); } .cm.sughist.guessed .sgt { font-style:italic; } .cm.sughist button { padding:1px 8px; font-size:inherit; }
 .cm.shellout { margin:-4px 0 0 4px; } .cm.shellout pre { margin:0; padding:8px 10px; background:var(--card); border:1px solid var(--line); border-top:0; white-space:pre-wrap; max-height:40vh; overflow:auto; font:12px/1.35 "Cascadia Mono", Consolas, ui-monospace, monospace; color:var(--ink); }
 .cm.shellout pre.serr { color:var(--waiting); } .cm.shellout .snone { font-size:calc(12px * var(--subk, 1)); color:var(--mute); padding:2px 12px; }
 .cm.user.auto .tx { max-height:9.5em; overflow:auto; color:var(--mute); }

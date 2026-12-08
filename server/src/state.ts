@@ -1109,6 +1109,7 @@ export class Dashboard {
       const down = fold ? mcpDown(fold, this.#mcpConfig.read(mcwd), this.cfg.ui.mcpHidden) : [];
       const former = !!fold && onFormerAccount({ startedAt: Number(s.startedAt) || 0, org: fold.org, orgAt: fold.orgAt }, acct.account, acct.since);
       const verdict = this.askJudge && !headless && (ieq(status, 'idle') || ieq(status, 'shell')) ? this.askJudge.verdict(sid, m.reply, pr.length ? pr[pr.length - 1]!.text : '') : undefined;
+      if (!headless && !sug && verdict?.v && verdict.reply) this.sugHistory.note(sid, m.turn ?? null, verdict.reply, now, true);   // réponse probable du tour
       // Points restés ouverts : relus à la fin d'un tour, quand le transcript a bougé (points.ts).
       if (!headless && m.path && ieq(status, 'idle')) { const file = m.path; this.points.note(sid, String(m.len), () => lastMessageOf(readTailSoft(file, 256 * 1024)?.lines ?? [])); }
       const points = headless ? [] : this.points.view(sid);

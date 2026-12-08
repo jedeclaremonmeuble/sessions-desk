@@ -13307,12 +13307,14 @@ function drawConv(toBottom, keepTop) {
 // réponse de Claude qui l'a portée, la proposition de Claude Code, et ce qu'il en est advenu — « suivie » si le message
 // suivant est ce texte, « non suivie » s'il en est un autre, rien tant qu'aucun message n'est parti. Une commande locale
 // (« /model »… suivie d'une sortie ou d'un autre message, sans réponse de Claude) ne compte pas comme message.
-// PURE (testée) : [{ i (rang de la réponse), text, fate: 'followed' | 'other' | null }].
+// Une valeur est { t, g } (g : réponse probable 💭, gardée à défaut de celle de Claude Code) ; un poste plus ancien envoie
+// le texte seul. PURE (testée) : [{ i (rang de la réponse), text, guessed, fate: 'followed' | 'other' | null }].
 function convSugFates(items, sugs) {
   const out = [], norm = v => String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
   if (!Array.isArray(items) || !sugs || typeof sugs !== 'object') return out;
   items.forEach((m, i) => {
-    const text = m && m.r === 'assistant' && m.id && Object.prototype.hasOwnProperty.call(sugs, m.id) ? sugs[m.id] : null;
+    const v = m && m.r === 'assistant' && m.id && Object.prototype.hasOwnProperty.call(sugs, m.id) ? sugs[m.id] : null;
+    const text = typeof v === 'string' ? v : v && typeof v === 'object' ? v.t : null, guessed = !!(v && typeof v === 'object' && v.g);
     if (typeof text !== 'string' || !norm(text)) return;
     let fate = null;
     for (let j = i + 1; j < items.length; j++) {
@@ -13323,15 +13325,16 @@ function convSugFates(items, sugs) {
       fate = (cutOff ? sent.startsWith(t.slice(0, -1).trimEnd()) : sent === t) ? 'followed' : 'other';
       break;
     }
-    out.push({ i, text, fate });
+    out.push({ i, text, guessed, fate });
   });
   return out;
 }
 function convSugLine(x) {
-  const d = el('div', 'cm sughist' + (x.fate ? ' ' + x.fate : ''));
-  d.append(el('span', 'sgk', T('💡 Proposition', '💡 Suggestion')));
+  const d = el('div', 'cm sughist' + (x.fate ? ' ' + x.fate : '') + (x.guessed ? ' guessed' : ''));
+  d.append(el('span', 'sgk', x.guessed ? T('💭 Réponse probable', '💭 Likely reply') : T('💡 Proposition', '💡 Suggestion')));
   if (x.fate) d.append(el('span', 'sgf', x.fate === 'followed' ? T('✓ suivie', '✓ followed') : T('non suivie', 'not followed')));
-  d.title = x.fate === 'followed' ? T('Claude Code proposait ce message à la fin de ce tour, et c’est lui qui est parti.', 'Claude Code suggested this message at the end of this turn, and it is the one that was sent.')
+  d.title = x.guessed ? T('Réponse probable de ce tour (Claude Code n’en proposait aucune à l’écran)', 'Likely reply of this turn (Claude Code showed no suggestion on screen)') + (x.fate === 'followed' ? T(' : c’est elle qui est partie.', ': it is the one that was sent.') : x.fate === 'other' ? T(' ; un autre message est parti.', '; another message was sent.') : '.')
+    : x.fate === 'followed' ? T('Claude Code proposait ce message à la fin de ce tour, et c’est lui qui est parti.', 'Claude Code suggested this message at the end of this turn, and it is the one that was sent.')
     : x.fate === 'other' ? T('Claude Code proposait ce message à la fin de ce tour ; un autre est parti.', 'Claude Code suggested this message at the end of this turn; another one was sent.')
     : T('Claude Code propose ce message à la fin de ce tour.', 'Claude Code suggests this message at the end of this turn.');
   d.append(el('span', 'sgt', x.text));

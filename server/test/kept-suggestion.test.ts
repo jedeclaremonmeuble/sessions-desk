@@ -107,15 +107,15 @@ describe('historique des propositions', () => {
     a.note(S.toUpperCase(), T2, 'merge', 3000);
     a.note(S, null, 'x', 3000); a.note(S, T2, '', 3000); a.note(S, 'pas un tour', 'x', 3000);
     expect(st.writes()).toBe(2);
-    expect(st.h().of(S, 4000)).toEqual({ [T1]: 'ouvre la PR', [T2]: 'merge' });
+    expect(st.h().of(S, 4000)).toEqual({ [T1]: { t: 'ouvre la PR' }, [T2]: { t: 'merge' } });
   });
   test('la même, coupée à l’écran, ne remplace pas l’entière ; une autre la remplace', () => {
     const a = store().h();
     a.note(S, T1, 'ouvre la pull request maintenant', 1);
     a.note(S, T1, 'ouvre la pull…', 2);
-    expect(a.of(S, 3)).toEqual({ [T1]: 'ouvre la pull request maintenant' });
+    expect(a.of(S, 3)).toEqual({ [T1]: { t: 'ouvre la pull request maintenant' } });
     a.note(S, T1, 'merge', 4);
-    expect(a.of(S, 5)).toEqual({ [T1]: 'merge' });
+    expect(a.of(S, 5)).toEqual({ [T1]: { t: 'merge' } });
   });
   test('fichier lu : 30 jours, 300 par session, entrées mal formées écartées', () => {
     const now = SUG_HISTORY_MAX_MS * 2;
@@ -125,6 +125,19 @@ describe('historique des propositions', () => {
     expect(m.get(S)!.length).toBe(SUG_HISTORY_PER_SESSION);
     expect(m.get(S)![0]!.text).toBe('t5');
     expect(sugHistoryKept([], now).size).toBe(0);
+  });
+});
+
+describe('historique : réponse probable', () => {
+  const S = '11111111-1111-1111-1111-111111111111', T1 = 'aaaaaaaa-0000-0000-0000-000000000001';
+  const mk = () => { const files = new Map<string, string>(); return () => new SuggestionHistory('f.json', (f) => (files.has(f) ? JSON.parse(files.get(f)!) : null), (f, s) => { files.set(f, s); }); };
+  test('gardée à défaut, remplacée par celle de Claude Code, jamais l’inverse ; relue après redémarrage', () => {
+    const h = mk(), a = h();
+    a.note(S, T1, 'oui', 1, true);
+    expect(h().of(S, 2)).toEqual({ [T1]: { t: 'oui', g: true } });
+    a.note(S, T1, 'ouvre la PR', 3);
+    a.note(S, T1, 'oui', 4, true);
+    expect(h().of(S, 5)).toEqual({ [T1]: { t: 'ouvre la PR' } });
   });
 });
 
@@ -145,7 +158,11 @@ describe('page : convSugFates', () => {
   test('suivie, non suivie, en attente', () => {
     const items = [A('a1'), U('ouvre  la PR'), A('a2'), U('non, attends'), A('a3')];
     expect(fates(items, { a1: 'ouvre la PR', a2: 'merge', a3: 'nettoie', zz: 'x' })).toEqual([
-      { i: 0, text: 'ouvre la PR', fate: 'followed' }, { i: 2, text: 'merge', fate: 'other' }, { i: 4, text: 'nettoie', fate: null }]);
+      { i: 0, text: 'ouvre la PR', guessed: false, fate: 'followed' }, { i: 2, text: 'merge', guessed: false, fate: 'other' }, { i: 4, text: 'nettoie', guessed: false, fate: null }]);
+  });
+  test('réponse probable : marquée, et suivie comme une autre', () => {
+    expect(fates([A('a1'), U('oui')], { a1: { t: 'oui', g: true } })).toEqual([{ i: 0, text: 'oui', guessed: true, fate: 'followed' }]);
+    expect(fates([A('a1')], { a1: { t: 'merge' } })).toEqual([{ i: 0, text: 'merge', guessed: false, fate: null }]);
   });
   test('coupée à l’écran : le début suffit ; une commande locale ou une fin de tâche ne comptent pas', () => {
     const items = [A('a1'), U('/model opus'), { r: 'result', t: 'Set model' }, U('fin', { o: 'task' }), U('ouvre la pull request maintenant'), A('a2')];

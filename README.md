@@ -168,7 +168,8 @@ longer explanations.
   key of the key pad and a ticked checkbox do not chain. Remembered by
   the browser, in all its windows; a sort changed in the mosaic of another window applies at once.
 - **Read** — the live terminal screen of a session, or its full conversation rendered from the transcript. Under each reply of
-  Claude, the conversation shows the prompt Claude Code suggested at the end of that turn (💡), marked "✓ followed" or
+  Claude, the conversation shows the prompt Claude Code suggested at the end of that turn (💡) — or, when it showed
+  none, the likely reply the page offered instead (💭) — marked "✓ followed" or
   "not followed" once a message was sent, with Copy and Reuse (back into the reply box, not sent). Only suggestions
   the server saw on screen are kept: 300 per session, for 30 days.
   In the conversation, the short sentences Claude writes before going on with its work ("Running the tests.") are
