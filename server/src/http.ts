@@ -125,8 +125,9 @@ export const PEER_LOCAL = new Set(['state', 'ping', 'push', 'peer', 'upload', 'a
 /** Ce qui se relaie vers un autre poste du propriétaire : ce que ce poste-là admet de son propriétaire À DISTANCE — une
  *  lecture de REMOTE_OK, une écriture hors de REMOTE_NEVER —, moins PEER_LOCAL et la configuration du poste. Pas de
  *  liste tenue ici route par route : le pair applique de toute façon ses propres refus (lecture seule, module éteint,
- *  route inconnue de sa version). `op` est un seul segment (peerRoute) : les routes à plusieurs segments (lanceur,
- *  équipe, comptes, configuration) ne se relaient pas. PURE. */
+ *  route inconnue de sa version). `op` est un seul segment (peerRoute) : les routes à plusieurs segments (équipe,
+ *  comptes, configuration) ne se relaient pas, hormis la liste fermée `PEER_DEEP` (peers.ts : le lanceur d'un autre
+ *  poste). PURE. */
 export function peerRelayed(method: string, op: string): boolean {
   const path = `/api/${op}`;
   if (PEER_LOCAL.has(op) || CONFIG_ROUTES.has(path)) return false;
@@ -136,7 +137,7 @@ export function peerRelayed(method: string, op: string): boolean {
 export const ACTIONS = new Set(['/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/relaunch', '/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/notion-seen', '/api/notion-link', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/detach', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
-const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/answer', '/api/test-launcher-alerts']);
+const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/delivery-diff', '/api/launcher/answer', '/api/test-launcher-alerts']);
 const AUTOMATION_ROUTES = new Set(['/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/automations/order']);
 const DEPLOYMENT_ROUTES = new Set(['/api/deployments']);
 const GESTURE_ROUTES = new Set(['/api/gestures']);
@@ -848,7 +849,7 @@ export class Server {
     // Points encore à traiter de sessions fermées depuis (points.ts) : l'écran « Points à traiter » les montre aussi.
     const pointsClosed = this.d.points.others(new Set(((st as { sessions?: { sessionId: string }[] }).sessions ?? []).map((s) => s.sessionId)), (id) => this.d.metaCache.get(id)?.title ?? null);
     return JSON.stringify({ ...st, ...(pointsClosed.length ? { pointsClosed } : {}), closing: this.actions.closeJob, ...(this.actions.closesView(now).length ? { closes: this.actions.closeJobs } : {}), ...(this.actions.relaunchJob ? { relaunching: this.actions.relaunchJob } : {}), ...(this.actions.relaunchesView(now).length ? { relaunches: this.actions.relaunchJobs } : {}), autoClose: this.watch.closeView, relaunchLater: this.later.view(), snoozed: this.snoozes.view(), handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
-      ...(paired ? { pairedBrowser: paired } : {}), ...(launcherVersion ? { launcherVersion } : {}),
+      ...(paired ? { pairedBrowser: paired } : {}), ...(launcherVersion ? { launcherVersion } : {}), ...(this.cfg.modules.launcherHost ? { launcherHost: this.cfg.modules.launcherHost } : {}),
       // Sonde d'usage présente : la page offre « Remesurer » (/api/quota-refresh) et dit qu'une mesure tourne.
       ...(this.usageProbe ? { quotaProbe: { running: this.usageProbe.running, halted: this.usageProbe.halted } } : {}),
       ...(this.peers.enabled ? { peers: this.peers.view(now) } : {}), ...(this.cfg.modules.team ? { team: { members: membersView(this.cfg.modules.team), receive: this.cfg.modules.team.receive, inbox: this.inbox.view(), out: this.transfers.view() } } : {}), ...(this.vitals?.view() ? { vitals: this.vitals.view() } : {}), ...(this.claudeCode?.view() ? { claudeCode: this.claudeCode.view() } : {}), ...(this.workflows ? { workflows: this.workflows.view((repo) => this.worktrees.mainOf(repo)) } : {}), ...(this.environments ? { environments: this.environments.view() } : {}), ...(this.connections && this.cfg.modules.connections.length ? { connections: this.connections.view(this.cfg.modules.connections) } : {}) });

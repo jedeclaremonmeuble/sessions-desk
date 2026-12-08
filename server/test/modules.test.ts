@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { parseArgs } from '../src/config.ts';
 import { runLauncherOrder } from '../src/launcher.ts';
-import { DEFAULT_MODELS, DEFAULT_QUOTA, expandPath, loadModules, loadSettings, modulesView, NO_MODULES, NO_UI, parseDelays, parseModels, parseModules, parseQuotaLevels, parseTagVocab, parseEditor, parseTailscale, parseUi, ticketPattern } from '../src/modules.ts';
+import { DEFAULT_MODELS, DEFAULT_QUOTA, expandPath, loadModules, loadSettings, modulesView, moduleWarnings, NO_MODULES, NO_UI, parseDelays, parseModels, parseModules, parseQuotaLevels, parseTagVocab, parseEditor, parseTailscale, parseUi, ticketPattern } from '../src/modules.ts';
 import { readClaudeUsage, readUsageRaw } from '../src/usage.ts';
 
 const env = { home: 'C:\\Users\\moi', localAppData: 'C:\\Users\\moi\\AppData\\Local', temp: 'C:\\Temp' };
@@ -21,19 +21,38 @@ describe('fichier de configuration', () => {
     expect(modulesView(NO_MODULES)).toEqual({ launcher: false, teams: false, notion: false, tickets: false, quota: false, automations: false, deployments: false, gestures: false, workflows: false, team: false, environments: false, aidlc: false, flags: false, risk: false, tracking: false, events: false, push: false, connections: false, search: false });
   });
 
+  test('le lanceur d’un autre poste : host seul nomme ce poste, rien ne s’allume ici', () => {
+    const far = parseModules({ modules: { launcher: { host: ' Fixe ' } } }, env);
+    expect(far.launcher).toBeNull(); expect(far.launcherHost).toBe('fixe');
+    expect(modulesView(far).launcher).toBe(true);
+    // root présent : le lanceur est ici, host est ignoré. Un nom qui n'est pas celui d'un poste : rien.
+    const here = parseModules({ modules: { launcher: { root: 'C:\\lanceur', host: 'fixe' } } }, env);
+    expect(here.launcher?.root).toBe('C:\\lanceur'); expect(here.launcherHost).toBeNull();
+    for (const host of ['', 'un poste', 'a/b', '-x', 3, null]) { const m = parseModules({ modules: { launcher: { host } } }, env); expect(m.launcherHost, String(host)).toBeNull(); expect(modulesView(m).launcher).toBe(false); }
+    // Ce poste-là doit être un de ceux qu'on lit : nommé dans peers, ou découvert.
+    expect(moduleWarnings(far, { peers: [], peerDiscovery: false })[0]).toMatch(/^modules\.launcher\.host : le poste « fixe »/);
+    expect(moduleWarnings(far, { peers: ['fixe'], peerDiscovery: false })).toEqual([]);
+    expect(moduleWarnings(far, { peers: [], peerDiscovery: true })).toEqual([]);
+    const f = join(dir, 'ailleurs.json');
+    writeFileSync(f, JSON.stringify({ modules: { launcher: { host: 'fixe' } }, peers: ['fixe'] }));
+    expect(loadSettings(f, env).warnings).toEqual([]);
+    writeFileSync(f, JSON.stringify({ modules: { launcher: { host: 'fixe' } } }));
+    expect(loadSettings(f, env).warnings).toHaveLength(1);
+  });
+
   test('un module complet s\'allume, avec ses chemins développés (BOM admis)', () => {
     const f = join(dir, 'ok.json');
     writeFileSync(f, '\ufeff' + JSON.stringify({ modules: { launcher: { root: '%LOCALAPPDATA%\\orchestrateur', cli: '~\\outils\\cli.py' }, teams: { enabled: true },
       tickets: { pattern: 'ABC-\\d{4}' }, quota: { file: '%localappdata%\\orchestrateur\\usage.json' }, deployments: { file: '~\\releve.json' }, gestures: { file: '~\\gestes.jsonl' }, workflows: { repos: ['moi/appli'] }, environments: { command: ['node', 'C:\\outils\\env.mjs'] }, aidlc: { enabled: true }, flags: { command: ['python', 'flags.py'] }, tracking: { command: ['python', 'suivi.py'] } } }));
     const m = loadModules(f, env);
-    expect(m).toEqual({ launcher: { root: 'C:\\Users\\moi\\AppData\\Local\\orchestrateur', cli: 'C:\\Users\\moi\\outils\\cli.py', python: 'python', cardsApi: '', abandonReasons: [], takeoverNote: '' }, teams: true, notion: false, logos: {},
+    expect(m).toEqual({ launcher: { root: 'C:\\Users\\moi\\AppData\\Local\\orchestrateur', cli: 'C:\\Users\\moi\\outils\\cli.py', python: 'python', cardsApi: '', abandonReasons: [], takeoverNote: '' }, launcherHost: null, teams: true, notion: false, logos: {},
       tickets: { pattern: 'ABC-\\d{4}', ref: 'ABC-{id}', url: '', label: '', lookup: [], done: [] }, quota: { file: 'C:\\Users\\moi\\AppData\\Local\\orchestrateur\\usage.json' }, automations: [], deployments: { file: 'C:\\Users\\moi\\releve.json' }, gestures: { file: 'C:\\Users\\moi\\gestes.jsonl' }, workflows: { repos: ['moi/appli'] }, team: null, environments: { command: ['node', 'C:\\outils\\env.mjs'], everyMinutes: 5 }, aidlc: { command: [], everySeconds: 0 }, flags: { command: ['python', 'flags.py'], everyMinutes: 5 }, risk: null, tracking: { command: ['python', 'suivi.py'], everyMinutes: 10 }, events: [], push: null, connections: [], search: null });
     expect(modulesView(m)).toEqual({ launcher: true, teams: true, notion: false, tickets: true, quota: true, automations: false, deployments: true, gestures: true, workflows: true, team: false, environments: true, aidlc: true, flags: true, risk: false, tracking: true, events: false, push: false, connections: false, search: false });
   });
 
   test('un module mal décrit reste éteint, sans éteindre les autres', () => {
     const m = parseModules({ modules: { launcher: { root: 'relatif\\dossier' }, teams: { enabled: 'oui' }, tickets: { pattern: '(' }, quota: { file: 'C:\\q.json' }, deployments: { file: 'relatif.json' }, workflows: { repos: ['pas un dépôt', '-x/y'] }, environments: { command: 'node env.mjs' }, aidlc: { enabled: 'oui' }, flags: { command: 'python flags.py' }, tracking: { command: 'python suivi.py' } } }, env);
-    expect(m).toEqual({ launcher: null, teams: false, notion: false, logos: {}, tickets: null, quota: { file: 'C:\\q.json' }, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: null, flags: null, risk: null, tracking: null, events: [], push: null, connections: [], search: null });
+    expect(m).toEqual({ launcher: null, launcherHost: null, teams: false, notion: false, logos: {}, tickets: null, quota: { file: 'C:\\q.json' }, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: null, flags: null, risk: null, tracking: null, events: [], push: null, connections: [], search: null });
     // Lanceur sans commande : la vue marche, les ordres disent pourquoi ils ne partent pas.
     expect(parseModules({ modules: { launcher: { root: 'C:\\l', python: ' py ' } } }, env).launcher).toEqual({ root: 'C:\\l', cli: '', python: 'py', cardsApi: '', abandonReasons: [], takeoverNote: '' });
   });

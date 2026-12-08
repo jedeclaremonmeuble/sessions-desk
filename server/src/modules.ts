@@ -84,6 +84,9 @@
 //   `takeoverNote` = texte ajouté au premier message prérempli d'une session qui reprend une demande (dev abandonné ou
 //   en échec, geste confié, livraison refusée, session neuve) : ce que CE poste attend d'elle — où rendre compte, par
 //   quelle commande. `{id}` (ou `{hd}`) y devient le numéro de la demande, `{ref}` sa référence (module « tickets »). 2000 caractères au plus ; vide : rien. Rechargé à chaud.
+//   Sur un poste où le lanceur ne tourne PAS : `{ "host": "<poste>" }`, sans `root` — le nom du poste du même
+//   propriétaire qui le fait tourner (un de `peers`, ou découvert). Rien ne tourne alors ici (`launcher` reste nul,
+//   `launcherHost` porte le nom) : la page lit et commande le lanceur de ce poste-là par le relais (peers.ts).
 // - teams    : attentes de réponse Teams tenues par teams-watcher.ts (state/teams-waits).
 // - notion   : `{ "enabled": true, "me": "<id Notion>", "bases": [{ "id": "…", "label": "Tâches", "person": "Assigné",
 //              "todo": ["À faire"], "cwd": "C:\code\depot" }] }` — les tâches qui viennent de pages Notion, lues par
@@ -155,7 +158,7 @@
 //
 // Fichier absent, illisible ou module mal décrit ⇒ module éteint : jamais une erreur au démarrage.
 import { readFileSync } from 'node:fs';
-import { parsePeers } from './peers.ts';
+import { PEER_NAME, parsePeers } from './peers.ts';
 import { isAbsolute, join } from 'node:path';
 import { parseMcpHidden } from './mcp.ts';
 import { parseShortcuts, parseStarters, type Shortcut, type Starter } from './commands.ts';
@@ -241,6 +244,8 @@ export interface AutomationDef {
 }
 export interface Modules {
   launcher: LauncherModule | null;
+  /** Poste du même propriétaire qui fait tourner le lanceur, quand ce n'est pas celui-ci (`modules.launcher.host`). */
+  launcherHost: string | null;
   teams: boolean;
   /** Tâches qui viennent de pages Notion, lues par notion-watcher.ts (notion-http.ts). */
   notion: boolean;
@@ -276,11 +281,12 @@ export interface Modules {
   /** Outils en ligne de commande dont la connexion est vérifiée (connections.ts) ; liste vide : module éteint. */
   connections: ConnectionDef[];
 }
-export const NO_MODULES: Modules = { launcher: null, teams: false, notion: false, logos: {}, tickets: null, quota: null, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: null, flags: null, risk: null, tracking: null, events: [], push: null, connections: [], search: null };
+export const NO_MODULES: Modules = { launcher: null, launcherHost: null, teams: false, notion: false, logos: {}, tickets: null, quota: null, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: null, flags: null, risk: null, tracking: null, events: [], push: null, connections: [], search: null };
 
-/** Ce que la page reçoit (`/api/state.modules`) : allumé ou non, jamais un chemin. */
+/** Ce que la page reçoit (`/api/state.modules`) : allumé ou non, jamais un chemin. `launcher` : ici, ou sur le poste
+ *  que `launcherHost` nomme (l'état le dit à part : `launcherHost`). */
 export const modulesView = (m: Modules): Record<string, boolean> =>
-  ({ launcher: !!m.launcher, teams: m.teams, notion: m.notion, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, gestures: !!m.gestures, workflows: !!m.workflows, team: !!m.team, environments: !!m.environments, aidlc: !!m.aidlc, flags: !!m.flags, risk: !!m.risk, tracking: !!m.tracking, events: m.events.length > 0, push: !!m.push, connections: m.connections.length > 0, search: !!m.search });
+  ({ launcher: !!m.launcher || !!m.launcherHost, teams: m.teams, notion: m.notion, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, gestures: !!m.gestures, workflows: !!m.workflows, team: !!m.team, environments: !!m.environments, aidlc: !!m.aidlc, flags: !!m.flags, risk: !!m.risk, tracking: !!m.tracking, events: m.events.length > 0, push: !!m.push, connections: m.connections.length > 0, search: !!m.search });
 
 export interface PathEnv { home: string; localAppData: string; temp: string }
 
@@ -359,6 +365,7 @@ export function parseModules(raw: unknown, env: PathEnv): Modules {
   out.automations = parseAutomations(m.automations, env);
   const l = obj(m.launcher); const root = l ? absPath(l.root, env) : '';
   if (l && root) out.launcher = { root, cli: absPath(l.cli, env), python: typeof l.python === 'string' && l.python.trim() ? l.python.trim() : 'python', cardsApi: absPath(l.cardsApi, env), abandonReasons: parseAbandonReasons(l.abandonReasons), takeoverNote: typeof l.takeoverNote === 'string' ? l.takeoverNote.trim().slice(0, 2000) : '' };
+  else if (l) { const h = typeof l.host === 'string' ? l.host.trim().toLowerCase() : ''; if (PEER_NAME.test(h)) out.launcherHost = h; }
   out.teams = obj(m.teams)?.enabled === true;
   out.logos = {}; const tl = out.teams ? chatLogo(obj(m.teams)?.logo) : ''; if (tl) out.logos.teams = tl;
   out.notion = obj(m.notion)?.enabled === true;
@@ -574,14 +581,16 @@ export function loadSettings(file: string, env: PathEnv): Settings {
   // Illisible : tout reste éteint, mais on le DIT (un seul fichier porte tous les modules : une virgule de trop les éteint tous).
   try { raw = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text); } catch (e) { return none(`${file} : ${(e as Error).message}`); }
   const ts = parseTailscale(raw, env);
-  const modules = parseModules(raw, env);
-  return { modules, ui: parseUi(raw, env), claudeArgs: parseClaudeArgs(raw), editor: parseEditor(raw, env), delays: parseDelays(raw), tagVocab: parseTagVocab(raw), autoLaunch: parseAutoLaunch(raw), autoClose: parseAutoClose(raw), autoReopen: parseAutoReopen(raw), newFolders: parseNewSessionFolders(raw, env), newAccounts: parseNewSessionAccounts(raw, env), newStarters: parseStarters(obj(obj(raw)?.newSession)?.starters), peers: parsePeers(raw), peerDiscovery: obj(raw)?.peerDiscovery === true, error: null, warnings: [...configWarnings(raw), ...moduleWarnings(modules)], ...(ts !== undefined ? { tailscaleExe: ts } : {}) };
+  const modules = parseModules(raw, env), peers = parsePeers(raw), peerDiscovery = obj(raw)?.peerDiscovery === true;
+  return { modules, ui: parseUi(raw, env), claudeArgs: parseClaudeArgs(raw), editor: parseEditor(raw, env), delays: parseDelays(raw), tagVocab: parseTagVocab(raw), autoLaunch: parseAutoLaunch(raw), autoClose: parseAutoClose(raw), autoReopen: parseAutoReopen(raw), newFolders: parseNewSessionFolders(raw, env), newAccounts: parseNewSessionAccounts(raw, env), newStarters: parseStarters(obj(obj(raw)?.newSession)?.starters), peers, peerDiscovery, error: null, warnings: [...configWarnings(raw), ...moduleWarnings(modules, { peers, peerDiscovery })], ...(ts !== undefined ? { tailscaleExe: ts } : {}) };
 }
-/** Modules allumés qui en attendent un autre pour bien faire. PURE. */
-export function moduleWarnings(m: Modules): string[] {
+/** Modules allumés qui en attendent un autre pour bien faire. `net` : les autres postes que ce poste lit. PURE. */
+export function moduleWarnings(m: Modules, net: { peers: string[]; peerDiscovery: boolean } = { peers: [], peerDiscovery: true }): string[] {
   const out: string[] = [];
   // Le lanceur écrit ses demandes par le module « tickets » : sans lui, une demande n'est qu'un numéro, sans lien.
   if (m.launcher && !m.tickets) out.push('modules.launcher : sans modules.tickets, les demandes du lanceur sont écrites par leur seul numéro et ne mènent à aucun ticket (renseigner modules.tickets.pattern, ref et url)');
+  // Le lanceur d'un autre poste se lit par le relais : il faut que ce poste-là soit un de ceux qu'on lit.
+  if (m.launcherHost && !net.peerDiscovery && !net.peers.includes(m.launcherHost)) out.push(`modules.launcher.host : le poste « ${m.launcherHost} » n'est pas dans peers et peerDiscovery est éteint — le lanceur de ce poste ne sera pas lu`);
   return out;
 }
 /** Écarts au schéma, 20 au plus (au-delà : « … et N autres »). Le schéma illisible ne doit jamais empêcher de lire la config. */

@@ -962,6 +962,20 @@ machine itself, never remotely.
 The `launcher` module is published as an example of plugging an orchestrator in; it expects that orchestrator's
 own folder layout and is unlikely to fit yours unchanged.
 
+**The launcher from your other machines.** The orchestrator runs on one machine. On each of your other machines,
+name it instead of describing it:
+
+```json
+"modules": { "launcher": { "host": "desktop" } }
+```
+
+`host` is the name of the machine that runs the launcher, as `peers` writes it (it must be one of `peers`, or a
+machine found with `peerDiscovery`). Nothing of the launcher runs on a machine set that way: its page shows the
+launcher of the named machine and sends it your orders through the relay between your machines, and that machine
+applies its own rules. The chaining modes are changed on the launcher's machine only, and its alerts are notified
+there. `host` is ignored on a machine where `root` is set. Like the rest of `modules.launcher`, it applies at the
+next restart.
+
 ### Following team channels
 
 The 💬 view lists your chats. With `"channels": { "enabled": true, "list": [...] }` in `modules.teams`, it also

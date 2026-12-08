@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { uploadedName } from '../src/upload.ts';
 import { PEER_LOCAL, peerRelayed } from '../src/http.ts';
-import { MAX_ATTACH, PEER_ATTACH, PEER_HEADER, Peers, attachToPeer, lastHost, lastSessions, parseLast, parsePeers, peerHost, peerOrigin, peerRoute, peerSessions } from '../src/peers.ts';
+import { MAX_ATTACH, PEER_ATTACH, PEER_DEEP, PEER_HEADER, Peers, attachToPeer, lastHost, lastSessions, parseLast, parsePeers, peerHost, peerOrigin, peerRoute, peerSessions } from '../src/peers.ts';
 
 const SELF = 'https://bureau.example.ts.net';
 type Call = { url: string; init: RequestInit };
@@ -62,7 +62,17 @@ describe('routes relayées', () => {
     expect(peerRoute('/api/peer/Portable/screen')).toEqual({ name: 'portable', op: 'screen' });
     expect(peerRoute('/api/peer/portable/teams-graph')).toEqual({ name: 'portable', op: 'teams-graph' });
     for (const p of ['/api/peer/portable/-x', '/api/peer/portable/x-', '/api/peer/portable/a--b']) expect(peerRoute(p), p).toBeNull();
-    for (const p of ['/api/peer/portable', '/api/peer/portable/', '/api/peer//screen', '/api/peer/portable/screen/x', '/api/peer/portable/launcher/order', '/api/screen', '/peer/portable/screen']) expect(peerRoute(p), p).toBeNull();
+    for (const p of ['/api/peer/portable', '/api/peer/portable/', '/api/peer//screen', '/api/peer/portable/screen/x', '/api/screen', '/peer/portable/screen']) expect(peerRoute(p), p).toBeNull();
+  });
+  test('à deux segments, seules les routes du lanceur d’un autre poste : liste fermée', () => {
+    expect(peerRoute('/api/peer/Fixe/launcher/order')).toEqual({ name: 'fixe', op: 'launcher/order' });
+    expect([...PEER_DEEP].sort()).toEqual(['launcher/abandon-reason', 'launcher/answer', 'launcher/cards', 'launcher/delivery-diff', 'launcher/file', 'launcher/hd', 'launcher/order', 'launcher/standing']);
+    for (const op of ['launcher/file', 'launcher/hd', 'launcher/cards', 'launcher/delivery-diff']) { expect(peerRoute('/api/peer/fixe/' + op), op).toEqual({ name: 'fixe', op }); expect(peerRelayed('GET', op), op).toBe(true); }
+    for (const op of ['launcher/order', 'launcher/answer', 'launcher/standing', 'launcher/abandon-reason']) { expect(peerRoute('/api/peer/fixe/' + op), op).toEqual({ name: 'fixe', op }); expect(peerRelayed('POST', op), op).toBe(true); expect(peerRelayed('GET', op), op).toBe(false); }
+    expect(peerRelayed('GET', 'launcher')).toBe(true);
+    // Les modes d'enchaînement ne se changent que sur le poste du lanceur ; aucune autre route à deux segments ne passe.
+    for (const p of ['launcher/mode', 'launcher/inconnue', 'launcher/file/x', 'launcher/', 'push/subscribe', 'account/login', 'account/remote-login', 'mcp-host/login', 'config/save', 'team/accept', 'automations/order', 'review/file', 'relay/restart']) expect(peerRoute('/api/peer/fixe/' + p), p).toBeNull();
+    expect(peerRelayed('POST', 'launcher/mode')).toBe(false);
   });
   test('se relaie ce que le pair admet de son propriétaire à distance : les lectures de REMOTE_OK, les écritures hors de REMOTE_NEVER', () => {
     // Ce qui se relayait déjà, route par route.
@@ -143,6 +153,9 @@ describe('le poste d’un pair', () => {
     const h = peerHost(state, new Set([A]), 10_000)!;
     expect(Object.keys(h).sort()).toEqual(['autoClose', 'handoffs', 'promptSuggestion', 'quota', 'server', 'teams', 'vitals', 'vitalsLevels']);
     expect(JSON.stringify(h)).not.toContain('privé');
+    // Version du lanceur de ce poste-là (la page d'un autre poste la montre) : un objet, sinon rien.
+    expect(peerHost({ ...state, launcherVersion: { n: 12, since: 5 } }, new Set([A]), 10_000)!.launcherVersion).toEqual({ n: 12, since: 5 });
+    expect('launcherVersion' in peerHost({ ...state, launcherVersion: 'x' }, new Set([A]), 10_000)!).toBe(false);
   });
   test('Claude Code installé là-bas : champs connus seulement, dates ramenées à l’horloge d’ici ; gardé au dernier relevé', () => {
     const cc = { version: '2.1.332', at: 9_000, autre: 'privé', update: { at: 8_000, failed: false, outcome: 'success', from: '2.1.331', to: '2.1.332', error: null } };

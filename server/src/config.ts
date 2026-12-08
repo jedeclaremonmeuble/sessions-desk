@@ -95,7 +95,7 @@ export const RESTART_KEYS = ['modules.launcher', 'modules.teams', 'modules.notio
 export function restartKeys(s: Settings): Record<string, string> {
   const v: Record<(typeof RESTART_KEYS)[number], unknown> = {
     // Les motifs d'abandon et la note de reprise s'appliquent à chaud (applySettings) : les changer ne demande pas de redémarrage.
-    'modules.launcher': s.modules.launcher && { ...s.modules.launcher, abandonReasons: undefined, takeoverNote: undefined }, 'modules.teams': s.modules.teams, 'modules.notion': s.modules.notion, 'modules.quota': s.modules.quota,
+    'modules.launcher': s.modules.launcher ? { ...s.modules.launcher, abandonReasons: undefined, takeoverNote: undefined } : s.modules.launcherHost && { host: s.modules.launcherHost }, 'modules.teams': s.modules.teams, 'modules.notion': s.modules.notion, 'modules.quota': s.modules.quota,
     'modules.automations': s.modules.automations, 'modules.deployments': s.modules.deployments, 'modules.gestures': s.modules.gestures, 'modules.workflows': s.modules.workflows, 'modules.environments': s.modules.environments, tailscaleExe: s.tailscaleExe ?? null, peers: s.peers, peerDiscovery: s.peerDiscovery,
   };
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, JSON.stringify(x ?? null)]));
