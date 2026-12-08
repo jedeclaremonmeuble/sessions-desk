@@ -415,6 +415,13 @@ function originText(r, now) {
   if (!who && !at) return '';
   return T('demandée' + (who ? ' par ' + who : '') + (at ? ' il y a ' + ago(now - at) : ''), 'requested' + (who ? ' by ' + who : '') + (at ? ' ' + ago(now - at) + ' ago' : ''));
 }
+// La session qui traite la demande (sujet repris en session, cadrage mené en session) : son identifiant, pour le bouton
+// « Voir la session » de la ligne. Rien tant qu'elle n'est pas listée (session de cadrage tout juste lancée) : il n'y
+// aurait rien à afficher. PURE (testée : server/test/page-inbox.test.ts).
+function inboxSession(it) {
+  const c = it && it.carried;
+  return c && c.sid && !c.starting ? String(c.sid) : null;
+}
 function inboxRow(x, now, aside) {
   const it = x.it, r = it.run, mine = !!it.todo;
   const c = el('div', 'irow ' + (aside ? 'idle' : x.kind === 'refused' ? 'waiting' : mine ? 'ask' : it.look || 'idle'));
@@ -435,6 +442,8 @@ function inboxRow(x, now, aside) {
   // Le geste attendu, à un clic : il ouvre le détail sur son formulaire (jamais un ordre parti depuis la liste).
   const quick = !mine || aside || (it.cards && it.cards.length) ? null : { pr:'merge', go:'go', close:'close' }[x.kind];
   if (quick && canWrite && viewOf(it).orders.includes(quick)) { const b = el('button', 'primary', QUICK_FR[quick]); b.onclick = e => { e.stopPropagation(); openRunWith(it, quick); }; acts.append(b); }
+  // Sujet porté par une session ouverte : y aller d'un clic, sans passer par le détail de la demande.
+  { const sid = inboxSession(it); if (sid) { const b = el('button', 'quick', T('Voir la session', 'View the session')); b.title = T('Afficher la session qui traite cette demande', 'Show the session working on this request'); b.onclick = e => { e.stopPropagation(); if (launchMode) closeLauncher(); select(sid, true); }; acts.append(b); } }
   if (mine) {
     const b = el('button', 'quick', aside ? T('Remettre', 'Put back') : T('Écarter', 'Set aside'));
     b.title = aside ? T('Remettre cette demande parmi celles qui t’attendent', 'Put this request back among those waiting for you')
