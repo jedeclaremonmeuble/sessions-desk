@@ -4,8 +4,9 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { PROTECTED } from '../src/config-edit.ts';
 import {
-  ATT_LIST_MAX, ATT_RELAY_MAX, attDir, attFileName, attFolder, attHint, attMessagePath, attReport, attTarget, convMsgFrom, inboundFollowUp, injectionText, linkFollowUp, mailAttachments,
+  ATT_LIST_MAX, ATT_RELAY_MAX, defaultConfig, filePaths, loginScope, sharePath, attDir, attFileName, attFolder, attHint, attMessagePath, attReport, attTarget, convMsgFrom, inboundFollowUp, injectionText, linkFollowUp, mailAttachments,
   mailInjectionText, pastedIds, saveAttachments, serveAttachment, teamsAttachments,
   type AttDeps, type AttScope, type ConvMsg, type GraphMessage, type Reply, type Wait,
 } from '../src/teams-watcher.ts';
@@ -56,6 +57,75 @@ describe('les pièces d’un message', () => {
     const items = mailAttachments('AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0A', [{ id: 'AAMk/1=', name: 'devis.pdf', size: 2048 }, { id: null, name: 'sans id' }, { id: 'AAMk2', name: null }]);
     expect(items.map((x) => [x.n, x.kind, x.name, x.size])).toEqual([[1, 'mail', 'devis.pdf', 2048], [2, 'mail', 'piece', undefined]]);
     expect(items[0]!.path).toBe('/me/messages/AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0A/attachments/AAMk%2F1%3D/$value');
+  });
+});
+
+describe('les fichiers joints à un message Teams (réglage files)', () => {
+  const chat = { kind: 'chat', chatId: CHAT, message: MSG } as const, channel = { kind: 'channel', team: TEAM, channel: CHANNEL, root: MSG, message: MSG } as const;
+  const ONE = 'https://contoso-my.sharepoint.com/personal/camille_example_com/Documents/Microsoft Teams Chat Files/Export 2026 #1.xlsx';
+  const SITE = 'https://contoso.sharepoint.com/sites/Projet/Shared%20Documents/General/devis.pdf';
+
+  test('éteint par défaut : le droit n’est demandé au login que réglage allumé, et il ne se change pas depuis la page', () => {
+    expect(defaultConfig.files).toBe(false);
+    expect(loginScope(defaultConfig)).not.toContain('Files.');
+    expect(loginScope({ ...defaultConfig, files: true })).toContain('Files.Read.All');
+    expect(defaultConfig.fileScope).not.toMatch(/Write/);
+    expect(PROTECTED).toEqual(expect.arrayContaining(['modules.teams.files', 'modules.teams.fileScope']));
+  });
+  test('éteint : le fichier est cité avec la raison ; allumé : il a ses adresses', () => {
+    const m = message('<p>Le fichier</p>', [{ name: 'Export 2026 #1.xlsx', contentType: 'reference', contentUrl: ONE }, { name: 'ailleurs.pdf', contentType: 'reference', contentUrl: 'https://example.com/ailleurs.pdf' }]);
+    expect(teamsAttachments(chat, m).map((x) => x.skip)).toEqual([expect.stringMatching(/"files": true/), expect.stringMatching(/"files": true/)]);
+    const on = teamsAttachments(chat, m, true);
+    expect(on.map((x) => [x.name, x.scope, x.skip])).toEqual([['Export 2026 #1.xlsx', 'file', undefined], ['ailleurs.pdf', 'file', 'fichier joint hors de OneDrive et de SharePoint']]);
+    expect([on[0]!.path, ...on[0]!.alt!]).toEqual(filePaths(chat, ONE, CAMILLE));
+  });
+  test('d’une adresse web aux adresses Graph : le partage, puis le fichier par son chemin', () => {
+    expect(sharePath('https://contoso.sharepoint.com/a?b')).toBe(`/shares/u!${Buffer.from('https://contoso.sharepoint.com/a?b').toString('base64url')}/driveItem/content`);
+    expect(sharePath(ONE).slice(8, -18)).toMatch(/^u![A-Za-z0-9_-]+$/);
+    const share = (u: string) => sharePath(new URL(u.replace(/#/g, '%23')).origin + new URL(u.replace(/#/g, '%23')).pathname);
+    // OneDrive de l'expéditeur : la bibliothèque (3e segment) n'entre pas dans le chemin, les caractères du nom sont encodés.
+    expect(filePaths(chat, ONE, CAMILLE)).toEqual([share(ONE), `/users/${CAMILLE}/drive/root:/Microsoft%20Teams%20Chat%20Files/Export%202026%20%231.xlsx:/content`]);
+    expect(filePaths(chat, ONE, null)).toEqual([share(ONE)]);
+    expect(filePaths(chat, ONE, '../me')).toEqual([share(ONE)]);
+    // Site d'équipe : le lecteur de l'équipe pour une conversation de canal, puis le site par son adresse.
+    expect(filePaths(channel, SITE, CAMILLE)).toEqual([share(SITE), `/groups/${TEAM}/drive/root:/General/devis.pdf:/content`, '/sites/contoso.sharepoint.com:/sites/Projet:/drive/root:/General/devis.pdf:/content']);
+    expect(filePaths(chat, SITE, CAMILLE)).toEqual([share(SITE), '/sites/contoso.sharepoint.com:/sites/Projet:/drive/root:/General/devis.pdf:/content']);
+    for (const bad of ['', 'pas une adresse', 'http://contoso.sharepoint.com/sites/x/y/z.pdf', 'https://contoso.sharepoint.com.example.com/sites/x/y/z.pdf', 'https://example.com/x.pdf', 'https://graph.microsoft.com/v1.0/me',
+      'https://contoso.sharepoint.com:8443/sites/x/y/z.pdf', Object.assign(new URL(SITE), { username: 'u', password: 'p' }).href, 'https://contoso.sharepoint.com/sites/x/y/a%2Fb.pdf', 'https://contoso.sharepoint.com/sites/x/y/a%5Cb.pdf']) expect(filePaths(chat, bad, CAMILLE), bad).toBeNull();
+    // Remontée de dossier, écrite ou encodée : l'adresse est normalisée avant d'être lue, aucun « .. » n'atteint Graph.
+    for (const up of ['https://contoso.sharepoint.com/sites/x/y/%2E%2E/z.pdf', 'https://contoso.sharepoint.com/sites/x/Docs/a/../../../../z.pdf', 'https://contoso.sharepoint.com/personal/c/Documents/%2e%2e/%2e%2e/z.pdf', 'https://contoso.sharepoint.com/sites/x/Docs/a/..%2F..%2Fz.pdf']) {
+      for (const p of filePaths(channel, up, CAMILLE) ?? []) {
+        expect(p.split('/').some((x) => x === '..' || x === '.' || /%2e%2e/i.test(x)), `${up} → ${p}`).toBe(false);
+        const token = /^\/shares\/u!([^/]+)\//.exec(p)?.[1];
+        if (token) expect(Buffer.from(token, 'base64url').toString('utf8'), up).not.toMatch(/\.\.|%2e%2e/i);
+      }
+    }
+    // Un « % » qui n'encode rien est un caractère du nom.
+    expect(filePaths(chat, 'https://contoso.sharepoint.com/sites/x/Docs/100% fait.pdf', null)!.at(-1)).toBe('/sites/contoso.sharepoint.com:/sites/x:/drive/root:/100%25%20fait.pdf:/content');
+  });
+  test('l’adresse suivante n’est essayée que sur un refus de Graph', async () => {
+    const m = message('<p>Le fichier</p>', [{ name: 'devis.pdf', contentType: 'reference', contentUrl: SITE }]);
+    const run = async (fail: (path: string) => Error | null) => {
+      const tried: string[] = [];
+      const r = await serveAttachment({ hub: null, files: true }, { chat: `canal:${TEAM}:${CHANNEL}:${MSG}`, message: MSG, n: 1 }, {
+        json: async <T>() => m as T,
+        bytes: async (scope, path) => { tried.push(`${scope} ${path.split('/')[1]}`); const e = fail(path); if (e) throw e; return { data: PNG, type: 'application/pdf' }; },
+      });
+      return { r, tried };
+    };
+    const refused = (status: number) => Object.assign(new Error(`Graph ${status} sur une pièce jointe`), { status });
+    expect((await run(() => null)).tried).toEqual(['file shares']);
+    const second = await run((p) => (p.startsWith('/shares/') ? refused(403) : null));
+    expect(second.tried).toEqual(['file shares', 'file groups']);
+    expect(second.r).toMatchObject({ file: { name: 'devis.pdf', type: 'application/pdf' } });
+    const none = await run(() => refused(404));
+    expect(none.tried).toEqual(['file shares', 'file groups', 'file sites']);
+    expect(none.r).toEqual({ error: 'Graph 404 sur une pièce jointe' });
+    // Trop grosse, ou jeton refusé : inutile d'essayer ailleurs.
+    const big = await run(() => new Error('pièce trop grosse'));
+    expect(big.tried).toEqual(['file shares']);
+    expect(big.r).toEqual({ error: 'pièce trop grosse' });
+    expect(await serveAttachment({ hub: null }, { chat: CHAT, message: MSG, n: 1 }, { json: async <T>() => m as T, bytes: async () => { throw new Error('pas attendu'); } })).toMatchObject({ error: expect.stringMatching(/"files": true/) });
   });
 });
 

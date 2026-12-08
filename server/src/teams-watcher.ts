@@ -3789,6 +3789,8 @@ export interface WatcherConfig {
   ownerName?: string;
   /** réponses aux EMAILS Outlook. Éteint par défaut ; allumé, il demande Mail.Read au « login ». */
   mail: boolean; mailScope: string;
+  /** fichiers joints à un message Teams (OneDrive, SharePoint), lus par la commande « attachment ». Éteint par défaut ; allumé, il demande Files.Read.All au « login ». */
+  files: boolean; fileScope: string;
   /** recopie des validations métier sur le ticket de la session. Éteint (null) par défaut. */
   export: ExportConfig | null;
   /** réponses en NOTE sur un ticket. Éteint (null) par défaut. */
@@ -3822,6 +3824,7 @@ export const defaultConfig: WatcherConfig = {
   serverUrl: 'http://localhost:8765',
   reminders: false, calendar: defaultCalendar, inbound: defaultInbound, outbound: defaultOutbound,
   mail: false, mailScope: 'Mail.Read User.Read offline_access',
+  files: false, fileScope: 'Files.Read.All User.Read offline_access',
   export: null, ticketWatch: null,
   markRead: false, readScope: 'Chat.ReadWrite User.Read offline_access',
   conversations: defaultConversations, sendScope: 'ChatMessage.Send User.Read offline_access',
@@ -3829,8 +3832,8 @@ export const defaultConfig: WatcherConfig = {
   digest: defaultDigest, rooms: { enabled: false }, roomScope: 'Chat.Create User.Read offline_access', hub: null, peers: [],
 };
 /** Portée demandée au « login » : celles des emails et des fils lus en plus quand ils sont allumés (le jeton de rafraîchissement les couvre alors toutes). */
-export const loginScope = (cfg: Pick<WatcherConfig, 'scope' | 'mail' | 'mailScope'> & Partial<Pick<WatcherConfig, 'markRead' | 'readScope' | 'conversations' | 'sendScope' | 'digest' | 'rooms' | 'roomScope' | 'channels' | 'channelScope' | 'channelSendScope' | 'channelOpenScope'>>): string =>
-  [...new Set([cfg.scope, cfg.mail ? cfg.mailScope : '', cfg.markRead ? cfg.readScope ?? '' : '', cfg.conversations?.reply || cfg.digest?.enabled ? cfg.sendScope ?? '' : '', cfg.rooms?.enabled ? cfg.roomScope ?? '' : '', cfg.rooms?.enabled && (cfg.rooms.reuse || cfg.rooms.hide) ? cfg.readScope ?? '' : '', cfg.channels?.enabled ? cfg.channelScope ?? '' : '', cfg.channels?.enabled && cfg.channels.reply ? cfg.channelSendScope ?? '' : '', cfg.channels?.enabled && cfg.channels.open?.length ? cfg.channelOpenScope ?? '' : ''].join(' ').split(/\s+/).filter(Boolean))].join(' ');
+export const loginScope = (cfg: Pick<WatcherConfig, 'scope' | 'mail' | 'mailScope'> & Partial<Pick<WatcherConfig, 'markRead' | 'readScope' | 'conversations' | 'sendScope' | 'digest' | 'rooms' | 'roomScope' | 'channels' | 'channelScope' | 'channelSendScope' | 'channelOpenScope' | 'files' | 'fileScope'>>): string =>
+  [...new Set([cfg.scope, cfg.mail ? cfg.mailScope : '', cfg.files ? cfg.fileScope ?? '' : '', cfg.markRead ? cfg.readScope ?? '' : '', cfg.conversations?.reply || cfg.digest?.enabled ? cfg.sendScope ?? '' : '', cfg.rooms?.enabled ? cfg.roomScope ?? '' : '', cfg.rooms?.enabled && (cfg.rooms.reuse || cfg.rooms.hide) ? cfg.readScope ?? '' : '', cfg.channels?.enabled ? cfg.channelScope ?? '' : '', cfg.channels?.enabled && cfg.channels.reply ? cfg.channelSendScope ?? '' : '', cfg.channels?.enabled && cfg.channels.open?.length ? cfg.channelOpenScope ?? '' : ''].join(' ').split(/\s+/).filter(Boolean))].join(' ');
 const pwsh = () => (process.platform === 'win32' ? 'pwsh.exe' : 'pwsh');
 function protect(secret: string): string {
   return execFileSync(pwsh(), ['-NoProfile', '-NonInteractive', '-Command', 'ConvertTo-SecureString $env:SD_SECRET -AsPlainText -Force | ConvertFrom-SecureString'],
@@ -4144,12 +4147,12 @@ async function followByHub(cfg: WatcherConfig, cmd: 'follow' | 'unfollow', chatI
 
 /** Plafond d'une pièce lue sur place, d'une pièce rendue à un autre poste, et nombre de pièces listées par message. */
 export const ATT_MAX = 25 * 1024 * 1024, ATT_RELAY_MAX = 5 * 1024 * 1024, ATT_LIST_MAX = 20;
-export type AttScope = 'chat' | 'channel' | 'mail';
+export type AttScope = 'chat' | 'channel' | 'mail' | 'file';
 export type AttTarget = { kind: 'chat'; chatId: string; message: string } | { kind: 'channel'; team: string; channel: string; root: string; message: string } | { kind: 'mail'; message: string };
 /** Une pièce d'un message, telle qu'elle est dite à qui la demande. */
 export interface AttRef { n: number; kind: 'image' | 'file' | 'mail'; name: string; size?: number; /** Pourquoi elle ne se lit pas. */ skip?: string }
 /** La même, avec de quoi la lire : jamais rendu à un autre poste. */
-interface AttItem extends AttRef { scope: AttScope; path: string }
+interface AttItem extends AttRef { scope: AttScope; path: string; /** Autres adresses du même fichier, essayées quand la première est refusée. */ alt?: string[] }
 export interface AttFile { n: number; name: string; type: string | null; b64: string }
 export type AttAnswer = { v: 1; files: AttRef[] } | { v: 1; file: AttFile };
 export interface AttDeps {
@@ -4174,13 +4177,40 @@ export const attMessagePath = (t: Exclude<AttTarget, { kind: 'mail' }>): string 
   : `/teams/${encodeURIComponent(t.team)}/channels/${encodeURIComponent(t.channel)}/messages/${t.root}${t.message === t.root ? '' : `/replies/${t.message}`}`);
 export const mailAttachmentsPath = (id: string): string => `/me/messages/${encodeURIComponent(id)}/attachments?$select=id,name,size,isInline`;
 const numbered = (items: Omit<AttItem, 'n'>[]): AttItem[] => items.slice(0, ATT_LIST_MAX).map((x, i) => ({ ...x, n: i + 1 }));
-/** Les pièces d'un message Teams : ses images collées, puis ses fichiers joints (cités, pas encore lus). Pur. */
-export function teamsAttachments(t: Exclude<AttTarget, { kind: 'mail' }>, m: GraphMessage): AttItem[] {
+const SP_HOST = /^[a-z0-9-]+\.sharepoint(?:-df)?\.(?:com|us|de|cn)$/i;
+/** Un fichier désigné par son adresse web, tel que Graph le rend à qui y a accès (jeton de partage « u! »). Pur. */
+export const sharePath = (url: string): string => `/shares/u!${Buffer.from(url, 'utf8').toString('base64url')}/driveItem/content`;
+/** Où lire un fichier joint à un message Teams, d'après son adresse web : il vit dans le OneDrive de qui l'a envoyé, ou
+ *  dans le SharePoint de l'équipe. La première adresse (partage) vaut partout ; les suivantes le retrouvent par son
+ *  chemin, pour un jeton en lecture seule que le partage refuserait. null : pas une adresse OneDrive ou SharePoint. Pur. */
+export function filePaths(t: Exclude<AttTarget, { kind: 'mail' }>, url: string, sender: string | null): string[] | null {
+  let u: URL, seg: string[];
+  // Teams donne l'adresse telle quelle, nom du fichier compris : un « # » ou un « ? » y fait partie du nom, et un « % » peut n'être qu'un caractère.
+  const plain = (x: string): string => { try { return decodeURIComponent(x.replace(/%(?![0-9a-f]{2})/gi, '%25')); } catch { return x; } };
+  try { u = new URL(url.replace(/#/g, '%23').replace(/[?]/g, '%3F')); seg = u.pathname.split('/').filter(Boolean).map(plain); } catch { return null; }
+  if (u.protocol !== 'https:' || !SP_HOST.test(u.hostname) || u.username || u.password || u.port || seg.some((x) => x === '.' || x === '..' || /[\\/]/.test(x))) return null;
+  const out = [sharePath(`${u.origin}${u.pathname}`)];
+  const rest = seg.slice(3).map((x) => encodeURIComponent(x)).join('/'), root = seg[0]?.toLowerCase();
+  if (!rest) return out;
+  // /personal/<compte>/<bibliothèque>/… : le OneDrive de l'expéditeur. /sites|teams/<site>/<bibliothèque>/… : un site.
+  if (root === 'personal' && sender && TEAM_ID.test(sender)) out.push(`/users/${sender}/drive/root:/${rest}:/content`);
+  if (root === 'sites' || root === 'teams') {
+    if (t.kind === 'channel') out.push(`/groups/${t.team}/drive/root:/${rest}:/content`);
+    out.push(`/sites/${u.hostname}:/${root}/${encodeURIComponent(seg[1]!)}:/drive/root:/${rest}:/content`);
+  }
+  return out;
+}
+const FILES_OFF = 'fichier joint : lecture éteinte sur le poste veilleur ("files": true dans modules.teams, puis « login »)';
+/** Les pièces d'un message Teams : ses images collées, puis ses fichiers joints (lus quand `files` est allumé). Pur. */
+export function teamsAttachments(t: Exclude<AttTarget, { kind: 'mail' }>, m: GraphMessage, files = false): AttItem[] {
   const base = attMessagePath(t), scope: AttScope = t.kind === 'channel' ? 'channel' : 'chat';
   const images = pastedIds(m.body?.contentType === 'text' ? '' : m.body?.content).map((id, i) => ({ kind: 'image' as const, name: `image-${i + 1}`, scope, path: `${base}/hostedContents/${id}/$value` }));
-  const files = (m.attachments ?? []).filter((a) => a.contentType === 'reference' && !!a.name)
-    .map((a) => ({ kind: 'file' as const, name: a.name!, scope, path: '', skip: 'fichier joint : cette commande ne lit que les images collées' }));
-  return numbered([...images, ...files]);
+  const joined = (m.attachments ?? []).filter((a) => a.contentType === 'reference' && !!a.name).map((a): Omit<AttItem, 'n'> => {
+    const paths = files ? filePaths(t, a.contentUrl ?? '', m.from?.user?.id ?? null) : null;
+    return paths ? { kind: 'file', name: a.name!, scope: 'file', path: paths[0]!, alt: paths.slice(1) }
+      : { kind: 'file', name: a.name!, scope: 'file', path: '', skip: files ? 'fichier joint hors de OneDrive et de SharePoint' : FILES_OFF };
+  });
+  return numbered([...images, ...joined]);
 }
 interface MailAttachment { id?: string | null; name?: string | null; size?: number | null }
 /** Les pièces d'un email. Pur. */
@@ -4192,7 +4222,7 @@ export function mailAttachments(id: string, list: MailAttachment[]): AttItem[] {
 }
 /** Une demande de pièces : la liste d'un message (sans `n`), ou la pièce `n` de cette liste. C'est le veilleur qui lit
  *  le message à chaque fois : la pièce rendue est celle qu'il y trouve. Une erreur est rendue, jamais levée. */
-export async function serveAttachment(cfg: Pick<WatcherConfig, 'hub'>, req: unknown, deps: AttDeps, max = ATT_RELAY_MAX): Promise<AttAnswer | { error: string }> {
+export async function serveAttachment(cfg: Pick<WatcherConfig, 'hub'> & { files?: boolean }, req: unknown, deps: AttDeps, max = ATT_RELAY_MAX): Promise<AttAnswer | { error: string }> {
   if (cfg.hub) return { error: `ce poste lit lui-même par « ${cfg.hub} » : ce n'est pas le veilleur` };
   const t = attTarget(req);
   if (typeof t === 'string') return { error: t };
@@ -4201,12 +4231,19 @@ export async function serveAttachment(cfg: Pick<WatcherConfig, 'hub'>, req: unkn
   try {
     const items = t.kind === 'mail'
       ? mailAttachments(t.message, (await deps.json<{ value?: MailAttachment[] }>('mail', mailAttachmentsPath(t.message))).value ?? [])
-      : teamsAttachments(t, await deps.json<GraphMessage>(t.kind === 'channel' ? 'channel' : 'chat', attMessagePath(t)));
+      : teamsAttachments(t, await deps.json<GraphMessage>(t.kind === 'channel' ? 'channel' : 'chat', attMessagePath(t)), cfg.files === true);
     if (n === undefined) return { v: 1, files: items.map((x) => ({ n: x.n, kind: x.kind, name: x.name, ...(x.size !== undefined ? { size: x.size } : {}), ...(x.skip ? { skip: x.skip } : {}) })) };
     const it = items.find((x) => x.n === n);
     if (!it) return { error: 'pièce introuvable dans ce message' };
     if (it.skip) return { error: it.skip };
-    const { data, type } = await deps.bytes(it.scope, it.path, max);
+    // Un fichier joint a plusieurs adresses : la suivante n'est essayée que sur un refus de Graph (droit, chemin), jamais sur une pièce trop grosse.
+    const paths = [it.path, ...(it.alt ?? [])];
+    let got: { data: Buffer; type: string | null } | undefined;
+    for (const [i, p] of paths.entries()) {
+      try { got = await deps.bytes(it.scope, p, max); break; }
+      catch (e) { if (i === paths.length - 1 || typeof (e as { status?: unknown }).status !== 'number') throw e; }
+    }
+    const { data, type } = got!;
     return { v: 1, file: { n: it.n, name: it.name, type, b64: data.toString('base64') } };
   } catch (e) { return { error: String((e as Error).message) }; }
 }
@@ -5746,6 +5783,7 @@ async function main(argv: string[]): Promise<number> {
       if (!existsSync(join(dir, '_token.dpapi'))) throw new Error('le veilleur n\'est pas connecté (login)');
       if (s === 'mail' && !cfg.mail) throw new Error('emails non surveillés par le poste veilleur ("mail": true)');
       if (s === 'channel' && !cfg.channels.enabled) throw new Error('canaux non suivis par le poste veilleur');
+      if (s === 'file') return tokens[s] ??= await accessToken(cfg, dir, cfg.fileScope).catch((e: Error) => { throw new Error(`${e.message} — relancer « login » sur le poste veilleur pour accorder la lecture des fichiers`); });
       return tokens[s] ??= await accessToken(cfg, dir, s === 'mail' ? cfg.mailScope : s === 'channel' ? cfg.channelScope : cfg.scope);
     };
     const deps: AttDeps = {
