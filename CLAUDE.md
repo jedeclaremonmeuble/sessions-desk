@@ -19,6 +19,18 @@ commit messages, comments — as if anyone could read it.
 - Tests never touch a real session: they open their own test consoles. Never start a test server on the
   production ports (8765 to 8768).
 
+## Notion pages
+
+A Notion page created from a session in this repository, with no destination named by the user, goes at the root of
+the **General** teamspace (`notion-create-pages` with a `teamspace_id` parent; find the id with `notion-get-teams`),
+so that the people working on the other machines can open it. Do not create it as a private draft.
+
+Two exceptions keep the page private (`creation_mode: "draft"`), and the answer says so:
+
+- the user asked for a private page;
+- the page or its attachments hold personal data of clients (names, tax numbers, income, addresses...): the whole
+  workspace sees General.
+
 ## Before changing code
 
 Read `docs/ARCHITECTURE.md`: module map, where a session's status comes from, the HTTP route sets, the driver
