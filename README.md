@@ -1094,6 +1094,9 @@ node server/src/teams-watcher.ts attachment --mail <id>[,<id>…]
   `canal:<team>:<channel>:<post>`) and the attachments of an email into a folder of the temporary directory, one per
   session and per message (`--out <folder>` to choose it), and prints their paths. The session then opens them with
   its usual tools.
+- The card of the message in the conversation shows them once they are written: pictures as thumbnails (a click
+  enlarges them), other files as links. When the session has not read them, **🖼 Show the message's attachments** on
+  the card runs the same command for that session.
 - No new permission: pasted pictures are read with the right to read the chat, email attachments with `Mail.Read`
   (`"mail": true`).
 - Files attached to a Teams message live in OneDrive or SharePoint, not in the message. Reading them is off by

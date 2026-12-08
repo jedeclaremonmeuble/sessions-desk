@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 import { transcriptLine, type Item } from '../src/transcript.ts';
-import { reactionText, type Wait } from '../src/teams-watcher.ts';
+import { attHint, reactionText, type Wait } from '../src/teams-watcher.ts';
 import { detachedLine, detachPrompt, detachResumePrompt, handoffPrompt, resumePrompt } from '../src/handoff.ts';
 import { acceptPrompt, fullPrompt, transferPrompt } from '../src/team.ts';
 import { withLang } from '../src/i18n.ts';
@@ -473,5 +473,21 @@ describe('page : consigne écrite par Sessions Desk (deskMsg)', () => {
     const o = convOrigin({ r: 'user', t: handoffPrompt('/handoff', FILE, 200_000) }, null);
     expect(o).toMatchObject({ cls: 'desk', who: '🖥 Sessions Desk · Passation de contexte', text: 'Passation de contexte : contexte à 200k tokens' });
     expect(o.desk!.kind).toBe('handoff');
+  });
+});
+
+describe('page : messages d\'une remise qui portent des pièces (relayPieces)', () => {
+  const relayPieces = new Function(fn('relayPieces') + '\nreturn relayPieces;')() as (rest: unknown) => { chat: string; mail: boolean; ids: string[] } | null;
+  const CMD = 'node "C:\\outils\\teams-watcher.ts"';
+  test('la commande que la veille donne à la session : le fil et les messages, ou les emails', () => {
+    expect(relayPieces('C\'est une information.' + attHint(CMD, '--chat 19:abc@thread.v2 --message', ['1700000000001', '1700000000002']) + ' Pour enregistrer…'))
+      .toEqual({ chat: '19:abc@thread.v2', mail: false, ids: ['1700000000001', '1700000000002'] });
+    expect(relayPieces(attHint(CMD, '--chat canal:t1:c1:1700000000000 --message', ['1700000000003']))).toEqual({ chat: 'canal:t1:c1:1700000000000', mail: false, ids: ['1700000000003'] });
+    expect(relayPieces(attHint(CMD, '--mail', ['AAMkAGI2TG93AAA=']))).toEqual({ chat: '', mail: true, ids: ['AAMkAGI2TG93AAA='] });
+  });
+  test('aucune pièce signalée : rien', () => {
+    expect(relayPieces(attHint(CMD, '--mail', []))).toBeNull();
+    expect(relayPieces('')).toBeNull();
+    expect(relayPieces(undefined)).toBeNull();
   });
 });
