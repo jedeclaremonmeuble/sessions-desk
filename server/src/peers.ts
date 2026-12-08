@@ -8,7 +8,9 @@
 // interrompre, changer de mode ou de modèle ; fermer, relancer, passer la main ; lancer une session neuve là-bas
 // (`new`, dans un dossier que LE PAIR propose : `folders`). Pas de liste tenue ici route par route : c'est le pair qui
 // refuse (lecture seule, module éteint, ce qu'il n'admet jamais à distance). Ne se relaient pas : l'onglet mis au
-// premier plan, la configuration du poste, et les routes à plusieurs segments (lanceur, équipe, comptes).
+// premier plan, la configuration du poste, et les routes à plusieurs segments (équipe, comptes) — sauf celles de
+// `PEER_DEEP`, liste fermée : le lanceur, qui tourne sur un seul poste et se lit et se commande des autres
+// (`modules.launcher.host`), hormis ses modes d'enchaînement (`launcher/mode`, jamais à distance).
 //
 // Module « teams » sur plusieurs postes (teams-watcher.ts, `hub`) : `teams-graph` fait lire Teams par le poste veilleur,
 // `teams-share` lui dit ce que les sessions d'ici ont écrit et attendent. Deux LECTURES ; la remise reste à chaque poste.
@@ -79,10 +81,15 @@ export function peerOrigin(name: string, selfOrigin: string | null): string | nu
   return `https://${name}.${m[2]!.toLowerCase()}`;
 }
 
-/** `/api/peer/<poste>/<route>` ⇒ poste et route ; null si le chemin n'a pas cette forme. */
+/** Routes à DEUX segments qui se relaient, les seules : celles du lanceur d'un autre poste. Une route à deux segments
+ *  de plus ne se relaie que si elle est ajoutée ici — `peerRelayed` (http.ts) lui applique ensuite la règle commune. */
+export const PEER_DEEP: ReadonlySet<string> = new Set(['launcher/file', 'launcher/hd', 'launcher/cards', 'launcher/delivery-diff', 'launcher/order', 'launcher/answer', 'launcher/standing', 'launcher/abandon-reason']);
+/** `/api/peer/<poste>/<route>` ⇒ poste et route ; null si le chemin n'a pas cette forme. Un seul segment, ou une des
+ *  routes de `PEER_DEEP`. */
 export function peerRoute(path: string): { name: string; op: string } | null {
-  const m = /^\/api\/peer\/([^/]+)\/([a-z]+(?:-[a-z]+)*)$/.exec(path);
-  return m ? { name: m[1]!.toLowerCase(), op: m[2]! } : null;
+  const m = /^\/api\/peer\/([^/]+)\/([a-z]+(?:-[a-z]+)*(?:\/[a-z]+(?:-[a-z]+)*)?)$/.exec(path);
+  if (!m || (m[2]!.includes('/') && !PEER_DEEP.has(m[2]!))) return null;
+  return { name: m[1]!.toLowerCase(), op: m[2]! };
 }
 
 /** Sessions d'un pair telles que la page les reçoit : celles qui ont un terminal, marquées du nom du poste, leurs
@@ -138,6 +145,7 @@ export function peerHost(state: unknown, ids: Set<string>, now: number): Record<
   const cc = readClaudeCode(st.claudeCode);   // absent d'un pair plus ancien
   if (cc) out.claudeCode = { ...cc, ...(cc.at ? { at: cc.at + skew } : {}), ...(cc.update ? { update: { ...cc.update, at: cc.update.at + skew } } : {}) };
   const sv = obj(st.server);
+  if (obj(st.launcherVersion)) out.launcherVersion = st.launcherVersion;   // version du lanceur de ce poste-là (launcher-versions.ts)
   if (sv) out.server = { version: typeof sv.version === 'string' ? sv.version : null, commit: typeof sv.commit === 'string' ? sv.commit : null };
   const t = obj(st.teams);
   const chats = t ? chatCounts(t.conversations) : null;

@@ -48,6 +48,10 @@ group('validate', () => {
   });
   it('signale une clé obligatoire absente et une expression régulière invalide', () => {
     expect(lines({ modules: { launcher: { cli: 'C:\\x.py' } } })).toEqual(['modules.launcher : clé « root » obligatoire']);
+    // Le lanceur d'un autre poste : host seul suffit (anyOf), un nom de poste.
+    expect(lines({ modules: { launcher: { host: 'fixe' } } })).toEqual([]);
+    expect(lines({ modules: { launcher: { root: 'C:\\lanceur', host: 'fixe' } } })).toEqual([]);
+    expect(lines({ modules: { launcher: { host: 'un poste' } } })[0]).toMatch(/^modules\.launcher\.host : forme refusée/);
     expect(lines({ tagger: { worktrees: ['(' ] } })[0]).toMatch(/^tagger\.worktrees\[0\] : expression régulière invalide/);
   });
   it('suit les références ($defs)', () => {

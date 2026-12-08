@@ -28,7 +28,7 @@ export interface PageModule {
 
 /** Dans l'ordre de chargement (celui de index.html). */
 export const PAGE_MODULES: readonly PageModule[] = [
-  { name: 'launcher', script: 'launcher.js', off: 'launcher-off.js', on: (m) => !!m.launcher },
+  { name: 'launcher', script: 'launcher.js', off: 'launcher-off.js', on: (m) => !!m.launcher || !!m.launcherHost },   // ici, ou sur le poste que `host` nomme
   { name: 'teams', script: 'teams.js', off: 'teams-off.js', on: (m) => !!m.teams },
   { name: 'notion', script: 'notion.js', off: 'notion-off.js', on: (m) => !!m.notion },
   { name: 'deployments', script: 'deployments.js', off: 'deployments-off.js', on: (m) => !!m.deployments },

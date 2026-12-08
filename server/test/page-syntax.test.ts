@@ -63,6 +63,8 @@ describe('scripts de la page', () => {
     expect(m.on({})).toBe(false);
     expect(servedFile(m.script, { [m.name]: {} })).toBe(m.script);
     expect(servedFile(m.script, {})).toBe(m.off);
+    // Le lanceur d'un autre poste (modules.launcher.host) : sa page est servie ici aussi.
+    if (m.name === 'launcher') { expect(servedFile(m.script, { launcher: null, launcherHost: 'fixe' })).toBe(m.script); expect(servedFile(m.script, { launcher: null, launcherHost: null })).toBe(m.off); }
     expect(pageFile('/' + m.script, { [m.name]: {} })).toBe(m.script);
     expect(pageFile('/' + m.script, { [m.name]: null })).toBe(m.off);
   });

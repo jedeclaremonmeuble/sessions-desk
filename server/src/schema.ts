@@ -13,7 +13,7 @@ export interface Problem { path: string; message: string }
 
 /** Mots-clés compris. Les autres (description, title, $schema, $id, $defs) ne décrivent rien à vérifier. */
 export const KEYWORDS = new Set(['type', 'properties', 'additionalProperties', 'required', 'items', 'enum', 'minimum', 'maximum',
-  'exclusiveMinimum', 'minLength', 'maxLength', 'maxItems', 'pattern', 'format', '$ref']);
+  'exclusiveMinimum', 'minLength', 'maxLength', 'maxItems', 'pattern', 'format', '$ref', 'anyOf']);
 export const ANNOTATIONS = new Set(['description', 'title', '$schema', '$id', '$defs']);
 
 let cached: Schema | null = null;
@@ -38,6 +38,8 @@ export function validate(value: unknown, schema: Schema = configSchema(), root: 
   }
   if (typeof s.type === 'string' && !fits(value, s.type)) { say(`attendu : ${NAMES[s.type] ?? s.type}, trouvé : ${NAMES[kind(value)] ?? kind(value)}`); return out; }
   if (Array.isArray(s.enum) && !s.enum.some((e) => e === value)) say(`valeur refusée ${JSON.stringify(value)} (admis : ${s.enum.map((e) => JSON.stringify(e)).join(', ')})`);
+  // Une des formes au moins : aucune ne convient ⇒ les problèmes de la PREMIÈRE, celle que le schéma met en avant.
+  if (Array.isArray(s.anyOf) && s.anyOf.length) { const alts = (s.anyOf as Schema[]).map((a) => validate(value, a, root, path)); if (!alts.some((p) => !p.length)) out.push(...alts[0]!); }
   if (typeof value === 'string') {
     if (typeof s.minLength === 'number' && value.length < s.minLength) say(s.minLength === 1 ? 'texte vide' : `${s.minLength} caractères au moins`);
     if (typeof s.maxLength === 'number' && value.length > s.maxLength) say(`${s.maxLength} caractères au plus (${value.length})`);
@@ -74,6 +76,7 @@ export function unknownKeywords(s: unknown, path = '#'): string[] {
   const out: string[] = [];
   for (const [k, v] of Object.entries(s as Record<string, unknown>)) {
     if (k === 'properties' || k === '$defs') { for (const [n, sub] of Object.entries(v as Record<string, unknown>)) out.push(...unknownKeywords(sub, `${path}/${k}/${n}`)); continue; }
+    if (k === 'anyOf' && Array.isArray(v)) { v.forEach((sub, i) => out.push(...unknownKeywords(sub, `${path}/anyOf/${i}`))); continue; }
     if (k === 'items' || (k === 'additionalProperties' && typeof v === 'object')) { out.push(...unknownKeywords(v, `${path}/${k}`)); continue; }
     if (!KEYWORDS.has(k) && !ANNOTATIONS.has(k)) out.push(`${path}/${k}`);
   }
