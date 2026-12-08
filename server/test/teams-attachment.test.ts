@@ -11,7 +11,7 @@ import {
 } from '../src/teams-watcher.ts';
 
 const CHAT = '19:abc@thread.v2', MSG = '1700000000001', ME = '11111111-aaaa-4bbb-8ccc-222222222222', CAMILLE = '33333333-aaaa-4bbb-8ccc-444444444444';
-const TEAM = '55555555-aaaa-4bbb-8ccc-666666666666', CHANNEL = '19:0123456789abcdef0123456789abcdef@thread.tacv2';
+const TEAM = '55555555-aaaa-4bbb-8ccc-666666666666', CHANNEL = '19:0123456789abcdef@thread.v2';
 const img = (id: string) => `<img src="https://graph.microsoft.com/v1.0/chats/${CHAT}/messages/${MSG}/hostedContents/${id}/$value" width="400" alt="image">`;
 const message = (html: string, attachments: GraphMessage['attachments'] = []): GraphMessage =>
   ({ id: MSG, createdDateTime: '2026-11-20T10:00:00Z', from: { user: { id: CAMILLE, displayName: 'Camille Martin' } }, body: { contentType: 'html', content: html }, attachments } as GraphMessage);
