@@ -171,6 +171,12 @@ the search index. A new reader of transcripts does the same.
    server keeps the last one read, in memory, until the transcript holds a new turn (local commands are not turns) or
    a message is sent. Sent as typed text (`kept`); never typed when it was cut off. `suggestion` itself stays what
    the screen shows: automatic launches and the grouped panel ignore a kept one.
+   **Suggestion history**: Claude Code does not write its suggestion in the transcript, so the server also keeps, per
+   session, the one read on screen at the end of each turn (`SuggestionHistory`, `sessions-suggestions.json`, keyed by
+   the turn's line uuid, 300 per session, 30 days). `/api/transcript` returns them as `sugs` (turn → text) and gives
+   each reply of Claude the uuid of its line (`id`); the full conversation draws the suggestion under that reply
+   (`convSugLine`) with its fate (`convSugFates`, pure): followed when the next message is that text (its start when
+   it was cut off), not followed when another one went, nothing while none did; a local command does not count.
    The fallback is sent as typed text (`guessed`), refused if the verdict changed meanwhile. A message whose last
    sentence is an offer ("Je peux … si tu veux") waits for the user whatever the model says (`endsWithOffer`, and
    `offers()` in the page, same rule). Once the user has seen such a session without answering, it is idle again:

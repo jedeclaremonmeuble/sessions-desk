@@ -892,7 +892,8 @@ export class Server {
     const f = this.d.metaCache.get(id)?.path ?? this.d.findTranscript(id);
     if (!f || !exists(f)) { json(res, 404, { error: T('transcript introuvable', 'transcript not found') }); return; }
     const agent = url.searchParams.get('agent');
-    if (agent === null) { json(res, 200, readTranscript(f, url.searchParams.get('before'), url.searchParams.get('after'))); return; }
+    // `sugs` : les propositions gardées de la session, par tour (kept-suggestion.ts), à placer sous leur réponse.
+    if (agent === null) { json(res, 200, Object.assign(readTranscript(f, url.searchParams.get('before'), url.searchParams.get('after')), { sugs: this.d.sugHistory.of(id, nowMs()) })); return; }
     // Un sous-agent de cette session (lecteur de sous-agent) : son fichier, à côté de celui de la session.
     const sf = subagentFile(f, agent.trim());
     if (!sf) { json(res, 400, { error: T('identifiant de sous-agent invalide', 'invalid subagent id') }); return; }
