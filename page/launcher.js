@@ -158,6 +158,24 @@ function stageWord(v) {
   const w = STAGE_FR[v.stage] || v.stage, b = v.band;
   return b && b.look === 'dark' ? w + T(', flag éteint', ', flag off') : w;
 }
+// LE LANCEUR TOURNE SUR UN SEUL POSTE. Sur un autre poste du même propriétaire (réglage modules.launcher.host, que
+// l'état porte : launcherHost), cette page lit et commande le lanceur de ce poste-là par le relais — launcherApi donne
+// le chemin à appeler, comme teamsApi pour le poste veilleur de Teams. Ses sessions (conversation d'un run rouverte,
+// reprise, cadrage) sont celles de ce poste-là, et une session neuve s'y lance. Les modes d'enchaînement ne se
+// changent que là-bas (/api/launcher/mode n'est jamais admis à distance).
+// launcherHost est PURE (testée : server/test/launcher-host-page.test.ts) : état → nom du poste, '' si le lanceur est ici.
+function launcherHost(d) { const h = d && d.launcherHost; return typeof h === 'string' ? h : ''; }
+const launcherApi = path => sx({ machine: launcherHost(data) }, path);
+// Ce que l'écran dit du poste du lanceur quand ce n'est pas celui-ci : où il tourne, et s'il ne répond pas — la vue
+// affichée est alors la dernière lue. PURE (testée) : poste, pairs de l'état, dernière lecture échouée → texte, ou ''.
+function launcherFarNote(host, peers, down) {
+  if (!host) return '';
+  const p = (peers || []).find(x => x && x.name === host);
+  if (!p) return T('⚠ Lanceur du poste « ' + host + ' » : ce poste n’est pas lu d’ici (réglages peers ou peerDiscovery).', '⚠ Launcher of machine "' + host + '": that machine is not read from here (settings peers or peerDiscovery).');
+  if (!p.ok || down) return T('⚠ Lanceur du poste « ' + host + ' » : injoignable' + (p.error ? ' (' + p.error + ')' : '') + ' — dernière vue lue.', '⚠ Launcher of machine "' + host + '": unreachable' + (p.error ? ' (' + p.error + ')' : '') + ' — last view read.');
+  return T('Lanceur du poste « ' + host + ' ».', 'Launcher of machine "' + host + '".');
+}
+let launcherDown = false;   // dernière lecture du lanceur d'un autre poste : échouée
 const PHASE_FR = { diagnostic:T('diagnostic', 'diagnosis'), go:'go', dev:'dev', recette:T('recette', 'testing'), relecture:T('relecture', 'code review'), reprise:T('reprise', 'rework'), conflit:T('conflit', 'conflict'), merge:'merge', flag:T('flag en prod', 'flag in prod'), script:T('script à publier', 'script to publish') };
 function openLauncher() { if (launcherOff()) return; deployMode = false; wtMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); launchMode = true; setPane(true);
   clearInterval(launchTimer); launchTimer = setInterval(loadLauncher, 10000); renderList(); renderDetail(true); loadLauncher(); }
@@ -165,19 +183,19 @@ function closeLauncher() { launchMode = false; deployMode = false; setPane(false
 async function loadLauncher() {
   if (!launchMode) { clearInterval(launchTimer); return; }
   // Les demandes (en tête de l'écran) viennent des mêmes données que la liste : relues avec lui.
-  try { const [l] = await Promise.all([fetch('/api/launcher?hours=' + launchHours, { cache:'no-store' }).then(r => r.json()), loadRuns()]); launchData = l; if (launchMode) renderLauncher(); } catch { say(T('lanceur illisible', 'could not read the launcher')); }
+  try { const [l] = await Promise.all([fetch(launcherApi('/api/launcher?hours=') + launchHours, { cache:'no-store' }).then(r => { if (!r.ok && launcherHost(data)) throw new Error('relais'); return r.json(); }), loadRuns()]); launchData = l; if (launchMode) renderLauncher(); } catch { say(T('lanceur illisible', 'could not read the launcher')); if (launchMode && launcherHost(data)) renderLauncher(); }
 }
 async function viewLaunchFile(dir, name) {
   const key = dir + '/' + name; if (launchView === key) { launchView = null; launchViewText = null; return renderLauncher(); }
   launchView = key; launchViewText = name.endsWith('.png') ? null : '…'; renderLauncher();
-  if (!name.endsWith('.png')) { let t; try { t = await (await fetch('/api/launcher/file?path=' + encodeURIComponent(dir + '\\' + name), { cache:'no-store' })).text(); } catch { t = T('(illisible)', '(unreadable)'); } if (launchView !== key) return; launchViewText = t; renderLauncher(); }
+  if (!name.endsWith('.png')) { let t; try { t = await (await fetch(launcherApi('/api/launcher/file?path=') + encodeURIComponent(dir + '\\' + name), { cache:'no-store' })).text(); } catch { t = T('(illisible)', '(unreadable)'); } if (launchView !== key) return; launchViewText = t; renderLauncher(); }
 }
 async function openRunConversation(r) {
   if (!r.sessionId) return say(T('identifiant de session inconnu pour ce run', 'unknown session id for this run'));
   if (!await ask(T('Rouvrir la conversation du run ' + (PHASE_FR[r.phase] || r.phase) + ' de ' + refOf(r.hd) + ' dans un nouvel onglet (claude --resume) ?\n\nPour l’inspecter ou la questionner. Le lanceur ne la reprend pas : ce que tu y fais ne change pas son run.', 'Reopen the conversation of the ' + (PHASE_FR[r.phase] || r.phase) + ' run of ' + refOf(r.hd) + ' in a new tab (claude --resume)?\n\nTo inspect or question it. The launcher does not resume it: what you do there does not change its run.'), T('Rouvrir', 'Reopen'))) return;
   // Le refus reste sous les boutons du run (runRefusal) : la ligne d'état, en haut de page, ne le garde que 5 s.
   let err = null;
-  try { const x = await post('/api/reopen?id=' + r.sessionId); err = x.error || null; say(err ? T('refusé : ', 'refused: ') + err : T('onglet ouvert — la session s’affiche ici dès qu’elle est listée', 'tab opened — the session shows here as soon as it is listed')); } catch { err = T('échec de la demande', 'request failed'); say(err); }
+  try { const x = await post(launcherApi('/api/reopen?id=') + r.sessionId); err = x.error || null; say(err ? T('refusé : ', 'refused: ') + err : T('onglet ouvert — la session s’affiche ici dès qu’elle est listée', 'tab opened — the session shows here as soon as it is listed')); } catch { err = T('échec de la demande', 'request failed'); say(err); }
   runRefusal = err ? { sid: r.sessionId, text: err, at: Date.now() } : null;
   runOpening = err ? null : { sid: r.sessionId, from: whereNow(), until: Date.now() + 90000 };
   renderDetail(true);
@@ -194,7 +212,7 @@ function runOpenStep(w, sessions, where, now) {
   return (sessions || []).some(s => !s.headless && s.sessionId === w.sid) ? 'show' : 'wait';
 }
 function followRunOpen() {
-  const w = runOpening, a = runOpenStep(w, data && data.sessions, whereNow(), Date.now());
+  const w = runOpening, a = runOpenStep(w, sessionsOn(launcherHost(data), data), whereNow(), Date.now());
   if (a === 'wait') return;
   runOpening = null;
   if (a === 'show') select(w.sid, true);
@@ -205,6 +223,7 @@ function renderLauncher() {
   const main = $('main'); const L = launchData; detailKey = '__launch__';
   const keepScroll = main.scrollTop; main.replaceChildren();
   main.append(el('div', 'dtitle', T('Demandes du lanceur', 'Launcher requests')));
+  { const far = launcherFarNote(launcherHost(data), data && data.peers, launcherDown); if (far) main.append(el('div', 'meta', far)); }
   if (!L) { main.append(loader(null, true)); return; }
   if (!L.present) { main.append(el('div', 'empty', T('Lanceur absent de ce poste.', 'No launcher on this machine.'))); return; }
   // D'abord les DEMANDES, rangées par qui a la main ; l'état du lanceur lui-même (santé, erreurs, runs) vient après.
@@ -301,7 +320,7 @@ function renderLauncher() {
     row.append(fl);
     if (launchView && launchView.startsWith(r.dir + '/')) {
       const name = launchView.slice(r.dir.length + 1);
-      if (name.endsWith('.png')) { const img = el('img', 'lview'); img.src = '/api/launcher/file?path=' + encodeURIComponent(r.dir + '\\' + name); row.append(img); }
+      if (name.endsWith('.png')) { const img = el('img', 'lview'); img.src = launcherApi('/api/launcher/file?path=') + encodeURIComponent(r.dir + '\\' + name); row.append(img); }
       else if (launchViewText === '…') row.append(loader(T('lecture…', 'loading…')));
       else row.append(el('pre', 'lview', launchViewText));
     }
@@ -543,7 +562,7 @@ const MODE_FR = {
 const MODE_VALUES = { triage:['off', 'shadow', 'on'], dev:['off', 'pr', 'relu'], recette:['off', 'on'], rework:['off', 'on'] };
 let chainUi = { open: null, busy: false, result: null };   // open : { mode, value } à confirmer
 async function sendMode(mode, value) {
-  if (!canWrite || REMOTE || chainUi.busy) return;
+  if (!canWrite || REMOTE || launcherHost(data) || chainUi.busy) return;
   chainUi.busy = true; chainUi.result = null; renderLauncher();
   let res;
   try {
@@ -556,7 +575,7 @@ async function sendMode(mode, value) {
   await loadLauncher(); if (launchMode) renderLauncher();
 }
 function chainSection(main, L) {
-  const steps = chainOf(L), can = canWrite && !REMOTE;
+  const steps = chainOf(L), can = canWrite && !REMOTE && !launcherHost(data);   // les modes se changent sur le poste du lanceur
   main.append(el('h2', 'ibx-h', T('⚙️ Enchaînements — ce qui part seul', '⚙️ Chaining — what runs by itself')));
   main.append(el('div', 'meta', chainSummary(steps)));
   const row = el('div', 'chain');
@@ -678,7 +697,8 @@ async function loadRuns(heard) {
   if (document.visibilityState === 'hidden' && runData) return;
   try {
     // L'heure du serveur (`now`) change à chaque vue calculée : elle ne compte pas pour dire que la vue a changé.
-    const started = Date.now(), raw = await (await fetch('/api/launcher?hours=24&requests=1', { cache:'no-store' })).text(), r = JSON.parse(raw), text = raw.replace(/"now":[0-9]+/, ''), moved = runText !== null && text !== runText;
+    const started = Date.now(), resp = await fetch(launcherApi('/api/launcher?hours=24&requests=1'), { cache:'no-store' }); launcherDown = !resp.ok && !!launcherHost(data); if (launcherDown) throw new Error('relais');
+    const raw = await resp.text(), r = JSON.parse(raw), text = raw.replace(/"now":[0-9]+/, ''), moved = runText !== null && text !== runText;
     runText = text; runData = r && r.present ? r : null; runsRead = true;
     // Vue demandée AVANT une réponse à une carte : elle la rend encore ouverte, et la question serait reposée.
     if (runData && Array.isArray(runData.cards)) runData.cards = cardsStillOpen(runData.cards, cardSent, started); if (data) { renderList(); renderDetail(); }
@@ -744,9 +764,10 @@ function takeoverSession(hd, open) {
 // session qui a repris le sujet (tag TAKEN_FN, la règle de takeoverSession) porte la première demande qu'elle cite que
 // le lanceur connaît — titre, tags, sujet actuel, puis messages tapés —, à défaut la première citée. PURE (testée par
 // server/test/page-pure.test.ts) : session, runs et attentes de /api/launcher → { hd, title, stage, phase, listed } ou
-// null. `phase` : run en cours ; `listed` : le lanceur a un run de la demande dans sa vue. Session de ce poste seulement.
-function sessionRequest(it, runs, waiting) {
-  if (!it || it.machine || !it.sessionId) return null;
+// null. `phase` : run en cours ; `listed` : le lanceur a un run de la demande dans sa vue. Session du poste du lanceur
+// seulement (`host` : son nom, '' quand c'est celui-ci).
+function sessionRequest(it, runs, waiting, host) {
+  if (!it || (it.machine || '') !== (host || '') || !it.sessionId) return null;
   const list = runs || [], waits = waiting || [];
   const own = list.find(r => r && r.sessionId === it.sessionId);
   let hd = own ? String(own.hd) : null;
@@ -766,7 +787,7 @@ function sessionRequest(it, runs, waiting) {
 }
 // Ce que le lanceur ajoute au lien ticket d'une session (ticketLink, cœur) : la demande qu'il suit pour elle — elle
 // passe avant le ticket que la session cite — et, après le lien, son étape, qui ouvre la demande dans la page.
-const sessionRequestOf = it => (runData ? sessionRequest(it, runData.runs, runData.waiting) : null);
+const sessionRequestOf = it => (runData ? sessionRequest(it, runData.runs, runData.waiting, launcherHost(data)) : null);
 function requestStageLink(q, box) {
   if (!q || !(q.listed || q.stage)) return;
   const state = abandonedOf(q.hd) ? T('demande close', 'request closed') : q.phase ? '⏳ ' + (RUN_FR[q.phase] || q.phase) + T(' en cours', ' running') : q.stage ? STAGE_FR[q.stage] || q.stage : '';
@@ -775,12 +796,16 @@ function requestStageLink(q, box) {
   a.onclick = e => { e.preventDefault(); openRun(q.hd); }; box.append(' · ', a);
 }
 const runGroup = () => {
-  const runs = runData ? runData.runs : [], waiting = runData ? runData.waiting : [], open = data ? data.sessions : [], cards = cardsOn() ? runData.cards || [] : [];
+  const runs = runData ? runData.runs : [], waiting = runData ? runData.waiting : [], open = sessionsOn(launcherHost(data), data), cards = cardsOn() ? runData.cards || [] : [];
   // Les demandes VIVANTES, chacune avec tous ses runs connus : ce qui t'attend ne quitte pas la liste à minuit.
   const g = launcherGroup(shownRuns(runs, cards, midnight(), selected), waiting, open, 0);
   // Conversation d'un run reprise en session, puis passée à une session neuve (passation de contexte) : c'est la
   // neuve, encore ouverte, qui porte la suite — la demande ne redevient pas « à toi ».
+  const far = launcherHost(data);
   for (const x of g.items) {
+    // Lanceur d'un autre poste : ses runs sont de ce poste-là — ce que la page lit d'un run par les routes d'une
+    // session (sa conversation) passe par le relais, comme pour une session de ce poste-là (`sx`).
+    if (far) x.machine = far;
     // Cadrage ouvert depuis la demande, déjà mené dans une session ouverte : la demande ne dit plus « cadrage à faire ».
     const sc = x.run.view && x.run.view.scoping; if (sc) x.scoped = scopingSession(sc, open);
     // Session de cadrage lancée d'ici, pas encore reconnue : apparue, elle le mène ; sinon elle s'ouvre (`starting`).
@@ -788,7 +813,7 @@ const runGroup = () => {
     // Sujet repris dans une session neuve, encore ouverte : c'est elle qui porte la suite (runTodo).
     if (!x.run.running) x.taken = takeoverSession(x.run.hd, open);
     if (x.resumed || x.run.running || !x.run.sessionId) continue;
-    const heir = handoffHeir(x.run.sessionId, data && data.handoffs);
+    const heir = handoffHeir(x.run.sessionId, hostOf({ machine: launcherHost(data) }, data).handoffs);
     if (heir && (open || []).some(s => !s.headless && s.sessionId === heir)) x.resumed = heir;
   }
   // « À toi » : la ligne prend la couleur « attend ta décision » (un échec garde la sienne) ; rien sur un sujet abandonné.
@@ -1034,7 +1059,7 @@ async function loadRunAux(r) {
   const c = runAux.get(r.dir), want = runAuxWant(c, (r.files || []).map(f => f.name), Date.now());
   if (!want.length) return;
   const aux = c || {}; aux.busy = true; aux.at = Date.now(); runAux.set(r.dir, aux);
-  for (const n of want) { try { aux[n.replace('.json', '')] = JSON.parse(await (await fetch('/api/launcher/file?path=' + encodeURIComponent(r.dir + '\\' + n), { cache:'no-store' })).text()); } catch {} }
+  for (const n of want) { try { aux[n.replace('.json', '')] = JSON.parse(await (await fetch(launcherApi('/api/launcher/file?path=') + encodeURIComponent(r.dir + '\\' + n), { cache:'no-store' })).text()); } catch {} }
   aux.busy = false; aux.at = Date.now();
   if (!detailKey || !detailKey.endsWith('|' + r.dir)) return;
   // Relecture du journal : la carte seule est remplacée — reconstruire le corps effacerait une consigne en cours de frappe.
@@ -1051,7 +1076,7 @@ async function viewRunFile(it, name) {
 async function openRunFile(it, name, quiet) {
   const key = it.run.dir + '/' + name;
   runFile = key; runFileText = name.endsWith('.png') ? null : '…'; if (!quiet) renderDetail(true);
-  if (!name.endsWith('.png')) { let t; try { t = await (await fetch('/api/launcher/file?path=' + encodeURIComponent(it.run.dir + '\\' + name), { cache:'no-store' })).text(); } catch { t = T('(illisible)', '(unreadable)'); } if (runFile === key) { runFileText = t; renderDetail(true); } }
+  if (!name.endsWith('.png')) { let t; try { t = await (await fetch(launcherApi('/api/launcher/file?path=') + encodeURIComponent(it.run.dir + '\\' + name), { cache:'no-store' })).text(); } catch { t = T('(illisible)', '(unreadable)'); } if (runFile === key) { runFileText = t; renderDetail(true); } }
 }
 // Livraison DEMANDÉE que le lanceur n'a pas encore prise : il n'y a pas de run tant qu'il n'a pas fait sa passe, donc
 // rien dans la frise — « Livrer la PR » semblait sans effet. PURE (testée) : { at } (moment de la demande, ou null si
@@ -1276,7 +1301,7 @@ function renderRunDetail(it, force) {
       body.append(fl);
       if (runFile && runFile.startsWith(r.dir + '/')) {
         const name = runFile.slice(r.dir.length + 1);
-        if (name.endsWith('.png')) { const img = el('img', 'lview'); img.src = '/api/launcher/file?path=' + encodeURIComponent(r.dir + '\\' + name); body.append(img); }
+        if (name.endsWith('.png')) { const img = el('img', 'lview'); img.src = launcherApi('/api/launcher/file?path=') + encodeURIComponent(r.dir + '\\' + name); body.append(img); }
         else if (name.endsWith('.html') && runFileText !== '…') body.append(noteFrame(runFileText || ''));
         else if (runFileText === '…') body.append(loader(T('lecture…', 'loading…')));
         else body.append(el('pre', 'lview', runFileText));
@@ -1392,7 +1417,7 @@ function hdWant(hd) {
   const c = hdInfo[hd];
   if (!c || (!c.loading && Date.now() - c.at > (c.value.error ? 60000 : 300000))) {
     hdInfo[hd] = { at: Date.now(), loading: true, value: c && c.value };
-    fetch('/api/launcher/hd?hd=' + encodeURIComponent(hd), { cache:'no-store' }).then(x => x.json()).catch(() => ({ error: T('serveur injoignable', 'server unreachable') }))
+    fetch(launcherApi('/api/launcher/hd?hd=') + encodeURIComponent(hd), { cache:'no-store' }).then(x => x.json()).catch(() => ({ error: T('serveur injoignable', 'server unreachable') }))
       .then(v => { hdInfo[hd] = { at: Date.now(), value: v }; renderDetail(); });
   }
   return hdInfo[hd].value;
@@ -1482,7 +1507,7 @@ function fillDevRecap(it) {
     const key = d.dir + '/' + n;
     if (devTexts.has(key)) continue;
     devTexts.set(key, null);
-    fetch('/api/launcher/file?path=' + encodeURIComponent(d.dir + '\\' + n), { cache:'no-store' }).then(x => (x.ok ? x.text() : '')).catch(() => '')
+    fetch(launcherApi('/api/launcher/file?path=') + encodeURIComponent(d.dir + '\\' + n), { cache:'no-store' }).then(x => (x.ok ? x.text() : '')).catch(() => '')
       .then(t => { devTexts.set(key, t); renderDetail(); });
   }
   const got = n => devTexts.get(d.dir + '/' + n);
@@ -1521,7 +1546,7 @@ function fillDiagRecap(it) {
   const d = diagRecapOf((it.runs || [it]).map(x => x.run), it.run && it.run.dir), key = d ? d.dir + '/' + d.note : '';
   if (d && !diagTexts.has(key)) {
     diagTexts.set(key, null);
-    fetch('/api/launcher/file?path=' + encodeURIComponent(d.dir + '\\' + d.note), { cache:'no-store' }).then(x => (x.ok ? x.text() : '')).catch(() => '')
+    fetch(launcherApi('/api/launcher/file?path=') + encodeURIComponent(d.dir + '\\' + d.note), { cache:'no-store' }).then(x => (x.ok ? x.text() : '')).catch(() => '')
       .then(t => { diagTexts.set(key, t); renderDetail(); });
   }
   const got = d ? diagTexts.get(key) : null;
@@ -1846,7 +1871,7 @@ async function refreshCards(it, hd) {
   if (cardFresh === hd) return;
   cardFresh = hd;
   try {
-    const started = Date.now(), r = await (await fetch('/api/launcher/cards?hd=' + encodeURIComponent(hd), { cache:'no-store' })).json();
+    const started = Date.now(), r = await (await fetch(launcherApi('/api/launcher/cards?hd=') + encodeURIComponent(hd), { cache:'no-store' })).json();
     if (!runData || !Array.isArray(r.cards)) return;
     const fresh = cardsStillOpen(r.cards.map(c => ({ hd, title: r.title || null, ...c })), cardSent, started);
     const before = JSON.stringify(cardsFor(hd).map(c => c.id)), was = decidedSig(it);
@@ -2195,7 +2220,7 @@ async function sendCard(it, card, override) {
   cardUi.busy = true; orderUi.result = null; renderOrders(it);
   let res, done = false;
   try {
-    const r = await fetch('/api/launcher/answer', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ hd, card: String(card.id), answers: body.answers, ...(override ? { override: true } : {}) }) });
+    const r = await fetch(launcherApi('/api/launcher/answer'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ hd, card: String(card.id), answers: body.answers, ...(override ? { override: true } : {}) }) });
     const j = await r.json().catch(() => ({}));
     done = !!(r.ok && (j.ok === true || j.gone));
     res = r.ok && j.ok === true ? { ok: true, text: cardAnsweredText(hd, body.missing, j) }
@@ -2395,7 +2420,7 @@ async function sendStanding(it, on) {
   const key = it.key, hd = String(it.run.hd); orderUi.label = clickedLabel() || ''; orderUi.busy = true; renderOrders(it);
   let res;
   try {
-    const r = await fetch('/api/launcher/standing', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ hd, on }) });
+    const r = await fetch(launcherApi('/api/launcher/standing'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ hd, on }) });
     const j = await r.json().catch(() => ({}));
     res = !r.ok || j.error ? { ok: false, text: '⛔ ' + (j.error || T('consigne refusée (' + r.status + ')', 'standing order refused (' + r.status + ')')) }
       : { ok: true, text: on ? T('✅ Consigne posée : ' + refOf(hd) + ' sera livrée seule dès que sa PR est relue ✅.', '✅ Standing order set: ' + refOf(hd) + ' will ship by itself once its PR is reviewed ✅.') : T('✅ Consigne retirée : la livraison de ' + refOf(hd) + ' t’attend de nouveau.', '✅ Standing order removed: the delivery of ' + refOf(hd) + ' waits for you again.') };
@@ -2566,19 +2591,19 @@ function renderOrders(it) {
     const label = (o === 'go' ? sameGoLabel(plain, sameCascade(view.same).closes) : plain) + (o === 'go' && open3 ? T(' — sans attendre ' + (open3.n > 1 ? 'les ' + open3.n + ' réponses' : 'la réponse'), ' — without waiting for the ' + (open3.n > 1 ? open3.n + ' answers' : 'answer')) : '');
     const b = el('button', orderUi.open === o || (o === 'resolved' && orderUi.open === 'adopt') ? 'primary' : o === lead ? 'lead' : null, label); b.disabled = orderUi.busy;
     if (ORDER_HELP[o]) b.title = ORDER_HELP[o];
-    b.onclick = () => o === 'scope' ? openNew(null, { ...scopingTakeover(hd, view.scoping, r.title, r.dir), launched: (sid, until) => { scopeHeld.set(String(view.scoping), { sid, until }); renderList(); } })
+    b.onclick = () => o === 'scope' ? openNew(null, { ...scopingTakeover(hd, view.scoping, r.title, r.dir), launched: (sid, until) => { scopeHeld.set(String(view.scoping), { sid, until }); renderList(); } }, null, launcherHost(data))
       : o === 'session' && devFailed ? openNew(null, takeoverForm({ title: 'Reprendre le dev de ' + refOf(hd),
-        prompt: devResumePrompt(hd, r.dir, (wait && wait.detail) || r.detail), tags: [{ axis: 'fonction', v: 'dev-en-echec' }] }, hd))
+        prompt: devResumePrompt(hd, r.dir, (wait && wait.detail) || r.detail), tags: [{ axis: 'fonction', v: 'dev-en-echec' }] }, hd), null, launcherHost(data))
       : o === 'session' && stage === 'dev-abandoned' ? openNew(null, takeoverForm({ title: 'Suite du dev abandonné de ' + refOf(hd),
-        prompt: devAbandonedPrompt(hd, r.dir, r.detail || r.stageDetail, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'dev-abandonne' }] }, hd))
+        prompt: devAbandonedPrompt(hd, r.dir, r.detail || r.stageDetail, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'dev-abandonne' }] }, hd), null, launcherHost(data))
       : o === 'delegate' ? openNew(null, takeoverForm({ title: 'Confier le geste de ' + refOf(hd),
-        prompt: manualHandoffPrompt(hd, r.dir, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'geste-confie' }] }, hd))
+        prompt: manualHandoffPrompt(hd, r.dir, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'geste-confie' }] }, hd), null, launcherHost(data))
       : o === 'apply' ? openNew(null, takeoverForm({ title: 'Appliquer le réglage proposé pour ' + refOf(hd),
         prompt: configApplyPrompt(hd, r.dir, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'reglage-applique' }],
         note: T('Premier message d’une session neuve, qui applique la mise à jour de configuration proposée par le diagnostic de ' + refOf(hd) + ' : choisis le dossier du dépôt concerné, puis « Lancer ». Ton clic sur « Lancer » est le go pour ce changement, et lui seul ; la session s’arrête si l’état actuel ou l’essai à blanc ne correspond pas à la proposition. Une fois le réglage constaté, « Geste fait — clore la demande » clôt la demande.',
-          'First message of a fresh session, which applies the configuration update proposed by the diagnosis of ' + refOf(hd) + ': choose the folder of the repository concerned, then "Launch". Your click on "Launch" is the go-ahead for this change, and this change only; the session stops if the current state or the dry run does not match the proposal. Once the setting is checked, "Action done — close the request" closes the request.') }, hd))
+          'First message of a fresh session, which applies the configuration update proposed by the diagnosis of ' + refOf(hd) + ': choose the folder of the repository concerned, then "Launch". Your click on "Launch" is the go-ahead for this change, and this change only; the session stops if the current state or the dry run does not match the proposal. Once the setting is checked, "Action done — close the request" closes the request.') }, hd), null, launcherHost(data))
       : o === 'session' ? openNew(null, takeoverForm({ title: 'Reprendre la livraison de ' + refOf(hd) + (pr ? ' (PR #' + pr + ')' : ''),
-        prompt: resumePrompt(hd, pr || '?', it.wait && it.wait.refusalKind, it.wait && it.wait.detail), tags: [{ axis: 'fonction', v: 'livraison-refusee' }] }, hd))
+        prompt: resumePrompt(hd, pr || '?', it.wait && it.wait.refusalKind, it.wait && it.wait.detail), tags: [{ axis: 'fonction', v: 'livraison-refusee' }] }, hd), null, launcherHost(data))
       : (o === 'adopt' || o === 'resolved') ? toggleAdopt(it)
       : o === 'close' ? (orderUi.open = orderUi.open === o ? null : o, orderUi.text = orderUi.open && !orderUi.text.trim() ? CLOSE_WORD : orderUi.text, renderOrders(it))
       : (o === 'go' || o === 'rediag' || o === 'merge' || o === 'retry' || o === 'abandon' || o === 'delivered') ? (orderUi.open = orderUi.open === o ? null : o, orderUi.text = orderUi.open && fill[o] && !orderUi.text.trim() ? fill[o] : orderUi.text, renderOrders(it)) : sendOrder(it, { order: o });
@@ -2769,7 +2794,7 @@ async function probeRefusal(it) {
   if (orderUi.probe !== undefined && orderUi.probe !== null) return;
   const key = it.key; orderUi.probe = { loading: true };
   let d;
-  try { const r = await fetch('/api/launcher/delivery-diff?hd=' + encodeURIComponent(String(it.run.hd))); d = await r.json().catch(() => ({ error: 'unreadable' })); }
+  try { const r = await fetch(launcherApi('/api/launcher/delivery-diff?hd=') + encodeURIComponent(String(it.run.hd))); d = await r.json().catch(() => ({ error: 'unreadable' })); }
   catch { d = { error: 'unreachable' }; }
   if (orderUi.key !== key) return;
   orderUi.probe = d;
@@ -2779,7 +2804,7 @@ async function toggleAdopt(it) {
   if (orderUi.open === 'adopt') { orderUi.open = null; renderOrders(it); return; }
   const key = it.key; orderUi.open = 'adopt'; orderUi.diff = { loading: true }; renderOrders(it);
   let d;
-  try { const r = await fetch('/api/launcher/delivery-diff?hd=' + encodeURIComponent(String(it.run.hd))); d = await r.json().catch(() => ({ error: T('réponse illisible (' + r.status + ')', 'unreadable answer (' + r.status + ')') })); }
+  try { const r = await fetch(launcherApi('/api/launcher/delivery-diff?hd=') + encodeURIComponent(String(it.run.hd))); d = await r.json().catch(() => ({ error: T('réponse illisible (' + r.status + ')', 'unreadable answer (' + r.status + ')') })); }
   catch { d = { error: T('lanceur injoignable', 'launcher unreachable') }; }
   if (orderUi.key !== key || orderUi.open !== 'adopt') return;
   orderUi.diff = d; renderOrders(it);
@@ -2853,7 +2878,7 @@ function startAi(kind, it, hd) {
   pollAi(kind, hd);
 }
 async function pollAi(kind, hd) {
-  let j = null; try { j = await postJson('/api/launcher/abandon-reason', { hd, kind }); } catch {}
+  let j = null; try { j = await postJson(launcherApi('/api/launcher/abandon-reason'), { hd, kind }); } catch {}
   const ai = ais[kind]; if (ai.hd !== hd) return;
   const st = j && ['off', 'none', 'pending', 'ready', 'failed'].includes(j.state) ? j.state : 'failed';
   ai.state = st === 'pending' && Date.now() - ai.since > 120000 ? 'failed' : st;
@@ -2891,7 +2916,7 @@ async function sendOrder(it, o) {
   runsTell({ hd: String(it.run.hd), sending: orderUi.label });   // les tuiles des autres fenêtres le disent aussi
   let res;
   try {
-    const r = await fetch('/api/launcher/order', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ hd: String(it.run.hd), ...o }) });
+    const r = await fetch(launcherApi('/api/launcher/order'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ hd: String(it.run.hd), ...o }) });
     const j = await r.json().catch(() => ({}));
     res = !r.ok || j.error ? { ok: false, text: '⛔ ' + (j.error || T('ordre refusé (' + r.status + ')', 'order refused (' + r.status + ')')) } : { ok: true, text: '✅ ' + (j.message || T('ordre transmis', 'order sent')) };
   } catch { res = { ok: false, text: T('⛔ lanceur injoignable', '⛔ launcher unreachable') }; }
@@ -2906,7 +2931,7 @@ async function sendOrder(it, o) {
     const hd = String(it.run.hd);
     say(refOf(hd) + T(' : ', ': ') + res.text.split(String.fromCharCode(10))[0]);
     if (res.ok) runsTell({ hd, held: goHeld.get(hd) || null, watch: true, at: Date.now(), pre });
-    if (res.ok && armed) { try { await fetch('/api/launcher/standing', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ hd, on: true }) }); } catch {} }
+    if (res.ok && armed) { try { await fetch(launcherApi('/api/launcher/standing'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ hd, on: true }) }); } catch {} }
     loadRuns();
     return;
   }
