@@ -3,3 +3,6 @@
 driver/bin/
 driver/obj/
 server/node_modules/
+
+# Dossier local de Claude Code (worktrees des sessions, réglages du poste) : jamais publié
+.claude/
