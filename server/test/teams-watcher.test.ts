@@ -560,6 +560,14 @@ describe('fils lus', () => {
     expect(await runMarkRead(dir, [], T + READ_MAX_AGE_MS + 1, mark)).toEqual({ marked: 0, errors: [] });
     expect(queue()).toBeNull();
   });
+  test('un « Vu » cliqué pendant la passe reste dans la file, un fil marqué en sort', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'tw-'));
+    const T = 1795080000000;
+    // Pendant le marquage de 19:a, la page pointe 19:c, et de nouveau 19:a (un message y est arrivé puis a été vu).
+    const mark = async (c: string) => { if (c === '19:a') writeFileSync(join(dir, '_read.json'), JSON.stringify({ v: 1, chats: { '19:a': T + 5000, '19:c': T + 5000 } })); };
+    expect(await runMarkRead(dir, ['19:a', '19:b'], T, mark)).toEqual({ marked: 2, errors: [] });
+    expect(queue()!.chats).toEqual({ '19:a': T + 5000, '19:c': T + 5000 });
+  });
   test('jeton refusé : une seule erreur pour tous les fils', async () => {
     dir = mkdtempSync(join(tmpdir(), 'tw-'));
     const r = await runMarkRead(dir, ['19:a', '19:b'], 1795080000000, async () => { throw new Error('jeton refusé : invalid_grant'); });
