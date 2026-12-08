@@ -15,7 +15,7 @@ import { modulesView } from './modules.ts';
 import { broadcastRows, isHistoryFromSession, lastNewsAt, lastReplyAt, turnEndOf } from './quiet.ts';
 import { expandPasted, recallList, type RecallRow } from './recall.ts';
 import { bgTasksNow, interruptionNow, type BgTask, type Interruption } from './hook-events.ts';
-import { KeptSuggestions, lastTurn } from './kept-suggestion.ts';
+import { KeptSuggestions, lastTurn, SuggestionHistory } from './kept-suggestion.ts';
 import { modelSwitch } from './model-switch.ts';
 import { pendingQueue, type QueuedPrompt } from './queued.ts';
 import { pendingSchedules, ScheduleScan } from './scheduled.ts';
@@ -351,6 +351,8 @@ export class Dashboard {
   screenChk = new Map<string, { mark: number; at: number; idleSince: number; logged: boolean; hookRead: boolean; spin?: Spin | null; btw?: boolean; read?: 'ok' | 'unreadable'; proof?: string | null }>();
   sugCache = new Map<string, { mark: number; at: number; text: string | null }>();
   kept = new KeptSuggestions();
+  /** Proposition lue à la fin de chaque tour, gardée sur disque pour la conversation complète. */
+  readonly sugHistory: SuggestionHistory;
   /** Un message est parti : la proposition gardée est périmée, avant même que son tour soit dans le transcript. */
   dropSuggestion(pid: number, sid: string): void { this.sugCache.delete(String(pid)); this.kept.drop(sid); }
   openSeen = new Map<string, number>();
@@ -407,6 +409,7 @@ export class Dashboard {
     this.drafts = new Drafts(this.sf('sessions-new-drafts.json'));
     this.lineage = new Lineage(this.sf('sessions-lineage.json'));
     this.folders = new Folders(this.sf('sessions-folders.json'));
+    this.sugHistory = new SuggestionHistory(this.sf('sessions-suggestions.json'), readJson, setContentAtomic);
     this.delegations = new Delegations(this.sf('sessions-delegations.json'));
     this.launches = new LaunchWatch(this.sf('sessions-new-launches.json'));
     const claudeJson = new ClaudeJson(() => claudeJsonPath(cfg.claude, (f) => mtimeMs(f) > 0));   // lu une fois pour tous
@@ -1099,6 +1102,7 @@ export class Dashboard {
       const waitBtw = headless ? false : await this.waitBtw(s, now);
       const sug = headless ? null : await this.cachedSuggestion(s, status ?? '', now, budget);
       const kept = !headless && (ieq(status, 'idle') || ieq(status, 'shell')) ? this.kept.note(sid, m.turn ?? null, sug) : null;
+      if (!headless && sug && (ieq(status, 'idle') || ieq(status, 'shell'))) this.sugHistory.note(sid, m.turn ?? null, sug, now);
       const gd = Dashboard.gitDir(m, s, m.prUrl ? this.prWorktree?.(m.prUrl) ?? null : null);
       const mcwd = psString(s.cwd) || null;
       const fold = m.path && !headless ? this.mcpScan.fold(m.path, m.len, mcwd) : null;

@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { Actions } from '../src/actions.ts';
-import { KeptSuggestions, lastTurn } from '../src/kept-suggestion.ts';
+import { KeptSuggestions, lastTurn, SUG_HISTORY_MAX_MS, SUG_HISTORY_PER_SESSION, SuggestionHistory, sugHistoryKept } from '../src/kept-suggestion.ts';
+import { transcriptLine } from '../src/transcript.ts';
 import type { Dashboard } from '../src/state.ts';
 import { pageSource } from './page-source.ts';
 
@@ -89,5 +90,68 @@ describe('envoi', () => {
     const s = setup('merge');
     expect(await s.a.send(4242, '/recap')).toBeNull();
     expect(s.dropped).toEqual([]);
+  });
+});
+
+describe('historique des propositions', () => {
+  const S = '11111111-1111-1111-1111-111111111111', T1 = 'aaaaaaaa-0000-0000-0000-000000000001', T2 = 'aaaaaaaa-0000-0000-0000-000000000002';
+  const store = () => {
+    const files = new Map<string, string>(); let writes = 0;
+    const h = () => new SuggestionHistory('f.json', (f) => (files.has(f) ? JSON.parse(files.get(f)!) : null), (f, s) => { writes++; files.set(f, s); });
+    return { h, writes: () => writes };
+  };
+  test('une proposition par tour, gardée sur disque, relue après redémarrage', () => {
+    const st = store(), a = st.h();
+    a.note(S, T1, 'ouvre la PR', 1000);
+    a.note(S, T1, 'ouvre la PR', 2000);                 // inchangée : pas d'écriture
+    a.note(S.toUpperCase(), T2, 'merge', 3000);
+    a.note(S, null, 'x', 3000); a.note(S, T2, '', 3000); a.note(S, 'pas un tour', 'x', 3000);
+    expect(st.writes()).toBe(2);
+    expect(st.h().of(S, 4000)).toEqual({ [T1]: 'ouvre la PR', [T2]: 'merge' });
+  });
+  test('la même, coupée à l’écran, ne remplace pas l’entière ; une autre la remplace', () => {
+    const a = store().h();
+    a.note(S, T1, 'ouvre la pull request maintenant', 1);
+    a.note(S, T1, 'ouvre la pull…', 2);
+    expect(a.of(S, 3)).toEqual({ [T1]: 'ouvre la pull request maintenant' });
+    a.note(S, T1, 'merge', 4);
+    expect(a.of(S, 5)).toEqual({ [T1]: 'merge' });
+  });
+  test('fichier lu : 30 jours, 300 par session, entrées mal formées écartées', () => {
+    const now = SUG_HISTORY_MAX_MS * 2;
+    const many = Array.from({ length: SUG_HISTORY_PER_SESSION + 5 }, (_, i) => ({ turn: `bbbbbbbb-${String(i).padStart(4, '0')}`, text: 't' + i, at: now - 1000 + i }));
+    const m = sugHistoryKept({ [S]: [{ turn: T1, text: 'vieille', at: 0 }, { turn: T2, text: ' ', at: now }, { turn: '<x>', text: 'a', at: now }, ...many], 'pas-une-session': [{ turn: T1, text: 'a', at: now }] }, now);
+    expect([...m.keys()]).toEqual([S]);
+    expect(m.get(S)!.length).toBe(SUG_HISTORY_PER_SESSION);
+    expect(m.get(S)![0]!.text).toBe('t5');
+    expect(sugHistoryKept([], now).size).toBe(0);
+  });
+});
+
+describe('transcript : identifiant de la réponse', () => {
+  test('la dernière carte de Claude d’une ligne porte son uuid, pas celles de la personne', () => {
+    const out: Array<Record<string, unknown>> = [];
+    transcriptLine(line('assistant', 'a1', [{ type: 'text', text: 'Fait.' }], { timestamp: 't' }), out as never);
+    transcriptLine(line('user', 'u1', 'merci'), out as never);
+    transcriptLine(line('assistant', 'a2', [{ type: 'tool_use', name: 'Bash', input: { command: 'ls' } }]), out as never);
+    expect(out.map((x) => x.id ?? null)).toEqual(['a1', null, null]);
+  });
+});
+
+describe('page : convSugFates', () => {
+  const m = /\nfunction convSugFates\(items, sugs\) \{[\s\S]*?\n\}\n/.exec(pageSource().replace(/\r\n/g, '\n'))!;
+  const fates = new Function(`${m[0]}; return convSugFates;`)() as (items: unknown, sugs: unknown) => Array<{ i: number; text: string; fate: string | null }>;
+  const A = (id: string, t = 'ok') => ({ r: 'assistant', id, t }), U = (t: string, more = {}) => ({ r: 'user', t, ...more });
+  test('suivie, non suivie, en attente', () => {
+    const items = [A('a1'), U('ouvre  la PR'), A('a2'), U('non, attends'), A('a3')];
+    expect(fates(items, { a1: 'ouvre la PR', a2: 'merge', a3: 'nettoie', zz: 'x' })).toEqual([
+      { i: 0, text: 'ouvre la PR', fate: 'followed' }, { i: 2, text: 'merge', fate: 'other' }, { i: 4, text: 'nettoie', fate: null }]);
+  });
+  test('coupée à l’écran : le début suffit ; une commande locale ou une fin de tâche ne comptent pas', () => {
+    const items = [A('a1'), U('/model opus'), { r: 'result', t: 'Set model' }, U('fin', { o: 'task' }), U('ouvre la pull request maintenant'), A('a2')];
+    expect(fates(items, { a1: 'ouvre la pull…' })[0]!.fate).toBe('followed');
+    expect(fates([A('a1'), U('/revue'), A('a2')], { a1: 'merge' })[0]!.fate).toBe('other');   // skill : une réponse suit
+    expect(fates([A('a1'), U('a')], null)).toEqual([]);
+    expect(fates([U('a', { id: 'a1' })], { a1: 'x' })).toEqual([]);
   });
 });

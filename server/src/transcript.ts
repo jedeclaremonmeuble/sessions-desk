@@ -82,7 +82,7 @@ function resultText(content: J): string {
  *  `o` : provenance d'un message « user » qui ne vient PAS de la personne — 'task' (fin d'une tâche de fond, injectée par
  *  Claude Code) ou 'sdk' (consigne d'un lancement sans terminal, `claude -p`). Absent : tapé ou collé dans la session. */
 /** `u` : l'identifiant d'un appel `Agent` (ou `Task`), que la page relie au sous-agent qu'il a lancé. */
-export interface Item { at: string; r: string; t: string; n?: string; e?: true; o?: 'task' | 'sdk'; se?: string; u?: string }
+export interface Item { at: string; r: string; t: string; n?: string; e?: true; o?: 'task' | 'sdk'; se?: string; u?: string; id?: string }
 function item(out: Item[], at: string | null, role: string, text: string | null, name: string | null, err: boolean, origin: 'task' | 'sdk' | null = null): void {
   const it: Item = { at: at ?? '', r: role, t: text ?? '' };
   if (name !== null) it.n = name;
@@ -120,6 +120,7 @@ export function transcriptLine(line: string, out: Item[], sidechain = false): vo
   const origin = type === 'user' ? userOrigin(o) : null;
   if (prop(r, 'isCompactSummary') === 'true') { item(out, at, 'summary', cut(resultText(content), 4000), null, false); return; }
   if (prop(r, 'isMeta') === 'true') return;
+  const n0 = out.length, uuid = type === 'assistant' ? prop(r, 'uuid') : null;
   if (typeof content === 'string') {
     let s = content;
     if (type === 'user') {
@@ -143,6 +144,13 @@ export function transcriptLine(line: string, out: Item[], sidechain = false): vo
     return;
   }
   if (!Array.isArray(content)) return;
+  blocks(content, out, type, at, origin);
+  // Réponse de Claude : son identifiant de ligne (`id`), auquel s'attache la proposition gardée de ce tour.
+  const last = out[out.length - 1];
+  if (uuid && out.length > n0 && last && last.r === 'assistant') last.id = uuid;
+}
+
+function blocks(content: J[], out: Item[], type: string, at: string | null, origin: 'task' | 'sdk' | null): void {
   for (const b of content) {
     switch (prop(b, 'type')) {
       case 'text': { const s = prop(b, 'text'); if (!blank(s)) item(out, at, type, cut(s, 30000), null, false, origin); break; }

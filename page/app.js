@@ -11836,8 +11836,9 @@ async function loadConv(it, mode) {
     if (!res.ok) { c.err = r.error || (T('erreur ', 'error ') + res.status); drawConv(); return; }
     c.err = null;
     if (r.reset) { c.items = []; c.start = c.end = null; return; }          // transcript réécrit ou trop de retard : rechargé à la passe suivante
+    const sugs = r.sugs && typeof r.sugs === 'object' ? r.sugs : {}, sugMoved = JSON.stringify(sugs) !== JSON.stringify(c.sugs || {}); c.sugs = sugs;   // propositions gardées, par tour
     if (mode === 'older') { c.items = r.items.concat(c.items); c.start = r.start; c.more = r.start > 0; drawConv(false, true); }
-    else if (mode === 'more') { c.end = r.end; if (r.items.length) { c.items = c.items.concat(r.items); drawConv(); } else if (c.waiting && !convWaiting(byKey(c.key))) drawConv(); }
+    else if (mode === 'more') { c.end = r.end; if (r.items.length) { c.items = c.items.concat(r.items); drawConv(); } else if (sugMoved || (c.waiting && !convWaiting(byKey(c.key)))) drawConv(); }
     else { c.items = r.items; c.start = r.start; c.end = r.end; c.more = r.start > 0; drawConv(true); }
   } catch { if (conv === c) { c.err = T('transcript illisible (serveur injoignable ?)', 'transcript unreadable (server unreachable?)'); drawConv(); } }
   finally { c.busy = false; }
@@ -13286,11 +13287,13 @@ function drawConv(toBottom, keepTop) {
   // data-ci : rang du message dans la conversation chargée, pour que le sommaire des prompts y fasse défiler.
   let run = [];   // outils masqués depuis le dernier message dessiné : une ligne repliée (convToolsItem)
   const flush = () => { if (run.length) { frag.append(convToolsItem(run)); run = []; } };
+  const sugAt = new Map(convSugFates(c.items, c.sugs).map(x => [x.i, x]));
   c.items.forEach((m, i) => {
     if (!tools && m.r === 'tool' && m.u) { flush(); frag.append(convItem(m)); return; }   // un sous-agent lancé reste visible
     if (!tools && (m.r === 'tool' || m.r === 'result')) { if (m.r === 'tool') run.push(m); return; }
     if (!stepsOn && steps.has(i)) return;
     flush(); const e = convItem(m, steps.has(i)); if (m.r === 'user') e.dataset.ci = i; frag.append(e);
+    if (sugAt.has(i)) frag.append(convSugLine(sugAt.get(i)));
   });
   flush();
   list.replaceChildren(frag);
@@ -13299,6 +13302,50 @@ function drawConv(toBottom, keepTop) {
   else if (keepTop) list.scrollTop = oldTop + (list.scrollHeight - oldH);
   const cur = byKey(c.key); if (cur) { renderPromptsOnly(cur); convLiveDraw(cur); }
   outlineMark();
+}
+// PROPOSITIONS GARDÉES dans la conversation (`sugs` de /api/transcript : tour → texte, kept-suggestion.ts) : sous la
+// réponse de Claude qui l'a portée, la proposition de Claude Code, et ce qu'il en est advenu — « suivie » si le message
+// suivant est ce texte, « non suivie » s'il en est un autre, rien tant qu'aucun message n'est parti. Une commande locale
+// (« /model »… suivie d'une sortie ou d'un autre message, sans réponse de Claude) ne compte pas comme message.
+// PURE (testée) : [{ i (rang de la réponse), text, fate: 'followed' | 'other' | null }].
+function convSugFates(items, sugs) {
+  const out = [], norm = v => String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+  if (!Array.isArray(items) || !sugs || typeof sugs !== 'object') return out;
+  items.forEach((m, i) => {
+    const text = m && m.r === 'assistant' && m.id && Object.prototype.hasOwnProperty.call(sugs, m.id) ? sugs[m.id] : null;
+    if (typeof text !== 'string' || !norm(text)) return;
+    let fate = null;
+    for (let j = i + 1; j < items.length; j++) {
+      const u = items[j]; if (!u || u.r !== 'user' || u.o === 'task') continue;
+      const next = items.slice(j + 1).find(x => x && x.r !== 'tool');
+      if (/^\//.test(norm(u.t)) && (!next || next.r === 'result' || next.r === 'user')) continue;   // commande locale
+      const t = norm(text), sent = norm(u.t), cutOff = t.endsWith('…');
+      fate = (cutOff ? sent.startsWith(t.slice(0, -1).trimEnd()) : sent === t) ? 'followed' : 'other';
+      break;
+    }
+    out.push({ i, text, fate });
+  });
+  return out;
+}
+function convSugLine(x) {
+  const d = el('div', 'cm sughist' + (x.fate ? ' ' + x.fate : ''));
+  d.append(el('span', 'sgk', T('💡 Proposition', '💡 Suggestion')));
+  if (x.fate) d.append(el('span', 'sgf', x.fate === 'followed' ? T('✓ suivie', '✓ followed') : T('non suivie', 'not followed')));
+  d.title = x.fate === 'followed' ? T('Claude Code proposait ce message à la fin de ce tour, et c’est lui qui est parti.', 'Claude Code suggested this message at the end of this turn, and it is the one that was sent.')
+    : x.fate === 'other' ? T('Claude Code proposait ce message à la fin de ce tour ; un autre est parti.', 'Claude Code suggested this message at the end of this turn; another one was sent.')
+    : T('Claude Code propose ce message à la fin de ce tour.', 'Claude Code suggests this message at the end of this turn.');
+  d.append(el('span', 'sgt', x.text));
+  const cp = el('button', 'quick', T('Copier', 'Copy')); cp.type = 'button';
+  cp.onclick = () => navigator.clipboard.writeText(x.text).then(() => say(T('proposition copiée', 'suggestion copied')), () => say(T('copie refusée par le navigateur', 'copy refused by the browser')));
+  d.append(cp);
+  const inp = $('sendtext');
+  if (canWrite && inp && !inp.disabled && conv && selected === conv.key) {
+    const b = el('button', 'quick', T('✎ Reprendre', '✎ Reuse')); b.type = 'button';
+    b.title = T('Recopie cette proposition dans la zone de réponse, sans l’envoyer', 'Copies this suggestion into the reply box, without sending it');
+    b.onclick = () => { const z = $('sendtext'); if (!z || z.disabled) return; z.value = x.text.endsWith('…') ? x.text.slice(0, -1).trimEnd() : x.text; growArea(z); syncSendBtn(byKey(conv.key)); z.focus(); };
+    d.append(b);
+  }
+  return d;
 }
 function refreshConv() {
   const it = pickRun(selected && byKey(selected)), w = $('conv');
