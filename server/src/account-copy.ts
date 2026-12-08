@@ -1,16 +1,21 @@
 // SESSION REPRISE SUR UN AUTRE COMPTE — le dialogue de Claude Code (2.1.33x et après) qui s'ouvre quand une conversation
 // commencée sous un compte reprend sous un autre : après un changement de compte, la relance (`--resume`) de chaque
 // session l'affiche. Il a deux écrans :
-//   1. le choix : « Using <compte actuel> », « Started as <compte d'origine> », puis les options « Continue this session
-//      as <compte actuel> », « Continue, and don't ask again for <compte d'origine> », « Change login », sortir ;
+//   1. le choix : « Using <compte actuel> » (ou « Logged in as »), « Started as <compte d'origine> », puis les options.
+//      Leur libellé et leur ordre changent avec la version de Claude Code et avec ce qu'il sait du compte d'origine :
+//      « Continue this session as <compte actuel> », « Continue, and don't ask again for <compte d'origine> »,
+//      « Change login », sortir ; ou bien « Exit Claude Code » (curseur dessus à l'ouverture), « Change login »,
+//      « Copy to <compte actuel> and continue ». L'option qui copie sous le compte actuel est la même sous ses deux
+//      libellés ;
 //   2. la confirmation : « Copy this session to <compte>? », « Continuing this conversation in a new account shares its
 //      history… », options « Continue » et « Go Back », pied « Enter to confirm · Esc to cancel ».
 // Tant qu'on n'y a pas répondu, la session ne reçoit aucun message ; et l'utilisateur, qui vient de changer de compte
 // pour continuer ses sessions, devait répondre deux fois dans chacune.
 //
 // Réglage `autoAccountCopy: true` (config.json, éteint sans lui) : le serveur principal y répond seul. Il choisit
-// « Continue this session as … » (la copie sous le compte actuel, sans « don't ask again » : rien n'est retenu dans la
-// configuration de Claude Code), puis « Continue » à la confirmation. Une touche par passe, l'écran relu juste avant :
+// « Continue this session as … » ou « Copy to … and continue » (la copie sous le compte actuel, sans « don't ask
+// again » : rien n'est retenu dans la configuration de Claude Code), puis « Continue » à la confirmation. Une touche
+// par passe, l'écran relu juste avant :
 // le curseur est d'abord amené sur l'option (↑/↓), puis Entrée. Tout écran qui ne se lit pas exactement ainsi — un
 // autre dialogue, une option manquante, la variante « clé d'API » — est laissé à l'utilisateur : la page le montre
 // comme avant, avec son pavé de touches.
@@ -77,17 +82,19 @@ export function accountCopyStep(screen: unknown): AccountCopyStep | null {
     return key ? { card: 'confirm', account, key } : null;
   }
 
-  // 1. LE CHOIX : « Started as … », puis les options, dont « Continue this session as … » et « Change login ».
-  if (!body.some((l) => /^\s*Started as\s+\S/.test(l))) return null;
-  const first = body.findIndex((l) => /^\s*(?:❯\s*)?(?:\d{1,2}\.\s+)?Continue this session as\s+\S/.test(l));
+  // 1. LE CHOIX : « Started as … », puis les options, dont celle qui copie sous le compte actuel (« Continue this
+  // session as … » ou « Copy to … and continue », une seule des deux) et « Change login ».
+  const started = body.findIndex((l) => /^\s*Started as\s+\S/.test(l));
+  if (started < 0) return null;
+  const first = body.findIndex((l, i) => i > started && /^\s*(?:❯\s*)?(?:\d{1,2}\.\s+)?(?:Continue this session as\s+\S|Copy to \S.* and continue\s*$|Change login\s*$|Exit\b)/.test(l));
   if (first < 0) return null;
-  const opts = optionsOf(body.slice(first)).filter((o) => /^(?:Continue|Change login|Exit)\b/.test(o.label));
+  const opts = optionsOf(body.slice(first)).filter((o) => /^(?:Continue|Copy to|Change login|Exit)\b/.test(o.label));
   if (!opts.some((o) => /^Change login\b/.test(o.label))) return null;
-  const target = opts.findIndex((o) => /^Continue this session as\s/.test(o.label));
-  if (target < 0 || opts.filter((o) => /^Continue this session as\s/.test(o.label)).length !== 1) return null;
+  const copyTo = (label: string): string | null => (/^Continue this session as\s+(.+)$/.exec(label) ?? /^Copy to (.+) and continue$/.exec(label))?.[1]?.trim() || null;
+  const target = opts.findIndex((o) => copyTo(o.label));
+  if (target < 0 || opts.filter((o) => copyTo(o.label)).length !== 1) return null;
   const key = keyTo(opts, target);
-  const account = /^Continue this session as\s+(.+?)\s*$/.exec(opts[target]!.label)![1]!;
-  return key ? { card: 'choose', account, key } : null;
+  return key ? { card: 'choose', account: copyTo(opts[target]!.label)!, key } : null;
 }
 
 /** Une session de l'état, ce que la passe en lit. */

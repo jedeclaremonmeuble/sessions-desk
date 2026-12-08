@@ -21,6 +21,15 @@ const choose = (cursor: number, numbered = false): string => {
     '  Enter to select · Esc to cancel'].join('\n');
 };
 
+// L'autre libellé du même écran : sortir d'abord (curseur dessus à l'ouverture), la copie en dernier.
+const chooseCopy = (cursor: number, started = 'another account'): string => {
+  const opts = ['Exit Claude Code', 'Change login', 'Copy to neuf@example.com and continue'];
+  return ['● Réponse précédente de la session.', '', '▔'.repeat(100), '  This session belongs to another account', '',
+    `  Started as    ${started}`, '  Logged in as  neuf@example.com', '',
+    ...opts.map((o, i) => `  ${i === cursor ? '❯' : ' '} ${o}`), '',
+    '  Enter to confirm · Esc to exit'].join('\n');
+};
+
 describe('accountCopyStep — écran de confirmation', () => {
   test('curseur sur « Continue » : Entrée, avec le compte nommé', () => {
     expect(accountCopyStep(confirm('Continue'))).toEqual({ card: 'confirm', account: 'neuf@example.com', key: 'Enter' });
@@ -52,6 +61,19 @@ describe('accountCopyStep — écran du choix', () => {
   });
   test('sans « Change login » : un écran qu’on ne sait pas lire, rien', () => {
     expect(accountCopyStep(choose(0).replace('Change login', 'Autre chose'))).toBeNull();
+  });
+  test('libellé « Copy to … and continue » : descendre depuis « Exit Claude Code », puis Entrée', () => {
+    expect(accountCopyStep(chooseCopy(0))).toEqual({ card: 'choose', account: 'neuf@example.com', key: 'Down' });
+    expect(accountCopyStep(chooseCopy(1))).toEqual({ card: 'choose', account: 'neuf@example.com', key: 'Down' });
+    expect(accountCopyStep(chooseCopy(2))).toEqual({ card: 'choose', account: 'neuf@example.com', key: 'Enter' });
+    expect(accountCopyStep(chooseCopy(2, 'ancien@example.com'))?.key).toBe('Enter');
+  });
+  test('libellé « Copy to … » sans l’option de copie (session qui ne se copie pas), ou sans « Change login » : rien', () => {
+    expect(accountCopyStep(chooseCopy(0).replace(/\n.*Copy to .* and continue/, ''))).toBeNull();
+    expect(accountCopyStep(chooseCopy(0).replace(/\n.*Change login/, ''))).toBeNull();
+  });
+  test('deux options de copie à l’écran : on ne choisit pas, rien', () => {
+    expect(accountCopyStep(chooseCopy(0).replace('Change login', 'Change login\n    Continue this session as neuf@example.com'))).toBeNull();
   });
   test('sans « Started as » : rien', () => {
     expect(accountCopyStep(choose(0).replace('Started as', 'Autre'))).toBeNull();
@@ -89,6 +111,11 @@ describe('AccountCopy — la passe', () => {
     for (let k = 0; k < 5; k++) await ac.tick([sess(7)], NOW + k * 2000);
     expect(pressed).toEqual(['Up', 'Enter', 'Enter']);
     expect(logs.at(-1)).toMatchObject({ pid: 7, accountCopy: 'confirm', account: 'neuf@example.com', keys: ['#Enter'], code: 0 });
+  });
+  test('libellé « Copy to … » : descendre deux fois, Entrée, remonter sur « Continue », Entrée', async () => {
+    const { ac, pressed } = rig([chooseCopy(0), chooseCopy(1), chooseCopy(2), confirm('Go Back'), confirm('Continue'), '❯ \n  ? for shortcuts']);
+    for (let k = 0; k < 7; k++) await ac.tick([sess(7)], NOW + k * 2000);
+    expect(pressed).toEqual(['Down', 'Down', 'Enter', 'Up', 'Enter']);
   });
   test('rien à l’écran : relue au plus toutes les READ_EVERY_MS, rien tapé', async () => {
     let reads = 0;
