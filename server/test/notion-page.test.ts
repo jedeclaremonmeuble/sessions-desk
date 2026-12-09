@@ -9,7 +9,8 @@ const js = readFileSync(join(import.meta.dirname, '..', '..', 'page', 'notion.js
 const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 const line = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{.*\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 type Page = { pageId?: string; title?: string; url?: string; status?: string; base?: string; baseLabel?: string; people?: string[]; editedAt?: number; gone?: boolean; rank?: string };
-const page = new Function(`const T = (fr) => fr; const ago = (ms) => Math.round(ms / 60000) + ' min';${cut('notionGroups')}${cut('notionCommentText')}${cut('notionFacts')}${line('notionUrl')}${cut('notionPagesOf')}${cut('notionHeadText')}${cut('notionPageRef')}; return { notionGroups, notionFacts, notionUrl, notionPagesOf, notionHeadText, notionPageRef, notionCommentText };`)() as {
+const page = new Function(`const T = (fr) => fr; const ago = (ms) => Math.round(ms / 60000) + ' min';${cut('notionGroups')}${cut('notionCommentText')}${cut('notionFacts')}${line('notionUrl')}${cut('notionPagesOf')}${cut('notionHeadText')}${cut('notionPageRef')}${cut('followupView')}; return { notionGroups, notionFacts, notionUrl, notionPagesOf, notionHeadText, notionPageRef, notionCommentText, followupView };`)() as {
+  followupView: (it: unknown, host: unknown) => { state: string; url?: string; title?: string; at?: number; error?: string } | null;
   notionGroups: (rows: unknown) => { reply: Page[]; todo: Page[]; held: Page[]; seen: Page[] };
   notionCommentText: (c: { who?: string; me?: boolean; at?: number; text?: string }, now: number) => string;
   notionFacts: (p: Page, now: number) => string;
@@ -56,5 +57,20 @@ describe('confier une page par son adresse', () => {
   test('une adresse de page ou un id, tirets admis ; rien d\'autre', () => {
     for (const v of ['https://www.notion.so/equipe/Ma-page-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb1?pvs=4', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1', ' BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB1 ']) expect(page.notionPageRef(v), v).toBe(true);
     for (const v of ['', 'https://www.notion.so/equipe', 'ma page', null, 'https://']) expect(page.notionPageRef(v), String(v)).toBe(false);
+  });
+});
+
+describe('followupView : la page de suivi d’une session', () => {
+  const host = (sessions: Record<string, unknown>, on = true) => ({ notion: { followup: { on, sessions } } });
+  test('rien sans base de suivi, pour un automate ou sans session', () => {
+    for (const [it, h] of [[{ sessionId: 's1' }, {}], [{ sessionId: 's1' }, null], [{ sessionId: 's1' }, { notion: {} }], [{ sessionId: 's1' }, host({}, false)], [{ sessionId: 's1', headless: true }, host({})], [{}, host({})]] as const) expect(page.followupView(it, h)).toBeNull();
+  });
+  test('pas de page : on peut la demander ; demandée : en attente du veilleur', () => {
+    expect(page.followupView({ sessionId: 's1' }, host({}))).toEqual({ state: 'none' });
+    expect(page.followupView({ sessionId: 's1' }, host({ s1: { url: '', title: '', at: 0, pending: true } }))).toEqual({ state: 'pending' });
+  });
+  test('page écrite, ou en erreur ; une adresse qui n’est pas https n’est pas gardée', () => {
+    expect(page.followupView({ sessionId: 's1' }, host({ s1: { url: 'https://www.notion.so/abc', title: 'AI-DLC · 260105-rappel', at: NOW } }))).toEqual({ state: 'ok', url: 'https://www.notion.so/abc', title: 'AI-DLC · 260105-rappel', at: NOW, error: '' });
+    expect(page.followupView({ sessionId: 's1' }, host({ s1: { url: 'javascript:alert(1)', title: 'x', at: NOW, error: 'Notion 403' } }))).toEqual({ state: 'error', url: '', title: 'x', at: NOW, error: 'Notion 403' });
   });
 });

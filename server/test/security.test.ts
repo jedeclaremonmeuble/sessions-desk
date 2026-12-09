@@ -75,7 +75,7 @@ describe('module notion (notion-http.ts)', () => {
   test('la liste des tâches se lit à distance ; pointer « Vu » et confier une page sont des actions', () => {
     expect(REMOTE_OK.has('/api/notion-tasks')).toBe(true);
     expect(ACTIONS.has('/api/notion-tasks')).toBe(false);
-    for (const p of ['/api/notion-seen', '/api/notion-link']) {
+    for (const p of ['/api/notion-seen', '/api/notion-link', '/api/notion-followup']) {
       expect(ACTIONS.has(p), p).toBe(true);
       expect(REMOTE_OK.has(p), p).toBe(false);
     }

@@ -780,7 +780,7 @@ tailnet: remotely for the owner of the machine only, under the same rule as any 
 protected key changed. Protected keys run a program or widen who can act on the machine (`claudeArgs`,
 `tailscaleExe`, `editor`, `peers`, `peerDiscovery`, `autoAccountCopy`, `autoUpdate.repos`, `newSession.folders`, `autoLaunch`, `autoReopen`, `modules.launcher`, `modules.tickets.lookup`, `modules.automations`, `modules.quota.file`,
 `modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.team`, `modules.environments`, `modules.flags`, `modules.tracking`, `modules.events`, `modules.push`, `modules.connections`, `modules.search`,
-`modules.notion.bases`, `modules.notion.serverUrl`, `modules.teams.export`, `modules.teams.inbound.cwd`, `domains`, `replyTo`, `replyExcept`, `replyMin` and `replyDelayMs`, `modules.teams.outbound`, and the Microsoft sign-in settings of
+`modules.notion.bases`, `modules.notion.serverUrl`, `modules.notion.followup`, `modules.teams.export`, `modules.teams.inbound.cwd`, `domains`, `replyTo`, `replyExcept`, `replyMin` and `replyDelayMs`, `modules.teams.outbound`, and the Microsoft sign-in settings of
 `modules.teams`); change them in the file itself. The file must not have changed since it was opened, and its
 previous version is kept as `config.json.bak-page-<date>` (the 5 latest). A text changed and not saved survives leaving
 the screen: it is still there when the screen is opened again, until it is saved or discarded.
@@ -2491,6 +2491,47 @@ every five minutes; it does nothing while the module is off or the token is miss
 --dry-run` runs one pass that opens and delivers nothing and prints what it read. `logout` forgets the token.
 A database that cannot be read (not shared with the integration, deleted) says so on the screen and keeps its last
 rows; the others are still read. The screen exists on the machine that reads Notion.
+
+### A follow-up page in Notion
+
+A session accumulates questions asked to the business, their answers, decisions and progress that only show on the
+machine that drives it. With a **follow-up database**, the watcher keeps a Notion page per followed session, which
+the people who see that database can read and comment:
+
+- **In short**: the work, its phase and progress, the ticket, the pull request, the count of questions.
+- **Pending questions** and **Decisions**: the business questions of the session (see
+  [Business decisions copied to their ticket](#business-decisions-copied-to-their-ticket)) — who was asked, what was
+  decided, by whom, on which channel, the reservation and the quote.
+- **Plan** and **Questionnaires**, for a [session under AI-DLC](#sessions-under-ai-dlc): the stages per phase, and the
+  content of the questionnaires of the plan.
+- **Caveats and open points**, and **Steps**: what the session declared, and its task list.
+
+The server composes that document (`GET /api/followup?id=<session>`); the watcher copies it at each pass. The page
+is written **item by item**: a question, a phase, a questionnaire is rewritten only when it changed, in place when it
+kept its shape, so a comment left on a block that did not move stays where it is. A question that gets settled leaves
+"Pending questions" for "Decisions": its former blocks are removed, with the comments they carried.
+
+A session with an AI-DLC work gets its page by itself when `auto` is on, and several sessions of one work share one
+page, written by the most recent. Any other session gets one from the "Create" button of the "Follow-up page" line
+in its details; "Stop following" ends the updates and erases nothing in Notion.
+
+```json
+"notion": {
+  "enabled": true,
+  "followup": { "base": "cccccccc-cccc-cccc-cccc-cccccccccccc", "auto": true }
+}
+```
+
+Create the database yourself and connect the integration to it, with the "insert content" and "update content"
+capabilities. The watcher writes the title and the properties the database has, by their name: `Ticket`, `Phase`,
+`Avancement`, `Session` (text or select), `Questions en attente` (number), `État` (select or status: `En cours`,
+`Attend le métier`, `Terminé`), `Pull request` (URL), `Mis à jour` (date). A property the database does not have is
+left out; `props` and `states` give other names (`"props": { "state": "Status" }, "states": { "done": "Done" }`).
+A status property must already hold the three values. A refused write shows on the line of the session.
+
+Everyone who can open the database reads what the page holds, quotes of colleagues included: keep it where that is
+acceptable. `modules.notion.followup` sends text of sessions to Notion, so it cannot be changed from the page's
+configuration editor.
 
 ### Reading a ticket
 

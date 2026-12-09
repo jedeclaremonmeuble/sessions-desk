@@ -167,6 +167,32 @@
                 "open": { "type": "boolean", "description": "A page of a base with `open` where someone waits for you in a comment opens a session too, under the same daily cap." }
               }
             },
+            "followup": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["base"],
+              "description": "Follow-up pages of sessions: a database where each followed session (or AI-DLC work) has a row, whose page the watcher writes and keeps up to date from the document the server composes — pending questions, decisions, plan, steps. It sends text of sessions to Notion: protected. The integration must be connected to the database, with the right to insert content.",
+              "properties": {
+                "base": { "type": "string", "minLength": 32, "maxLength": 400, "description": "The database of the follow-up pages: its id or its address." },
+                "auto": { "type": "boolean", "description": "A session that carries an AI-DLC work gets its page by itself. Without it, only the sessions asked for from the page." },
+                "props": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "description": "Names of the properties of the database. A property the database does not have is left out. Defaults: Ticket, Phase, Avancement, Questions en attente, État, Session, Pull request, Mis à jour.",
+                  "properties": {
+                    "ticket": { "type": "string", "maxLength": 80 }, "phase": { "type": "string", "maxLength": 80 }, "progress": { "type": "string", "maxLength": 80 },
+                    "pending": { "type": "string", "maxLength": 80 }, "state": { "type": "string", "maxLength": 80 }, "session": { "type": "string", "maxLength": 80 },
+                    "pr": { "type": "string", "maxLength": 80 }, "updated": { "type": "string", "maxLength": 80 }
+                  }
+                },
+                "states": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "description": "Values written in the state property. Defaults: En cours, Attend le métier, Terminé.",
+                  "properties": { "running": { "type": "string", "maxLength": 80 }, "waiting": { "type": "string", "maxLength": 80 }, "done": { "type": "string", "maxLength": 80 } }
+                }
+              }
+            },
             "logo": {
               "type": "string",
               "maxLength": 65536,
