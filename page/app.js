@@ -12280,6 +12280,8 @@ function applyConvView(it) {
   if (v === 'conv') loadConv(it, 'init');
   renderPromptsOnly(it);   // la colonne suit la vue : sommaire à côté de la conversation, derniers prompts à côté de l'écran
 }
+// Une lecture de la conversation sans réponse est abandonnée : sans limite, `busy` restait vrai et plus rien n'était relu.
+const CONV_TIMEOUT = 25000;
 async function loadConv(it, mode) {
   if (!$('convlist') || !it || !it.sessionId) return;
   if (!conv || conv.key !== it.key || conv.id !== it.sessionId) conv = { key: it.key, id: it.sessionId, machine: it.machine || null, items: [], start: null, end: null, more: false, busy: false, err: null };
@@ -12291,14 +12293,15 @@ async function loadConv(it, mode) {
   if (mode === 'older') { const b = $('convlist').querySelector('.older'); if (b) { b.disabled = true; b.classList.add('sending'); } }   // le bouton tourne le temps de la lecture ; drawConv le refait
   try {
     const url = sx(it, '/api/transcript?id=' + encodeURIComponent(c.id)) + (mode === 'older' ? '&before=' + c.start : mode === 'more' ? '&after=' + c.end : '');
-    const res = await fetch(url, { cache:'no-store' }); const r = await res.json();
+    const hadErr = !!c.err;
+    const res = await fetch(url, { cache:'no-store', signal: AbortSignal.timeout(CONV_TIMEOUT) }); const r = await res.json();
     if (conv !== c) return;
     if (!res.ok) { c.err = r.error || (T('erreur ', 'error ') + res.status); drawConv(); return; }
     c.err = null;
-    if (r.reset) { c.items = []; c.start = c.end = null; return; }          // transcript réécrit ou trop de retard : rechargé à la passe suivante
+    if (r.reset) { c.items = []; c.start = c.end = null; return; }          // transcript réécrit ou trop de retard : rechargé à la passe suivante (convFollows)
     const sugs = r.sugs && typeof r.sugs === 'object' ? r.sugs : {}, sugMoved = JSON.stringify(sugs) !== JSON.stringify(c.sugs || {}); c.sugs = sugs;   // propositions gardées, par tour
     if (mode === 'older') { c.items = r.items.concat(c.items); c.start = r.start; c.more = r.start > 0; drawConv(false, true); }
-    else if (mode === 'more') { c.end = r.end; if (r.items.length) { c.items = c.items.concat(r.items); drawConv(); } else if (sugMoved || (c.waiting && !convWaiting(byKey(c.key)))) drawConv(); }
+    else if (mode === 'more') { c.end = r.end; if (r.items.length) { c.items = c.items.concat(r.items); drawConv(); } else if (hadErr || sugMoved || (c.waiting && !convWaiting(byKey(c.key)))) drawConv(); }
     else { c.items = r.items; c.start = r.start; c.end = r.end; c.more = r.start > 0; drawConv(true); }
   } catch { if (conv === c) { c.err = T('transcript illisible (serveur injoignable ?)', 'transcript unreadable (server unreachable?)'); drawConv(); } }
   finally { c.busy = false; }
@@ -13821,9 +13824,18 @@ function convSugLine(x) {
   }
   return d;
 }
+// La conversation `c` est-elle à relire à cette passe pour la session `it` ? Celle d'une session vivante (ouverte, d'un
+// autre poste, run ou passe en cours), et c'est bien la sienne. Rien de chargé (`end` nul) ne l'empêche pas : une lecture
+// que le serveur a remise à zéro (`reset` : plus de 4 Mo de retard, après un onglet laissé en arrière-plan) ou qui a
+// échoué se refait à la passe suivante — sans quoi la conversation restait figée jusqu'au rechargement de la page.
+// PURE (testée).
+function convFollows(it, c) {
+  if (!it || !c || c.key !== it.key || c.id !== it.sessionId) return false;
+  return it.kind === 'open' || it.kind === 'peer' || (it.kind === 'run' && !!it.run && !!(it.run.running || it.resumed)) || (it.kind === 'pass' && !!it.running);
+}
 function refreshConv() {
   const it = pickRun(selected && byKey(selected)), w = $('conv');
-  if (it && w && !w.hidden && (isLive(it) || (it.kind === 'run' && (it.run.running || it.resumed)) || (it.kind === 'pass' && it.running)) && conv && conv.key === it.key && conv.id === it.sessionId && conv.end != null) loadConv(it, 'more');
+  if (it && w && !w.hidden && convFollows(it, conv)) loadConv(it, 'more');
 }
 
 // Plusieurs lectures peuvent se croiser (après une touche, dialogue ouvert, tour de 2 s) : une réponse plus ancienne que
