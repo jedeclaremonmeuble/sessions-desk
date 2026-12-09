@@ -32,6 +32,7 @@ export const PAGE_MODULES: readonly PageModule[] = [
   { name: 'teams', script: 'teams.js', off: 'teams-off.js', on: (m) => !!m.teams },
   { name: 'notion', script: 'notion.js', off: 'notion-off.js', on: (m) => !!m.notion },
   { name: 'deployments', script: 'deployments.js', off: 'deployments-off.js', on: (m) => !!m.deployments },
+  { name: 'environments', script: 'environments.js', off: 'environments-off.js', on: (m) => !!m.environments },
   { name: 'automations', script: 'automations.js', off: 'automations-off.js', on: (m) => Array.isArray(m.automations) ? m.automations.length > 0 : !!m.automations },
   { name: 'risk', script: 'risk.js', off: 'risk-off.js', on: (m) => !!m.risk },
 ];

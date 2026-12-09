@@ -97,7 +97,7 @@ longer explanations.
 | `deployments` | What production runs, what awaits deployment, and which sessions' pull requests have arrived |
 | `workflows` | The GitHub Actions runs of the repositories you follow |
 | `connections` | [Whether the command-line tools](#sign-in-of-command-line-tools) your sessions rely on are still signed in |
-| `environments` | The [test environment](#test-environments-per-branch) set up for a session's branch |
+| `environments` | The [test environment](#test-environments-per-branch) set up for a session's branch, and a screen (🧪) of every slot, taken or free, with a "full" alert and a "Release" button |
 | `aidlc` | For a session working under [AI-DLC](#sessions-under-ai-dlc): its stage, its plan and its deliverables |
 | `flags` | The state of the [feature flags](#feature-flags-of-a-session) a session concerns, per environment |
 | `tracking` | The [tracking boards](#tracking-boards-of-a-session) of what a session delivered: the indicators that tell whether it works |
@@ -968,7 +968,7 @@ machine itself, never remotely.
 | `gestures` | On a session's card, the engaging gestures it made in the last 24 hours (merge, deploy, send a message…) that you did not ask for, and those a tool of yours refused — see [Gestures journal](#gestures-journal) | `file`: the journal a tool of yours writes, one JSON line per gesture |
 | `team` | Hand a subject over to a colleague who runs Sessions Desk on their own machine, and receive theirs in an inbox — see [Team handover](#team-handover) | `members`: `[{ "name", "login", "machine" }]`, 30 at most; `receive` (default `true`) |
 | `workflows` | The GitHub Actions runs of the repositories you follow, one cell each in the signals line: is the main branch green, what is running, what just failed on another branch | `repos`: a list of `owner/name`, 8 at most; read with `gh` and the account it is signed in with · `command`: a command of your machine that reads the runs in place of `gh`, for another forge or CI tool (see [A command of your own for workflow runs](#a-command-of-your-own-for-workflow-runs)) |
-| `environments` | The test environment set up for a session's branch, in the session's sheet: its name, its slot, when it expires, its addresses and whatever else your tooling says about it | `command`: the program and its arguments, run by the server; it prints the list as JSON (format below) · `everyMinutes` (default 5) |
+| `environments` | The test environment set up for a session's branch, in the session's sheet: its name, its slot, when it expires, its addresses and whatever else your tooling says about it; a screen (🧪) lists every slot, a cell of the signals line says how many are taken | `command`: the program and its arguments, run by the server; it prints the list as JSON (format below) · `everyMinutes` (default 5) · `release` (optional): the program the "Release" button runs |
 | `aidlc` | For a session working under AI-DLC: a tag with its current stage and its progress on its line, and in its sheet the plan of its work — the stages played, the one in progress or awaiting your approval — with a link to each deliverable — see [Sessions under AI-DLC](#sessions-under-ai-dlc) | `enabled`: `true`; or `command` (and `everySeconds`): a command of the machine reads the plan, for another framework |
 | `flags` | The feature flags a session concerns, in its sheet: one tag per environment (on, partial, off, unknown) and how each flag is tied to the session; on its line, a tag when a declared flag is missing from the flag tool, or still off in production once the pull request is merged. A command of yours reads them; nothing is written. | `command`: the program and its arguments, run by the server; it prints the flags as JSON (see [Feature flags of a session](#feature-flags-of-a-session)) · `everyMinutes` (default 5) |
 | `risk` | A gauge (▰▱▱ low, ▰▰▱ medium, ▰▰▰ high, in green, orange, red) of the risk level a session wrote in the description of its open pull request, on its line, in its header and on the board; the line it was read from in the tooltip. Read with the state of the pull request; nothing is written. | `line`: a regular expression tried on each line of the description, case ignored, whose first group is the level · `levels`: the words of each level, `{ "low": […], "medium": […], "high": […] }` (see [Risk level of a pull request](#risk-level-of-a-pull-request)) |
@@ -1532,6 +1532,7 @@ notification and with the same delays (`delays.notifyAfterSeconds`, `delays.noti
 | `team` | A subject was handed over to a colleague, or one arrived |
 | `deploy`, `automation`, `launcher` | The alerts of those modules |
 | `connection` | A command-line tool lost its sign-in (`connections` module) |
+| `environment` | Every slot of the test environments just got taken, or a release failed (`environments` module) |
 | `point` | The ticket a point left open was waiting for is finished (`modules.tickets.done`), or the pull request it was waiting for is merged, or in production when that is what it waited for: the point can be resumed |
 | `aidlc` | The plan of a session moved on (`aidlc` module): its work started, a phase is finished, the plan is finished — see [Milestones of a plan](#milestones-of-a-plan). No desktop notification: a line in the page's notifications only |
 
@@ -1994,7 +1995,7 @@ With `modules.environments`, the server runs your command (no shell, 60 s at mos
 the JSON it prints — an object, or the list alone:
 
 ```json
-{ "environments": [
+{ "slots": 10, "environments": [
   { "name": "br-my-branch", "branch": "feat/my-branch", "slot": "3", "owner": "alex",
     "createdAt": "2026-11-20T13:27:41Z", "updatedAt": "2026-11-21T08:02:00Z", "expiresAt": "2026-11-25T13:52:12Z",
     "links": [ { "label": "app", "url": "https://app-3.example.com" } ],
@@ -2007,6 +2008,24 @@ sessions whose worktree is on that branch (🧪, under the git line), with its e
 red once passed. Times are ISO dates or epoch seconds; `links` keeps http(s) addresses only; `info` is free pairs.
 A command that fails or prints something else leaves the last reading in place, flagged. The server knows nothing
 about where the environments live: the command is yours (a script around your cluster or cloud command line).
+
+**The Environments screen** (🧪 in the ⋯ menu, `?view=envs`) lists them all. When the output says how many slots
+your hosting offers (`slots`, beside the list), the screen shows one line per slot, the free ones included, a cell of
+the signals line reads "9/10" — orange when one slot is left, red when none is — and the server notifies once when
+the last slot gets taken (kind `environment`, for the `events` and `push` modules too). Each line names the open
+sessions of this machine that work on the environment's branch or declare it, the state of the pull request of that
+branch when a session carries it, and what suggests the environment could go: expiry passed, pull request merged or
+closed, no open session on it. The server also keeps how many environments each reading counted (14 days): the
+screen says how long every slot was taken over the last 7 days and the peak, which is what tells you whether you
+need more slots.
+
+**Releasing an environment.** With `"release": ["node", "C:\\tools\\release-environment.mjs"]` in the module, each
+line has a "Release" button (on the machine itself only, after a confirmation that names the sessions still on it).
+The server runs that command — no shell, 10 minutes at most, never in the request — with the environment as JSON on
+its input (`{ "name", "branch", "slot", "owner" }`) and in `SD_ENV_NAME`, `SD_ENV_BRANCH`, `SD_ENV_SLOT`,
+`SD_ENV_OWNER`; nothing goes in its arguments. Exit code 0 means "requested"; anything else is a failure, shown with
+the last line the command printed. The reading is run again right after. What "release" means is yours: the command
+is a script around your own tooling.
 
 A session can also say which environment it uses and what it tests there, whatever branch its worktree is on. It
 writes one small file, named after its session id, in the `environments` folder beside the configuration file:

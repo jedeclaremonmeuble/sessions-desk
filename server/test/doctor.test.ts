@@ -241,7 +241,7 @@ describe('doctor : modules', () => {
 
   test('programmes nommés par les modules : une ligne par programme introuvable', () => {
     const m = mods({
-      workflows: { repos: ['moi/appli'] }, environments: { command: ['node', 'e.mjs'], everyMinutes: 5 },
+      workflows: { repos: ['moi/appli'] }, environments: { command: ['node', 'e.mjs'], everyMinutes: 5, release: null },
       events: [{ label: 'Téléphone', on: ['waiting'], command: ['prevenir'] }],
       connections: [{ id: 'nuage', label: 'Nuage', icon: '', check: ['nuage', 'account'], login: '', everyMinutes: 5 }],
     });

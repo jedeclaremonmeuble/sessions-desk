@@ -821,7 +821,8 @@
                     "launcher",
                     "connection",
                     "aidlc",
-                    "point"
+                    "point",
+                    "environment"
                   ]
                 }
               },
@@ -858,7 +859,8 @@
                   "launcher",
                   "connection",
                   "aidlc",
-                  "point"
+                  "point",
+                  "environment"
                 ]
               }
             },
@@ -1067,7 +1069,7 @@
           }
         },
         "environments": {
-          "description": "Test environments set up per branch, read from the output of a command of this machine: the sheet of a session shows the one of its branch (slot, addresses, expiry).",
+          "description": "Test environments set up per branch, read from the output of a command of this machine: the sheet of a session shows the one of its branch (slot, addresses, expiry), and a screen lists every slot, taken or free.",
           "type": "object",
           "additionalProperties": false,
           "required": [
@@ -1089,6 +1091,16 @@
               "description": "Minutes between two runs of the command (default 5).",
               "minimum": 1,
               "maximum": 1440
+            },
+            "release": {
+              "type": "array",
+              "description": "The program that releases one environment, then its arguments: run when you click \"Release\" on the Environments screen, with the environment as JSON on its input and in SD_ENV_NAME, SD_ENV_BRANCH, SD_ENV_SLOT, SD_ENV_OWNER. Absent: no button.",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 400
+              },
+              "maxItems": 20
             }
           }
         },
