@@ -17,10 +17,12 @@ function closeEnvs() { envsMode = false; setPane(false); renderDetail(true); }
 // ce que l'écran montre. `rows` : un par emplacement de 1 à `total` quand le relevé dit combien il y en a (les libres
 // compris : `env` nul), puis les environnements hors de cette plage ou sans emplacement ; sans total, un par
 // environnement, par emplacement croissant. Chaque ligne prise porte ses sessions OUVERTES de ce poste (branche de
-// l'environnement, ou déclaration), l'état de la pull request de sa branche quand une session la porte (`pr`), et
+// l'environnement, ou déclaration), l'état de la pull request de sa branche (`pr` : celle d'une session de ce poste sur
+// la branche, sinon celle que dit le relevé), et
 // `hints` — ce qui laisse penser qu'il peut être libéré : 'expired' (échéance passée), 'merged' ou 'closed' (PR de la
 // branche mergée ou fermée), 'idle' (aucune session ouverte dessus). `level` : 'full' (tous pris), 'last' (un seul
-// libre), 'ok', ou '' sans total.
+// libre), 'ok', ou '' sans total. `used` : avec un total, les emplacements pris (jamais plus que le total) et
+// `extra` les environnements qui n'en tiennent aucun ; sans total, le nombre d'environnements.
 function envSlots(ev, sessions, now) {
   const list = ev && Array.isArray(ev.list) ? ev.list : [], uses = ev && Array.isArray(ev.uses) ? ev.uses : [];
   const total = ev && Number.isInteger(ev.slots) && ev.slots > 0 ? ev.slots : null, all = sessions || [];
@@ -32,24 +34,25 @@ function envSlots(ev, sessions, now) {
     const open = mine.filter(s => s.kind === 'open').map(s => ({ key: s.key || s.sessionId || '', id: s.sessionId || '', title: s.title || s.name || '' }));
     const prs = local.filter(s => onBranch(s, e) && s.prInfo && s.prInfo.state), pick = st => prs.find(s => s.prInfo.state === st);
     const withPr = pick('OPEN') || pick('MERGED') || pick('CLOSED') || null;
-    const pr = withPr ? { state: withPr.prInfo.state, n: withPr.pr || null, url: withPr.prUrl || '' } : null;
+    const pr = withPr ? { state: withPr.prInfo.state, n: withPr.pr || null, url: withPr.prUrl || '' } : e.pr ? { state: e.pr.state, n: e.pr.number || null, url: e.pr.url || '', at: e.pr.at || null } : null;
     const hints = [];
     if (e.expiresAt && e.expiresAt <= now) hints.push('expired');
     if (pr && pr.state === 'MERGED') hints.push('merged'); else if (pr && pr.state === 'CLOSED') hints.push('closed');
     if (!open.length) hints.push('idle');
     return { slot: e.slot || '', env: e, sessions: open, pr, hints };
   };
-  const num = s => (/^\d+$/.test(s) ? Number(s) : null), rows = [];
+  const num = s => (/^\d+$/.test(s) ? Number(s) : null), rows = []; let used = list.length;
   if (total) {
     const bySlot = new Map();
     for (const e of list) { const n = num(e.slot || ''); if (n && n <= total && !bySlot.has(n)) bySlot.set(n, e); }
     for (let n = 1; n <= total; n++) rows.push(bySlot.has(n) ? row(bySlot.get(n)) : { slot: String(n), env: null, sessions: [], pr: null, hints: [] });
     for (const e of list) if (![...bySlot.values()].includes(e)) rows.push(row(e));
+    used = bySlot.size;
   } else {
     for (const e of [...list].sort((a, b) => (num(a.slot || '') ?? 1e9) - (num(b.slot || '') ?? 1e9) || a.name.localeCompare(b.name))) rows.push(row(e));
   }
-  const used = list.length, free = total ? Math.max(0, total - used) : null;
-  return { total, used, free, level: !total ? '' : free === 0 ? 'full' : free === 1 ? 'last' : 'ok', rows,
+  const free = total ? total - used : null;
+  return { total, used, free, extra: list.length - used, level: !total ? '' : free === 0 ? 'full' : free === 1 ? 'last' : 'ok', rows,
     soon: list.filter(e => e.expiresAt && e.expiresAt > now && e.expiresAt - now < 24 * 3600e3).length,
     freeable: rows.filter(r => r.env && (r.hints.includes('expired') || r.hints.includes('merged') || r.hints.includes('closed'))).length };
 }
@@ -59,6 +62,7 @@ function envSignal(ev, now) {
   if (!ev || ev.at == null) return null;
   const v = envSlots(ev, [], now), stale = !!ev.error || now - ev.at > 30 * 60000;
   const tip = [v.total ? T(v.used + ' emplacement(s) pris sur ' + v.total, v.used + ' of ' + v.total + ' slot(s) taken') : T(v.used + ' environnement(s) de test montés', v.used + ' test environment(s) set up')];
+  if (v.extra) tip.push(T(v.extra + ' environnement(s) hors emplacement', v.extra + ' environment(s) outside the slots'));
   if (v.level === 'full') tip.push(T('Tous les emplacements sont pris : aucun autre environnement ne peut être monté', 'Every slot is taken: no other environment can be set up'));
   if (v.soon) tip.push(T(v.soon + ' expire(nt) dans moins de 24 h', v.soon + ' expire(s) in less than 24 h'));
   if (ev.error) tip.push(T('Dernier relevé en échec : ce qui est affiché date du dernier relevé réussi', 'Last reading failed: what is shown dates from the last successful reading'));
@@ -105,6 +109,7 @@ function renderEnvs(force) {
   const tiles = el('div', 'tiles'), tile = (level, big, text, tip) => { const t = el('div', 'tile ' + level); t.append(el('b', null, big), el('span', null, text)); if (tip) t.title = tip; tiles.append(t); };
   tile(v.level === 'full' ? 'waiting' : v.level === 'last' ? 'ask' : 'busy', v.total ? v.used + '/' + v.total : v.used, v.total ? T('emplacements pris', 'slots taken') : T('environnement(s) monté(s)', 'environment(s) set up'));
   if (v.total) tile(v.free ? 'done' : 'idle', v.free, T('libre(s)', 'free'));
+  if (v.extra) tile('ask', v.extra, T('hors emplacement', 'outside the slots'), T('Environnements sans emplacement, hors de la plage, ou sur un emplacement qu’un autre tient déjà : ils ne comptent pas parmi les emplacements pris', 'Environments with no slot, outside the range, or on a slot another one already holds: they do not count among the taken slots'));
   if (v.freeable) tile('ask', v.freeable, T('libérable(s) ?', 'releasable?'), T('Échéance passée, ou pull request de la branche mergée ou fermée', 'Expired, or pull request of the branch merged or closed'));
   if (v.soon) tile('ask', v.soon, T('expire(nt) sous 24 h', 'expire(s) within 24 h'));
   const wk = envWeekText(ev.week, v.total, now); if (wk) tile(ev.week.fullMs > 0 ? 'ask' : 'idle', '7 j', wk, T('Occupation relevée par ce serveur à chaque passe (14 jours gardés)', 'Occupancy recorded by this server at each pass (14 days kept)'));
@@ -120,7 +125,7 @@ function renderEnvs(force) {
     if (!e) { nt.append(T('libre', 'free')); box.append(d); continue; }
     nt.append(e.name); if (e.branch) nt.append(el('span', 'tx', ' · ' + e.branch));
     const x = envExpiry(e, now); if (x) { const t = el('span', 'tag ' + x.level, x.text); t.title = new Date(e.expiresAt).toLocaleString(LOCALE); nt.append(' ', t); }
-    if (r.pr) { const t = el(r.pr.url ? 'a' : 'span', 'tag ' + (r.pr.state === 'OPEN' ? 'ok' : 'pending'), 'PR' + (r.pr.n ? ' #' + r.pr.n : '') + ' ' + (r.pr.state === 'OPEN' ? T('ouverte', 'open') : r.pr.state === 'MERGED' ? T('mergée', 'merged') : T('fermée', 'closed'))); if (r.pr.url) { t.href = r.pr.url; t.target = '_blank'; t.rel = 'noopener'; } nt.append(' ', t); }
+    if (r.pr) { const t = el(r.pr.url ? 'a' : 'span', 'tag ' + (r.pr.state === 'OPEN' ? 'ok' : 'pending'), 'PR' + (r.pr.n ? ' #' + r.pr.n : '') + ' ' + (r.pr.state === 'OPEN' ? T('ouverte', 'open') : r.pr.state === 'MERGED' ? T('mergée', 'merged') : T('fermée', 'closed'))); if (r.pr.url) { t.href = r.pr.url; t.target = '_blank'; t.rel = 'noopener'; } if (r.pr.at && r.pr.state !== 'OPEN') t.title = (r.pr.state === 'MERGED' ? T('mergée le ', 'merged on ') : T('fermée le ', 'closed on ')) + new Date(r.pr.at).toLocaleString(LOCALE); nt.append(' ', t); }
     if (r.hints.includes('idle')) { const t = el('span', 'tag', T('aucune session ouverte', 'no open session')); t.title = T('Aucune session ouverte de ce poste ne travaille sur sa branche ni ne le déclare', 'No open session of this machine works on its branch or declares it'); nt.append(' ', t); }
     const rel = ev.releases && ev.releases[e.name];
     if (rel) { const t = el('span', 'tag ' + (rel.state === 'failed' ? 'ko' : 'pending'), rel.state === 'running' ? T('libération en cours…', 'releasing…') : rel.state === 'done' ? T('libération demandée il y a ', 'release requested ') + ago(now - rel.at) + T('', ' ago') : T('libération en échec', 'release failed')); if (rel.error) t.title = rel.error; nt.append(' ', t); }

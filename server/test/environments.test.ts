@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { addSample, EnvironmentsProbe, HISTORY_MS, justFull, lastLine, occupancy, parseEnvironments, readEnvironments, readHistory, readSlots, readUse, readUses, type EnvRunner, type EnvSample } from '../src/environments.ts';
+import { addSample, EnvironmentsProbe, HISTORY_MS, justFull, lastLine, occupancy, parseEnvironments, readEnvironments, readHistory, readPr, readSlots, readUse, readUses, usedSlots, type EnvRunner, type EnvSample } from '../src/environments.ts';
 import { useEnvironment } from '../scripts/use-environment.ts';
 
 const NOW = Date.UTC(2026, 10, 20, 14, 0); const MIN = 60_000;
@@ -31,7 +31,7 @@ describe('réglage', () => {
 describe('sortie de la commande', () => {
   test('un objet ou la liste seule ; dates en ms, emplacement en texte', () => {
     const want = { name: 'br-ma-branche', branch: 'feat/ma-branche', slot: '3', owner: 'alex', createdAt: Date.parse('2026-11-20T13:27:41Z'), updatedAt: 1795453394000,
-      expiresAt: Date.parse('2026-11-25T13:52:12Z'), links: [{ label: 'appli', url: 'https://appli-3.example.com' }], info: [{ label: 'Base', value: 'clone du 20/11' }] };
+      expiresAt: Date.parse('2026-11-25T13:52:12Z'), links: [{ label: 'appli', url: 'https://appli-3.example.com' }], info: [{ label: 'Base', value: 'clone du 20/11' }], pr: null };
     expect(readEnvironments(JSON.stringify({ environments: [env()] }))).toEqual([want]);
     expect(readEnvironments(JSON.stringify([env()]))).toEqual([want]);
     expect(readEnvironments('{"environments":[]}')).toEqual([]);
@@ -42,7 +42,18 @@ describe('sortie de la commande', () => {
     expect(out[0]).toMatchObject({ links: [{ label: '', url: 'http://a.example.com' }], info: [] });
   });
   test('champs facultatifs absents : vides, jamais une erreur', () => {
-    expect(readEnvironments('[{"name":"seul"}]')).toEqual([{ name: 'seul', branch: '', slot: '', owner: '', createdAt: null, updatedAt: null, expiresAt: null, links: [], info: [] }]);
+    expect(readEnvironments('[{"name":"seul"}]')).toEqual([{ name: 'seul', branch: '', slot: '', owner: '', createdAt: null, updatedAt: null, expiresAt: null, links: [], info: [], pr: null }]);
+  });
+  test('pull request de la branche : état reconnu (casse libre), numéro, adresse http(s) et heure ; sinon rien', () => {
+    expect(readPr({ state: 'merged', number: 12, url: 'https://example.com/pull/12', at: '2026-11-19T10:00:00Z' })).toEqual({ state: 'MERGED', number: 12, url: 'https://example.com/pull/12', at: Date.UTC(2026, 10, 19, 10) });
+    expect(readPr({ state: 'OPEN', number: '12', url: 'javascript:alert(1)' })).toEqual({ state: 'OPEN', number: null, url: '', at: null });
+    for (const v of [null, 'MERGED', {}, { state: 'DRAFT' }]) expect(readPr(v)).toBeNull();
+    expect(readEnvironments(JSON.stringify([env({ pr: { state: 'CLOSED' } })]))![0]!.pr).toEqual({ state: 'CLOSED', number: null, url: '', at: null });
+  });
+  test('emplacements pris : les emplacements distincts de la plage, jamais plus que leur nombre', () => {
+    const l = readEnvironments(JSON.stringify([env({ name: 'a', slot: 1 }), env({ name: 'b', slot: 2 }), env({ name: 'c', slot: 2 }), env({ name: 'd', slot: 9 }), env({ name: 'e', slot: '' })]))!;
+    expect(usedSlots(l, 3)).toBe(2);
+    expect(usedSlots(l, null)).toBe(5);
   });
   test('autre chose que le contrat : null', () => {
     for (const s of ['', 'pas du json', '{"autre":1}', '3']) expect(readEnvironments(s)).toBeNull();
@@ -116,6 +127,7 @@ describe('emplacements et occupation', () => {
     expect(occupancy(h, NOW)).toEqual({ fullMs: D + 6 * H, peak: 3, since: NOW - 7 * D });
     expect(occupancy([s(NOW - H, 3)], NOW)).toEqual({ fullMs: H, peak: 3, since: NOW - H });
     expect(occupancy([s(NOW - H, 9, null)], NOW)).toEqual({ fullMs: 0, peak: 9, since: NOW - H });
+    expect(occupancy([s(NOW - H, 4)], NOW)).toEqual({ fullMs: H, peak: 3, since: NOW - H });
   });
   test('la trace relue : ce qui ne se lit pas est ignoré', () => {
     expect(readHistory(JSON.stringify({ history: [s(NOW, 2), { at: 'hier', used: 1 }, s(NOW - 5, 1), { at: NOW + 1, used: 3, slots: 0 }] }))).toEqual([s(NOW, 2), s(NOW + 1, 3, null)]);
