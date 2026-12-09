@@ -1,7 +1,8 @@
 // DEMO PROFILE: starts the server on a fake profile with a handful of made-up sessions, to look around, take
 // screenshots or record the README animation. Nothing of your real ~/.claude is read or written: USERPROFILE and
 // LOCALAPPDATA point to a temporary folder, and every "session" is the driver in --fake-console mode (a copy named
-// claude.exe, the name the server looks for). Ctrl+C stops everything and removes the folder.
+// claude.exe, the name the server looks for). Ctrl+C stops everything and removes the folder; the fake consoles stop
+// with this process, however it ends.
 //
 //   npm run build:driver   (once)
 //   npm run demo [-- --port 8851] [--root C:\src]   (--root: an EMPTY folder, so the paths shown look like real ones)
@@ -101,7 +102,8 @@ const demos: Demo[] = [
 
 const consoles: TestConsole[] = [];
 const stop = (): void => { for (const c of consoles) c.close(); try { rmSync(root, { recursive: true, force: true }); } catch { /* still open */ } };
-process.on('SIGINT', () => { stop(); process.exit(0); });
+// A console also watches this process (--parent): killed without notice, the demo leaves none behind.
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP'] as const) process.on(sig, () => { stop(); process.exit(0); });
 
 const slugOf = (p: string): string => p.replace(/[^A-Za-z0-9]/g, '-');
 const jl = (...o: unknown[]): string => o.map((x) => JSON.stringify(x)).join('\n') + '\n';
@@ -110,7 +112,7 @@ const history: unknown[] = [];
 const prState: Record<string, unknown> = {};
 
 for (const d of demos) {
-  const c = await TestConsole.open(d.screen.mode, { exe, ttl: 24 * 3600, noBanner: true, ...(d.screen.text ? { text: d.screen.text } : {}), ...(d.screen.suggestion ? { suggestion: d.screen.suggestion } : {}) });
+  const c = await TestConsole.open(d.screen.mode, { exe, ttl: 24 * 3600, parent: process.pid, noBanner: true, ...(d.screen.text ? { text: d.screen.text } : {}), ...(d.screen.suggestion ? { suggestion: d.screen.suggestion } : {}) });
   consoles.push(c);
   writeFileSync(join(claude, 'sessions', `${c.pid}.json`), JSON.stringify({ pid: c.pid, sessionId: d.id, cwd: d.cwd, startedAt: t0 - 3600000, version: '2.1.327',
     kind: 'interactive', entrypoint: 'cli', status: d.status, statusUpdatedAt: t0 - d.ageMin * 60000, updatedAt: t0,

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -16,7 +17,8 @@ namespace SessionsDesk.Driver;
 /// journalise chaque touche reçue dans <c>--log</c> (une ligne JSON par touche enfoncée), sans rien afficher : le
 /// curseur ne bouge pas, l'invite reste dans son état.
 /// Lancée dans SA console (<c>cmd /c start</c>) ; écrit son pid dans <c>--pidfile</c> une fois l'écran prêt ;
-/// s'arrête seule après <c>--ttl</c> secondes (120 par défaut) pour ne jamais laisser de fenêtre derrière un test cassé.
+/// s'arrête seule après <c>--ttl</c> secondes (120 par défaut) pour ne jamais laisser de fenêtre derrière un test cassé,
+/// et dès que le process <c>--parent</c> n'existe plus.
 /// </summary>
 static class FakeConsole
 {
@@ -52,6 +54,9 @@ static class FakeConsole
         string title = Opt(args, "--title") ?? $"sessions-desk-test-{Environment.ProcessId}";
 
         new Thread(() => { Thread.Sleep(ttl * 1000); Environment.Exit(0); }) { IsBackground = true }.Start();
+        // --parent <pid> : s'arrête avec ce process, même tué sans préavis (la démo, qui garde ses consoles un jour entier).
+        if (int.TryParse(Opt(args, "--parent"), out var parent))
+            new Thread(() => { try { using var p = Process.GetProcessById(parent); p.WaitForExit(); } catch { /* déjà parti */ } Environment.Exit(0); }) { IsBackground = true }.Start();
 
         Console.OutputEncoding = new UTF8Encoding(false);
         Console.Title = title;

@@ -31,7 +31,7 @@ export function fromDriver(k: KeyEvent): boolean {
 }
 export type Mode = 'empty' | 'suggestion' | 'draft';
 /** exe : autre exe que le pilote (ex. sa copie nommée claude.exe, pour passer pour une session) ; text : lignes affichées avant l'invite. */
-export interface ConsoleOpts { suggestion?: string; ttl?: number; exe?: string; text?: string; title?: string; noBanner?: boolean }
+export interface ConsoleOpts { suggestion?: string; ttl?: number; exe?: string; text?: string; title?: string; noBanner?: boolean; parent?: number }
 
 /**
  * Console de test : le pilote lui-même en mode --fake-console, dans SA console (conhost, pas un onglet Windows
@@ -48,6 +48,7 @@ export class TestConsole {
       '--title', title, '--ttl', String(opts.ttl ?? 90)];
     if (opts.suggestion) args.push('--suggestion', opts.suggestion);
     if (opts.noBanner) args.push('--no-banner');
+    if (opts.parent) args.push('--parent', String(opts.parent));   // la console s'arrête avec ce process
     if (opts.text) { writeFileSync(join(dir, 'screen.txt'), opts.text, 'utf8'); args.push('--text-file', join(dir, 'screen.txt')); }
     return { dir, title, args, line: [opts.exe ?? DRIVER_EXE, ...args].map(quote).join(' ') };
   }
