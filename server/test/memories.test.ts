@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { cwdFromDisk, cwdOfTranscript, encodePath, indexLinks, MAX_TEXT, Memories, memoryFileOk, memoryHead, originOfConfig, projectIdOk, repoOfDir, repoOfRemote } from '../src/memories.ts';
+import { cwdFromDisk, cwdOfTranscript, encodePath, gitOfDir, indexLinks, MAX_TEXT, Memories, memoryFileOk, memoryHead, originOfConfig, projectIdOk, repoOfDir, repoOfRemote } from '../src/memories.ts';
 
 describe('en-tête d’un fichier de mémoire', () => {
   test('clés simples, guillemets retirés, sorte au premier niveau', () => {
@@ -101,6 +101,9 @@ describe('dépôt git d’un projet', () => {
       mkdirSync(join(root, 'sans-origine', '.git'), { recursive: true }); writeFileSync(join(root, 'sans-origine', '.git', 'config'), '[core]\n');
       for (const d of [depot, join(depot, 'src', 'a'), lie, join(depot, '.claude', 'worktrees', 'retire')]) expect(await repoOfDir(d, read), d).toBe('example.com/equipe/depot');
       expect(await repoOfDir(join(root, 'sans-origine', 'sous'), read)).toBe('');
+      expect(await gitOfDir(join(depot, '.claude', 'worktrees', 'retire'), read)).toEqual({ repo: 'example.com/equipe/depot', top: depot });
+      expect(await gitOfDir(lie, read)).toMatchObject({ top: lie });
+      expect(await gitOfDir(join(root, 'sans-origine', 'sous'), read)).toEqual({ repo: '', top: join(root, 'sans-origine') });
       expect(await repoOfDir('', read)).toBe('');
       expect(await repoOfDir('\\\\serveur\\partage\\depot', async () => { throw new Error('un partage réseau ne se lit pas'); })).toBe('');
     } finally { rmSync(root, { recursive: true, force: true }); }
@@ -146,8 +149,22 @@ describe('lecteur', () => {
     expect((await m.view(T0)).projects[1]!.files[0]!.description).toBe('lot 2 livré');   // même passe gardée quelques secondes
     expect((await m.view(T0 + Memories.FRESH_MS)).projects[1]!.files[0]!.description).toBe('Lot 3 en cours');
   });
+  test('dossier où reprendre : le chemin de travail s’il existe, sinon le dossier du dépôt qui le portait', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'sd-mem-start-'));
+    try {
+      const projects = join(base, 'projects'), depot = join(base, 'depot'), gone = join(depot, '.claude', 'worktrees', 'retire');
+      mkdirSync(join(depot, '.git'), { recursive: true }); writeFileSync(join(depot, '.git', 'config'), '[remote "origin"]\n\turl = https://example.com/equipe/depot.git\n');
+      for (const [id, cwd] of [['p-la', depot], ['p-parti', gone], ['p-perdu', join(base, 'nulle', 'part')]] as const) {
+        mkdirSync(join(projects, id, 'memory'), { recursive: true }); writeFileSync(join(projects, id, 'memory', 'a.md'), '# a\n');
+        writeFileSync(join(projects, id, 's.jsonl'), JSON.stringify({ type: 'user', cwd }) + '\n');
+      }
+      const v = await new Memories(projects).view(T0);
+      expect(v.dir).toBe(projects);
+      expect(Object.fromEntries(v.projects.map((p) => [p.id, [p.repo, p.start]]))).toEqual({ 'p-la': ['example.com/equipe/depot', depot], 'p-parti': ['example.com/equipe/depot', depot], 'p-perdu': ['', ''] });
+    } finally { rmSync(base, { recursive: true, force: true }); }
+  });
   test('dossier de projets absent : une liste vide, pas une erreur', async () => {
-    expect(await new Memories(join(root, 'absent')).view(T0)).toEqual({ at: T0, projects: [], more: 0 });
+    expect(await new Memories(join(root, 'absent')).view(T0)).toEqual({ at: T0, dir: join(root, 'absent'), projects: [], more: 0 });
   });
   test('le texte d’un fichier ; rien hors du dossier de mémoire', async () => {
     const m = new Memories(root);
