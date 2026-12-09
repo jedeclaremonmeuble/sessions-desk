@@ -493,6 +493,12 @@ mark { background:#fde68a; color:inherit; border-radius:2px; padding:0 1px; } @m
 .histbar input, .histbar select { font:inherit; padding:5px 8px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--ink); }
 .histbar input { flex:1 1 240px; min-width:0; } .histbar select { max-width:min(100%, 240px); }
 .histwrap { margin-top:10px; border-radius:8px; }
+/* Le tableau défile dans son cadre, qui prend la hauteur restante : en-têtes collés en haut du cadre, pages juste
+   dessous, toujours visibles. Sans cadre (aucune ligne), la zone défile comme les autres écrans. */
+main:has(> .histframe) { display:flex; flex-direction:column; overflow:hidden; padding-bottom:12px; } main:has(> .histframe) > * { flex-shrink:0; }
+main > .histframe { flex:1 1 0; min-height:240px; overflow:auto; overscroll-behavior:contain; border:1px solid var(--line); }
+main > .histframe .htable { border:none; }
+.htable th { box-shadow:inset 0 -1px 0 var(--line); }
 .htable td, .htable th { padding:6px 10px; vertical-align:top; }
 .htable th { position:sticky; top:0; background:var(--card); z-index:1; }
 .htable .hsort { background:none; border:none; padding:0; font:inherit; color:inherit; cursor:pointer; } .htable .hsort:hover, .htable .hsort.on { color:var(--ink); }
@@ -506,7 +512,7 @@ mark { background:#fde68a; color:inherit; border-radius:2px; padding:0 1px; } @m
 .htable .htags { white-space:normal; min-width:12ch; } .htable .htags .tag { margin:0 4px 2px 0; color:var(--mute); }
 .htable .hf { cursor:pointer; } .htable .hf:hover { color:var(--shell); text-decoration:underline; } .htable .htags .tag.hf:hover { text-decoration:none; border-color:var(--shell); }
 .htable .hwhen, .htable .hmach, .htable .hrepo, .htable .hprs { color:var(--mute); font-size:calc(12px * var(--subk, 1)); }
-.histpages { display:flex; gap:10px; align-items:center; justify-content:center; margin:14px 0; }
+.histpages { display:flex; gap:10px; align-items:center; justify-content:center; margin:10px 0 0; }
 /* ── Mémoires (🧠) : le tableau de « Toutes les sessions », une ligne par fichier de mémoire ; un clic déplie le texte
    du fichier sous sa ligne. */
 .memtable tr.memrow.on td { background:var(--sel); } .memtable .hname .hint { display:inline-block; margin-top:2px; }

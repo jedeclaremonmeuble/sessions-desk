@@ -9,7 +9,11 @@ const js = readFileSync(join(import.meta.dirname, '..', '..', 'page', 'notion.js
 const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 const line = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{.*\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 type Page = { pageId?: string; title?: string; url?: string; status?: string; base?: string; baseLabel?: string; people?: string[]; editedAt?: number; gone?: boolean; rank?: string };
-const page = new Function(`const T = (fr) => fr; const ago = (ms) => Math.round(ms / 60000) + ' min';${cut('notionGroups')}${cut('notionCommentText')}${cut('notionFacts')}${line('notionUrl')}${cut('notionPagesOf')}${cut('notionHeadText')}${cut('notionPageRef')}${cut('followupView')}; return { notionGroups, notionFacts, notionUrl, notionPagesOf, notionHeadText, notionPageRef, notionCommentText, followupView };`)() as {
+const page = new Function(`const T = (fr) => fr; const ago = (ms) => Math.round(ms / 60000) + ' min';${cut('notionGroups')}${cut('notionCommentText')}${cut('notionFacts')}${line('notionUrl')}${cut('notionPagesOf')}${cut('notionHeadText')}${cut('notionPageRef')}${cut('followupView')}${cut('notionFeatureOf')}${cut('notionOtherHolders')}${cut('notionSharedCount')}${cut('notionFeatureFacts')}; return { notionFeatureOf, notionOtherHolders, notionSharedCount, notionFeatureFacts, notionGroups, notionFacts, notionUrl, notionPagesOf, notionHeadText, notionPageRef, notionCommentText, followupView };`)() as {
+  notionFeatureOf: (it: unknown, host: unknown) => Fiche | null;
+  notionOtherHolders: (f: Fiche | null, sessionId: string) => { sessionId: string }[];
+  notionSharedCount: (features: unknown) => number;
+  notionFeatureFacts: (f: Fiche, now: number) => string;
   followupView: (it: unknown, host: unknown) => { state: string; url?: string; title?: string; at?: number; error?: string } | null;
   notionGroups: (rows: unknown) => { reply: Page[]; todo: Page[]; held: Page[]; seen: Page[] };
   notionCommentText: (c: { who?: string; me?: boolean; at?: number; text?: string }, now: number) => string;
@@ -20,6 +24,7 @@ const page = new Function(`const T = (fr) => fr; const ago = (ms) => Math.round(
   notionPageRef: (v: unknown) => boolean;
 };
 const NOW = 1_800_000_000_000;
+type Fiche = { pageId?: string; title?: string; ticket?: string; status?: string; people?: string[]; editedAt?: number; holders?: { sessionId: string; last?: number; label?: string }[] };
 
 describe('écran des tâches Notion', () => {
   test('trois groupes, dans l\'ordre du serveur ; un rang inconnu n\'est pas montré', () => {
@@ -72,5 +77,29 @@ describe('followupView : la page de suivi d’une session', () => {
   test('page écrite, ou en erreur ; une adresse qui n’est pas https n’est pas gardée', () => {
     expect(page.followupView({ sessionId: 's1' }, host({ s1: { url: 'https://www.notion.so/abc', title: 'AI-DLC · 260105-rappel', at: NOW } }))).toEqual({ state: 'ok', url: 'https://www.notion.so/abc', title: 'AI-DLC · 260105-rappel', at: NOW, error: '' });
     expect(page.followupView({ sessionId: 's1' }, host({ s1: { url: 'javascript:alert(1)', title: 'x', at: NOW, error: 'Notion 403' } }))).toEqual({ state: 'error', url: '', title: 'x', at: NOW, error: 'Notion 403' });
+  });
+});
+
+describe('fiche de fonctionnalité', () => {
+  const f1: Fiche = { pageId: 'f1', title: 'Lecteur PDF', ticket: 'HD-111111', status: 'En cours', people: ['Alex Martin'], editedAt: NOW - 120_000, holders: [{ sessionId: 's2', last: 20 }, { sessionId: 's1', last: 10 }] };
+  const f2: Fiche = { pageId: 'f2', title: 'Export', ticket: 'HD-222222', holders: [{ sessionId: 's3' }] };
+  const host = { notion: { features: [f1, f2] } };
+  test('la fiche d\'une session est celle qui la compte parmi ses sessions', () => {
+    expect(page.notionFeatureOf({ sessionId: 's1' }, host)?.pageId).toBe('f1');
+    expect(page.notionFeatureOf({ sessionId: 's3' }, host)?.pageId).toBe('f2');
+    expect(page.notionFeatureOf({ sessionId: 's9' }, host)).toBeNull();
+    for (const h of [null, {}, { notion: {} }, { notion: { features: 'x' } }]) expect(page.notionFeatureOf({ sessionId: 's1' }, h)).toBeNull();
+    expect(page.notionFeatureOf({}, host)).toBeNull();
+  });
+  test('les autres sessions de la fiche, dans l\'ordre du serveur ; le nombre de fiches partagées', () => {
+    expect(page.notionOtherHolders(f1, 's1').map((h) => h.sessionId)).toEqual(['s2']);
+    expect(page.notionOtherHolders(f2, 's3')).toEqual([]);
+    expect(page.notionOtherHolders(null, 's1')).toEqual([]);
+    expect(page.notionSharedCount([f1, f2])).toBe(1);
+    expect(page.notionSharedCount(null)).toBe(0);
+  });
+  test('en une ligne : ticket, état, personnes, dernière modification', () => {
+    expect(page.notionFeatureFacts(f1, NOW)).toBe('HD-111111 · En cours · Alex Martin · modifiée il y a 2 min');
+    expect(page.notionFeatureFacts({ title: 'x' }, NOW)).toBe('');
   });
 });

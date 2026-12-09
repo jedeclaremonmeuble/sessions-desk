@@ -1988,66 +1988,66 @@ function memLinks(text, files) {
   }).join('\n');
   return { text: out, links };
 }
-// Synthèse par projet. PURE (testée) : les lignes de memRows (déjà filtrées, de la plus récente à la plus ancienne) →
-// un bloc par projet, tous postes confondus, celui qui a bougé le plus récemment d'abord. Le même dossier sur deux
-// postes est UN projet ; un worktree (`…--claude-worktrees-<nom>`) est rangé avec son dépôt. Un bloc :
-// { id, project, cwd, machines ('' : ce poste), counts { sorte: n }, n, last, flight (mémoires de sorte « projet » :
-// ce qui est en cours), rest (les autres, hors index) }.
-function memGroups(rows) {
-  const by = new Map(), WT = /--claude-worktrees-.*$/;
-  for (const r of rows || []) {
-    if (!r || !r.project) continue;
-    const main = !WT.test(r.project), project = r.project.replace(WT, ''), id = project.toLowerCase();
-    let g = by.get(id); if (!g) by.set(id, g = { id, project, cwd: '', machines: [], counts: {}, n: 0, last: 0, flight: [], rest: [] });
-    if (main && r.cwd && !g.cwd) g.cwd = r.cwd;
-    if (!g.machines.includes(r.machine || '')) g.machines.push(r.machine || '');
-    g.counts[r.type] = (g.counts[r.type] || 0) + 1; g.n++; if (r.mtime > g.last) g.last = r.mtime;
-    if (r.type === 'project') g.flight.push(r); else if (r.type !== 'index') g.rest.push(r);
-  }
-  const out = [...by.values()];
-  for (const g of out) g.machines.sort();
-  return out.sort((a, b) => b.last - a.last || a.id.localeCompare(b.id));
-}
-const MEM_FLIGHT = 6;
-const memMore = new Set(), memRest = new Set();   // blocs dont « en cours » est montré en entier, dont « le reste » est déplié
-// L'écran par projet : un bloc par projet, ses mémoires de sorte « projet » d'abord (les `MEM_FLIGHT` plus récentes),
-// le reste replié. Une mémoire se lit sur place, comme dans le tableau.
-function memCards(main, V, several, now) {
-  const box = el('div', 'memgrps');
-  const item = r => {
-    const w = el('div', 'memitem' + (memOpen === r.key ? ' on' : '')), hd = el('div', 'memhd'); hd.title = memOpen === r.key ? T('Replier', 'Fold') : T('Lire ce fichier', 'Read this file');
-    const when = el('span', 'hwhen', T('il y a ', '') + ago(now - r.mtime) + T('', ' ago')); when.title = histDate(r.mtime);
-    const tx = el('span', 'memtx'); tx.append(el('b', null, r.name)); if (r.description) tx.append(' — ' + r.description);
-    hd.append(when, tx);
-    if (r.type !== 'project') hd.append(el('span', 'tag draft', memTypeLabel(r.type)));
-    if (several) hd.append(el('span', 'hmach', r.machine || T('ce poste', 'this machine')));
-    hd.onclick = () => memToggle(r); w.append(hd);
-    if (memOpen === r.key) { memRead(r); w.append(memTextNode(r, V.rows)); }
-    return w;
-  };
-  for (const g of memGroups(V.rows)) {
-    const c = el('div', 'memgrp'), h = el('div', 'memgh'), nm = el('span', 'ht', short(g.cwd) || g.project); nm.title = g.cwd || g.project;
-    h.append(nm);
-    if (several) for (const m of g.machines) h.append(el('span', 'tag draft', m || T('ce poste', 'this machine')));
-    const parts = ['project', 'feedback', 'user', 'reference', 'other'].filter(k => g.counts[k]).map(k => g.counts[k] + ' ' + memTypeLabel(k));
-    h.append(el('span', 'hc', parts.join(' · ') + (g.last ? T(' · modifié il y a ', ' · changed ') + ago(now - g.last) + T('', ' ago') : '')));
-    c.append(h);
-    const all = memMore.has(g.id), shown = all ? g.flight : g.flight.slice(0, MEM_FLIGHT);
-    if (!g.flight.length) c.append(el('div', 'hc memnone', T('Aucune mémoire de sorte « projet » : rien n’est noté comme en cours.', 'No memory of kind "project": nothing is noted as in flight.')));
-    for (const r of shown) c.append(item(r));
-    if (g.flight.length > MEM_FLIGHT) { const b = el('button', 'quick', all ? T('ne montrer que les ' + MEM_FLIGHT + ' plus récentes', 'show only the ' + MEM_FLIGHT + ' most recent') : T('+ ' + (g.flight.length - MEM_FLIGHT) + ' plus anciennes', '+ ' + (g.flight.length - MEM_FLIGHT) + ' older')); b.type = 'button';
-      b.onclick = () => { if (all) memMore.delete(g.id); else memMore.add(g.id); renderMem(); }; c.append(b); }
-    if (g.rest.length) {
-      const d = el('details', 'memrest'); d.open = memRest.has(g.id) || g.rest.some(r => r.key === memOpen);
-      d.append(el('summary', null, T('Consignes, références et autres — ', 'Feedback, references and others — ') + g.rest.length));
-      d.ontoggle = () => { if (d.open) memRest.add(g.id); else memRest.delete(g.id); };
-      for (const r of g.rest) d.append(item(r));
-      c.append(d);
-    }
-    box.append(c);
-  }
-  main.append(box);
-}
+// Synthèse par projet. PURE (testée) : les lignes de memRows (déjà filtrées, de la plus récente à la plus ancienne) →
+// un bloc par projet, tous postes confondus, celui qui a bougé le plus récemment d'abord. Le même dossier sur deux
+// postes est UN projet ; un worktree (`…--claude-worktrees-<nom>`) est rangé avec son dépôt. Un bloc :
+// { id, project, cwd, machines ('' : ce poste), counts { sorte: n }, n, last, flight (mémoires de sorte « projet » :
+// ce qui est en cours), rest (les autres, hors index) }.
+function memGroups(rows) {
+  const by = new Map(), WT = /--claude-worktrees-.*$/;
+  for (const r of rows || []) {
+    if (!r || !r.project) continue;
+    const main = !WT.test(r.project), project = r.project.replace(WT, ''), id = project.toLowerCase();
+    let g = by.get(id); if (!g) by.set(id, g = { id, project, cwd: '', machines: [], counts: {}, n: 0, last: 0, flight: [], rest: [] });
+    if (main && r.cwd && !g.cwd) g.cwd = r.cwd;
+    if (!g.machines.includes(r.machine || '')) g.machines.push(r.machine || '');
+    g.counts[r.type] = (g.counts[r.type] || 0) + 1; g.n++; if (r.mtime > g.last) g.last = r.mtime;
+    if (r.type === 'project') g.flight.push(r); else if (r.type !== 'index') g.rest.push(r);
+  }
+  const out = [...by.values()];
+  for (const g of out) g.machines.sort();
+  return out.sort((a, b) => b.last - a.last || a.id.localeCompare(b.id));
+}
+const MEM_FLIGHT = 6;
+const memMore = new Set(), memRest = new Set();   // blocs dont « en cours » est montré en entier, dont « le reste » est déplié
+// L'écran par projet : un bloc par projet, ses mémoires de sorte « projet » d'abord (les `MEM_FLIGHT` plus récentes),
+// le reste replié. Une mémoire se lit sur place, comme dans le tableau.
+function memCards(main, V, several, now) {
+  const box = el('div', 'memgrps');
+  const item = r => {
+    const w = el('div', 'memitem' + (memOpen === r.key ? ' on' : '')), hd = el('div', 'memhd'); hd.title = memOpen === r.key ? T('Replier', 'Fold') : T('Lire ce fichier', 'Read this file');
+    const when = el('span', 'hwhen', T('il y a ', '') + ago(now - r.mtime) + T('', ' ago')); when.title = histDate(r.mtime);
+    const tx = el('span', 'memtx'); tx.append(el('b', null, r.name)); if (r.description) tx.append(' — ' + r.description);
+    hd.append(when, tx);
+    if (r.type !== 'project') hd.append(el('span', 'tag draft', memTypeLabel(r.type)));
+    if (several) hd.append(el('span', 'hmach', r.machine || T('ce poste', 'this machine')));
+    hd.onclick = () => memToggle(r); w.append(hd);
+    if (memOpen === r.key) { memRead(r); w.append(memTextNode(r, V.rows)); }
+    return w;
+  };
+  for (const g of memGroups(V.rows)) {
+    const c = el('div', 'memgrp'), h = el('div', 'memgh'), nm = el('span', 'ht', short(g.cwd) || g.project); nm.title = g.cwd || g.project;
+    h.append(nm);
+    if (several) for (const m of g.machines) h.append(el('span', 'tag draft', m || T('ce poste', 'this machine')));
+    const parts = ['project', 'feedback', 'user', 'reference', 'other'].filter(k => g.counts[k]).map(k => g.counts[k] + ' ' + memTypeLabel(k));
+    h.append(el('span', 'hc', parts.join(' · ') + (g.last ? T(' · modifié il y a ', ' · changed ') + ago(now - g.last) + T('', ' ago') : '')));
+    c.append(h);
+    const all = memMore.has(g.id), shown = all ? g.flight : g.flight.slice(0, MEM_FLIGHT);
+    if (!g.flight.length) c.append(el('div', 'hc memnone', T('Aucune mémoire de sorte « projet » : rien n’est noté comme en cours.', 'No memory of kind "project": nothing is noted as in flight.')));
+    for (const r of shown) c.append(item(r));
+    if (g.flight.length > MEM_FLIGHT) { const b = el('button', 'quick', all ? T('ne montrer que les ' + MEM_FLIGHT + ' plus récentes', 'show only the ' + MEM_FLIGHT + ' most recent') : T('+ ' + (g.flight.length - MEM_FLIGHT) + ' plus anciennes', '+ ' + (g.flight.length - MEM_FLIGHT) + ' older')); b.type = 'button';
+      b.onclick = () => { if (all) memMore.delete(g.id); else memMore.add(g.id); renderMem(); }; c.append(b); }
+    if (g.rest.length) {
+      const d = el('details', 'memrest'); d.open = memRest.has(g.id) || g.rest.some(r => r.key === memOpen);
+      d.append(el('summary', null, T('Consignes, références et autres — ', 'Feedback, references and others — ') + g.rest.length));
+      d.ontoggle = () => { if (d.open) memRest.add(g.id); else memRest.delete(g.id); };
+      for (const r of g.rest) d.append(item(r));
+      c.append(d);
+    }
+    box.append(c);
+  }
+  main.append(box);
+}
 const memPath = (machine, path) => machine ? '/api/peer/' + encodeURIComponent(machine) + path.slice(4) : path;
 function openMem() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); memMode = true; setPane(true);
   renderList(); renderDetail(true); loadMem(); clearInterval(memTimer); memTimer = setInterval(loadMem, 60000); }
@@ -6687,7 +6687,7 @@ function renderWorktrees() {
 // Typesense (module éteint, serveur injoignable), la page dresse le même tableau avec ce qu'elle connaît : les sessions
 // ouvertes, ici et sur les autres postes, et les fermées récentes (« Fermées »). Filtres et tri retenus dans ce
 // navigateur (sd.hist).
-let histMode = false, histRes = null, histSeq = 0, histTimer = null;
+let histMode = false, histRes = null, histSeq = 0, histTimer = null, histTop = false;
 const HIST_DEFAULT = { q: '', sort: 'last', dir: 'desc', state: 'all', days: 0, repo: '', machine: '', tag: '', page: 1 };
 let histQ = (() => { try { return { ...HIST_DEFAULT, ...JSON.parse(localStorage.getItem('sd.hist') || '{}'), page: 1 }; } catch { return { ...HIST_DEFAULT }; } })();
 const HIST_PER_PAGE = 50;
@@ -6761,7 +6761,7 @@ async function loadHist() {
   histRes = r; if (histMode) renderHist();
 }
 // Un filtre change : première page, retenu, relu.
-function histSet(patch) { histQ = { ...histQ, page: 1, ...patch }; histSave(); loadHist(); }
+function histSet(patch) { histQ = { ...histQ, page: 1, ...patch }; histTop = true; histSave(); loadHist(); }
 function histEngine(r) {
   if (r.engine === 'typesense') return T(' · Typesense, tous les postes, ', ' · Typesense, every machine, ') + r.ms + ' ms' + (r.pushError ? T(' — index en retard : ', ' — index behind: ') + r.pushError : '');
   const why = { off: T('module « search » éteint', '"search" module off'), key: T('clé absente ou refusée', 'key missing or refused'), empty: T('index pas encore créé', 'index not created yet'), unreachable: T('serveur injoignable', 'server unreachable') }[r.fallback] || T('erreur du serveur', 'server error');
@@ -6773,7 +6773,9 @@ function renderHist() {
   const main = $('main'), r = histRes, h = histQ; const first = detailKey !== '__hist__'; detailKey = '__hist__';
   // La zone de recherche garde la main pendant la frappe : l'écran est redessiné autour d'elle, pas à sa place.
   const had = document.activeElement && document.activeElement.id === 'histq', caret = had ? document.activeElement.selectionStart : 0;
-  const keepScroll = first ? 0 : main.scrollTop; main.replaceChildren();
+  // Le tableau défile dans son cadre (en-têtes collés en haut, pages toujours visibles dessous) : c'est sa position
+  // qui est gardée d'un dessin à l'autre, remise en haut par un changement de page.
+  const was = main.querySelector('.histframe'), keepScroll = first || histTop || !was ? 0 : was.scrollTop; histTop = false; main.replaceChildren();
   main.append(el('div', 'dtitle', T('Toutes les sessions', 'All sessions')));
   const bar = el('div', 'histbar');
   const q = el('input'); q.id = 'histq'; q.type = 'search'; q.value = h.q; q.placeholder = T('Titre, résumé, ticket, PR, dossier…', 'Title, summary, ticket, PR, folder…');
@@ -6806,7 +6808,7 @@ function renderHist() {
   main.append(el('div', 'meta', plural(r.found || 0, 'session', 'sessions') + histEngine(r)));
   if (!r.rows.length) main.append(el('div', 'empty', T('Aucune session ne répond à ces filtres.', 'No session matches these filters.')));
   else {
-    const wrap = el('div', 'tablewrap histwrap'), t = el('table', 'htable'), head = el('tr');
+    const wrap = el('div', 'tablewrap histwrap histframe'), t = el('table', 'htable'), head = el('tr');
     const col = (text, sortKey, cls) => {
       const th = el('th', cls || null);
       if (!sortKey) { th.textContent = text; return th; }
@@ -6858,15 +6860,14 @@ function renderHist() {
       if (it) { tr.title = T('Ouvrir le détail de la session', 'Open the session details'); tr.onclick = () => select(it.key, true); }
       body.append(tr);
     }
-    t.append(body); wrap.append(t); main.append(wrap);
+    t.append(body); wrap.append(t); main.append(wrap); wrap.scrollTop = keepScroll;
     if (r.pages > 1) {
       const nav = el('div', 'histpages'), page = r.page || h.page;
-      const go = (n, text) => { const b = el('button', null, text); b.type = 'button'; b.disabled = n < 1 || n > r.pages || n === page; b.onclick = () => { histQ = { ...histQ, page: n }; loadHist(); main.scrollTop = 0; }; return b; };
+      const go = (n, text) => { const b = el('button', null, text); b.type = 'button'; b.disabled = n < 1 || n > r.pages || n === page; b.onclick = () => { histQ = { ...histQ, page: n }; histTop = true; loadHist(); }; return b; };
       nav.append(go(page - 1, T('← Précédente', '← Previous')), el('span', 'meta', T('page ' + page + ' sur ' + r.pages, 'page ' + page + ' of ' + r.pages)), go(page + 1, T('Suivante →', 'Next →')));
       main.append(nav);
     }
   }
-  main.scrollTop = keepScroll;
   if (had) { const n = $('histq'); n.focus(); try { n.setSelectionRange(caret, caret); } catch {} }
 }
 

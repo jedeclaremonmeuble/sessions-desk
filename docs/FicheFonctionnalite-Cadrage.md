@@ -3,7 +3,7 @@
 - **Sans ticket.** Origine : un besoin est souvent traité par plusieurs sessions, sur plusieurs jours, en lots qui
   s'ajoutent en cours de route. Rien ne garde aujourd'hui ce qui ne change pas d'une session à l'autre : le besoin de
   départ, les lots et leur état, les idées écartées, les questions restées ouvertes.
-- Date : 09/12/2026. **Rien n'est codé.**
+- Date : 09/12/2026. **Lot 0 en place et lot 1 codé le 09/12/2026** ; les lots 2 à 4 ne sont pas codés.
 - Voisins : le cadrage du connecteur Notion (même dossier), dont celui-ci est la suite ; `docs/ARCHITECTURE.md`
   (lignes « Tasks from Notion pages », « Tickets », et le paragraphe sur la liste de tâches d'une session) ;
   `server/src/notion-watcher.ts`, `server/src/tasks.ts`, `server/src/tickets.ts`.
@@ -107,9 +107,18 @@ Apporte seul : les sessions tiennent déjà une fiche, sur la parole d'une règl
   redise rien.
 - Sert de mesure : combien de fois la règle est oubliée dit ce que les lots suivants doivent garantir.
 
-### Lot 1 — la fiche d'un ticket se voit sur toutes ses sessions
+### Lot 1 — la fiche d'un ticket se voit sur toutes ses sessions (codé le 09/12/2026)
 
 Apporte seul : la page montre la fiche à côté de chaque session du ticket, passée ou présente.
+
+Écarts à ce qui suit, décidés en codant :
+
+- **`Links` ne change pas de forme.** Ce fichier porte les pages CONFIÉES (remise, suivi des modifications) : y
+  mêler les fiches aurait touché toute la remise. Les sessions d'une fiche ont leur fichier, `_features.json`.
+- **Le veilleur calcule lui-même le ticket d'une session**, d'après ce que l'état en publie (sujet, titre, nom,
+  étiquettes, derniers messages) et le motif du module `tickets`. Le ticket d'une validation métier, que la page
+  lit aussi, n'entre pas dans ce calcul.
+- **Trente sessions gardées par fiche**, les plus récentes.
 
 - **Réglage** : sur une base, `feature` (c'est une base de fiches) et `ticket` (le nom de la propriété qui porte la
   référence). Dans `modules.ts`, `config.schema.json`, `config.example.json`, le README.

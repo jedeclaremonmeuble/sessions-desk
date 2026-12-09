@@ -282,6 +282,7 @@ longer explanations.
   the search box, the "Session" header sorts by relevance. Filters: words (title, last summary, tickets, pull
   requests, folder), open or closed, period of last activity, repository, machine and tag, each listing its values
   with their count; a click on a repository or a tag of a line filters on it. The filters are kept by the browser.
+  The table scrolls in its own frame: its headers stay at the top and the page buttons below it, always in view.
   A line opens its session when the page knows it, otherwise it offers to reopen it (here, or on its machine). With
   the `search` module, the table is the session cards kept in [Typesense](#search-through-typesense): every session
   of every machine pushing to it, since the module was turned on, 50 per page. Without it, or when Typesense does
@@ -2509,6 +2510,36 @@ every five minutes; it does nothing while the module is off or the token is miss
 --dry-run` runs one pass that opens and delivers nothing and prints what it read. `logout` forgets the token.
 A database that cannot be read (not shared with the integration, deleted) says so on the screen and keeps its last
 rows; the others are still read. The screen exists on the machine that reads Notion.
+
+### Feature records
+
+A need is often handled by several sessions, over several days, in lots added along the way. A **feature record**
+is a Notion page that keeps what must outlive each of them: the original need, the lots and their state, the ideas
+set aside, the open questions. Mark the database that holds these pages with `feature`, and name the property that
+carries the ticket reference:
+
+```json
+{ "id": "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee", "label": "Features", "feature": true, "ticket": "Ticket", "person": "People" }
+```
+
+The rows of such a database are not tasks: they are read without the person and status filters, never show as "to
+handle" and never open a session by themselves. `ticket` may be a text, address, number or select property;
+`person` only names the people shown next to the record.
+
+A record is matched to sessions **by ticket**, with the pattern of the [`tickets` module](#reading-a-ticket):
+every open session whose ticket is the one a record carries holds that record — its current topic, else the first
+ticket named by its title, its name, its ticket tags, then its last prompts. Several sessions can hold the same
+record, together or one after the other, and the record keeps the sessions that held it once they are closed (the
+thirty most recent). Without the `tickets` module nothing is matched; a ticket carried by two records matches
+neither, and the screen says so.
+
+The record shows where a session's Notion page shows: 🧵 on its line and in the header of its detail, and a
+"Feature record" line in its sheet with the ticket, status, people, last edit and the other sessions that held it.
+The Notion screen lists the records in a "Features" group, each with its sessions, and counts the records held by
+more than one session.
+
+The watcher only reads: nothing is delivered to the session and nothing is written to the record. Sessions read and
+update a record through their own Notion connector, under your name; tell them to in your own instructions.
 
 ### A follow-up page in Notion
 
