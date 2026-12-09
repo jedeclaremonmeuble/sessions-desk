@@ -135,6 +135,15 @@ export function readTable(body: unknown, self: string): TableResult {
   return { rows, found, pages: Math.ceil(found / PER_PAGE), facets };
 }
 
+/** La même recherche sans ce qui porte sur le relevé (tri, filtre et facette de modèle) : une collection créée avant
+ *  ces champs refuse la recherche (404) jusqu'à ce qu'une passe d'envoi les lui ajoute. null : rien à retirer. PURE. */
+export function withoutStats(search: Record<string, unknown>, t: TableQuery): Record<string, unknown> | null {
+  if (t.model) return null;   // filtrer sur un modèle sans le champ ne rendrait rien de juste : la réponse dit l'échec
+  const out: Record<string, unknown> = { ...search, facet_by: 'repo,machine,tags', include_fields: 'session,machine,repo,title,cwd,prs,tags,last,first,purged' };
+  if (STAT_SORTS.includes(t.sort)) out.sort_by = `last:${t.dir}`;
+  return out;
+}
+
 /** La réponse de `/api/sessions-table`. `mod` null : module « search » éteint. */
 export async function sessionTable(rs: RemoteSearch, mod: SearchModule | null, t: TableQuery): Promise<Record<string, unknown>> {
   if (!mod) return { engine: 'local', fallback: 'off' };
@@ -142,7 +151,9 @@ export async function sessionTable(rs: RemoteSearch, mod: SearchModule | null, t
   const search = tableSearch(t, Date.now());
   const ms = (): number => Math.round(performance.now() - t0);
   if (!search) return { engine: 'typesense', self, page: 1, rows: [], found: 0, pages: 0, facets: { repo: [], machine: [], tags: [], model: [] }, ms: ms() };
-  const r = await rs.searchOne(mod, search);
+  let r = await rs.searchOne(mod, search);
+  const older = 'why' in r && r.why === 'empty' ? withoutStats(search, t) : null;
+  if (older) r = await rs.searchOne(mod, older);
   if ('why' in r) return { engine: 'local', fallback: r.why };
   return { engine: 'typesense', self, page: t.page, ...readTable(r.body, self), ...(rs.pushError ? { pushError: rs.pushError } : {}), ms: ms() };
 }

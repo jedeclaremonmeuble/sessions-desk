@@ -88,16 +88,18 @@ describe('la réponse lue', () => {
 });
 
 describe('la route contre un serveur', () => {
-  let server: Server, url = '', status = 200, asked: Record<string, unknown>[] = [], dir = '';
+  let server: Server, url = '', status = 200, asked: Record<string, unknown>[] = [], all: Record<string, unknown>[] = [], older = false, dir = '';
   const answer = { found: 1, hits: [{ document: { session: A, machine: 'poste', title: 'Export', last: 5 } }], facet_counts: [] };
   beforeEach(async () => {
-    dir = mkdtempSync(join(tmpdir(), 'sd-table-')); writeFileSync(join(dir, 'cle.txt'), 'cle-de-test\n', 'utf8'); status = 200; asked = [];
+    dir = mkdtempSync(join(tmpdir(), 'sd-table-')); writeFileSync(join(dir, 'cle.txt'), 'cle-de-test\n', 'utf8'); status = 200; asked = []; all = []; older = false;
     delete process.env.SD_SEARCH_KEY;
     server = createServer((req, res) => {
       let body = ''; req.on('data', (c) => { body += c; }).on('end', () => {
         res.statusCode = req.headers['x-typesense-api-key'] === 'cle-de-test' ? status : 401;
-        if (req.url === '/multi_search') asked = (JSON.parse(body) as { searches: Record<string, unknown>[] }).searches;
-        res.end(JSON.stringify(res.statusCode === 200 ? { results: [answer] } : { message: 'non' }));
+        if (req.url === '/multi_search') { asked = (JSON.parse(body) as { searches: Record<string, unknown>[] }).searches; all.push(...asked); }
+        // `older` : une collection créée avant les champs du relevé refuse ce qui les nomme (404 dans la réponse).
+        const refused = older && /model|tokens|usd|msgs/.test(String(asked[0]?.facet_by) + String(asked[0]?.sort_by) + String(asked[0]?.filter_by));
+        res.end(JSON.stringify(res.statusCode === 200 ? { results: [refused ? { code: 404, error: 'champ inconnu' } : answer] } : { message: 'non' }));
       });
     });
     await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
@@ -120,6 +122,15 @@ describe('la route contre un serveur', () => {
     status = 404; expect(await sessionTable(rs(), mod(), q(''))).toEqual({ engine: 'local', fallback: 'empty' });
     status = 400; expect(await sessionTable(rs(), mod(), q(''))).toEqual({ engine: 'local', fallback: 'error' });
     expect(await sessionTable(rs(), { ...mod(), url: 'http://127.0.0.1:1' }, q(''))).toEqual({ engine: 'local', fallback: 'unreachable' });
+  });
+  it('collection d\'avant le relevé : la recherche est refaite sans lui ; un filtre de modèle dit l\'échec', async () => {
+    older = true;
+    expect(await sessionTable(rs(), mod(), q('sort=tokens'))).toMatchObject({ engine: 'typesense', found: 1 });
+    expect(all).toHaveLength(2);
+    expect(all[1]).toMatchObject({ facet_by: 'repo,machine,tags', sort_by: 'last:desc' });
+    all = [];
+    expect(await sessionTable(rs(), mod(), q('model=claude-opus-4-5'))).toEqual({ engine: 'local', fallback: 'empty' });
+    expect(all).toHaveLength(1);
   });
   it('les ouvertes seulement, aucune ouverte : rien n\'est demandé', async () => {
     expect(await sessionTable(rs(), mod(), q('state=open'))).toMatchObject({ engine: 'typesense', rows: [], found: 0 });
