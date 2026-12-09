@@ -292,10 +292,13 @@ export function handoverDue(holders: Holders, features: readonly Feature[], sess
 }
 /** Ce qu'on lit d'une session de l'état pour suivre sa fiche : son repos, depuis quand, et sa liste de tâches. */
 export interface FollowSource { sessionId: string; pid: string | number; status: string; statusSince?: unknown; headless?: boolean; tasks?: unknown }
-/** L'heure du dernier changement de la liste de tâches d'une session (création, changement d'état) ; 0 : pas de liste. PURE. */
-export function tasksChangedAt(tasks: unknown): number {
+/** L'heure du dernier changement, dans la liste de tâches d'une session, d'une tâche DE CE TICKET (création,
+ *  changement d'état) : celles dont l'intitulé ou le lien `ticket` le cite en entier. Une session rattachée à une
+ *  fiche travaille parfois à autre chose : ses autres tâches ne disent rien de la fiche. 0 : aucune. PURE. */
+export function tasksChangedAt(tasks: unknown, ticket: string): number {
   const items = isObj(tasks) && Array.isArray(tasks.items) ? tasks.items : [];
-  return items.reduce((m: number, t) => Math.max(m, isObj(t) && typeof t.at === 'number' && Number.isFinite(t.at) ? t.at : 0), 0);
+  const own = (t: Record<string, unknown>) => citesTicket(typeof t.text === 'string' ? t.text : '', ticket) || (isObj(t.links) && typeof t.links.ticket === 'string' && citesTicket(t.links.ticket, ticket));
+  return items.reduce((m: number, t) => Math.max(m, isObj(t) && typeof t.at === 'number' && Number.isFinite(t.at) && own(t) ? t.at : 0), 0);
 }
 /** Délai laissé à la session pour reporter d'elle-même un changement dans la fiche, et à la base pour être relue. */
 export const REMIND_AFTER_MS = 10 * 60_000;
@@ -306,17 +309,17 @@ const OWN_EDIT_MS = 60_000;
  *    donc par quelqu'un d'autre (une autre session du ticket, une personne) — la lui signaler ; `own` : pendant
  *    qu'elle travaillait, ou juste avant son repos — tenue pour la sienne (elle écrit sous le nom de l'utilisateur,
  *    rien ne la distingue) ; `wait` : session fermée ou automate.
- *  - `remind` : sa liste de tâches a changé depuis la dernière modification de la fiche, depuis plus de `after`, et
+ *  - `remind` : une tâche de ce ticket, dans sa liste, a changé depuis la dernière modification de la fiche, depuis plus de `after`, et
  *    aucun rappel n'a été fait pour ce changement ; seulement au repos, et jamais à la passe où une modification lui
  *    est signalée. */
-export function featureStep(h: Holder, f: Pick<Feature, 'editedAt'>, s: FollowSource | undefined, now: number, after = REMIND_AFTER_MS): { edit: 'tell' | 'own' | 'wait' | null; remind: number } {
+export function featureStep(h: Holder, f: Pick<Feature, 'editedAt' | 'ticket'>, s: FollowSource | undefined, now: number, after = REMIND_AFTER_MS): { edit: 'tell' | 'own' | 'wait' | null; remind: number } {
   if (!h.toldAt) return { edit: null, remind: 0 };
   const fresh = f.editedAt > (h.editSeen ?? 0);
   if (!s || s.headless) return { edit: fresh ? 'wait' : null, remind: 0 };
   const idle = s.status === 'idle' || s.status === 'shell', since = typeof s.statusSince === 'number' ? s.statusSince : 0;
   // Une session qui a reçu sa fiche avant que ce suivi existe ne sait rien d'« avant » : on part de l'état présent.
   const edit = h.editSeen === undefined ? 'own' : !fresh ? null : idle && since > 0 && f.editedAt > since + OWN_EDIT_MS ? 'tell' : 'own';
-  const at = tasksChangedAt(s.tasks);
+  const at = tasksChangedAt(s.tasks, f.ticket);
   const remind = idle && edit !== 'tell' && at > f.editedAt && now - at >= after && h.remindedFor !== at ? at : 0;
   return { edit, remind };
 }
@@ -328,7 +331,7 @@ export function featureEditPrompt(f: Pick<Feature, 'title' | 'url' | 'status'>):
 }
 /** Le message qui rappelle à une session de reporter dans la fiche ce que sa liste de tâches a changé, en une ligne. PURE. */
 export function featureRemindPrompt(f: Pick<Feature, 'title' | 'url'>): string {
-  return `🧵 Ta liste de tâches a changé depuis la dernière modification de la fiche de fonctionnalité « ${f.title} » — ${f.url}`
+  return `🧵 Une tâche de ce ticket a changé dans ta liste depuis la dernière modification de la fiche de fonctionnalité « ${f.title} » — ${f.url}`
     + ' Reporte dans la fiche ce qui a changé, rubrique par rubrique, sans récrire le reste : un lot qui change d\'état (avec sa pull request), une idée écartée, une question ouverte ou fermée.'
     + ' Si rien n\'est à reporter, dis-le en une ligne. Ce rappel ne vaut go pour rien d\'autre.';
 }

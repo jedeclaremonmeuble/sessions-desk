@@ -103,10 +103,12 @@ describe('fiche de fonctionnalité', () => {
     expect(page.notionOwnHolder(f1, 's9')).toBeNull(); expect(page.notionOwnHolder(null, 's1')).toBeNull();
     expect(page.notionSharedCount(null)).toBe(0);
   });
-  test('en retard quand une tâche de la session a changé après la fiche ; rien sans liste de tâches', () => {
-    const it = (...at: number[]) => ({ tasks: { items: at.map((a) => ({ at: a })) } });
+  test('en retard quand une tâche de ce ticket a changé après la fiche ; rien sans tâche de ce ticket', () => {
+    const it = (...at: number[]) => ({ tasks: { items: at.map((a) => ({ at: a, text: 'HD-111111 — lot' })) } });
     expect(page.notionFeatureSync(f1, it(NOW - 300_000, NOW - 60_000))).toBe('late');
     expect(page.notionFeatureSync(f1, it(NOW - 300_000))).toBe('ok');
+    expect(page.notionFeatureSync(f1, { tasks: { items: [{ at: NOW, text: 'Autre sujet' }, { at: NOW, text: 'HD-1111112' }] } })).toBeNull();
+    expect(page.notionFeatureSync(f1, { tasks: { items: [{ at: NOW, text: 'Lot 2', links: { ticket: 'HD-111111' } }] } })).toBe('late');
     expect(page.notionFeatureSync(f1, {})).toBeNull(); expect(page.notionFeatureSync(f1, { tasks: { items: [] } })).toBeNull();
     expect(page.notionFeatureSync({ title: 'x' }, it(NOW))).toBeNull(); expect(page.notionFeatureSync(null, it(NOW))).toBeNull();
   });

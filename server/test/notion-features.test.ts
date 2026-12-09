@@ -187,13 +187,20 @@ describe('reprendre depuis la fiche', () => {
 });
 
 describe('suivre la fiche après la remise', () => {
-  const MIN = 60_000, f = { editedAt: NOW };
+  const MIN = 60_000, f = { editedAt: NOW, ticket: 'HD-111111' };
   const held = (o: Record<string, unknown> = {}) => ({ sessionId: S1, first: 1, last: 1, label: '', toldAt: NOW - HOUR, editSeen: NOW - HOUR, ...o }) as Holders[string][number];
   const idle = (since: number, tasks?: unknown) => ({ sessionId: S1, pid: 1, status: 'idle', statusSince: since, ...(tasks ? { tasks } : {}) });
-  const list = (...at: number[]) => ({ items: at.map((a, i) => ({ id: String(i + 1), text: 'x', state: 'done', at: a })) });
+  const list = (...at: number[]) => ({ items: at.map((a, i) => ({ id: String(i + 1), text: 'HD-111111 — lot', state: 'done', at: a })) });
   test('l\'heure du dernier changement d\'une liste de tâches ; 0 sans liste', () => {
-    expect(tasksChangedAt(list(5, 30, 20))).toBe(30);
-    for (const v of [null, {}, { items: 'x' }, { items: [{ at: 'x' }, null] }]) expect(tasksChangedAt(v)).toBe(0);
+    expect(tasksChangedAt(list(5, 30, 20), 'HD-111111')).toBe(30);
+    for (const v of [null, {}, { items: 'x' }, { items: [{ at: 'x' }, null] }]) expect(tasksChangedAt(v, 'HD-111111')).toBe(0);
+  });
+  test('seules comptent les tâches de ce ticket : intitulé ou lien « ticket », la référence entière', () => {
+    const items = [{ text: 'Autre sujet', at: 90 }, { text: 'HD-1111112 — voisin', at: 80 }, { text: 'Lot 2', at: 70, links: { ticket: 'HD-111111' } }, { text: 'hd-111111 : lot 1', at: 60 }, { text: 'Lot 3', at: 95, links: { ticket: 'HD-222222' } }];
+    expect(tasksChangedAt({ items }, 'HD-111111')).toBe(70);
+    expect(tasksChangedAt({ items }, 'HD-333333')).toBe(0); expect(tasksChangedAt({ items }, '')).toBe(0);
+    const other = { items: [{ id: '1', text: 'Autre sujet', state: 'done', at: NOW + 5 * MIN }] };
+    expect(featureStep(held({ editSeen: NOW }), f, idle(NOW + 6 * MIN, other), NOW + HOUR).remind).toBe(0);
   });
   test('modifiée pendant que la session était au repos : signalée ; pendant qu\'elle travaillait ou juste avant son repos : tenue pour la sienne', () => {
     expect(featureStep(held(), f, idle(NOW - 30 * MIN), NOW + MIN).edit).toBe('tell');
@@ -229,7 +236,7 @@ describe('suivre la fiche après la remise', () => {
     const e = featureEditPrompt({ title: 'Lecteur PDF', url: 'https://www.notion.so/f1', status: 'En cours' });
     expect(e).toContain('« Lecteur PDF »'); expect(e).toContain('DONNÉE'); expect(e).not.toContain('\n');
     const r = featureRemindPrompt({ title: 'Lecteur PDF', url: 'https://www.notion.so/f1' });
-    expect(r).toContain('Ta liste de tâches a changé'); expect(r).toContain('ne vaut go pour rien d\'autre'); expect(r).not.toContain('\n');
+    expect(r).toContain('Une tâche de ce ticket a changé'); expect(r).toContain('ne vaut go pour rien d\'autre'); expect(r).not.toContain('\n');
   });
 });
 
@@ -243,10 +250,10 @@ describe('une passe', () => {
     const a = fake(edited, s()), ra = await runPass(cfg(), dir, a.deps, NOW + 30 * MIN);
     expect(ra.told).toBe(1); expect(a.sent[0]).toMatch(/^1 🧵 La fiche de fonctionnalité « Lecteur PDF » de ton ticket a été modifiée/);
     const b = fake(edited, s()); await runPass(cfg(), dir, b.deps, NOW + 40 * MIN); expect(b.sent).toEqual([]);
-    const tasks = { items: [{ id: '1', text: 'Lot 1', state: 'done', at: NOW + 45 * MIN }] };
+    const tasks = { items: [{ id: '1', text: 'Lot 1', state: 'done', at: NOW + 45 * MIN, links: { ticket: 'HD-111111' } }] };
     const early = fake(edited, s({ tasks })); await runPass(cfg(), dir, early.deps, NOW + 50 * MIN); expect(early.sent).toEqual([]);
     const c = fake(edited, s({ tasks })), rc = await runPass(cfg(), dir, c.deps, NOW + 60 * MIN);
-    expect(rc.reminded).toBe(1); expect(c.sent[0]).toMatch(/^1 🧵 Ta liste de tâches a changé/);
+    expect(rc.reminded).toBe(1); expect(c.sent[0]).toMatch(/^1 🧵 Une tâche de ce ticket a changé dans ta liste/);
     const d = fake(edited, s({ tasks })); await runPass(cfg(), dir, d.deps, NOW + 70 * MIN); expect(d.sent).toEqual([]);
     expect(readHolders(dir)[F1]![0]).toMatchObject({ remindedFor: NOW + 45 * MIN, editSeen: Date.parse('2026-12-09T10:20:00Z') });
   });

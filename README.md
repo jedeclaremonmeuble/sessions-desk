@@ -2551,7 +2551,8 @@ a record says):
 - a record edited while the session was idle was edited by someone else — another session of the ticket, a person:
   the session is told, once, and asked to read it again. An edit made while the session was working is taken as
   its own, since sessions write under your name;
-- when the session's task list changed more than ten minutes ago and the record was not edited since, the session
+- when a task of that ticket in the session's task list (its title or its `ticket` link cites the reference)
+  changed more than ten minutes ago and the record was not edited since, the session
   is reminded to carry the change over to the record, once per change, when it is idle. The sheet of the session
   shows "behind the task list" in the meantime.
 
