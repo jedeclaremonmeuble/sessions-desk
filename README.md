@@ -238,7 +238,8 @@ longer explanations.
 - **Slash commands** — type `/` in the reply box for the menu of the session’s commands (built-in, your skills and
   commands, the project’s, enabled plugins), with a warning for those that open a menu, cannot be undone or change
   a lasting setting. A mistyped command is refused instead of running its closest match.
-- **Colours as you type** — the reply box and the grouped message colour what Claude Code recognises in a prompt:
+- **Colours as you type** — the reply box, the grouped message, the reply box of a mosaic tile and the first
+  message of a new session colour what Claude Code recognises in a prompt:
   a command of the session's list (paler while its name is still being typed, red and underlined when it is not in
   the list), a first line starting with `!` (it goes to the shell), `@file` mentions, addresses, `code` between
   backticks and the keywords `ultrathink` and `ultracode`.

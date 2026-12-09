@@ -1265,11 +1265,11 @@ body.ro .crow .cb button { display:none; }
 /* Coloration de la saisie (hlAttach) : la zone, texte transparent, par-dessus une couche qui redessine le même texte
    en couleur. Aucune règle ici ne change la largeur d'une lettre (ni gras, ni marge) : les deux textes se superposent. */
 .pwrap { position:relative; display:block; min-width:0; } .sendbox .pwrap { flex:1 1 100%; } #compose .pwrap { flex:1 1 320px; }
-#compose .pwrap > textarea.parea, #bcform .pwrap > textarea.parea, .pwrap > textarea.parea { position:relative; width:100%; background:transparent; color:transparent; caret-color:var(--ink); }
-.pwrap > textarea.parea::selection { color:transparent; background:color-mix(in srgb, var(--shell) 32%, transparent); }
-.pwrap > textarea.parea::placeholder { color:var(--mute); opacity:1; }
+#compose .pwrap > textarea, #bcform .pwrap > textarea, #newform .pwrap > textarea, .mreply .pwrap > textarea, .pwrap > textarea { display:block; position:relative; width:100%; background:transparent; color:transparent; caret-color:var(--ink); }
+.pwrap > textarea::selection { color:transparent; background:color-mix(in srgb, var(--shell) 32%, transparent); }
+.pwrap > textarea::placeholder { color:var(--mute); opacity:1; }
 .phl { position:absolute; inset:0; border:1px solid transparent; border-radius:6px; background:var(--card); color:var(--ink); white-space:pre-wrap; overflow-wrap:break-word; overflow:hidden; pointer-events:none; }
-.pwrap:has(> textarea:disabled) > .phl { opacity:.5; }
+.pwrap:has(> textarea:disabled) > .phl { opacity:.5; } .mreply .phl { background:var(--bg); }
 .phl .cmd, .phl .cmdp, .phl .url { color:var(--shell); } .phl .cmdp { opacity:.7; } .phl .url { text-decoration:underline; text-decoration-color:color-mix(in srgb, var(--shell) 45%, transparent); }
 .phl .cmdx { color:var(--waiting); text-decoration:underline wavy; text-decoration-thickness:1px; text-underline-offset:3px; }
 .phl .bang { color:var(--ask); } .phl .at { color:var(--done); } .phl .code { background:var(--line); border-radius:3px; }
