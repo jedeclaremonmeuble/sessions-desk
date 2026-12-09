@@ -40,6 +40,7 @@ import { T } from './i18n.ts';
 import { readPaired } from './browser.ts';
 import { readClaudeCode } from './claude-code.ts';
 import { MAX_UPLOAD, uploadedName } from './upload.ts';
+import { HAND_HEADER } from './reboot-planned.ts';
 
 /** Nom d'un poste sur le tailnet : une étiquette DNS. */
 export const PEER_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -319,12 +320,14 @@ export class Peers {
   }
 
   /** Relaie une requête vers un pair. L'appelant a déjà vérifié le nom, la route et le droit d'écrire. */
-  async forward(name: string, op: string, method: 'GET' | 'POST', query: string, body: string, lang: string | undefined): Promise<Forwarded> {
+  async forward(name: string, op: string, method: 'GET' | 'POST', query: string, body: string, lang: string | undefined, hand = false): Promise<Forwarded> {
     const fail = (status: number, error: string): Forwarded => ({ status, type: 'application/json; charset=utf-8', body: Buffer.from(JSON.stringify({ error })) });
     const origin = peerOrigin(name, this.#self());
     if (!origin) return fail(502, T('poste injoignable : identité Tailscale inconnue', 'machine unreachable: Tailscale identity unknown'));
     const headers: Record<string, string> = { [PEER_HEADER]: '1' };
     if (lang) headers['x-sd-lang'] = lang;
+    // Demande tapée dans la page de ce poste : le pair la laisse passer pendant un redémarrage prévu (reboot-planned.ts).
+    if (hand && method === 'POST') headers[HAND_HEADER] = '1';
     // Écriture : le pair n'accepte une action à distance que si elle porte SON origine (http.ts, writeOk).
     if (method === 'POST') { headers.origin = origin; headers['content-type'] = 'application/json'; }
     try {
