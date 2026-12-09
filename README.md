@@ -245,7 +245,9 @@ longer explanations.
   backticks and the keywords `ultrathink` and `ultracode`. While a command is being typed, the end of the name
   that Tab will complete and the arguments it expects show in grey after the caret. A first argument the command
   knows (`/fast on`, `/mcp reconnect`) turns green and completes with Tab; one that a command with a closed list
-  does not accept (`/fast maybe`) is underlined in orange.
+  does not accept (`/fast maybe`) is underlined in orange. A ticket reference (the pattern of `modules.tickets`)
+  and `#123` (when the session has a GitHub pull request, hence a repository) are underlined too: Ctrl+click (Cmd
+  on a Mac) opens them, and so it does for an address.
 - **`@` file mentions** — type `@` in the reply box of a session (detail or mosaic tile) for the files and folders
   of the session's folder, as in the terminal: those git knows there (tracked and new, not the ignored ones), ranked
   for what you type next. ↑ ↓ choose, Tab or Enter complete, Esc closes; a folder completes without a space, and what

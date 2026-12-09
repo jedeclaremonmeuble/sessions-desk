@@ -1005,7 +1005,10 @@ commands menu, where the box has one: `menu` in the context) and the arguments t
 command may carry `choices` — the first arguments written as they are in its hint (`c` in `BUILTINS`,
 `commands.ts`) — and `closed` when it accepts no other (`cx`): `argState` (pure) reads the first argument against
 them, for the colour (known, or refused by a closed list), the ghost text and Tab. **A command whose hint changes
-needs its `c` updated**; a wrong `cx` would flag a valid argument. Font and padding are copied from the box (`fit`), so **no
+needs its `c` updated**; a wrong `cx` would flag a valid argument. `promptMarks` takes `refs` — the tickets
+connector (`data.tickets`) and the GitHub repository of the session's pull request (`prBase`, pure) — to mark a
+ticket reference and `#123`; `markUrl` (pure) gives the address a passage opens. The layer takes no pointer event:
+the box's own Ctrl+click reads the caret it just placed to find the passage. Font and padding are copied from the box (`fit`), so **no
 rule of `.phl` may change the width of a letter** (no bold, no padding on a span), or the caret drifts from the
 text. The layer follows `box.value = …` itself (a `value` property on the element), since many places write the
 box without an event. The wrapper takes the box's place in its row: flex rules of the box go on `.pwrap`, and
