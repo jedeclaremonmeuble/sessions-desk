@@ -239,7 +239,8 @@ export function moduleChecks(m: Modules, extra: { newFolders: string[]; pathPref
   for (const a of m.automations) {
     const id = `automations « ${a.id} »`;
     const good = [need('error', `${id}, cli`, a.cli), a.cli ? program('error', `${id}, python`, a.python) : true];
-    if (!p.exists(a.history)) out.push(info(`${id} : pas encore d'historique (${a.history})`));
+    if (a.run) good.push(need('error', `${id}, run.promptFile`, a.run.promptFile), need('error', `${id}, run.cwd`, a.run.cwd), program('error', `${id}, claude`, 'claude'));
+    if (!p.exists(a.history) && !(a.run && good.some((g) => !g))) out.push(info(`${id} : pas encore d'historique (${a.history})`));
     else fine(good, `${id} : historique${a.cli ? ' et commande' : ''} présents`);
   }
   if (m.workflows?.command) fine([program('error', 'workflows.command', m.workflows.command[0])], 'workflows : commande du poste présente');

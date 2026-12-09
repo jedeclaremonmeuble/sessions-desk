@@ -338,8 +338,8 @@ export class Watch {
     // Consignes de livraison par demande : le serveur principal tape l'ordre quand la PR est prête (launcher.ts).
     if (this.launcher.enabled) try { await this.launcher.standingTick((t, x, hd) => this.notify('launcher', { sessionId: null, pid: 0 }, t, x, hd)); } catch { /* idem */ }
     if (this.automations?.enabled) try {          // échecs des automates du poste seulement (passAlerts)
-      for (const { def, pass } of this.automations.alerts()) {
-        const what = pass.level === 'error' ? 'échec' : 'alerte répétée';
+      for (const { def, pass, health } of this.automations.alerts()) {
+        const what = health ? pass.health!.label : pass.level === 'error' ? 'échec' : 'alerte répétée';
         this.notify('automation', { sessionId: pass.sessionId, pid: 0 }, `${def.icon ? def.icon + ' ' : ''}${def.label} : ${what}`, pass.summary, undefined, `${def.id}:${pass.run}`);
       }
     } catch { /* idem */ }

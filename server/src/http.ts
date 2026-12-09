@@ -39,6 +39,7 @@ import { McpHost, mcpLoginScript } from './mcp-host.ts';
 import { defaultShortcuts, defaultStarters } from './commands.ts';
 import { BranchCommands } from './branch-commands.ts';
 import { Automations } from './automations.ts';
+import { PromptRunner } from './automation-run.ts';
 import { Deployments } from './deployments.ts';
 import { Gestures } from './gestures.ts';
 import { Worktrees } from './worktrees.ts';
@@ -322,7 +323,8 @@ export class Server {
     this.notion = new NotionHttp({ dir: () => d.sf('notion-tasks'), on: () => this.cfg.modules.notion, claude: this.cfg.claude, configFile: this.cfg.configFile, folders: () => d.newFolders() });
     d.moduleState.notion = () => this.notion.summary();
     d.waits = joinWaits(teamsWaits, [this.notion]);   // une session qui attend une réponse en commentaire Notion est retenue elle aussi
-    this.launcher = new Launcher(d); this.automations = new Automations(d); this.automations.openSession = (cwd, prompt, name) => this.actions.newSession(cwd, prompt, '', '', '', undefined, '', name); this.deployments = new Deployments(d); this.gestures = new Gestures(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); d.repoSlug = (p) => this.worktrees.slugOf(p); d.prodOf = (url) => this.deployments.stageOf(url); d.linkedWorktree = (p) => this.worktrees.linkedContaining(p); d.linkedGen = () => this.worktrees.generation; d.prWorktree = (u) => this.worktrees.prPlace(u); d.aidlcOf = (sid) => (this.cfg.modules.aidlc ? this.aidlc.of(sid) : null); d.flagsOf = (sid) => (this.cfg.modules.flags ? this.flags.of(sid) : null); this.launcher.flagsOf = (hd) => (this.cfg.modules.flags ? this.flags.ofTicket(hd) : null); d.trackingOf = (sid) => (this.cfg.modules.tracking ? this.tracking.of(sid) : null); this.launcher.trackingOf = (hd) => (this.cfg.modules.tracking ? this.tracking.ofTicket(hd) : null); this.search = new Search(d); this.remoteSearch = new RemoteSearch(this.search); this.consumption = new Consumption(() => d.projectsDir); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
+    this.launcher = new Launcher(d); this.automations = new Automations(d); this.automations.openSession = (cwd, prompt, name) => this.actions.newSession(cwd, prompt, '', '', '', undefined, '', name);
+    if (d.cfg.primary && d.cfg.allowWrite && !d.cfg.noBackground && d.cfg.modules.automations.some((a) => a.run)) this.automations.runner = new PromptRunner(process.env.SD_CLAUDE_EXE ?? 'claude'); this.deployments = new Deployments(d); this.gestures = new Gestures(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); d.repoSlug = (p) => this.worktrees.slugOf(p); d.prodOf = (url) => this.deployments.stageOf(url); d.linkedWorktree = (p) => this.worktrees.linkedContaining(p); d.linkedGen = () => this.worktrees.generation; d.prWorktree = (u) => this.worktrees.prPlace(u); d.aidlcOf = (sid) => (this.cfg.modules.aidlc ? this.aidlc.of(sid) : null); d.flagsOf = (sid) => (this.cfg.modules.flags ? this.flags.of(sid) : null); this.launcher.flagsOf = (hd) => (this.cfg.modules.flags ? this.flags.ofTicket(hd) : null); d.trackingOf = (sid) => (this.cfg.modules.tracking ? this.tracking.of(sid) : null); this.launcher.trackingOf = (hd) => (this.cfg.modules.tracking ? this.tracking.ofTicket(hd) : null); this.search = new Search(d); this.remoteSearch = new RemoteSearch(this.search); this.consumption = new Consumption(() => d.projectsDir); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
     this.watch.close = (pid) => this.actions.close(pid, false);
     this.watch.reopen = (ids) => this.actions.reopenMany(ids);
     this.later = new RelaunchLater(d.sf('sessions-dashboard-relaunch-later.json'));
@@ -1108,6 +1110,8 @@ export class Server {
           if (!this.cfg.noBackground && now - lastWatch >= 2000) {
             lastWatch = now; setPhase('veille'); lw.step('veille');
             try { await this.watch.tick(st as never); } catch { /* idem */ }
+            // Automates « prompt » (automation-run.ts) : le créneau dû est lancé ici, la passe tourne détachée de la boucle.
+            if (this.automations.runner) try { await this.automations.runTick(now); } catch { /* idem */ }
             // Réglage `autoAccountCopy` : le dialogue de reprise sous un autre compte, validé seul (account-copy.ts).
             if (this.cfg.primary && this.cfg.allowWrite && this.cfg.autoAccountCopy) try { await this.accountCopy.tick((st as { sessions: never[] }).sessions, now); } catch (e) { this.logError(`reprise sous un autre compte : ${(e as Error).message}`); }
             if (this.cfg.primary) try { this.worktrees.tick((st as { sessions: never[] }).sessions); } catch { /* idem */ }   // passe détachée (worktrees.ts), principal seulement

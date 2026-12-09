@@ -775,6 +775,20 @@ signature.**
 - `environments.js` — the page part of the `environments` module: the 🧪 screen of the slots (`renderEnvs`, drawn
   from the state alone, no route read), its cell of the signals line and the "Release" button. The block of a
   session's sheet (`envBlock`) stays in the core. Stand-in: `environments-off.js`.
+- **An automation that is a prompt** (`run` in its setting, `parseRun` in `modules.ts`; `automation-run.ts`): no
+  script and no scheduled task, the main server plays a prompt file with `claude -p`. `Automations.runTick` — called
+  by the main loop after `watch.tick`, at most every 30 s, only when `Automations.runner` is set (main server, write
+  allowed, background tasks on) — asks `dueSlot` (pure: the latest slot of `at` / `days`, local time, later than the
+  last pass known and less than `CATCHUP_MS` old) and starts one pass, never while one runs (`PromptRunner.busy`, and
+  `running()` for a pass a former server started). `PromptRunner.start` makes the folder `runs/<date-time>`, builds
+  the prompt (`runPrompt`, pure: the file, the previous report as data, the closing rule) and spawns `claude`
+  without a shell (`runArgs`, pure: `--add-dir <folder>` is what makes `runningPasses` see it), detached from the
+  loop. At the end `passLine` (pure) turns the output (`readClaudeOut`, `readVerdict`: the last `PASS <value> |
+  <summary>` line) into the history line of the contract above, the answer is written as `report.md`, the line is
+  appended; no verdict, an error or the timeout is a `failed` pass. The order `run` of such an automation
+  (`automationView` adds it, `Automations.order`) starts a pass on request. `healthAlerts` (pure) adds to `alerts()`
+  the passes whose watched state is `error`, or a new `warn` — for these automations only: a script's own health
+  never notifies. The page is unchanged. Tests: `automation-run.test.ts`, with a fake `claude`.
 - `automations.js` — the page part of the `automations` module: the passes in the list (one group per automation),
   their card in the overview, their detail and their orders. Stand-in: `automations-off.js` (`autoGroup` gives no
   group, `groupList` the core's own groups). The list and the card come from `/api/automations` (the day's passes

@@ -1250,6 +1250,66 @@
                 "description": "\"Run now\" buttons: python <cli> <args...>, or an interactive Claude session (`session`).",
                 "maxItems": 6
               },
+              "run": {
+                "description": "The automation is a prompt the server runs itself with `claude -p`, instead of a script of yours: no scheduled task to set up. Needs `runs`. The final answer of the session is saved as the report of the pass.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "promptFile",
+                  "cwd"
+                ],
+                "properties": {
+                  "promptFile": {
+                    "$ref": "#/$defs/path",
+                    "description": "The prompt, a text file (64 KB at most), read again at each pass."
+                  },
+                  "cwd": {
+                    "$ref": "#/$defs/path",
+                    "description": "Folder the session runs in."
+                  },
+                  "at": {
+                    "type": "array",
+                    "description": "Local times of the passes, \"HH:MM\". None: only on request, from the page.",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^([01]?\\d|2[0-3]):[0-5]\\d$"
+                    },
+                    "maxItems": 12
+                  },
+                  "days": {
+                    "type": "array",
+                    "description": "Days of the week, 1 (Monday) to 7 (Sunday). None: every day.",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 7
+                    },
+                    "maxItems": 7
+                  },
+                  "model": {
+                    "type": "string",
+                    "description": "Model of the session; the machine's default when absent.",
+                    "pattern": "^[\\w.\\[\\]-]{1,60}$"
+                  },
+                  "args": {
+                    "type": "array",
+                    "description": "Options passed as they are to `claude -p`: what the session may do (`--allowedTools`, `--permission-mode`, `--mcp-config`...). Without any, every tool that needs an approval is refused.",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 400,
+                      "pattern": "^[^\\r\\n]*$"
+                    },
+                    "maxItems": 40
+                  },
+                  "timeoutMinutes": {
+                    "type": "number",
+                    "description": "The pass is stopped after that long (30 by default).",
+                    "minimum": 1,
+                    "maximum": 240
+                  }
+                }
+              },
               "health": {
                 "description": "What the script watches, told by each pass: `field` names a key of the history line (outside `pass`), the lists sort its values. Shown as a cell of the signals line.",
                 "type": "object",

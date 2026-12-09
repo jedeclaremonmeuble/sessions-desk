@@ -27,11 +27,16 @@
 //
 // PASSE EN COURS. Une session `claude -p` dont la ligne de commande cite un dossier sous `runs` est la passe en cours
 // de cet automate : la page l'affiche dans son groupe (conversation en direct) et la retire de la liste des sessions.
+//
+// AUTOMATE « PROMPT ». Déclaré avec `run`, l'automate n'a pas de script : le serveur principal joue son fichier de
+// prompt en `claude -p` aux heures dites et écrit lui-même la ligne d'historique (automation-run.ts). `runTick` le
+// lance, l'ordre « run » aussi ; `healthAlerts` notifie ce que ses passes disent de ce qu'il surveille.
 import { spawn } from 'node:child_process';
 import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import type { AutomationDef, AutomationHealth } from './modules.ts';
 import type { Dashboard } from './state.ts';
+import { dueSlot, nextSlot, type PromptRunner } from './automation-run.ts';
 import { nowMs } from './util.ts';
 import { T } from './i18n.ts';
 
@@ -234,6 +239,21 @@ export function passAlerts(passes: Pass[], after: number): Pass[] {
   return out;
 }
 
+/**
+ * Passes d'un automate « prompt » dont l'ÉTAT SURVEILLÉ mérite une notification, parmi celles commencées après
+ * `after` : toute passe qui le dit `error`, et une passe `warn` quand la précédente qui en disait un ne disait pas la
+ * même valeur. Une passe à blanc ne notifie pas. Pure.
+ */
+export function healthAlerts(passes: Pass[], after: number): Pass[] {
+  const out: Pass[] = []; let prev: PassHealth | null = null;
+  for (const p of passes) {
+    if (!p.health) continue;
+    if (p.at > after && !p.dryRun && (p.health.level === 'error' || (p.health.level === 'warn' && prev?.label !== p.health.label))) out.push(p);
+    prev = p.health;
+  }
+  return out;
+}
+
 /** Ce que la page reçoit d'une passe : jamais le chemin de son dossier ; de son compte rendu, le nombre de sections
  *  (la page le demande à l'ouverture de la passe : la liste est relue toutes les quelques secondes). */
 export const passView = (p: Pass): Omit<Pass, 'runDir' | 'details'> & { hasDir: boolean; details: number } => {
@@ -281,12 +301,13 @@ export function automationView(d: AutomationDef, passes: Pass[], present: boolea
     // Ce que l'automate surveille, d'après sa dernière passe qui le dit (null : automate sans `health`, ou rien dit en 8 jours).
     health: seen ? { ...seen.health!, at: seen.at, run: seen.run, summary: seen.summary, dryRun: seen.dryRun } : null,
     id: d.id, label: d.label, icon: d.icon, everyMinutes: d.everyMinutes, present, files: !!d.runs,
-    orders: d.orders.map((o) => ({ id: o.id, label: o.label, confirm: o.confirm, session: !!o.session })),
+    orders: [...(d.run ? [{ id: 'run', label: T('Lancer maintenant', 'Run now'), confirm: '', session: false }] : []),
+      ...d.orders.map((o) => ({ id: o.id, label: o.label, confirm: o.confirm, session: !!o.session }))],
     running: running ? { run: running.run, sessionId: running.sessionId, pid: running.pid, at: running.at } : null,
     passes: loud.slice(-MAX_PASSES).reverse().map(passView),
     quietToday: today.length - loud.length,
     last: last ? passView(last) : null,
-    next: nextPass(week, d.everyMinutes, now),
+    next: d.run ? nextSlot(d.run, now) : nextPass(week, d.everyMinutes, now),
     // Aucune passe depuis une fois et demie la période (+ 2 min) : la tâche planifiée ne tourne plus ?
     late: !!(d.everyMinutes && !running && (!last || now - last.at > d.everyMinutes * 90000 + 120000)) && present,
     week: {
@@ -308,6 +329,9 @@ export class Automations {
   #alertFrom = new Map<string, number>();
   /** Ouvre une session interactive (ordre `session`) : null si l'onglet s'ouvre, sinon la raison. Posé par le serveur. */
   openSession: ((cwd: string, prompt: string, name: string) => Promise<string | null>) | null = null;
+  /** Lance les automates « prompt » (automation-run.ts). Posé par le serveur principal, en écriture, hors --no-background. */
+  runner: PromptRunner | null = null;
+  #runTickAt = 0;
 
   constructor(d: Dashboard) {
     this.d = d; this.defs = d.cfg.modules.automations;
@@ -364,10 +388,40 @@ export class Automations {
     return { status: 200, body: { id, ...historyPage(this.#tail(id).passes, n, before, run) } };
   }
 
+  /** Compte rendu de la dernière passe qui en a laissé un : donné à la suivante pour qu'elle compare. */
+  #previousReport(a: AutomationDef): { at: number; file: string } | null {
+    const p = this.#tail(a.id).passes.findLast((x) => x.runDir && x.files.includes('report.md') && x.status !== 'failed');
+    return p ? { at: p.at, file: join(p.runDir!, 'report.md') } : null;
+  }
+
+  /** Passe d'un automate « prompt » : refusée tant qu'une autre tourne, ici ou lancée par un serveur d'avant. */
+  async #runNow(a: AutomationDef): Promise<string | null> {
+    if (!this.runner) return T('lancement indisponible sur ce serveur', 'cannot run on this server');
+    if ((await this.running()).has(a.id)) return T('une passe de cet automate tourne déjà', 'a pass of this automation is already running');
+    const r = this.runner.start(a, this.#previousReport(a));
+    this.#cmd.at = 0;
+    return r.error;
+  }
+
+  /** Créneaux des automates « prompt » : au plus toutes les 30 s, une passe lancée par appel. Ne lève rien. */
+  async runTick(now = nowMs()): Promise<void> {
+    if (!this.runner || this.runner.busy || now - this.#runTickAt < 30000) return;
+    this.#runTickAt = now;
+    for (const a of this.defs) {
+      if (!a.run || !a.run.at.length) continue;
+      const passes = this.#tail(a.id).passes;
+      const lastAt = Math.max(passes.length ? passes[passes.length - 1]!.at : 0, this.runner.lastStart(a.id));
+      if (dueSlot(a.run, lastAt, now) === null) continue;
+      try { await this.#runNow(a); } catch { /* au prochain passage */ }
+      return;
+    }
+  }
+
   /** « Lancer maintenant » : `python <cli> <args>` détaché, sortie dans un journal du dossier temporaire. Réponse
    *  après 1,5 s au plus : la commande tourne encore, a fini, ou s'est arrêtée en erreur (verrou d'une passe en cours…). */
   async order(id: string, orderId: string): Promise<{ status: number; body: Record<string, unknown> }> {
     const a = this.defs.find((x) => x.id === id); const o = a?.orders.find((x) => x.id === orderId);
+    if (a?.run && orderId === 'run') { const err = await this.#runNow(a); return err ? { status: 409, body: { error: err } } : { status: 200, body: { started: true } }; }
     if (!a || !o) return { status: 400, body: { error: T('ordre inconnu', 'unknown order') } };
     if (o.session) {
       if (!this.openSession) return { status: 500, body: { error: T('ouverture de session indisponible', 'cannot open a session') } };
@@ -396,13 +450,15 @@ export class Automations {
     return { status: 200, body: { done: true, output: last } };
   }
 
-  /** Notifications (échecs) : passes ajoutées depuis le dernier passage. Le premier passage ne fait que se caler. */
-  alerts(): { def: AutomationDef; pass: Pass }[] {
-    const out: { def: AutomationDef; pass: Pass }[] = [];
+  /** Notifications : passes ajoutées depuis le dernier passage, en échec (`passAlerts`) ou, pour un automate
+   *  « prompt », qui disent mal aller ce qu'il surveille (`health`). Le premier passage ne fait que se caler. */
+  alerts(): { def: AutomationDef; pass: Pass; health?: boolean }[] {
+    const out: { def: AutomationDef; pass: Pass; health?: boolean }[] = [];
     for (const a of this.defs) {
       const passes = this.#tail(a.id).passes; const lastAt = passes.length ? passes[passes.length - 1]!.at : 0;
       const from = this.#alertFrom.get(a.id);
       if (from !== undefined) for (const p of passAlerts(passes, from)) out.push({ def: a, pass: p });
+      if (from !== undefined && a.run) for (const p of healthAlerts(passes, from)) out.push({ def: a, pass: p, health: true });
       this.#alertFrom.set(a.id, Math.max(from ?? 0, lastAt));
     }
     return out;
