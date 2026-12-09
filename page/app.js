@@ -8728,6 +8728,7 @@ function handoffBlock(it) {
   const go = (sid, text) => { const a = el('a', null, text); a.href = '#'; a.onclick = e => { e.preventDefault(); if (byKey(sid)) select(sid, true); else say(T('session pas encore dans la liste', 'session not in the list yet')); }; return a; };
   const line = (cls, ...parts) => { const l = el('div', 'hl ' + cls); l.append(...parts); box.append(l); return l; };
   const when = at => new Date(at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
+  // D'où vient la session : une pastille de l'en-tête le dit (originPill) ; la ligne entière ne s'affiche qu'avec « détails ».
   if (h.in && h.in.subject) line('in', T('⑃ Sujet détaché de ', '⑃ Subject detached from '), go(h.in.from, '« ' + (h.in.title || h.in.from.slice(0, 8)) + ' »'), T(' le ' + when(h.in.at) + ' : « ' + h.in.subject + ' »', ' on ' + when(h.in.at) + ': "' + h.in.subject + '"'));
   else if (h.in) line('in', T('↩ Reprise de ', '↩ Takes over from '), go(h.in.from, '« ' + (h.in.title || h.in.from.slice(0, 8)) + ' »'),
     T(' — passation ' + (h.in.auto ? 'automatique ' : '') + (h.in.tokens ? 'à ' + ktok(h.in.tokens) + ' ' : '') + 'le ' + when(h.in.at), ' — ' + (h.in.auto ? 'automatic ' : '') + 'handoff ' + (h.in.tokens ? 'at ' + ktok(h.in.tokens) + ' ' : '') + 'on ' + when(h.in.at)));
@@ -8746,7 +8747,20 @@ function handoffBlock(it) {
   }
   const lv = ctxLevels();
   if (h.auto && isLive(it) && !running && !handoffOffer(it)) line('auto', T('⟳ Passation automatique au-delà de ' + ktok(lv.alert) + ' de contexte', '⟳ Automatic handoff past ' + ktok(lv.alert) + ' of context'));
+  if (h.in && box.childNodes.length === 1) box.classList.add('onlyin');
   return box.childNodes.length ? box : null;
+}
+// Pastille d'origine de l'en-tête : la session d'où celle-ci vient (sujet détaché, reprise après une passation). Un
+// clic l'affiche ; le texte complet est au survol, et en ligne sous « détails » (handoffBlock).
+function originPill(it) {
+  const i = handoffOf(it.sessionId, hostOf(it, data).handoffs).in; if (!i) return null;
+  const name = i.title || String(i.from).slice(0, 8), when = new Date(i.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
+  const a = el('a', 'horig', i.subject ? T('⑃ détaché de « ' + name + ' »', '⑃ detached from "' + name + '"') : T('↩ reprise de « ' + name + ' »', '↩ takes over from "' + name + '"'));
+  a.href = '#';
+  a.title = (i.subject ? T('Sujet détaché de « ' + name + ' » le ' + when + ' : « ' + i.subject + ' »', 'Subject detached from "' + name + '" on ' + when + ': "' + i.subject + '"')
+    : T('Reprise de « ' + name + ' » — passation ' + (i.auto ? 'automatique ' : '') + 'le ' + when, 'Takes over from "' + name + '" — ' + (i.auto ? 'automatic ' : '') + 'handoff on ' + when)) + T('\nClic : afficher cette session', '\nClick: show that session');
+  a.onclick = e => { e.preventDefault(); if (byKey(i.from)) select(i.from, true); else say(T('session pas encore dans la liste', 'session not in the list yet')); };
+  return a;
 }
 // ── TRANSFERT À UN COLLÈGUE (module « team », team.ts) : la session écrit une note, le serveur l'envoie au poste du
 // collègue ; de l'autre côté, le transfert attend dans la boîte de réception jusqu'à ce qu'il soit accepté ou écarté.
@@ -10182,9 +10196,44 @@ function fitStick() {
   const was = st.classList.contains('two'); st.classList.remove('two');
   const t = st.querySelector('.dtitle'), s = st.querySelector('.sline'), a = $('dacts');
   if (NARROW.matches || !t || !s) return;
-  const cs = getComputedStyle(st); if (cs.flexWrap !== 'nowrap') return;   // zone étroite : déjà sur deux lignes
+  // Zone étroite : déjà sur deux lignes (--stk2, posé par app.css). Avec la ligne des tags dans le bandeau (.hin), il
+  // se replie toujours : c'est --stk2 qui le dit, plus flex-wrap.
+  const cs = getComputedStyle(st); if (cs.getPropertyValue('--stk2').trim() === '1' || (cs.flexWrap !== 'nowrap' && !st.classList.contains('hin'))) return;
   const room = st.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), gap = parseFloat(cs.columnGap) || 0;
   st.classList.toggle('two', stickTwo(t.scrollWidth + s.scrollWidth + (a ? a.offsetWidth : 0) + 2 * gap, room, was));
+}
+// Ligne des tags du bandeau (zone large, « détails » replié) : elle tient sur une ligne. Les tags qui dépassent sont
+// masqués à partir du dernier, derrière « +N » — un clic déplie « détails », qui les montre tous. Si l'état lui-même
+// n'a plus sa place à côté d'elle (bandeau sur deux lignes), elle passe sur une ligne à elle (.wrap2).
+// tagsKept est PURE (testée : server/test/run-open-page.test.ts) : combien de tags garder, de gauche à droite, pour que
+// leur largeur (`widths`, `gap` entre deux) et celle de « +N » (`more`) tiennent dans `room`.
+function tagsKept(widths, gap, more, room) {
+  let sum = 0; widths.forEach((w, i) => { sum += w + (i ? gap : 0); });
+  if (sum <= room) return widths.length;
+  let k = widths.length;
+  while (k > 0 && sum + gap + more > room) { k--; sum -= widths[k] + (k ? gap : 0); }
+  return k;
+}
+function fitTags() {
+  const st = $('dstick'), row = st && st.querySelector('.hrow'), box = row && row.querySelector('.dtags');
+  if (!row || !box || st.classList.contains('more')) return;
+  const chips = [...box.children]; if (!chips.length) return;
+  const more = el('a', 'tmore', '+' + chips.length); more.href = '#';
+  more.onclick = e => { e.preventDefault(); localStorage.setItem('cc.headmore', '1'); renderDetail(); };
+  const fold = () => {
+    for (const c of chips) c.style.display = ''; more.remove();
+    if (box.scrollWidth <= box.clientWidth + 1) return;
+    box.append(more);
+    const k = tagsKept(chips.map(c => c.offsetWidth), parseFloat(getComputedStyle(box).columnGap) || 0, more.offsetWidth, box.clientWidth);
+    const gone = chips.filter((c, i) => i >= k && !c.classList.contains('add'));
+    chips.forEach((c, i) => { if (i >= k) c.style.display = 'none'; });
+    more.textContent = gone.length ? '+' + gone.length : '⋯';
+    more.title = (gone.length ? gone.map(c => c.firstChild ? c.firstChild.textContent : c.textContent).join(' · ') + '\n' : '') + T('Clic : tout déplier (« détails »)', 'Click: unfold everything ("details")');
+  };
+  fold();
+  const sl = st.querySelector('.sline');
+  const cut = n => !!n && n.scrollWidth > n.clientWidth + 1;
+  if ((cut(sl) || cut(row)) && getComputedStyle(row.parentNode).display === 'flex') { st.classList.add('wrap2'); fold(); }
 }
 function actionBar(holder, it, list) {
   if (!holder) return;
@@ -11311,7 +11360,9 @@ function renderDetail(force) {
       const at = el('span'), atn = el('span', null, T('Plan AI-DLC', 'AI-DLC plan')), an = el('span'); atn.id = 'ctxat'; an.id = 'ctxan'; at.append(atn, an);
       const cd = el('div', 'ctxsess'); cd.id = 'ctxdeploy';
       const dt = el('span', null, T('Déploiement', 'Deployment')), dn = el('span'); dn.id = 'ctxdn'; dt.append(dn);
-      ct.append(vh, pre, convPane()); cp.append(ctxTabBar(), ctxSection('wait', wt, cw, 'todo'), ctxSection('steps', et, ce, 'todo'), ctxSection('aidlc', at, ca, 'todo'), ctxSection('recap', rt, cr, 'session'), ctxSection('session', T('Fiche', 'Sheet'), cs, 'session'), ctxSection('deploy', dt, cd, 'session'), ctxSection('files', ft, cf, 'files', true), ctxSection('prompts', pt, pr, 'prompts', true));
+      // Zone large : les options de la conversation tiennent sur la ligne des onglets — une ligne de moins au-dessus du fil.
+      const cvp = convPane(); if (!NARROW.matches) { const cb = cvp.querySelector('.convbar'); if (cb) vh.insertBefore(cb, ptg); }
+      ct.append(vh, pre, cvp); cp.append(ctxTabBar(), ctxSection('wait', wt, cw, 'todo'), ctxSection('steps', et, ce, 'todo'), ctxSection('aidlc', at, ca, 'todo'), ctxSection('recap', rt, cr, 'session'), ctxSection('session', T('Fiche', 'Sheet'), cs, 'session'), ctxSection('deploy', dt, cd, 'session'), ctxSection('files', ft, cf, 'files', true), ctxSection('prompts', pt, pr, 'prompts', true));
       split.append(ct, promptResizer(split), cp); body.append(split);
     } else body.append(el('h2', null, T('Derniers prompts', 'Recent prompts')), pr);
     if (!term) body.append(el('h2', null, T('Conversation complète', 'Full conversation')), convPane());
@@ -11322,7 +11373,8 @@ function renderDetail(force) {
   const sinfo = $('dsinfo'); sinfo.replaceChildren();
   const head = $('head'); head.replaceChildren(); head.className = it.state;
   { const dt = el('div', 'dtitle', label(it)), d = driftTag(it, 90), mt = mandateTagEl(it, 'tag'); dt.title = label(it); if (mt) dt.prepend(mt); if (d) dt.append(d); sinfo.append(dt); }
-  const sline = el('div', 'sline'); sinfo.append(sline);
+  // .sl2 : l'état et, zone large, la ligne des tags (.hrow) — une seule ligne quand le bandeau en fait deux (app.css).
+  const sline = el('div', 'sline'), sl2 = el('div', 'sl2'); sl2.append(sline); sinfo.append(sl2);
   // Session d'un autre poste : dit en tête de la ligne d'état, avec le lien vers la page de ce poste (ce qui ne se fait que là-bas est dans l'infobulle).
   if (it.kind === 'peer') {
     const u = peerPage(data.server && data.server.relay && data.server.relay.url, it), n = peerNote(it.machine, !!u), p = el(u ? 'a' : 'span', 'hpeer', n.text);
@@ -11377,17 +11429,23 @@ function renderDetail(force) {
   // (repli retenu pour toutes les sessions : cc.headmore).
   const hrow = el('div', 'hrow'), dtags = tagChips(it, 'dtags'); if (dtags) hrow.append(dtags);
   const a = prLink(it); if (a) { const pr = el('span', 'hpr'); pr.append(a); prTags(it).forEach(t => pr.append(t)); const rt = riskTagEl(it, 'tag'); if (rt) pr.append(rt); const dt = deployTag(it); if (dt) pr.append(dt); hrow.append(pr); }
-  { const more = otherPrLinks(it); if (more) hrow.append(more); }
+  const more = localStorage.getItem('cc.headmore') === '1'; head.classList.toggle('more', more);
+  const prN = (l => l.shown.length + l.more)(otherPrList(it, 8));   // les autres PR : dépliées avec « détails », comptées sur son lien
+  if (more) { const o = otherPrLinks(it); if (o) hrow.append(o); }
   { const rq = ticketLink(it); if (rq) hrow.append(rq); }
+  { const op = it.headless ? null : originPill(it); if (op) hrow.append(op); }
   { const rh = roomHead(it); if (rh) hrow.append(rh); }
   { const nh = notionHead(it); if (nh) hrow.append(nh); }   // page Notion de la session : même place que son fil Teams
    // fil Teams de la session : ici, il se voit quel que soit l'onglet de la colonne
-  const more = localStorage.getItem('cc.headmore') === '1'; head.classList.toggle('more', more);
   // Écran étroit : « détails » replie aussi la fiche (indicateurs, MCP, git, résumé, fichiers — voir app.css), d'où son nom.
-  const dt = el('a', 'hmore', more ? T('▾ moins', '▾ less') : NARROW.matches ? T('▸ fiche et détails', '▸ sheet and details') : T('▸ détails', '▸ details')); dt.href = '#';
-  dt.title = more ? T('Replier le chemin, le pid, l’identifiant et le dernier commit', 'Fold the path, pid, id and last commit') : T('Chemin, pid, identifiant de session, version, dernier commit', 'Path, pid, session id, version, last commit');
+  const dt = el('a', 'hmore', more ? T('▾ moins', '▾ less') : (NARROW.matches ? T('▸ fiche et détails', '▸ sheet and details') : T('▸ détails', '▸ details')) + (prN ? ' · +' + prN + ' PR' : '')); dt.href = '#';
+  dt.title = more ? T('Replier les tags sur une ligne, les autres pull requests, l’origine de la session, le chemin, le pid, l’identifiant et le dernier commit', 'Fold the tags on one line, the other pull requests, where the session comes from, the path, pid, id and last commit') : T('Tous les tags, les autres pull requests, l’origine de la session, chemin, pid, identifiant de session, version, dernier commit', 'Every tag, the other pull requests, where the session comes from, path, pid, session id, version, last commit');
   dt.onclick = e => { e.preventDefault(); localStorage.setItem('cc.headmore', more ? '0' : '1'); renderDetail(); };
-  hrow.append(dt); head.append(hrow, meta);
+  hrow.append(dt);
+  // Zone large : la ligne des tags rejoint le bandeau, sur une ligne (fitTags replie ce qui dépasse). Téléphone : elle
+  // reste dans l'en-tête qui défile, le bandeau collant ne garde que l'état.
+  { const inStick = !NARROW.matches; (inStick ? sl2 : head).append(hrow); stick.classList.toggle('hin', inStick); stick.classList.toggle('more', more); }
+  head.append(meta);
   // Ce que la session attend ou qui l'attend (messages en file, réveils programmés, réponses de collègues,
   // validations) et sa fiche : dans la colonne « Contexte » quand elle est à côté de l'historique, sinon dans
   // l'en-tête (colonne repliée, zone étroite, session sans terminal).
@@ -11533,10 +11591,10 @@ function renderDetail(force) {
   ctxSync(it.key);
   if (it.headless) {
     head.append(el('div', 'banner', T('Automate sans terminal : ce claude -p a été lancé par un script (' + (it.entrypoint || 'sdk') + '), par exemple le diagnostic automatique. Il n’a ni onglet, ni écran, et ne lit pas de réponse : il se pilote depuis son lanceur. On voit ici son avancement (derniers prompts, dernier message, git).', 'Automation without a terminal: this claude -p was started by a script (' + (it.entrypoint || 'sdk') + '), for example the automatic diagnosis. It has no tab, no screen, and reads no reply: it is driven from its launcher. Here you see its progress (recent prompts, last message, git).')));
-    actionBar($('dacts'), it, actionsFor(it, actionCtx(it))); fitStick();
+    actionBar($('dacts'), it, actionsFor(it, actionCtx(it))); fitStick(); fitTags();
     return renderPromptsOnly(it);
   }
-  actionBar($('dacts'), it, actionsFor({ ...it, resumeCmd: resumeCmd(it) }, actionCtx(it))); fitStick();
+  actionBar($('dacts'), it, actionsFor({ ...it, resumeCmd: resumeCmd(it) }, actionCtx(it))); fitStick(); fitTags();
   if (it.kind === 'closed') head.append(el('div', 'banner', T('Session fermée : son terminal n’existe plus. Tu peux la rouvrir dans un nouvel onglet (la conversation reprend où elle s’était arrêtée)' + (it.hidden ? ', ou la ré-afficher dans la liste — elle est masquée.' : ', ou la masquer si tu n’en as plus besoin.'), 'Closed session: its terminal no longer exists. You can reopen it in a new tab (the conversation picks up where it left off)' + (it.hidden ? ', or show it in the list again — it is hidden.' : ', or hide it if you no longer need it.'))));
   convLiveDraw(it);
   const inp = $('sendtext');
@@ -11547,7 +11605,11 @@ function renderDetail(force) {
     inp.disabled = $('sendbtn').disabled = !can || sending;
     chainBar();
     const bz = $('cbusy'), sig = it.state === 'busy' ? [it.since, it.spin && it.spin.verb, it.spin && it.spin.tokens].join('|') : '';
-    if (bz && bz.dataset.sig !== sig) { bz.dataset.sig = sig; bz.hidden = !sig; bz.replaceChildren(...(sig ? [el('span', 'dot'), spinLabel(it)] : [])); }
+    // Outils en cours affichés sous le fil (#convlive) : le verbe et le chrono vont sur sa ligne de titre (#clivebusy),
+    // pas sur une ligne de plus au-dessus de la zone de réponse.
+    const lv = $('convlive'), slot = lv && !lv.hidden && lv.offsetParent ? $('clivebusy') : null, tgt = slot || bz, off = slot ? bz : $('clivebusy');
+    if (off && off.dataset.sig) { off.dataset.sig = ''; off.hidden = true; off.replaceChildren(); }
+    if (tgt && tgt.dataset.sig !== sig) { tgt.dataset.sig = sig; tgt.hidden = !sig; tgt.replaceChildren(...(sig ? [el('span', 'dot'), spinLabel(it)] : [])); }
     $('compose').classList.toggle('dlgwait', it.status === 'waiting');   // téléphone : zone masquée, la réponse se donne dans le dialogue au-dessus
     const tiny = NARROW.matches;   // pas de clavier : ni raccourcis ni touches dans le texte d'invite, qui tient sur une ligne
     // Proposition : sur une ligne, comme dans le terminal (coupée par « … » en CSS) ; l'étape visée passe au survol.
@@ -12502,6 +12564,7 @@ function applyConvView(it) {
   if (pre) pre.hidden = v !== 'screen';
   w.hidden = v !== 'conv';
   document.querySelectorAll('.viewtabs .vtab').forEach(b => b.classList.toggle('on', b.dataset.view === v));
+  { const cb = document.querySelector('.viewtabs > .convbar'); if (cb) cb.hidden = v !== 'conv'; }   // ses options ne valent que pour la conversation
   if (v === 'conv') loadConv(it, 'init');
   renderPromptsOnly(it);   // la colonne suit la vue : sommaire à côté de la conversation, derniers prompts à côté de l'écran
 }
@@ -13555,10 +13618,12 @@ function convLiveDraw(it) {
   const sig = p.done + '#' + p.tools.map(m => m.n + '|' + m.t).join('\n');
   box.hidden = !p.tools.length;
   if (box.dataset.sig === sig) return;
+  // #clivebusy (verbe et chrono du tour, rempli par renderDetail) survit au redessin : il ne clignote pas.
+  const bz = $('clivebusy') || Object.assign(el('span', 'cbusy busy'), { id: 'clivebusy', hidden: true });
   box.dataset.sig = sig; box.replaceChildren(); if (!p.tools.length) return;
   const h = el('div', 'cah'); h.append(el('span', 'agspin'), T('En cours : ', 'Running: ') + toolsFoldText(p.tools));
   if (p.done) h.append(el('span', 'tx', T(' · ' + p.done + ' sur ' + p.tools.length + ' déjà terminé' + (p.done > 1 ? 's' : ''), ' · ' + p.done + ' of ' + p.tools.length + ' already done')));
-  box.append(h);
+  h.append(bz); box.append(h);
   for (const m of p.tools.slice(-6)) { const l = convItem(m); l.title = m.t; box.append(l); }
 }
 function convItem(m, step) {
@@ -13996,7 +14061,7 @@ function drawConv(toBottom, keepTop) {
   });
   flush();
   list.replaceChildren(frag);
-  const st = $('convstat'); if (st) st.textContent = c.end == null ? '' : plural(shown.length, 'message', 'messages') + (!stepsOn && steps.size ? ' · ' + plural(steps.size, T('étape courte masquée', 'short step hidden'), T('étapes courtes masquées', 'short steps hidden')) : '') + (c.more ? T(' · transcript lu depuis ' + Math.round((c.end - c.start) / 1024).toLocaleString(LOCALE) + ' Ko de la fin', ' · transcript read from the last ' + Math.round((c.end - c.start) / 1024).toLocaleString(LOCALE) + ' KB') : T(' · conversation entière', ' · whole conversation'));
+  const st = $('convstat'); if (st) st.title = st.textContent = c.end == null ? '' : plural(shown.length, 'message', 'messages') + (!stepsOn && steps.size ? ' · ' + plural(steps.size, T('étape courte masquée', 'short step hidden'), T('étapes courtes masquées', 'short steps hidden')) : '') + (c.more ? T(' · transcript lu depuis ' + Math.round((c.end - c.start) / 1024).toLocaleString(LOCALE) + ' Ko de la fin', ' · transcript read from the last ' + Math.round((c.end - c.start) / 1024).toLocaleString(LOCALE) + ' KB') : T(' · conversation entière', ' · whole conversation'));
   if (toBottom || (atBottom && !keepTop)) list.scrollTop = list.scrollHeight;
   else if (keepTop) list.scrollTop = oldTop + (list.scrollHeight - oldH);
   const cur = byKey(c.key); if (cur) { renderPromptsOnly(cur); convLiveDraw(cur); }
