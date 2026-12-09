@@ -291,15 +291,20 @@ longer explanations.
 - **Memories** — the memory files Claude Code keeps per project folder (`🧠`, key `e`, address `?view=memory`):
   `~/.claude/projects/<folder>/memory/*.md`, one fact per file, and `MEMORY.md`, the index recalled when a session
   starts. Each machine has its own files; the screen reads this machine and, through the relay, every other machine
-  of yours that answers ([Several machines](#several-machines)), and puts them in one table, most recently changed
-  first — what is in flight reads at the top. A line gives the kind the file declares (project, feedback, user,
+  of yours that answers ([Several machines](#several-machines)). Two layouts, chosen in the filter bar. **By project**
+  (the default): one block per project, all machines together — the same folder on two machines is one project, and a
+  worktree is filed with its repository —, the project that changed last first; a block lists its memories of kind
+  "project", what is in flight, the six most recent first, and folds the rest (feedback, references, others).
+  **Table by date**: every file on a line, most recently changed first. A line gives the kind the file declares (project, feedback, user,
   reference, or the index itself), its name and description, its project, its machine and when it last changed; a
   file its project's `MEMORY.md` does not cite says so (it is not recalled at the start of a session). Filters:
   words, kind, machine, project and period, kept in the browser. A click unfolds the text of the file; a link to
   another memory of the same project (`[title](file.md)` or `[[name]]`) opens that one. Read-only: nothing is
   written, moved or deleted. A machine that does not answer, or that runs an older Sessions Desk, is named above the
   table and its memories are missing from it. No setting and no module: it reads `~/.claude` only. A memory folder
-  moved elsewhere by Claude Code's own settings is not read.
+  moved elsewhere by Claude Code's own settings is not read. A project is named by its working folder, read from its most
+  recent transcript or, when it has none left, found on the disk as the existing folder whose encoded name is the
+  project's; failing both, the encoded name is shown.
 - **Worktrees** — every git worktree of the repositories you work in, on one screen (`🌿`, key `w`, address
   `?view=worktrees`): its branch, uncommitted files, unpushed commits, pull request, the session open in it, its
   last commit. Filters: in progress, to clean up (delivered: contained in a main branch that has moved on since, or
