@@ -440,6 +440,22 @@ describe('PR liée à la demande et mergée hors du lanceur', () => {
     for (const pr of [0, -1, 1.5, NaN]) expect(view({ stage: 'diagnosis-held', waitingOn: 'actor', outside: { pr } }).band).toEqual({ look: 'none', kind: 'no-fix' });
     expect(view({ stage: 'diagnosis-held', waitingOn: 'actor', outside: null }).todo).toMatchObject({ kind: 'go' });
   });
+  test('diagnostic posé APRÈS le merge (demande rouverte une fois livrée) : la PR ne la clôt plus, le geste attendu revient', () => {
+    const merged = '2026-01-10T08:00:00Z', after = Date.parse('2026-01-16T09:00:00Z'), before = Date.parse('2026-01-05T09:00:00Z');
+    const held = { stage: 'diagnosis-held', waitingOn: 'actor', phase: 'relance', latest: true, outside: { pr: 4320, mergedAt: merged } };
+    expect(view({ ...held, conclusion: 'manual', since: after })).toMatchObject({ closed: null, todo: { kind: 'manual' }, ball: 'user', band: { look: 'none', kind: 'manual-fix' } });
+    expect(view({ ...held, conclusion: 'fix', since: after })).toMatchObject({ closed: null, todo: { kind: 'go' }, ball: 'user', orders: ['go', 'verdict'] });
+    // Diagnostic d'AVANT le merge (le correctif est parti par une autre voie ensuite) : toujours « livrée hors du lanceur ».
+    expect(view({ ...held, conclusion: 'manual', since: before })).toMatchObject({ closed: 'handled', todo: null, ball: 'done', band: { kind: 'merged-outside', pr: 4320 } });
+    // Date inconnue, d'un côté ou de l'autre : rien ne rouvre.
+    for (const o of [{ since: 0 }, { since: undefined }, { since: after, outside: { pr: 4320 } }, { since: after, outside: { pr: 4320, mergedAt: null } }, { since: after, outside: { pr: 4320, mergedAt: 'hier' } }])
+      expect(view({ ...held, conclusion: 'manual', ...o }).closed, JSON.stringify(o)).toBe('handled');
+    // Seule une étape qui porte un diagnostic : un dev mort ou une PR fermée après le merge restent livrés par l'autre voie.
+    for (const stage of ['dev-abandoned', 'dev-failed', 'pr-closed', 'diagnosis-skipped'])
+      expect(view({ ...held, stage, since: after }).band?.kind, stage).toBe('merged-outside');
+    // Le lanceur dit que plus personne n'est attendu : la demande reste close, sans « à toi ».
+    expect(view({ ...held, waitingOn: 'recap', since: after })).toMatchObject({ closed: 'handled', todo: null, ball: 'done' });
+  });
 });
 
 describe('cohérence, sur toutes les combinaisons étape × phase × état du run × refus × PR', () => {
