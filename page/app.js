@@ -9604,19 +9604,30 @@ function promptGhost(value, commands, sel) {
 // une fois dans la page ; `ctx()` est celui du menu des commandes — ou rend { commands }, la liste elle-même, là où
 // elle ne vient pas d'une session (formulaire « Nouvelle session »). `menu` : la zone a le menu des commandes, Tab y
 // complète le nom surligné — le texte fantôme le montre.
+// Calcul PUR (testé) : ce que le serveur tapera de `text` (une ligne : actions.ts, submitLine) → sa longueur, le
+// nombre de retours à la ligne qui y deviennent des espaces, et `level` : 'over' au-delà de `max` (l'envoi serait
+// refusé), 'near' à partir de 90 %, '' sinon.
+function sendNote(text, max) {
+  const body = String(text || '').trim(), line = body.replace(/[\r\n\t]+/g, ' ').replace(/[\x00-\x1f\x7f]/g, '').replace(/[\\\s]+$/, '').trim();
+  const breaks = (body.match(/[\r\n]+/g) || []).length, len = line.length;
+  return { len, breaks, level: max > 0 && len > max ? 'over' : max > 0 && len >= max * 0.9 ? 'near' : '' };
+}
+const SEND_MAX = 4000, thousands = n => String(n).replace(/\B(?=(\d{3})+$)/g, '\u202f');
 const HL_COPY = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing', 'tabSize', 'paddingTop', 'paddingBottom', 'paddingLeft'];
 const taValue = typeof HTMLTextAreaElement === 'function' ? Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value') : null;
 function hlAttach(ta, ctx) {
   const back = el('div', 'phl'); back.setAttribute('aria-hidden', 'true'); let wrap = null, shown = null, marks = [], refs = {};
+  const note = el('div', 'pnote'); note.setAttribute('role', 'status');
   const fit = () => {
     const cs = getComputedStyle(ta); for (const k of HL_COPY) back.style[k] = cs[k];
     // Barre de défilement de la zone : elle prend sur la largeur du texte, la couche fait la même place.
     const bar = ta.offsetWidth - ta.clientWidth - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth);
     back.style.paddingRight = (parseFloat(cs.paddingRight) + Math.max(0, bar || 0)) + 'px'; back.scrollTop = ta.scrollTop;
+    note.style.right = (8 + Math.max(0, bar || 0)) + 'px'; note.style.maxWidth = 'calc(100% - ' + (16 + Math.max(0, bar || 0)) + 'px)';
   };
   const mount = () => {
     const foc = document.activeElement === ta, s = ta.selectionStart, e = ta.selectionEnd;
-    wrap = el('div', 'pwrap'); ta.replaceWith(wrap); wrap.append(back, ta);
+    wrap = el('div', 'pwrap'); ta.replaceWith(wrap); wrap.append(back, ta, note);
     if (foc) { ta.focus(); ta.setSelectionRange(s, e); }
     if (typeof ResizeObserver === 'function') new ResizeObserver(fit).observe(ta);
   };
@@ -9632,6 +9643,16 @@ function hlAttach(ta, ctx) {
       marks = promptMarks(text, list, refs);
       back.replaceChildren(...promptParts(text, marks).map(([k, t]) => k ? el('span', k, t) : document.createTextNode(t)), ghost ? el('span', 'ghost', ghost) : '', document.createTextNode('​'));
     }
+    // Texte tapé dans une session : il part sur une ligne, 4 000 caractères au plus — le dire avant l'envoi. `sent` :
+    // ce qui part vraiment (pièces jointes comprises) ; `max: 0` : zone qui n'est pas tapée (premier message). Trop
+    // long : la note ne dit que cela, les retours à la ligne attendront.
+    const max = c.max === undefined ? SEND_MAX : c.max, n = max ? sendNote(c.sent ? c.sent(text) : text, max) : null;
+    const said = !n ? '' : [n.level ? thousands(n.len) + ' / ' + thousands(max) + (n.level === 'over' ? T(' · trop long : l’envoi sera refusé', ' · too long: the send will be refused') : '') : '',
+      n.breaks && n.level !== 'over' ? T(n.breaks + (n.breaks > 1 ? ' retours à la ligne partiront' : ' retour à la ligne partira') + ' en espace' + (n.breaks > 1 ? 's' : ''), n.breaks + (n.breaks > 1 ? ' line breaks' : ' line break') + ' will be sent as ' + (n.breaks > 1 ? 'spaces' : 'a space')) : ''].filter(Boolean).join(' · ');
+    if (note.textContent !== said) note.textContent = said;
+    note.className = 'pnote' + (n && n.level ? ' ' + n.level : '');
+    // La note a sa ligne sous le texte : elle ne couvre pas la fin de ce qu'on tape.
+    if (note.hidden !== !said) { note.hidden = !said; ta.style.paddingBottom = said ? '22px' : ''; if (ta.classList.contains('parea')) growArea(ta); }
     fit();
   };
   // Beaucoup d'endroits écrivent `zone.value = …` sans événement (brouillon repris, proposition, raccourci) : la
@@ -10513,7 +10534,7 @@ function renderBc() {
   const qc = el('button', null, T('Celles qui peuvent se fermer', 'Those that can be closed')); qc.onclick = () => { bcPick.clear(); bcEligible().filter(it => it.kind === 'open' && closable(it)).forEach(it => bcPick.add(it.key)); fillBc(); };
   quick.append(qa, qn, qc);
   // Commandes « / » : même menu que « Répondre » ; un raccourci pré-remplit le message (les sessions se cochent à part).
-  slashAttach(tx, () => ({ pid: '', busy: false, many: true }));
+  slashAttach(tx, () => ({ pid: '', busy: false, many: true, sent: v => withAttachments('bc', v) }));
   const scb = el('span', 'shortcuts'); quick.append(scb); shortcutBar(scb, '', c => { tx.value = c; growArea(tx); tx.focus(); });
   const go = el('button', 'primary', T('Envoyer', 'Send')); go.id = 'bc-go'; go.onclick = () => sendBc();
   // 📋 Plan : comme dans la zone de réponse d'une session — le message part en mode plan dans chaque session choisie.
@@ -10907,7 +10928,7 @@ function renderNew() {
   };
   pr.addEventListener('input', drawOptions);
   // Couleurs de la saisie : les commandes sont celles du dossier choisi, relues avec les amorces.
-  let nfCommands = []; const nfDraw = hlAttach(pr, () => ({ commands: nfCommands }));
+  let nfCommands = []; const nfDraw = hlAttach(pr, () => ({ commands: nfCommands, max: 0 }));
   // Relues à chaque changement de dossier (?cwd=) : une amorce « branche neuve » dépend du dépôt choisi.
   newStarters = [];
   loadStarters = () => {
@@ -11265,7 +11286,7 @@ function renderDetail(force) {
       for (const q of ['go', T('oui', 'yes'), T('non', 'no'), 'continue']) { const b = el('button', 'quick', q); b.title = T('Pré-remplit la réponse (n\'envoie pas)', 'Prefills the reply (does not send)'); b.onclick = () => { inp.value = q; growArea(inp); syncSendBtn(live()); inp.focus(); }; box.append(b); }
       // Commandes « / » : menu sous la zone, et boutons de raccourci (une commande toute faite, en un clic).
       const live = () => byKey(inp.dataset.key) || it;
-      slashAttach(inp, () => ({ pid: cmdKey(live()), busy: live().status === 'busy', many: false, it: live() }));
+      slashAttach(inp, () => ({ pid: cmdKey(live()), busy: live().status === 'busy', many: false, it: live(), sent: v => withAttachments('reply:' + live().key, v) }));
       recallAttach(inp, live); atAttach(inp, live);
       const tg = el('button', 'quick moretg', '⋯'); tg.type = 'button'; tg.title = T('Afficher ou masquer les commandes raccourcies et le choix du modèle', 'Show or hide the shortcut commands and the model picker');
       tg.onclick = () => { const on = compose.classList.toggle('more'); localStorage.setItem('cc.composemore', on ? '1' : '0'); };

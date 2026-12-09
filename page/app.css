@@ -1269,6 +1269,7 @@ body.ro .crow .cb button { display:none; }
 .pwrap > textarea::selection { color:transparent; background:color-mix(in srgb, var(--shell) 32%, transparent); }
 .pwrap > textarea::placeholder { color:var(--mute); opacity:1; }
 .phl { position:absolute; inset:0; border:1px solid transparent; border-radius:6px; background:var(--card); color:var(--ink); white-space:pre-wrap; overflow-wrap:break-word; overflow:hidden; pointer-events:none; }
+.pnote { position:absolute; right:8px; bottom:3px; max-width:calc(100% - 16px); padding:0 6px; border-radius:4px; background:color-mix(in srgb, var(--card) 88%, transparent); color:var(--mute); font-size:calc(11px * var(--subk, 1)); line-height:1.5; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; pointer-events:none; } .pnote[hidden] { display:none; } .pnote.near { color:var(--ask); } .pnote.over { color:var(--waiting); font-weight:600; }
 .pwrap:has(> textarea:disabled) > .phl { opacity:.5; } .mreply .phl { background:var(--bg); }
 .phl .cmd, .phl .cmdp, .phl .url { color:var(--shell); } .phl .cmdp { opacity:.7; } .phl .url { text-decoration:underline; text-decoration-color:color-mix(in srgb, var(--shell) 45%, transparent); }
 .phl .cmdx { color:var(--waiting); text-decoration:underline wavy; text-decoration-thickness:1px; text-underline-offset:3px; }

@@ -247,7 +247,9 @@ longer explanations.
   knows (`/fast on`, `/mcp reconnect`) turns green and completes with Tab; one that a command with a closed list
   does not accept (`/fast maybe`) is underlined in orange. A ticket reference (the pattern of `modules.tickets`)
   and `#123` (when the session has a GitHub pull request, hence a repository) are underlined too: Ctrl+click (Cmd
-  on a Mac) opens them, and so it does for an address.
+  on a Mac) opens them, and so it does for an address. A text typed into a session leaves on one line of 4,000
+  characters at most: the corner of the box says how many line breaks will become spaces, shows the count from
+  3,600 characters and turns red past the limit, where the send would be refused.
 - **`@` file mentions** — type `@` in the reply box of a session (detail or mosaic tile) for the files and folders
   of the session's folder, as in the terminal: those git knows there (tracked and new, not the ignored ones), ranked
   for what you type next. ↑ ↓ choose, Tab or Enter complete, Esc closes; a folder completes without a space, and what

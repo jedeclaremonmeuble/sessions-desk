@@ -1,6 +1,7 @@
 // Page : coloration de la saisie d'un prompt — les passages à colorer (promptMarks) et le découpage du texte
 // (promptParts), extraits de app.js et exécutés seuls.
 import { describe, expect, test } from 'vitest';
+import { submitLine } from '../src/actions.ts';
 import { pageSource } from './page-source.ts';
 
 const js = pageSource().replace(/\r\n/g, '\n');
@@ -11,8 +12,8 @@ function src(name: string, sig: string): string {
 }
 type Mark = { from: number; to: number; kind: string };
 type At = { from: number; to: number; q: string };
-const { promptMarks, promptParts, atState, atPick, promptGhost, markUrl, prBase } = new Function(`${src('slashState', 'value, commands')}${src('promptMarks', 'value, commands, refs')}${src('tkIds', 'text, t')}${src('tkUrl', 'id, t')}${src('markUrl', 'kind, text, refs')}${src('prBase', 'it')}${src('promptParts', 'value, marks')}${src('atState', 'value, caret')}${src('atPick', 'st, path')}${src('argState', 'rest, cmd')}${src('promptGhost', 'value, commands, sel')}
-  return { promptMarks, promptParts, atState, atPick, promptGhost, markUrl, prBase };`)() as { markUrl: (kind: string, text: string, refs: unknown) => string; prBase: (it: unknown) => string; promptGhost: (v: string, c: unknown[], sel: number) => string; promptMarks: (v: string, c: unknown[], refs?: unknown) => Mark[]; promptParts: (v: string, m: Mark[]) => [string, string][];
+const { promptMarks, promptParts, atState, atPick, promptGhost, markUrl, prBase, sendNote } = new Function(`${src('slashState', 'value, commands')}${src('promptMarks', 'value, commands, refs')}${src('tkIds', 'text, t')}${src('tkUrl', 'id, t')}${src('markUrl', 'kind, text, refs')}${src('prBase', 'it')}${src('sendNote', 'text, max')}${src('promptParts', 'value, marks')}${src('atState', 'value, caret')}${src('atPick', 'st, path')}${src('argState', 'rest, cmd')}${src('promptGhost', 'value, commands, sel')}
+  return { promptMarks, promptParts, atState, atPick, promptGhost, markUrl, prBase, sendNote };`)() as { sendNote: (text: string, max: number) => { len: number; breaks: number; level: string }; markUrl: (kind: string, text: string, refs: unknown) => string; prBase: (it: unknown) => string; promptGhost: (v: string, c: unknown[], sel: number) => string; promptMarks: (v: string, c: unknown[], refs?: unknown) => Mark[]; promptParts: (v: string, m: Mark[]) => [string, string][];
   atState: (v: string, caret: number) => At | null; atPick: (st: At, path: string) => { from: number; to: number; insert: string } };
 
 const LIST = ['/mcp', '/model', '/clear', '/plan'].map(name => ({ name, desc: '', args: '', forms: [] }));
@@ -115,6 +116,26 @@ describe('références de ticket et de pull request', () => {
   test('le dépôt vient de la pull request de la session, GitHub seulement', () => {
     expect(prBase({ prUrl: 'https://github.com/acme/shop/pull/12' })).toBe('https://github.com/acme/shop');
     for (const it of [null, {}, { prUrl: 'https://git.example.com/acme/shop/pull/12' }, { prUrl: 'https://github.com/acme/shop' }]) expect(prBase(it)).toBe('');
+  });
+});
+
+describe('sendNote', () => {
+  test('la longueur est celle de la ligne que le serveur tape', () => {
+    for (const v of ['', '  ', 'bonjour', '  a\n\nb\tc  ', 'fin \\ \n', 'a\u0007b', 'x'.repeat(4000) + ' \\']) expect(sendNote(v, 4000).len).toBe(submitLine(v).length);
+  });
+  test('proche à 90 %, dépassée au-delà de la limite, rien sans limite', () => {
+    expect(sendNote('x'.repeat(3599), 4000).level).toBe('');
+    expect(sendNote('x'.repeat(3600), 4000).level).toBe('near');
+    expect(sendNote('x'.repeat(4000), 4000).level).toBe('near');
+    expect(sendNote('x'.repeat(4001), 4000).level).toBe('over');
+    expect(sendNote('x'.repeat(4001) + '\n', 4000).level).toBe('over');
+    expect(sendNote('x'.repeat(9000), 0).level).toBe('');
+  });
+  test('les retours à la ligne qui deviendront des espaces : ceux du milieu, une suite compte pour un', () => {
+    expect(sendNote('a\nb', 4000).breaks).toBe(1);
+    expect(sendNote('a\r\n\r\nb\nc', 4000).breaks).toBe(2);
+    expect(sendNote('\n a b \n', 4000).breaks).toBe(0);
+    expect(sendNote('une seule ligne', 4000).breaks).toBe(0);
   });
 });
 
