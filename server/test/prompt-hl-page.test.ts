@@ -11,8 +11,8 @@ function src(name: string, sig: string): string {
 }
 type Mark = { from: number; to: number; kind: string };
 type At = { from: number; to: number; q: string };
-const { promptMarks, promptParts, atState, atPick, promptGhost } = new Function(`${src('slashState', 'value, commands')}${src('promptMarks', 'value, commands')}${src('promptParts', 'value, marks')}${src('atState', 'value, caret')}${src('atPick', 'st, path')}${src('argState', 'rest, cmd')}${src('promptGhost', 'value, commands, sel')}
-  return { promptMarks, promptParts, atState, atPick, promptGhost };`)() as { promptGhost: (v: string, c: unknown[], sel: number) => string; promptMarks: (v: string, c: unknown[]) => Mark[]; promptParts: (v: string, m: Mark[]) => [string, string][];
+const { promptMarks, promptParts, atState, atPick, promptGhost, markUrl, prBase } = new Function(`${src('slashState', 'value, commands')}${src('promptMarks', 'value, commands, refs')}${src('tkIds', 'text, t')}${src('tkUrl', 'id, t')}${src('markUrl', 'kind, text, refs')}${src('prBase', 'it')}${src('promptParts', 'value, marks')}${src('atState', 'value, caret')}${src('atPick', 'st, path')}${src('argState', 'rest, cmd')}${src('promptGhost', 'value, commands, sel')}
+  return { promptMarks, promptParts, atState, atPick, promptGhost, markUrl, prBase };`)() as { markUrl: (kind: string, text: string, refs: unknown) => string; prBase: (it: unknown) => string; promptGhost: (v: string, c: unknown[], sel: number) => string; promptMarks: (v: string, c: unknown[], refs?: unknown) => Mark[]; promptParts: (v: string, m: Mark[]) => [string, string][];
   atState: (v: string, caret: number) => At | null; atPick: (st: At, path: string) => { from: number; to: number; insert: string } };
 
 const LIST = ['/mcp', '/model', '/clear', '/plan'].map(name => ({ name, desc: '', args: '', forms: [] }));
@@ -82,6 +82,39 @@ describe('premier argument d\'une commande (argState)', () => {
     expect(promptGhost('/fast of', A, 0)).toBe('f');
     expect(promptGhost('/mcp re', A, -1)).toBe('connect');
     for (const v of ['/fast on', '/fast o ', '/fast x', '/fast o n', '/model o']) expect(promptGhost(v, A, 0)).toBe('');
+  });
+});
+
+describe('références de ticket et de pull request', () => {
+  const t = { pattern: 'HD-(\\d{6})', ref: 'HD-{id}', url: 'https://tickets.example.com/t/{id}', label: 'Suivi' };
+  const R = { t, pr: 'https://github.com/acme/shop' };
+  const marks = (v: string, refs: unknown = R): [string, string][] => promptParts(v, promptMarks(v, LIST, refs)).filter(p => p[0]);
+  test('référence au motif du poste, et « #123 » quand le dépôt est connu', () => {
+    expect(marks('reprends HD-111111 et la #42, puis (#7).')).toEqual([['ref', 'HD-111111'], ['pr', '#42'], ['pr', '#7']]);
+    expect(marks('/plan hd-111111')).toEqual([['cmd', '/plan'], ['ref', 'hd-111111']]);
+  });
+  test('sans connecteur de tickets ni dépôt : rien', () => {
+    expect(marks('reprends HD-111111 et la #42', {})).toEqual([]);
+    expect(marks('reprends HD-111111 et la #42')).toHaveLength(2);
+    expect(promptMarks('la #42', LIST)).toEqual([]);
+    expect(marks('HD-111111', { t: { pattern: '(', ref: '{id}' } })).toEqual([]);     // motif illisible
+  });
+  test('ni dans un mot, ni dans une adresse, ni un titre « # » ou une couleur', () => {
+    expect(marks('XHD-111111 HD-1111111 a#42 #abc # 12 #1234567')).toEqual([]);
+    expect(marks('voir https://tickets.example.com/t/HD-111111#42')).toEqual([['url', 'https://tickets.example.com/t/HD-111111#42']]);
+    expect(marks('`HD-111111` et HD-222222')).toEqual([['code', '`HD-111111`'], ['ref', 'HD-222222']]);
+  });
+  test('l\'adresse qu\'un passage ouvre', () => {
+    expect(markUrl('ref', 'hd-111111', R)).toBe('https://tickets.example.com/t/111111');
+    expect(markUrl('pr', '#42', R)).toBe('https://github.com/acme/shop/issues/42');
+    expect(markUrl('url', 'https://example.com/a', R)).toBe('https://example.com/a');
+    expect(markUrl('ref', 'HD-111111', { t: { ...t, url: '' } })).toBe('');
+    for (const k of ['cmd', 'at', 'code', 'kw']) expect(markUrl(k, 'x', R)).toBe('');
+    expect(markUrl('pr', '#42', {})).toBe('');
+  });
+  test('le dépôt vient de la pull request de la session, GitHub seulement', () => {
+    expect(prBase({ prUrl: 'https://github.com/acme/shop/pull/12' })).toBe('https://github.com/acme/shop');
+    for (const it of [null, {}, { prUrl: 'https://git.example.com/acme/shop/pull/12' }, { prUrl: 'https://github.com/acme/shop' }]) expect(prBase(it)).toBe('');
   });
 });
 

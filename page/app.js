@@ -6431,7 +6431,7 @@ function mosaicReplyBox(it) {
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); mosaicReplying.delete(it.key); mosaicNodes.delete(it.key); renderMosaic(); }
   });
   recallAttach(ta, () => byKey(it.key) || it); atAttach(ta, () => byKey(it.key) || it);
-  loadCommands(cmdKey(it)).then(hlAttach(ta, () => ({ pid: cmdKey(byKey(it.key) || it) })));   // mêmes couleurs que dans le détail
+  loadCommands(cmdKey(it)).then(hlAttach(ta, () => ({ pid: cmdKey(byKey(it.key) || it), it: byKey(it.key) || it })));   // mêmes couleurs que dans le détail
   // 📋 Plan : comme dans le détail de la session — le message part en mode plan ; zone vide, la session change seulement de mode.
   const pl = el('button', null, '📋 Plan'); pl.onclick = e => { e.stopPropagation(); mosaicReply(it, true); };
   pl.title = T('Envoie le message en mode plan (/plan) : la session lit et propose un plan, elle ne modifie rien avant ton accord. Zone vide : passe seulement la session en mode plan.  ( Alt+Entrée )', 'Sends the message in plan mode (/plan): the session reads and proposes a plan, it changes nothing before you agree. Empty box: only switches the session to plan mode.  ( Alt+Enter )');
@@ -9535,8 +9535,9 @@ function argState(rest, cmd) {
 //   pas encore lue) ;  cmdx  nom absent de la liste : l'envoi sera refusé ;  bang  « ! » en tête : la ligne part au
 //   shell, pas au modèle ;  at  mention « @chemin » ;  url  adresse ;  code  passage entre accents graves ;
 //   kw  mot-clé que Claude Code reconnaît dans un prompt ;  arg  premier argument que la commande reconnaît tel
-//   quel ;  argx  premier argument qu'elle n'accepte pas (liste fermée).
-function promptMarks(value, commands) {
+//   quel ;  argx  premier argument qu'elle n'accepte pas (liste fermée) ;  ref  référence de ticket (motif du
+//   poste : `refs.t`, le connecteur de tickets) ;  pr  « #123 », quand le dépôt de la session est connu (`refs.pr`).
+function promptMarks(value, commands, refs) {
   const v = String(value || ''), out = [], nl = v.search(/[\r\n]/), first = nl < 0 ? v : v.slice(0, nl);
   let from = 0;
   if (v[0] === '!') { if (first.length > 1) out.push({ from: 0, to: first.length, kind: 'bang' }); from = first.length; }
@@ -9549,13 +9550,34 @@ function promptMarks(value, commands) {
       if (a && a.kind) { out.push({ from: from + a.at, to: from + a.at + a.word.length, kind: a.kind }); from += a.at + a.word.length; }
     }
   }
-  const rx = /(https?:\/\/[^\s<>"'`]+)|(`[^`\n]+`)|(^|[^\w@.\/\\])(@"[^"\n]+"|@[\w.~\/\\:-]*[\w\/\\])|\b(ultrathink|ultracode)\b/gi;
-  for (const m of v.slice(from).matchAll(rx)) {
-    const at = from + m.index + (m[3] || '').length;
-    let text = m[1] || m[2] || m[4] || m[5]; if (m[1]) text = text.replace(/[.,;:!?)\]]+$/, '');
-    out.push({ from: at, to: at + text.length, kind: m[1] ? 'url' : m[2] ? 'code' : m[4] ? 'at' : 'kw' });
+  const rx = /(https?:\/\/[^\s<>"'`]+)|(`[^`\n]+`)|(^|[^\w@.\/\\])(@"[^"\n]+"|@[\w.~\/\\:-]*[\w\/\\])|\b(ultrathink|ultracode)\b|(^|[\s(])(#\d{1,6})(?![\w-])/gi;
+  const found = [], rest = v.slice(from), t = refs && refs.t;
+  for (const m of rest.matchAll(rx)) {
+    if (m[7] && !(refs && refs.pr)) continue;
+    const at = from + m.index + (m[3] || m[6] || '').length;
+    let text = m[1] || m[2] || m[4] || m[5] || m[7]; if (m[1]) text = text.replace(/[.,;:!?)\]]+$/, '');
+    found.push({ from: at, to: at + text.length, kind: m[1] ? 'url' : m[2] ? 'code' : m[4] ? 'at' : m[5] ? 'kw' : 'pr' });
   }
+  if (t && t.pattern) {
+    let trx = null; try { trx = new RegExp('\\b(?:' + t.pattern + ')(?![0-9A-Za-z])', 'gi'); } catch { /* motif illisible : pas de référence */ }
+    if (trx) for (const m of rest.matchAll(trx)) if (m[0]) found.push({ from: from + m.index, to: from + m.index + m[0].length, kind: 'ref' });
+  }
+  // Dans l'ordre, sans chevauchement : le premier commencé garde sa place (une référence dans une adresse reste l'adresse).
+  found.sort((a, b) => a.from - b.from || b.to - a.to);
+  let end = from; for (const m of found) if (m.from >= end) { out.push(m); end = m.to; }
   return out;
+}
+// Calcul PUR (testé) : l'adresse qu'ouvre un passage (Ctrl+clic), '' s'il n'en a pas. `text` : le passage lui-même.
+function markUrl(kind, text, refs) {
+  if (kind === 'url') return /^https?:\/\//i.test(text) ? text : '';
+  if (kind === 'ref') { const t = refs && refs.t, id = tkIds(text, t)[0]; return id ? tkUrl(id, t) : ''; }
+  if (kind === 'pr') return refs && refs.pr ? refs.pr + '/issues/' + text.slice(1) : '';   // /issues/N mène aussi à une pull request
+  return '';
+}
+// Calcul PUR (testé) : le dépôt GitHub de la pull request d'une session (« https://github.com/a/b »), '' sans elle.
+function prBase(it) {
+  const m = /^(https:\/\/github\.com\/[^\/\s]+\/[^\/\s]+)\/pull\/\d+/.exec((it && it.prUrl) || '');
+  return m ? m[1] : '';
 }
 // Calcul PUR (testé) : le texte découpé selon ces passages → [[kind ou '', morceau]…], dont la suite redonne le texte.
 function promptParts(value, marks) {
@@ -9585,7 +9607,7 @@ function promptGhost(value, commands, sel) {
 const HL_COPY = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing', 'tabSize', 'paddingTop', 'paddingBottom', 'paddingLeft'];
 const taValue = typeof HTMLTextAreaElement === 'function' ? Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value') : null;
 function hlAttach(ta, ctx) {
-  const back = el('div', 'phl'); back.setAttribute('aria-hidden', 'true'); let wrap = null, shown = null;
+  const back = el('div', 'phl'); back.setAttribute('aria-hidden', 'true'); let wrap = null, shown = null, marks = [], refs = {};
   const fit = () => {
     const cs = getComputedStyle(ta); for (const k of HL_COPY) back.style[k] = cs[k];
     // Barre de défilement de la zone : elle prend sur la largeur du texte, la couche fait la même place.
@@ -9600,13 +9622,15 @@ function hlAttach(ta, ctx) {
   };
   const draw = () => {
     if (!wrap) { if (!ta.isConnected) return; mount(); }
-    const c = ctx(), list = c.commands || knownCommands(c.pid), text = taValue.get.call(ta);
+    const c = ctx(), list = c.commands || knownCommands(c.pid), text = taValue.get.call(ta), t = tk();
+    refs = { t, pr: prBase(c.it) };
     // Fantôme : seulement curseur en fin de texte, zone active — ailleurs il se lirait comme du texte tapé.
     const end = document.activeElement === ta && ta.selectionStart === text.length && ta.selectionEnd === text.length;
-    const ghost = end ? promptGhost(text, list, c.menu && slashShut !== text ? slashSel : -1) : '', sig = list.length + '\n' + ghost + '\n' + text;
+    const ghost = end ? promptGhost(text, list, c.menu && slashShut !== text ? slashSel : -1) : '', sig = list.length + '\n' + ghost + '\n' + refs.pr + '\n' + (t ? t.pattern : '') + '\n' + text;
     if (sig !== shown) {
       shown = sig;
-      back.replaceChildren(...promptParts(text, promptMarks(text, list)).map(([k, t]) => k ? el('span', k, t) : document.createTextNode(t)), ghost ? el('span', 'ghost', ghost) : '', document.createTextNode('​'));
+      marks = promptMarks(text, list, refs);
+      back.replaceChildren(...promptParts(text, marks).map(([k, t]) => k ? el('span', k, t) : document.createTextNode(t)), ghost ? el('span', 'ghost', ghost) : '', document.createTextNode('​'));
     }
     fit();
   };
@@ -9615,6 +9639,13 @@ function hlAttach(ta, ctx) {
   Object.defineProperty(ta, 'value', { configurable: true, get() { return taValue.get.call(ta); }, set(x) { taValue.set.call(ta, x); draw(); } });
   for (const ev of ['input', 'focus', 'blur', 'keyup', 'click']) ta.addEventListener(ev, draw);   // keyup, click : le curseur a pu quitter la fin
   ta.addEventListener('scroll', () => { back.scrollTop = ta.scrollTop; });
+  // Ctrl+clic (Cmd sur Mac) sur une adresse, une référence de ticket ou « #123 » : l'ouvre, comme dans un éditeur de
+  // code. Le clic a posé le curseur : c'est lui qui dit quel passage est visé.
+  ta.addEventListener('click', e => {
+    if (!(e.ctrlKey || e.metaKey) || ta.selectionStart !== ta.selectionEnd) return;
+    const p = ta.selectionStart, text = taValue.get.call(ta), m = marks.find(x => p >= x.from && p <= x.to), url = m ? markUrl(m.kind, text.slice(m.from, m.to), refs) : '';
+    if (url) { e.preventDefault(); window.open(url, '_blank', 'noopener'); }
+  });
   requestAnimationFrame(draw);
   return draw;
 }
