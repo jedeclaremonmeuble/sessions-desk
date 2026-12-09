@@ -109,7 +109,7 @@ export function applySettings(cfg: Config, s: Settings): void {
   if (s.error) { cfg.configError = s.error; cfg.configErrorKept = true; return; }
   cfg.configError = null; cfg.configErrorKept = false; cfg.configWarnings = s.warnings;
   cfg.ui = s.ui; cfg.editor = s.editor; cfg.tagVocab = s.tagVocab; cfg.newFolders = s.newFolders; cfg.newAccounts = s.newAccounts; cfg.newStarters = s.newStarters; cfg.autoLaunch = s.autoLaunch; cfg.autoClose = s.autoClose; cfg.autoReopen = s.autoReopen; cfg.autoAccountCopy = s.autoAccountCopy;
-  cfg.modules = { ...cfg.modules, logos: s.modules.logos, tickets: s.modules.tickets, team: s.modules.team, events: s.modules.events, push: s.modules.push, connections: s.modules.connections, aidlc: s.modules.aidlc, flags: s.modules.flags, tracking: s.modules.tracking, search: s.modules.search };
+  cfg.modules = { ...cfg.modules, logos: s.modules.logos, tickets: s.modules.tickets, team: s.modules.team, events: s.modules.events, push: s.modules.push, connections: s.modules.connections, aidlc: s.modules.aidlc, flags: s.modules.flags, tracking: s.modules.tracking, search: s.modules.search, prompts: s.modules.prompts };
   if (cfg.modules.launcher && s.modules.launcher) cfg.modules.launcher = { ...cfg.modules.launcher, abandonReasons: s.modules.launcher.abandonReasons, takeoverNote: s.modules.launcher.takeoverNote };
   if (!cfg.pinned.claudeArgs) cfg.claudeArgs = s.claudeArgs;
   if (!cfg.pinned.notifyAfterSeconds) cfg.notifyAfterSeconds = s.delays.notifyAfterSeconds ?? DEFAULT_DELAYS.notifyAfterSeconds;

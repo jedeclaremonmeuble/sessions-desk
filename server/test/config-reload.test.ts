@@ -19,6 +19,21 @@ function boot(content: unknown, extra: string[] = []) {
 }
 
 describe('reloadConfig', () => {
+  test('module « prompts » : allumé, changé puis éteint sans redémarrage', () => {
+    const { cfg, write } = boot({});
+    expect(cfg.modules.prompts).toBeNull();
+    write({ modules: { prompts: {} } });
+    expect(reloadConfig(cfg)).toBe('config.json relu');
+    expect(cfg.modules.prompts?.recipes.map((r) => r.id)).toEqual(['teams-message']);
+    expect(cfg.configRestart).toEqual([]);
+    write({ modules: { prompts: { model: 'sonnet', recipes: [{ id: 'reformuler', label: 'Reformuler', instruction: 'Reformule ce texte.' }] } } });
+    reloadConfig(cfg);
+    expect(cfg.modules.prompts).toMatchObject({ model: 'sonnet' });
+    expect(cfg.modules.prompts?.recipes.map((r) => r.id)).toEqual(['teams-message', 'reformuler']);
+    write({ modules: {} });
+    reloadConfig(cfg);
+    expect(cfg.modules.prompts).toBeNull();
+  });
   test('affichage, délais, options de claude, motif des tickets, dossiers : appliqués sans redémarrage', () => {
     const { cfg, write } = boot({ ui: { quota: { warn: 75, alert: 90 } }, delays: { closedDays: 14 }, claudeArgs: '' });
     write({ ui: { quota: { warn: 50, alert: 80 }, models: [{ match: 'opus', cost: 1 }] }, delays: { closedDays: 3, notifyAfterSeconds: 60 }, claudeArgs: '--model sonnet',
