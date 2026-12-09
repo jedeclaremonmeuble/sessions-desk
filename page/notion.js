@@ -221,10 +221,18 @@ function notionFeatureFacts(f, now) {
   return out.join(' · ');
 }
 // Une session d'une fiche : un bouton vers elle si elle est encore listée, sinon son nom d'alors et depuis quand.
-function notionHolderChip(h, bySession) {
-  const it = bySession.get(h.sessionId), now = data ? data.now : 0;
-  if (it) { const b = el('button', 'chip', label(it)); b.title = T('Ouvrir cette session', 'Open this session'); b.onclick = () => select(it.key, true); return b; }
-  const t = el('span', 'tag', (h.label || T('session fermée', 'closed session')) + (h.last && now ? ' · ' + T('il y a ' + ago(Math.max(0, now - h.last)), ago(Math.max(0, now - h.last)) + ' ago') : ''));
+// Ce qui distingue, sur une fiche, des sessions de MÊME nom (une session et ses copies nées d'une bifurcation portent
+// le même) : pour chacune le début de son identifiant, « #a1b2c3 » ; rien pour un nom que porte une seule session.
+// `list` : { name, sessionId } par session, dans l'ordre d'affichage. Pure.
+function notionHolderMarks(list) {
+  const key = x => String((x && x.name) || '').trim().toLowerCase(), n = new Map();
+  for (const x of list || []) n.set(key(x), (n.get(key(x)) || 0) + 1);
+  return (list || []).map(x => n.get(key(x)) > 1 && x && x.sessionId ? '#' + String(x.sessionId).replace(/-/g, '').slice(0, 6) : '');
+}
+function notionHolderChip(h, bySession, mark) {
+  const it = bySession.get(h.sessionId), now = data ? data.now : 0, m = mark ? ' · ' + mark : '';
+  if (it) { const b = el('button', 'chip', label(it) + m); b.title = T('Ouvrir cette session', 'Open this session') + (mark ? T(' — plusieurs sessions de cette fiche portent ce nom : ' + mark + ' est le début de son identifiant', ' — several sessions of this record have this name: ' + mark + ' is the start of its id') : ''); b.onclick = () => select(it.key, true); return b; }
+  const t = el('span', 'tag', (h.label || T('session fermée', 'closed session')) + m + (h.last && now ? ' · ' + T('il y a ' + ago(Math.max(0, now - h.last)), ago(Math.max(0, now - h.last)) + ' ago') : ''));
   t.title = T('Session qui a tenu cette fiche et n’est plus listée', 'A session that held this record and is no longer listed');
   return t;
 }
@@ -252,7 +260,8 @@ function notionFeatureRow(f, bySession) {
   const s = el('div', 'cs');
   if (f.dup) { const d = el('span', 'tag toreply', T('une autre fiche porte ce ticket : aucune n’est rapprochée des sessions', 'another record carries this ticket: neither is matched to sessions')); s.append(d); }
   else if (!f.ticket) s.append(el('span', 'tag', T('sans ticket : aucune session ne s’y rattache', 'no ticket: no session is matched to it')));
-  for (const h of f.holders || []) s.append(notionHolderChip(h, bySession));
+  const hs = f.holders || [], marks = notionHolderMarks(hs.map(h => { const it = bySession.get(h.sessionId); return { name: it ? label(it) : (h.label || ''), sessionId: h.sessionId }; }));
+  hs.forEach((h, i) => s.append(notionHolderChip(h, bySession, marks[i])));
   if (!f.dup && f.ticket && !(f.holders || []).length) s.append(el('span', 'tag', T('aucune session pour l’instant', 'no session yet')));
   if (f.resume) {
     const r = el('span', 'tag' + (f.resume.error ? ' toreply' : ''), f.resume.error ? T('reprise non ouverte : ', 'resume not opened: ') + f.resume.error : T('reprise demandée : la session s’ouvre', 'resume requested: the session is opening'));
