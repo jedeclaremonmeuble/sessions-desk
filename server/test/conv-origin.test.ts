@@ -491,3 +491,35 @@ describe('page : messages d\'une remise qui portent des pièces (relayPieces)', 
     expect(relayPieces(undefined)).toBeNull();
   });
 });
+
+// Suivi de la conversation à chaque passe (convFollows) : une conversation vidée par le serveur (`reset`, plus de 4 Mo
+// de retard) ou jamais lue (`end` nul) doit être relue, sinon elle reste figée jusqu'au rechargement de la page.
+describe('page : convFollows', () => {
+  const { convFollows } = new Function(fn('convFollows') + '\nreturn { convFollows };')() as { convFollows: (it: unknown, c: unknown) => boolean };
+  const c = (end: number | null) => ({ key: 'k1', id: 's1', items: [], start: end, end });
+  test('session ouverte ou d’un autre poste : suivie', () => {
+    expect(convFollows({ key: 'k1', sessionId: 's1', kind: 'open' }, c(1200))).toBe(true);
+    expect(convFollows({ key: 'k1', sessionId: 's1', kind: 'peer' }, c(1200))).toBe(true);
+  });
+  test('rien de chargé (remise à zéro, lecture échouée) : relue à la passe suivante', () => {
+    expect(convFollows({ key: 'k1', sessionId: 's1', kind: 'open' }, c(null))).toBe(true);
+  });
+  test('run et passe : seulement en cours', () => {
+    expect(convFollows({ key: 'k1', sessionId: 's1', kind: 'run', run: { running: true } }, c(10))).toBe(true);
+    expect(convFollows({ key: 'k1', sessionId: 's1', kind: 'run', run: { running: false }, resumed: true }, c(10))).toBe(true);
+    expect(convFollows({ key: 'k1', sessionId: 's1', kind: 'run', run: { running: false } }, c(10))).toBe(false);
+    expect(convFollows({ key: 'k1', sessionId: 's1', kind: 'pass', running: true }, c(10))).toBe(true);
+    expect(convFollows({ key: 'k1', sessionId: 's1', kind: 'pass' }, c(10))).toBe(false);
+  });
+  test('session fermée, autre session, autre transcript, rien : pas suivie', () => {
+    expect(convFollows({ key: 'k1', sessionId: 's1', kind: 'closed' }, c(10))).toBe(false);
+    expect(convFollows({ key: 'k2', sessionId: 's1', kind: 'open' }, c(10))).toBe(false);
+    expect(convFollows({ key: 'k1', sessionId: 's2', kind: 'open' }, c(10))).toBe(false);
+    expect(convFollows(null, c(10))).toBe(false);
+    expect(convFollows({ key: 'k1', sessionId: 's1', kind: 'open' }, null)).toBe(false);
+  });
+  test('la passe de 2 s s’en sert, et la lecture est bornée dans le temps', () => {
+    expect(part(/\nfunction refreshConv\(\) \{[\s\S]*?\n\}\n/)).toContain('convFollows(it, conv)');
+    expect(part(/\nasync function loadConv\(it, mode\) \{[\s\S]*?\n\}\n/)).toContain('AbortSignal.timeout(CONV_TIMEOUT)');
+  });
+});
