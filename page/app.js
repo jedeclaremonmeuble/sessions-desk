@@ -1924,8 +1924,9 @@ function hostBlock(it) {
 // de ce poste et de tes autres postes dans un seul tableau, du plus récemment modifié au plus ancien — ce qui est en
 // cours se lit en haut. Serveur : memories.ts (`/api/memories`, `/api/memory-file`), lu ici et, par le relais, sur
 // chaque poste joignable (`/api/peer/<poste>/memories`). Lecture seule : rien ne s'écrit ni ne se supprime d'ici.
-// Filtres retenus dans ce navigateur (sd.mem). Un clic sur une ligne déplie le texte du fichier.
-const MEM_DEFAULT = { q: '', type: '', machine: '', project: '', days: 0 };
+// Filtres retenus dans ce navigateur (sd.mem). Un clic sur une ligne déplie le texte du fichier. Deux présentations :
+// par projet (memGroups : un bloc par projet, tous postes confondus, ce qui est en cours d'abord) ou le tableau par date.
+const MEM_DEFAULT = { q: '', type: '', machine: '', project: '', days: 0, view: 'projects' };   // view : 'projects' (synthèse par projet) ou 'table'
 const MEM_SHOWN = 300;
 let memMode = false, memSrc = null, memSeq = 0, memTimer = null, memTyping = null, memOpen = '';
 const memTexts = new Map();   // clé de ligne → { text, truncated, mtime } | { error, mtime } | { loading, mtime }
@@ -1987,6 +1988,66 @@ function memLinks(text, files) {
   }).join('\n');
   return { text: out, links };
 }
+// Synthèse par projet. PURE (testée) : les lignes de memRows (déjà filtrées, de la plus récente à la plus ancienne) →
+// un bloc par projet, tous postes confondus, celui qui a bougé le plus récemment d'abord. Le même dossier sur deux
+// postes est UN projet ; un worktree (`…--claude-worktrees-<nom>`) est rangé avec son dépôt. Un bloc :
+// { id, project, cwd, machines ('' : ce poste), counts { sorte: n }, n, last, flight (mémoires de sorte « projet » :
+// ce qui est en cours), rest (les autres, hors index) }.
+function memGroups(rows) {
+  const by = new Map(), WT = /--claude-worktrees-.*$/;
+  for (const r of rows || []) {
+    if (!r || !r.project) continue;
+    const main = !WT.test(r.project), project = r.project.replace(WT, ''), id = project.toLowerCase();
+    let g = by.get(id); if (!g) by.set(id, g = { id, project, cwd: '', machines: [], counts: {}, n: 0, last: 0, flight: [], rest: [] });
+    if (main && r.cwd && !g.cwd) g.cwd = r.cwd;
+    if (!g.machines.includes(r.machine || '')) g.machines.push(r.machine || '');
+    g.counts[r.type] = (g.counts[r.type] || 0) + 1; g.n++; if (r.mtime > g.last) g.last = r.mtime;
+    if (r.type === 'project') g.flight.push(r); else if (r.type !== 'index') g.rest.push(r);
+  }
+  const out = [...by.values()];
+  for (const g of out) g.machines.sort();
+  return out.sort((a, b) => b.last - a.last || a.id.localeCompare(b.id));
+}
+const MEM_FLIGHT = 6;
+const memMore = new Set(), memRest = new Set();   // blocs dont « en cours » est montré en entier, dont « le reste » est déplié
+// L'écran par projet : un bloc par projet, ses mémoires de sorte « projet » d'abord (les `MEM_FLIGHT` plus récentes),
+// le reste replié. Une mémoire se lit sur place, comme dans le tableau.
+function memCards(main, V, several, now) {
+  const box = el('div', 'memgrps');
+  const item = r => {
+    const w = el('div', 'memitem' + (memOpen === r.key ? ' on' : '')), hd = el('div', 'memhd'); hd.title = memOpen === r.key ? T('Replier', 'Fold') : T('Lire ce fichier', 'Read this file');
+    const when = el('span', 'hwhen', T('il y a ', '') + ago(now - r.mtime) + T('', ' ago')); when.title = histDate(r.mtime);
+    const tx = el('span', 'memtx'); tx.append(el('b', null, r.name)); if (r.description) tx.append(' — ' + r.description);
+    hd.append(when, tx);
+    if (r.type !== 'project') hd.append(el('span', 'tag draft', memTypeLabel(r.type)));
+    if (several) hd.append(el('span', 'hmach', r.machine || T('ce poste', 'this machine')));
+    hd.onclick = () => memToggle(r); w.append(hd);
+    if (memOpen === r.key) { memRead(r); w.append(memTextNode(r, V.rows)); }
+    return w;
+  };
+  for (const g of memGroups(V.rows)) {
+    const c = el('div', 'memgrp'), h = el('div', 'memgh'), nm = el('span', 'ht', short(g.cwd) || g.project); nm.title = g.cwd || g.project;
+    h.append(nm);
+    if (several) for (const m of g.machines) h.append(el('span', 'tag draft', m || T('ce poste', 'this machine')));
+    const parts = ['project', 'feedback', 'user', 'reference', 'other'].filter(k => g.counts[k]).map(k => g.counts[k] + ' ' + memTypeLabel(k));
+    h.append(el('span', 'hc', parts.join(' · ') + (g.last ? T(' · modifié il y a ', ' · changed ') + ago(now - g.last) + T('', ' ago') : '')));
+    c.append(h);
+    const all = memMore.has(g.id), shown = all ? g.flight : g.flight.slice(0, MEM_FLIGHT);
+    if (!g.flight.length) c.append(el('div', 'hc memnone', T('Aucune mémoire de sorte « projet » : rien n’est noté comme en cours.', 'No memory of kind "project": nothing is noted as in flight.')));
+    for (const r of shown) c.append(item(r));
+    if (g.flight.length > MEM_FLIGHT) { const b = el('button', 'quick', all ? T('ne montrer que les ' + MEM_FLIGHT + ' plus récentes', 'show only the ' + MEM_FLIGHT + ' most recent') : T('+ ' + (g.flight.length - MEM_FLIGHT) + ' plus anciennes', '+ ' + (g.flight.length - MEM_FLIGHT) + ' older')); b.type = 'button';
+      b.onclick = () => { if (all) memMore.delete(g.id); else memMore.add(g.id); renderMem(); }; c.append(b); }
+    if (g.rest.length) {
+      const d = el('details', 'memrest'); d.open = memRest.has(g.id) || g.rest.some(r => r.key === memOpen);
+      d.append(el('summary', null, T('Consignes, références et autres — ', 'Feedback, references and others — ') + g.rest.length));
+      d.ontoggle = () => { if (d.open) memRest.add(g.id); else memRest.delete(g.id); };
+      for (const r of g.rest) d.append(item(r));
+      c.append(d);
+    }
+    box.append(c);
+  }
+  main.append(box);
+}
 const memPath = (machine, path) => machine ? '/api/peer/' + encodeURIComponent(machine) + path.slice(4) : path;
 function openMem() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); memMode = true; setPane(true);
   renderList(); renderDetail(true); loadMem(); clearInterval(memTimer); memTimer = setInterval(loadMem, 60000); }
@@ -2029,7 +2090,7 @@ function memTextNode(r, rows) {
     const s = c.textContent; if (s.charCodeAt(0) !== 0xE001) continue;
     const l = L.links[Number(s.slice(1))], to = l && same.find(x => x.file === l.file); if (!l) continue;
     const a = el('a', 'lnk', l.label); a.href = '#'; a.title = l.file;
-    a.onclick = e => { e.preventDefault(); e.stopPropagation(); if (to) { memOpen = to.key; memRead(to); renderMem(); const n = document.querySelector('tr.memrow.on'); if (n) n.scrollIntoView({ block: 'nearest' }); } };
+    a.onclick = e => { e.preventDefault(); e.stopPropagation(); if (to) { memOpen = to.key; memRead(to); renderMem(); const n = document.querySelector('tr.memrow.on, .memitem.on'); if (n) n.scrollIntoView({ block: 'nearest' }); } };
     c.replaceWith(a);
   }
   box.append(md);
@@ -2076,11 +2137,13 @@ function renderMem() {
   if (several || h.machine) bar.append(facet(T('Poste', 'Machine'), T('Tous les postes', 'Every machine'), 'machine', V.facets.machine, f => mName(f.v)));
   bar.append(facet(T('Projet', 'Project'), T('Tous les projets', 'Every project'), 'project', V.facets.project, f => { const i = String(f.v).indexOf('|'), m = f.machine != null ? f.machine : String(f.v).slice(0, i); return (short(f.cwd) || f.project || String(f.v).slice(i + 1)) + (several && m ? ' · ' + m : ''); }));
   bar.append(sel(T('Période', 'Period'), h.days, [[0, T('Toute période', 'Any time')], [1, T('Dernières 24 h', 'Last 24 h')], [7, T('7 derniers jours', 'Last 7 days')], [30, T('30 derniers jours', 'Last 30 days')], [90, T('3 derniers mois', 'Last 3 months')]], v => memSet({ days: Number(v) })));
-  if (JSON.stringify(h) !== JSON.stringify(MEM_DEFAULT)) { const b = el('button', null, T('Effacer les filtres', 'Clear filters')); b.type = 'button'; b.onclick = () => memSet({ ...MEM_DEFAULT }); bar.append(b); }
+  if (JSON.stringify({ ...h, view: '' }) !== JSON.stringify({ ...MEM_DEFAULT, view: '' })) { const b = el('button', null, T('Effacer les filtres', 'Clear filters')); b.type = 'button'; b.onclick = () => memSet({ ...MEM_DEFAULT, view: memQ.view }); bar.append(b); }
+  bar.append(sel(T('Présentation', 'Layout'), h.view === 'table' ? 'table' : 'projects', [['projects', T('Par projet', 'By project')], ['table', T('Tableau par date', 'Table by date')]], v => memSet({ view: v })));
   const again = el('button', null, '↻'); again.type = 'button'; again.title = T('Relire les mémoires de tous les postes (relues seules chaque minute tant que l’écran est ouvert)', 'Read the memories of every machine again (read by themselves every minute while the screen is open)'); again.onclick = () => loadMem(); bar.append(again);
   main.append(bar);
   main.append(el('div', 'meta', plural(V.rows.length, T('fichier', 'file'), T('fichiers', 'files')) + (V.rows.length < t.files ? T(' sur ', ' of ') + t.files : '')));
   if (!V.rows.length) main.append(el('div', 'empty', t.files ? T('Aucune mémoire ne répond à ces filtres.', 'No memory matches these filters.') : T('Aucun fichier de mémoire sur les postes lus : Claude Code n’a encore rien retenu.', 'No memory file on the machines read: Claude Code has not remembered anything yet.')));
+  else if (h.view !== 'table') memCards(main, V, several, now);
   else {
     const wrap = el('div', 'tablewrap histwrap'), tb = el('table', 'htable memtable'), head = el('tr'), th = tx => el('th', null, tx);
     head.append(th(T('Sorte', 'Kind')), th(T('Mémoire', 'Memory')), th(T('Projet', 'Project')));

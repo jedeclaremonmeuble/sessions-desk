@@ -10,11 +10,12 @@ const cut = (sig: string): string => {
   return m[0];
 };
 const line = (re: RegExp): string => { const m = re.exec(js); if (!m) throw new Error(`${re} introuvable dans la page`); return m[0] + '\n'; };
-const src = line(/\nconst norm = [^\n]*/) + ['memTypeLabel(t)', 'memRows(sources, h, now)', 'memBody(text)', 'memLinks(text, files)'].map(cut).join('');
+const src = line(/\nconst norm = [^\n]*/) + ['memTypeLabel(t)', 'memRows(sources, h, now)', 'memBody(text)', 'memLinks(text, files)', 'memGroups(rows)'].map(cut).join('');
 type Row = { key: string; machine: string; project: string; pk: string; file: string; name: string; type: string; mtime: number; listed: boolean };
 type Facet = { v: string; n: number };
 type View = { rows: Row[]; facets: { type: Facet[]; machine: Facet[]; project: Facet[] }; total: { machines: number; projects: number; files: number; recent: number } };
-const f = new Function(`${src}; return { memTypeLabel, memRows, memBody, memLinks };`)() as {
+const f = new Function(`${src}; return { memTypeLabel, memRows, memBody, memLinks, memGroups };`)() as {
+  memGroups: (rows: unknown[]) => { id: string; project: string; cwd: string; machines: string[]; counts: Record<string, number>; n: number; last: number; flight: Row[]; rest: Row[] }[];
   memTypeLabel: (t: string) => string;
   memRows: (sources: unknown[], h: Record<string, unknown>, now: number) => View;
   memBody: (text: string) => string;
@@ -64,6 +65,24 @@ describe('tableau', () => {
   });
   test('sortes telles qu’elles se lisent', () => {
     expect(['project', 'feedback', 'user', 'reference', 'index', 'other', ''].map(f.memTypeLabel)).toEqual(['projet', 'consigne', 'utilisateur', 'référence', 'index', 'autre', 'autre']);
+  });
+});
+
+describe('synthèse par projet', () => {
+  test('un bloc par projet, tous postes confondus, le plus récemment modifié d’abord ; « en cours » = sorte projet', () => {
+    const g = f.memGroups(f.memRows(SRC, H, now).rows);
+    expect(g.map((x) => [x.id, x.machines, x.n])).toEqual([['c--code-depot', ['', 'portable'], 5], ['c--code-outils', [''], 1]]);
+    expect(g[0]).toMatchObject({ project: 'C--code-depot', cwd: 'C:\\code\\depot', counts: { project: 2, feedback: 1, user: 1, index: 1 }, last: now - 0.5 * DAY });
+    expect(g[0]!.flight.map((r) => r.name)).toEqual(['migration', 'export-factures']);
+    expect(g[0]!.rest.map((r) => r.name)).toEqual(['regle-commit', 'préférences']);   // l'index est compté, pas listé
+    expect(g[1]).toMatchObject({ cwd: '', flight: [], counts: { other: 1 } });
+  });
+  test('un worktree est rangé avec son dépôt, dont il ne prend pas le chemin', () => {
+    const rows = [{ project: 'C--code-depot--claude-worktrees-essai', cwd: 'C:\\code\\depot\\.claude\\worktrees\\essai', machine: '', type: 'project', mtime: 5, key: 'a' },
+      { project: 'C--code-depot', cwd: 'C:\\code\\depot', machine: '', type: 'feedback', mtime: 3, key: 'b' }];
+    expect(f.memGroups(rows)).toMatchObject([{ id: 'c--code-depot', project: 'C--code-depot', cwd: 'C:\\code\\depot', n: 2, last: 5 }]);
+    expect(f.memGroups([rows[0]])).toMatchObject([{ project: 'C--code-depot', cwd: '' }]);
+    expect(f.memGroups([])).toEqual([]);
   });
 });
 

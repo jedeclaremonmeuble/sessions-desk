@@ -8,7 +8,8 @@
 // Le format n'est pas un contrat : un en-tête `---` de clés simples (`name`, `description`, `type` au premier niveau ou
 // sous `metadata`). Ce qui ne se lit pas reste vide, jamais deviné ; un fichier sans en-tête prend son premier titre.
 // Le dossier d'un projet est le chemin de travail encodé (les séparateurs y sont perdus) : le vrai chemin est lu dans
-// la transcription la plus récente du dossier, sinon l'identifiant reste seul.
+// la transcription la plus récente du dossier ; sans transcription, c'est le dossier du poste dont le nom encodé est
+// cet identifiant (cwdFromDisk) ; sinon l'identifiant reste seul.
 import { open, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -93,6 +94,34 @@ export function cwdOfTranscript(head: string): string {
   const m = /"cwd":("(?:[^"\\]|\\.)*")/.exec(head);
   if (!m) return '';
   try { const v: unknown = JSON.parse(m[1]!); return typeof v === 'string' ? clean(v, 400) : ''; } catch { return ''; }
+}
+
+/** Nom d'un dossier de projet tel que Claude Code l'écrit : tout caractère hors lettres et chiffres devient « - ». */
+export const encodePath = (p: string): string => p.replace(/[^A-Za-z0-9]/g, '-');
+
+/** Chemin de travail retrouvé sur le disque quand aucune transcription ne le dit : le dossier EXISTANT dont le nom
+ *  encodé est l'identifiant du projet (`C--code-mon-depot` → `C:\code\mon-depot`). On descend depuis la racine, un
+ *  sous-dossier à la fois, parmi ceux dont le nom encodé commence la suite ; le plus long d'abord. `list` rend les
+ *  sous-dossiers d'un dossier ; au plus `MAX_WALK` dossiers lus. '' : rien de tel sur ce poste — jamais un chemin
+ *  deviné. Deux dossiers de même nom encodé : le premier trouvé. */
+export const MAX_WALK = 60;
+export async function cwdFromDisk(id: string, list: (dir: string) => Promise<string[]>): Promise<string> {
+  const win = /^([A-Za-z])--(.*)$/.exec(id), sep = win ? '\\' : '/';
+  const root = win ? `${win[1]!.toUpperCase()}:\\` : id.startsWith('-') ? '/' : '';
+  if (!root) return '';
+  let reads = 0;
+  const walk = async (dir: string, rest: string): Promise<string> => {
+    if (!rest) return dir;
+    if (reads++ >= MAX_WALK) return '';
+    let names: string[]; try { names = await list(dir); } catch { return ''; }
+    const fit = names.filter((n) => { const e = encodePath(n).toLowerCase(), r = rest.toLowerCase(); return r === e || r.startsWith(e + '-'); }).sort((a, b) => b.length - a.length);
+    for (const n of fit) {
+      const found = await walk(dir.endsWith(sep) ? dir + n : dir + sep + n, rest.slice(n.length + 1));
+      if (found) return found;
+    }
+    return '';
+  };
+  return walk(root, win ? win[2]! : id.slice(1));
 }
 
 /** Les `max` premiers octets d'un fichier, en texte. */
@@ -181,6 +210,8 @@ export class Memories {
       for (const f of logs) { try { const st = await stat(join(dir, f)); if (st.mtimeMs > at) { at = st.mtimeMs; best = f; } } catch { /* disparu */ } }
       if (best) cwd = cwdOfTranscript((await readStart(join(dir, best), 65536)).text);
     } catch { /* dossier illisible : l'identifiant seul */ }
+    // Aucune transcription (purgées) : le dossier du poste dont le nom encodé est cet identifiant, s'il existe encore.
+    if (!cwd) { try { cwd = await cwdFromDisk(id, async (d) => (await readdir(d, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name)); } catch { /* l'identifiant seul */ } }
     if (cwd || this.#cwds.size < 2000) this.#cwds.set(id, cwd);
     return cwd;
   }

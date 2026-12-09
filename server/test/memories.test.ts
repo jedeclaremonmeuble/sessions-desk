@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { cwdOfTranscript, indexLinks, MAX_TEXT, Memories, memoryFileOk, memoryHead, projectIdOk } from '../src/memories.ts';
+import { cwdFromDisk, cwdOfTranscript, encodePath, indexLinks, MAX_TEXT, Memories, memoryFileOk, memoryHead, projectIdOk } from '../src/memories.ts';
 
 describe('en-tête d’un fichier de mémoire', () => {
   test('clés simples, guillemets retirés, sorte au premier niveau', () => {
@@ -51,6 +51,29 @@ describe('chemin de travail d’un projet', () => {
   test('lu dans une ligne de transcription, échappements compris', () => {
     expect(cwdOfTranscript('{"type":"user","cwd":"C:\\\\code\\\\mon-depot","sessionId":"x"}')).toBe('C:\\code\\mon-depot');
     expect(cwdOfTranscript('{"type":"summary"}')).toBe('');
+  });
+});
+
+describe('chemin de travail retrouvé sur le disque', () => {
+  const TREE: Record<string, string[]> = { 'C:\\': ['code', 'code-mon', 'Users'], 'C:\\code': ['mon-depot', 'mon', 'autre_depot'], 'C:\\code\\mon': ['vide'], 'C:\\code-mon': [],
+    '/': ['home'], '/home': ['moi'], '/home/moi': ['mon.depot'] };
+  const list = async (d: string): Promise<string[]> => { const v = TREE[d]; if (!v) throw new Error('absent'); return v; };
+  test('le dossier existant dont le nom encodé est l’identifiant ; le plus long d’abord, retour en arrière sinon', async () => {
+    expect(encodePath('C:\\code\\mon-depot')).toBe('C--code-mon-depot');
+    expect(await cwdFromDisk('C--code-mon-depot', list)).toBe('C:\\code\\mon-depot');
+    expect(await cwdFromDisk('c--Code-autre-depot', list)).toBe('C:\\code\\autre_depot');
+    expect(await cwdFromDisk('C--code-mon-vide', list)).toBe('C:\\code\\mon\\vide');
+    expect(await cwdFromDisk('-home-moi-mon-depot', list)).toBe('/home/moi/mon.depot');
+  });
+  test('rien de tel sur ce poste : vide, jamais un chemin deviné', async () => {
+    expect(await cwdFromDisk('C--code-absent', list)).toBe('');
+    expect(await cwdFromDisk('D--code', list)).toBe('');
+    expect(await cwdFromDisk('sans-racine', list)).toBe('');
+  });
+  test('un arbre sans fin s’arrête au plafond de lectures', async () => {
+    let n = 0;
+    expect(await cwdFromDisk('C-' + '-a'.repeat(500) + '-z', async () => { n++; return ['a']; })).toBe('');
+    expect(n).toBeLessThanOrEqual(60);
   });
 });
 

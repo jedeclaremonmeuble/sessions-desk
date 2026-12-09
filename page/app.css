@@ -512,6 +512,13 @@ mark { background:#fde68a; color:inherit; border-radius:2px; padding:0 1px; } @m
 .memtable tr.memrow.on td { background:var(--sel); } .memtable .hname .hint { display:inline-block; margin-top:2px; }
 .memtable tr.memopen td { white-space:normal; padding:4px 14px 14px; } .memtext { max-width:110ch; overflow-wrap:anywhere; } .memtext .md { margin-top:8px; }
 .memwarn { color:var(--ask); }
+/* Par projet : un bloc par projet ; chaque mémoire sur une ligne (date, nom et description), dépliée sur place. */
+.memgrps { display:flex; flex-direction:column; gap:10px; margin-top:10px; } .memgrp { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 14px; }
+.memgh { display:flex; flex-wrap:wrap; gap:4px 10px; align-items:baseline; margin-bottom:6px; } .memgh .ht { font-weight:600; font-size:15px; overflow-wrap:anywhere; } .memgh .hc, .memnone, .memrest summary { color:var(--mute); font-size:calc(12px * var(--subk, 1)); }
+.memhd { display:flex; gap:10px; align-items:baseline; padding:4px 6px; border-radius:6px; cursor:pointer; } .memhd:hover, .memitem.on > .memhd { background:var(--sel); }
+.memhd .hwhen { flex:0 0 9ch; color:var(--mute); font-size:calc(12px * var(--subk, 1)); white-space:nowrap; } .memhd .memtx { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; } .memhd .hmach { color:var(--mute); font-size:calc(12px * var(--subk, 1)); white-space:nowrap; }
+.memitem > .memtext { padding:4px 6px 12px calc(9ch + 16px); } .memrest { margin-top:6px; } .memrest summary { cursor:pointer; padding:2px 6px; } .memgrp > button.quick { margin:4px 6px; }
+@media (max-width: 700px) { .memhd { flex-wrap:wrap; } .memitem > .memtext { padding-left:6px; } }
 .keys { display:grid; grid-template-columns:auto 1fr; gap:6px 14px; align-items:center; max-width:560px; }
 /* Barre « ← Sessions » et lien vers les passages trouvés : écran étroit seulement (voir le bloc responsive en fin de fichier). */
 #mbar, #mfind { display:none; }
