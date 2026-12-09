@@ -31,8 +31,15 @@ export interface MemoryFile extends MemoryHead {
 }
 /** `repo` : le dépôt git du projet, par l'adresse de son origine sans protocole ni identifiants
  *  (`hote/proprietaire/nom`) ; '' : pas un dépôt, pas d'origine, ou chemin de travail inconnu. */
-export interface MemoryProject { id: string; cwd: string; repo: string; files: MemoryFile[]; more: number }
-export interface MemoriesView { at: number; projects: MemoryProject[]; more: number }
+export interface MemoryProject {
+  id: string; cwd: string; repo: string;
+  /** Dossier où reprendre le sujet dans une session : le chemin de travail s'il existe encore, sinon le dossier du
+   *  dépôt qui le portait (un worktree retiré), sinon ''. */
+  start: string;
+  files: MemoryFile[]; more: number;
+}
+/** `dir` : le dossier des projets du poste — un fichier de mémoire est `<dir>/<projet>/memory/<fichier>`. */
+export interface MemoriesView { at: number; dir: string; projects: MemoryProject[]; more: number }
 export interface MemoryText { project: string; file: string; text: string; size: number; mtime: number; truncated: boolean }
 
 /** Nom d'un dossier de projet, et d'un fichier de mémoire : un seul segment, jamais un chemin. */
@@ -156,10 +163,13 @@ export function originOfConfig(text: string): string {
  *  (un dossier supprimé depuis — un worktree retiré — mène ainsi à son dépôt), puis l'origine de sa configuration.
  *  Un `.git` qui est un fichier (worktree lié, sous-module) renvoie au dossier d'administration, et celui d'un worktree
  *  au `.git` commun (`commondir`). `read` rend le texte d'un fichier, null s'il n'y en a pas. Un chemin de partage
- *  réseau n'est pas suivi, un chemin relatif non plus. '' : pas un dépôt, ou pas d'origine. */
+ *  réseau n'est pas suivi, un chemin relatif non plus. `repo` '' : pas un dépôt, ou pas d'origine ; `top` : le dossier
+ *  qui porte ce `.git` ('' : aucun). */
 export const MAX_UP = 40;
-export async function repoOfDir(dir: string, read: (file: string) => Promise<string | null>): Promise<string> {
-  if (!dir || !isAbsolute(dir) || /^[\\/]{2}/.test(dir)) return '';
+export const repoOfDir = async (dir: string, read: (file: string) => Promise<string | null>): Promise<string> => (await gitOfDir(dir, read)).repo;
+export async function gitOfDir(dir: string, read: (file: string) => Promise<string | null>): Promise<{ repo: string; top: string }> {
+  const none = { repo: '', top: '' };
+  if (!dir || !isAbsolute(dir) || /^[\\/]{2}/.test(dir)) return none;
   let d = resolve(dir);
   for (let i = 0; i < MAX_UP; i++) {
     let config = await read(join(d, '.git', 'config'));
@@ -167,15 +177,15 @@ export async function repoOfDir(dir: string, read: (file: string) => Promise<str
       const m = /^gitdir:\s*(.+?)\s*$/m.exec(await read(join(d, '.git')) ?? '');
       if (m) {
         const gitdir = resolve(d, m[1]!);
-        if (/^[\\/]{2}/.test(gitdir)) return '';
+        if (/^[\\/]{2}/.test(gitdir)) return none;
         const common = (await read(join(gitdir, 'commondir')) ?? '').trim();
         config = await read(join(common ? resolve(gitdir, common) : gitdir, 'config')) ?? '';
       }
     }
-    if (config !== null) return repoOfRemote(originOfConfig(config));
+    if (config !== null) return { repo: repoOfRemote(originOfConfig(config)), top: d };
     const up = dirname(d); if (up === d) break; d = up;
   }
-  return '';
+  return none;
 }
 
 /** Les `max` premiers octets d'un fichier, en texte. */
@@ -196,7 +206,7 @@ export class Memories {
   readonly dir: string;
   #kept = new Map<string, Kept>();
   #cwds = new Map<string, string>();
-  #repos = new Map<string, { repo: string; at: number }>();
+  #repos = new Map<string, { repo: string; start: string; at: number }>();
   #last: MemoriesView | null = null;
   #running: Promise<MemoriesView> | null = null;
   constructor(projectsDir: string) { this.dir = projectsDir; }
@@ -210,7 +220,7 @@ export class Memories {
   async #scan(now: number): Promise<MemoriesView> {
     let dirs: string[];
     try { dirs = (await readdir(this.dir, { withFileTypes: true })).filter((d) => d.isDirectory() && projectIdOk(d.name)).map((d) => d.name).sort(); }
-    catch { return { at: now, projects: [], more: 0 }; }
+    catch { return { at: now, dir: this.dir, projects: [], more: 0 }; }
     const projects: MemoryProject[] = [], seen = new Set<string>();
     for (const id of dirs.slice(0, MAX_PROJECTS)) {
       const p = await this.#project(id, seen, now);
@@ -219,7 +229,7 @@ export class Memories {
     for (const k of this.#kept.keys()) if (!seen.has(k)) this.#kept.delete(k);
     const last = (p: MemoryProject): number => p.files[0]?.mtime ?? 0;
     projects.sort((a, b) => last(b) - last(a) || a.id.localeCompare(b.id));
-    return { at: now, projects, more: Math.max(0, dirs.length - MAX_PROJECTS) };
+    return { at: now, dir: this.dir, projects, more: Math.max(0, dirs.length - MAX_PROJECTS) };
   }
 
   async #project(id: string, seen: Set<string>, now: number): Promise<MemoryProject | null> {
@@ -252,7 +262,8 @@ export class Memories {
     if (!files.length) return null;
     files.sort((a, b) => b.mtime - a.mtime || a.file.localeCompare(b.file));
     const cwd = await this.#cwd(id);
-    return { id, cwd, repo: await this.#repo(id, cwd, now), files, more: Math.max(0, names.length - MAX_FILES) };
+    const git = await this.#git(id, cwd, now);
+    return { id, cwd, repo: git.repo, start: git.start, files, more: Math.max(0, names.length - MAX_FILES) };
   }
 
   /** Chemin de travail du projet, lu une fois dans sa transcription la plus récente. */
@@ -272,15 +283,19 @@ export class Memories {
     return cwd;
   }
 
-  /** Dépôt git du projet, relu au plus toutes les `REPO_MS` : une origine change rarement. */
+  /** Dépôt git du projet et dossier où le reprendre, relus au plus toutes les `REPO_MS` : une origine change rarement. */
   static readonly REPO_MS = 600_000;
-  async #repo(id: string, cwd: string, now: number): Promise<string> {
-    if (!cwd) return '';
-    const had = this.#repos.get(id); if (had && Math.abs(now - had.at) < Memories.REPO_MS) return had.repo;
-    let repo = '';
-    try { repo = await repoOfDir(cwd, async (f) => { try { return (await stat(f)).size <= 200_000 ? await readFile(f, 'utf8') : null; } catch { return null; } }); } catch { /* pas de dépôt lu */ }
-    if (this.#repos.size < 2000 || had) this.#repos.set(id, { repo, at: now });
-    return repo;
+  async #git(id: string, cwd: string, now: number): Promise<{ repo: string; start: string }> {
+    if (!cwd) return { repo: '', start: '' };
+    const had = this.#repos.get(id); if (had && Math.abs(now - had.at) < Memories.REPO_MS) return had;
+    const out = { repo: '', start: '', at: now };
+    try {
+      const git = await gitOfDir(cwd, async (f) => { try { return (await stat(f)).size <= 200_000 ? await readFile(f, 'utf8') : null; } catch { return null; } });
+      out.repo = git.repo; out.start = git.top;
+    } catch { /* pas de dépôt lu */ }
+    if (isAbsolute(cwd) && !/^[\\/]{2}/.test(cwd)) { try { if ((await stat(cwd)).isDirectory()) out.start = cwd; } catch { /* dossier disparu : celui du dépôt, s'il y en a un */ } }
+    if (this.#repos.size < 2000 || had) this.#repos.set(id, out);
+    return out;
   }
 
   /** Le texte d'un fichier de mémoire, borné. null : nom refusé, ou fichier absent. */

@@ -523,7 +523,7 @@ main > .histframe .htable { border:none; }
 .memgh { display:flex; flex-wrap:wrap; gap:4px 10px; align-items:baseline; margin-bottom:6px; } .memgh .ht { font-weight:600; font-size:15px; overflow-wrap:anywhere; } .memgh .hc, .memnone, .memrest summary { color:var(--mute); font-size:calc(12px * var(--subk, 1)); }
 .memhd { display:flex; gap:10px; align-items:baseline; padding:4px 6px; border-radius:6px; cursor:pointer; } .memhd:hover, .memitem.on > .memhd { background:var(--sel); }
 .memhd .hwhen { flex:0 0 9ch; color:var(--mute); font-size:calc(12px * var(--subk, 1)); white-space:nowrap; } .memhd .memtx { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; } .memhd .hmach { color:var(--mute); font-size:calc(12px * var(--subk, 1)); white-space:nowrap; }
-.memitem > .memtext { padding:4px 6px 12px calc(9ch + 16px); } .memrest { margin-top:6px; } .memrest summary { cursor:pointer; padding:2px 6px; } .memgrp > button.quick { margin:4px 6px; }
+.memitem > .memtext { padding:4px 6px 12px calc(9ch + 16px); } .memacts { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; } .memrest { margin-top:6px; } .memrest summary { cursor:pointer; padding:2px 6px; } .memgrp > button.quick { margin:4px 6px; }
 @media (max-width: 700px) { .memhd { flex-wrap:wrap; } .memitem > .memtext { padding-left:6px; } }
 .keys { display:grid; grid-template-columns:auto 1fr; gap:6px 14px; align-items:center; max-width:560px; }
 /* Barre « ← Sessions » et lien vers les passages trouvés : écran étroit seulement (voir le bloc responsive en fin de fichier). */

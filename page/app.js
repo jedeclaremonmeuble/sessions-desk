@@ -1924,6 +1924,8 @@ function hostBlock(it) {
 // de ce poste et de tes autres postes dans un seul tableau, du plus récemment modifié au plus ancien — ce qui est en
 // cours se lit en haut. Serveur : memories.ts (`/api/memories`, `/api/memory-file`), lu ici et, par le relais, sur
 // chaque poste joignable (`/api/peer/<poste>/memories`). Lecture seule : rien ne s'écrit ni ne se supprime d'ici.
+// Sous le texte déplié d'une mémoire : « Reprendre dans une session » (le formulaire de nouvelle session, sur le poste
+// et dans le dossier du projet, premier message prérempli — memResume ; rien n'est lancé d'ici) et « Copier le chemin ».
 // Filtres retenus dans ce navigateur (sd.mem). Un clic sur une ligne déplie le texte du fichier. Deux présentations :
 // par projet (memGroups : un bloc par dépôt git, tous postes confondus, ce qui est en cours d'abord) ou le tableau par date.
 const MEM_DEFAULT = { q: '', type: '', machine: '', project: '', days: 0, view: 'projects' };   // view : 'projects' (synthèse par projet) ou 'table'
@@ -1938,7 +1940,8 @@ function memTypeLabel(t) {
 // Ce que chaque poste a rendu → le tableau. PURE (testée par server/test/memories-page.test.ts) :
 // (sources [{ machine ('' : ce poste), view: { projects } | absent }], filtres, maintenant) → { rows, facets, total }.
 // Une ligne : { key, machine, project, pk (poste|projet), cwd, repo (dépôt git : `hote/proprietaire/nom`, '' : inconnu), file, name, description, type ('other' : pas dite),
-// size, mtime, listed, indexed (le projet a un index MEMORY.md) }. Filtre `machine` : '' tous, '.' ce poste, sinon son nom ; `project` : un `pk`. Chaque liste
+// size, mtime, listed, indexed (le projet a un index MEMORY.md), path (le fichier sur son poste, '' : poste d'une
+// version qui ne dit pas son dossier), start (dossier où reprendre le sujet, '' : inconnu) }. Filtre `machine` : '' tous, '.' ce poste, sinon son nom ; `project` : un `pk`. Chaque liste
 // de choix (`facets`) est comptée sur les lignes que les AUTRES filtres laissent passer. `total` ne suit aucun filtre.
 function memRows(sources, h, now) {
   const all = [], DAY = 86400000; let machines = 0, projects = 0;
@@ -1948,10 +1951,10 @@ function memRows(sources, h, now) {
     for (const p of s.view.projects) {
       if (!p || !p.id || !Array.isArray(p.files)) continue;
       projects++;
-      const machine = s.machine || '', pk = machine + '|' + p.id, indexed = p.files.some(f => f && f.type === 'index');
+      const machine = s.machine || '', pk = machine + '|' + p.id, dir = String(s.view.dir || ''), sep = dir.includes('\\') ? '\\' : '/', indexed = p.files.some(f => f && f.type === 'index');
       for (const f of p.files) {
         if (!f || !f.file) continue;
-        all.push({ key: pk + '|' + f.file, machine, project: p.id, pk, cwd: p.cwd || '', repo: p.repo || '', file: f.file, name: f.name || f.file, description: f.description || '', type: f.type || 'other', size: f.size || 0, mtime: f.mtime || 0, listed: !!f.listed, indexed });
+        all.push({ key: pk + '|' + f.file, machine, project: p.id, pk, cwd: p.cwd || '', repo: p.repo || '', path: dir ? [dir.replace(/[\\/]+$/, ''), p.id, 'memory', f.file].join(sep) : '', start: p.start || '', file: f.file, name: f.name || f.file, description: f.description || '', type: f.type || 'other', size: f.size || 0, mtime: f.mtime || 0, listed: !!f.listed, indexed });
       }
     }
   }
@@ -1987,6 +1990,20 @@ function memLinks(text, files) {
     });
   }).join('\n');
   return { text: out, links };
+}
+// « Reprendre dans une session » : le formulaire prérempli pour une mémoire. PURE (testée) : une ligne de memRows →
+// { title, prompt, tags, note } (ce que lit openNew). La mémoire est citée par son chemin : la session la relit d'abord,
+// puis vérifie où en est le sujet — une mémoire peut être en retard sur le dépôt.
+function memResume(r) {
+  const name = r.name || r.file, day = r.mtime ? new Date(r.mtime).toISOString().slice(0, 10) : '', where = r.path || r.file;
+  const moved = !!r.start && !!r.cwd && r.start.toLowerCase() !== r.cwd.toLowerCase();
+  return { title: name, tags: [],
+    prompt: T('Reprends le sujet « ' + name + ' ».\n\nCommence par relire la mémoire qui le décrit : `' + where + '`' + (r.description ? '\nCe qu’elle en dit : ' + r.description : '')
+      + '\n\nElle ' + (day ? 'date du ' + day + ' et ' : '') + 'peut être en retard : vérifie où en est réellement le sujet (branches, pull requests, tickets qu’elle cite) avant d’agir.\nDis-moi ensuite où il en est et ce qui reste à faire.',
+      'Pick up the subject "' + name + '" again.\n\nStart by reading the memory that describes it: `' + where + '`' + (r.description ? '\nWhat it says: ' + r.description : '')
+      + '\n\nIt ' + (day ? 'dates from ' + day + ' and ' : '') + 'may be behind: check where the subject really stands (branches, pull requests, tickets it names) before acting.\nThen tell me where it stands and what is left to do.'),
+    note: T('Premier message prérempli à partir de la mémoire « ' + name + ' » : relis-le, complète-le, puis « Lancer ». Rien n’est lancé d’ici.', 'First message prefilled from the memory "' + name + '": read it, complete it, then "Launch". Nothing is launched from here.')
+      + (moved ? T(' Le dossier du projet n’existe plus : la session part du dossier de son dépôt.', ' The project folder no longer exists: the session starts in the folder of its repository.') : !r.start ? T(' Le dossier du projet n’est pas connu : choisis-le.', ' The project folder is not known: choose it.') : '') };
 }
 // Synthèse par projet. PURE (testée) : les lignes de memRows (déjà filtrées, de la plus récente à la plus ancienne) →
 // un bloc par dépôt git, tous postes confondus, celui qui a bougé le plus récemment d'abord. Le dépôt est celui que le
@@ -2099,6 +2116,13 @@ function memTextNode(r, rows) {
   }
   box.append(md);
   if (t.truncated) box.append(el('div', 'hint', T('Fichier long : seul son début est montré.', 'Long file: only its beginning is shown.')));
+  const acts = el('div', 'memacts');
+  if (r.type !== 'index') { const b = el('button', 'pri', T('▶ Reprendre dans une session', '▶ Pick up in a session')); b.type = 'button';
+    b.title = T('Ouvre le formulaire de nouvelle session', 'Opens the new session form') + (r.machine ? T(' sur ', ' on ') + r.machine : '') + (r.start ? T(', dans ', ', in ') + r.start : '') + T(', avec un premier message qui cite cette mémoire. Rien n’est lancé avant « Lancer ».', ', with a first message naming this memory. Nothing is launched before "Launch".');
+    b.onclick = e => { e.stopPropagation(); openNew(null, memResume(r), r.start || null, r.machine || ''); }; acts.append(b); }
+  if (r.path) { const c = el('button', null, T('Copier le chemin', 'Copy the path')); c.type = 'button'; c.title = r.path + (r.machine ? T('\nSur le poste ', '\nOn the machine ') + r.machine : '');
+    c.onclick = async e => { e.stopPropagation(); try { await navigator.clipboard.writeText(r.path); say(T('chemin copié', 'path copied')); } catch { say(T('copie refusée par le navigateur', 'copy refused by the browser')); } }; acts.append(c); }
+  if (acts.childNodes.length) box.append(acts);
   return box;
 }
 function renderMem() {

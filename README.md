@@ -310,7 +310,11 @@ longer explanations.
   reference, or the index itself), its name and description, its project, its machine and when it last changed; a
   file its project's `MEMORY.md` does not cite says so (it is not recalled at the start of a session). Filters:
   words, kind, machine, project and period, kept in the browser. A click unfolds the text of the file; a link to
-  another memory of the same project (`[title](file.md)` or `[[name]]`) opens that one. Read-only: nothing is
+  another memory of the same project (`[title](file.md)` or `[[name]]`) opens that one. Under the text of an open memory, two buttons:
+  **Pick up in a session** opens the new session form on that memory's machine, in the project's folder (the folder of
+  its repository when the project's own folder is gone, a removed worktree for instance), with a first message that
+  names the memory file to read first — nothing is launched until you press "Launch"; **Copy the path** copies the
+  path of the file on its machine. The memory files themselves are read-only: nothing is
   written, moved or deleted. A machine that does not answer, or that runs an older Sessions Desk, is named above the
   table and its memories are missing from it. No setting and no module: it reads `~/.claude` only. A memory folder
   moved elsewhere by Claude Code's own settings is not read. A project is named by its working folder, read from its most

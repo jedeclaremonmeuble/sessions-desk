@@ -10,11 +10,12 @@ const cut = (sig: string): string => {
   return m[0];
 };
 const line = (re: RegExp): string => { const m = re.exec(js); if (!m) throw new Error(`${re} introuvable dans la page`); return m[0] + '\n'; };
-const src = line(/\nconst norm = [^\n]*/) + ['memTypeLabel(t)', 'memRows(sources, h, now)', 'memBody(text)', 'memLinks(text, files)', 'memGroups(rows)'].map(cut).join('');
+const src = line(/\nconst norm = [^\n]*/) + ['memTypeLabel(t)', 'memRows(sources, h, now)', 'memBody(text)', 'memLinks(text, files)', 'memResume(r)', 'memGroups(rows)'].map(cut).join('');
 type Row = { key: string; machine: string; project: string; pk: string; file: string; name: string; type: string; mtime: number; listed: boolean };
 type Facet = { v: string; n: number };
 type View = { rows: Row[]; facets: { type: Facet[]; machine: Facet[]; project: Facet[] }; total: { machines: number; projects: number; files: number; recent: number } };
-const f = new Function(`${src}; return { memTypeLabel, memRows, memBody, memLinks, memGroups };`)() as {
+const f = new Function(`${src}; return { memTypeLabel, memRows, memBody, memLinks, memGroups, memResume };`)() as {
+  memResume: (r: object) => { title: string; prompt: string; tags: unknown[]; note: string };
   memGroups: (rows: unknown[]) => { id: string; repo: string; project: string; cwd: string; machines: string[]; counts: Record<string, number>; n: number; last: number; flight: Row[]; rest: Row[] }[];
   memTypeLabel: (t: string) => string;
   memRows: (sources: unknown[], h: Record<string, unknown>, now: number) => View;
@@ -98,6 +99,31 @@ describe('synthèse par projet', () => {
       .map((x) => [x.id, x.n])).toEqual([['repo:example.com/equipe/depot', 3]]);
     expect(f.memGroups([row('a', '', 'C--code-depot', 'example.com/equipe/depot'), row('b', 'fixe', 'C--code-depot', 'example.com/autre/depot'), row('c', 'portable', 'C--code-depot', '')])
       .map((x) => [x.id, x.n])).toEqual([['c--code-depot', 1], ['repo:example.com/autre/depot', 1], ['repo:example.com/equipe/depot', 1]]);
+  });
+});
+
+describe('reprendre un sujet dans une session', () => {
+  test('chaque ligne porte le chemin de son fichier sur son poste et le dossier où reprendre', () => {
+    const src = [{ machine: '', view: { dir: 'C:\\Users\\moi\\.claude\\projects\\', projects: [{ id: 'C--code-depot', cwd: 'C:\\code\\depot', start: 'C:\\code\\depot', files: [file('export', 'project', 1)] }] } },
+      { machine: 'portable', view: { dir: '/home/moi/.claude/projects', projects: [{ id: '-home-moi-depot', cwd: '/home/moi/depot', files: [file('migration', 'project', 2)] }] } },
+      { machine: 'ancien', view: { projects: [{ id: 'C--code-depot', files: [file('vieux', 'project', 3)] }] } }];
+    expect((f.memRows(src, H, now).rows as unknown as { path: string; start: string }[]).map((r) => [r.path, r.start])).toEqual([
+      ['C:\\Users\\moi\\.claude\\projects\\C--code-depot\\memory\\export.md', 'C:\\code\\depot'], ['/home/moi/.claude/projects/-home-moi-depot/memory/migration.md', ''], ['', '']]);
+  });
+  test('le premier message cite la mémoire par son chemin, sa description et sa date ; rien d’autre n’est présumé', () => {
+    const p = f.memResume({ name: 'export-factures', file: 'export.md', description: 'Lot 2 livré', mtime: Date.UTC(2026, 0, 10, 12), path: '/home/moi/.claude/projects/p/memory/export.md', cwd: '/home/moi/depot', start: '/home/moi/depot' });
+    expect(p).toMatchObject({ title: 'export-factures', tags: [] });
+    expect(p.prompt).toContain('Reprends le sujet « export-factures »');
+    expect(p.prompt).toContain('`/home/moi/.claude/projects/p/memory/export.md`');
+    expect(p.prompt).toContain('Ce qu’elle en dit : Lot 2 livré');
+    expect(p.prompt).toContain('date du 2026-01-10');
+    expect(p.note).not.toMatch(/n’existe plus|pas connu/);
+  });
+  test('dossier du projet disparu ou inconnu : le formulaire le dit', () => {
+    expect(f.memResume({ name: 'a', file: 'a.md', cwd: 'C:\\code\\depot\\.claude\\worktrees\\x', start: 'C:\\code\\depot' }).note).toContain('n’existe plus');
+    const p = f.memResume({ file: 'a.md' });
+    expect(p.note).toContain('pas connu');
+    expect(p.prompt).toContain('« a.md »'); expect(p.prompt).toContain('`a.md`'); expect(p.prompt).not.toContain('date du');
   });
 });
 
