@@ -2555,6 +2555,11 @@ a record says):
   is reminded to carry the change over to the record, once per change, when it is idle. The sheet of the session
   shows "behind the task list" in the meantime.
 
+**Resume from a record.** On the Notion screen, "Resume" on a record opens a fresh session in the folder you pick
+(or the `cwd` of the base), with the record as its first message: it reads it and says where the lots stand, what
+is left and which questions are open, then waits for you. Sessions already holding the record keep it. Records no
+open session holds come first in the group.
+
 The watcher never writes to a record: sessions read and update it through their own Notion connector, under your
 name.
 

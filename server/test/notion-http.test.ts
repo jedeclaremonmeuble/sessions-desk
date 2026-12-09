@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { ALERT_MS, NOTION_ROUTES, NotionHttp, notionAlertsDue, notionHolding } from '../src/notion-http.ts';
 import { joinWaits, type Hold } from '../src/waits.ts';
-import { readFollowups, readLinks, writeBoard } from '../src/notion-watcher.ts';
+import { readResumes, readFollowups, readLinks, writeBoard } from '../src/notion-watcher.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-notion-http-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -61,6 +61,18 @@ describe('NotionHttp : les routes du module notion', () => {
     expect(await post(n, '/api/notion-link', { action: 'attach', pageId: P1, sessionId: 'new', cwd: 'C:\\ailleurs' })).toMatchObject({ error: 'dossier non proposé' });
     expect((await n.handle('/api/notion-link', body(null))).status).toBe(400);
     expect(readLinks(dir)).toEqual({}); expect(passes()).toBe(0);
+  });
+  test('« Reprendre » une fiche : connue du veilleur, dans un dossier proposé ou celui de sa base ; la passe part', async () => {
+    const F = 'cccccccc-cccc-cccc-cccc-ccccccccccc1', B = 'dddddddd-dddd-dddd-dddd-ddddddddddd1';
+    const { n, dir, passes } = make();
+    expect((await post(n, '/api/notion-link', { action: 'resume', pageId: F })).error).toContain('fiche inconnue');
+    writeFileSync(join(dir, '_tasks.json'), JSON.stringify({ v: 1, at: 1, bases: [], tasks: {}, features: { [F]: { pageId: F, base: B, baseLabel: 'Fonctionnalités', title: 'Fiche', url: '', status: '', people: [], editedAt: 1, ticket: 'HD-111111' } } }));
+    expect((await post(n, '/api/notion-link', { action: 'resume', pageId: F })).error).toContain('aucun dossier');
+    expect((await post(n, '/api/notion-link', { action: 'resume', pageId: F, cwd: 'C:\\ailleurs' })).error).toContain('dossier non proposé');
+    expect(readResumes(dir)).toEqual({}); expect(passes()).toBe(0);
+    expect(await post(n, '/api/notion-link', { action: 'resume', pageId: F, cwd: 'c:\\code\\depot' })).toMatchObject({ error: null });
+    expect(readResumes(dir)[F]).toMatchObject({ cwd: 'C:\\code\\depot' }); expect(readResumes(dir)[F]!.sessionId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(passes()).toBe(1);
   });
   test('nouvelle session : un dossier choisi parmi ceux proposés, ou celui de la base ; sinon refus', async () => {
     const { n, dir, passes } = make();

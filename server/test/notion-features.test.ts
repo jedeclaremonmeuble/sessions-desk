@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { boardFile, citesTicket, featureFor, featureOf, featureEditPrompt, featurePrompt, featureRemindPrompt, featureRows, featureStep, handoverDue, REMIND_AFTER_MS, tasksChangedAt, holdStep, linkPage, parseNotionConfig, readHolders, runPass, sessionTicketId, tasksView, type Feature, type Holders, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
+import { askResume, featureResumePrompt, readResumes, boardFile, citesTicket, featureFor, featureOf, featureEditPrompt, featurePrompt, featureRemindPrompt, featureRows, featureStep, handoverDue, REMIND_AFTER_MS, tasksChangedAt, holdStep, linkPage, parseNotionConfig, readHolders, runPass, sessionTicketId, tasksView, type Feature, type Holders, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-notion-feat-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -146,6 +146,43 @@ describe('remettre sa fiche à une session', () => {
     const h: Holders = { [F1]: [{ sessionId: S1, first: 1, last: 1, label: '' }] };
     expect(handoverDue(h, features, [{ sessionId: S1, pid: 1, status: 'working' }], new Map([[F1, S1]])).map((d) => d.silent)).toEqual([true]);
     expect(handoverDue(h, features, [{ sessionId: S1, pid: 1, status: 'working' }], new Map([[F1, S2]]))).toEqual([]);
+  });
+});
+
+describe('reprendre depuis la fiche', () => {
+  const S9 = '99999999-9999-4999-8999-999999999999';
+  test('le premier message nomme le ticket et la fiche, demande où en sont les lots, et n\'entreprend rien', () => {
+    const p = featureResumePrompt({ title: 'Lecteur PDF', url: 'https://www.notion.so/f1', ticket: 'HD-111111', status: 'En veille' }, 3);
+    expect(p).toMatch(/^🧵 Reprise du ticket HD-111111 depuis sa fiche de fonctionnalité : « Lecteur PDF » \(état « En veille »\)/);
+    expect(p).toContain('3 sessions y ont déjà travaillé.'); expect(p).toContain('où en sont les lots'); expect(p).toContain('DONNÉE'); expect(p).not.toContain('\n');
+  });
+  test('une fiche inconnue du veilleur ne se reprend pas', () => {
+    const dir = tmp();
+    expect(askResume(dir, F1, S9, NOW)).toBe('fiche inconnue du veilleur'); expect(readResumes(dir)).toEqual({});
+  });
+  test('la session neuve s\'ouvre à la passe suivante, tient la fiche sans la recevoir deux fois, et les autres la gardent', async () => {
+    const dir = tmp(), pages = [fiche(F1, 'Lecteur PDF', 'HD-111111')], old = [{ sessionId: S1, pid: 1, status: 'working', title: 'HD-111111' }];
+    await runPass(cfg(), dir, fake(pages, old).deps, NOW);
+    expect(askResume(dir, F1, S9, NOW + 1, { cwd: 'C:\\code\\depot' })).toBeNull();
+    expect(tasksView(dir).features![0]!.resume).toEqual({ at: NOW + 1 });
+    const a = fake(pages, old), r = await runPass(cfg(), dir, a.deps, NOW + 60_000);
+    expect(r.opened).toBe(1); expect(a.opened).toHaveLength(1); expect(a.opened[0]).toContain(S9); expect(a.sent).toEqual([]);
+    expect(readResumes(dir)).toEqual({});
+    expect(readHolders(dir)[F1]!.map((h) => [h.sessionId, !!h.toldAt])).toEqual([[S1, false], [S9, true]]);
+    expect(tasksView(dir).features![0]!.resume).toBeUndefined();
+    const b = fake(pages, [...old, { sessionId: S9, pid: 9, status: 'idle', title: 'Reprise du ticket HD-111111' }]); await runPass(cfg(), dir, b.deps, NOW + 120_000);
+    expect(b.opened).toEqual([]); expect(b.sent).toEqual([]);
+  });
+  test('sans dossier, ni choisi ni sur la base : l\'erreur reste sur la fiche et n\'est pas retentée', async () => {
+    const nocwd = () => cfg({ bases: [{ id: BASE, label: 'Fonctionnalités', feature: true, ticket: 'Ticket' }] });
+    const dir = tmp(), pages = [fiche(F1, 'Lecteur PDF', 'HD-111111')];
+    await runPass(nocwd(), dir, fake(pages).deps, NOW);
+    askResume(dir, F1, S9, NOW + 1);
+    const a = fake(pages), r = await runPass(nocwd(), dir, a.deps, NOW + 60_000);
+    expect(a.opened).toEqual([]); expect(r.errors.join(' ')).toContain('reprise non ouverte');
+    expect(tasksView(dir).features![0]!.resume!.error).toContain('aucun dossier');
+    const b = fake(pages), r2 = await runPass(nocwd(), dir, b.deps, NOW + 120_000);
+    expect(b.opened).toEqual([]); expect(r2.errors).toEqual([]);
   });
 });
 

@@ -3,7 +3,7 @@
 - **Sans ticket.** Origine : un besoin est souvent traité par plusieurs sessions, sur plusieurs jours, en lots qui
   s'ajoutent en cours de route. Rien ne garde aujourd'hui ce qui ne change pas d'une session à l'autre : le besoin de
   départ, les lots et leur état, les idées écartées, les questions restées ouvertes.
-- Date : 09/12/2026. **Lot 0 en place, lots 1 à 3 codés le 09/12/2026** ; le lot 4 n'est pas codé.
+- Date : 09/12/2026. **Lot 0 en place, lots 1 à 4 codés le 09/12/2026.**
 - Voisins : le cadrage du connecteur Notion (même dossier), dont celui-ci est la suite ; `docs/ARCHITECTURE.md`
   (lignes « Tasks from Notion pages », « Tickets », et le paragraphe sur la liste de tâches d'une session) ;
   `server/src/notion-watcher.ts`, `server/src/tasks.ts`, `server/src/tickets.ts`.
@@ -172,7 +172,16 @@ Apporte seul : la page montre la fiche à côté de chaque session du ticket, pa
 - Recette : terminer une tâche sans toucher la fiche, voir le rappel et l'état « en retard » ; mettre la fiche à
   jour, l'état revient.
 
-### Lot 4 — reprendre depuis la fiche
+### Lot 4 — reprendre depuis la fiche (codé le 09/12/2026)
+
+Écarts à ce qui suit, décidés en codant :
+
+- **Le dossier se choisit au clic**, parmi ceux de « Nouvelle session » ; à défaut, le `cwd` de la base.
+- **Pas le chemin d'une page confiée** : ce chemin lie une page à une seule session. La reprise a sa propre
+  demande, et la session neuve s'ajoute aux sessions de la fiche.
+- **En tête du groupe : les fiches qu'aucune session ouverte ne tient**, sans regarder si un lot reste à faire. Le
+  veilleur ne lit pas le contenu d'une fiche ; une fiche terminée et sans session reste donc en tête.
+- **La session neuve dit où en sont les lots et attend** : elle n'entreprend rien d'elle-même.
 
 - Un bouton « Reprendre » sur une fiche de l'écran Notion : ouvre une session dans le dossier de la base, avec la
   fiche pour premier message. C'est le chemin d'une page confiée, sans remplacer les sessions qui la tiennent déjà.
