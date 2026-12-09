@@ -15,7 +15,7 @@ type Row = { key: string; machine: string; project: string; pk: string; file: st
 type Facet = { v: string; n: number };
 type View = { rows: Row[]; facets: { type: Facet[]; machine: Facet[]; project: Facet[] }; total: { machines: number; projects: number; files: number; recent: number } };
 const f = new Function(`${src}; return { memTypeLabel, memRows, memBody, memLinks, memGroups };`)() as {
-  memGroups: (rows: unknown[]) => { id: string; project: string; cwd: string; machines: string[]; counts: Record<string, number>; n: number; last: number; flight: Row[]; rest: Row[] }[];
+  memGroups: (rows: unknown[]) => { id: string; repo: string; project: string; cwd: string; machines: string[]; counts: Record<string, number>; n: number; last: number; flight: Row[]; rest: Row[] }[];
   memTypeLabel: (t: string) => string;
   memRows: (sources: unknown[], h: Record<string, unknown>, now: number) => View;
   memBody: (text: string) => string;
@@ -83,6 +83,21 @@ describe('synthèse par projet', () => {
     expect(f.memGroups(rows)).toMatchObject([{ id: 'c--code-depot', project: 'C--code-depot', cwd: 'C:\\code\\depot', n: 2, last: 5 }]);
     expect(f.memGroups([rows[0]])).toMatchObject([{ project: 'C--code-depot', cwd: '' }]);
     expect(f.memGroups([])).toEqual([]);
+  });
+  test('regroupé par dépôt git : deux dossiers du même dépôt font un bloc, deux dépôts de même nom de dossier en font deux', () => {
+    const row = (key: string, machine: string, project: string, repo: string, mtime: number) => ({ key, machine, project, repo, cwd: '', type: 'project', mtime });
+    const g = f.memGroups([row('a', '', 'C--code-depot', 'example.com/equipe/depot', 9), row('b', 'portable', '-home-moi-clone', 'example.com/equipe/depot', 8),
+      row('c', '', 'C--code-depot--claude-worktrees-essai', 'example.com/equipe/depot', 7), row('d', 'portable', '-home-moi-outils', 'example.com/equipe/outils', 6),
+      row('e', 'fixe', '-home-moi-outils', 'example.com/autre/outils', 5), row('f', '', 'C--notes', '', 4)]);
+    expect(g.map((x) => [x.id, x.repo, x.machines, x.n])).toEqual([['repo:example.com/equipe/depot', 'example.com/equipe/depot', ['', 'portable'], 3],
+      ['repo:example.com/equipe/outils', 'example.com/equipe/outils', ['portable'], 1], ['repo:example.com/autre/outils', 'example.com/autre/outils', ['fixe'], 1], ['c--notes', '', [''], 1]]);
+  });
+  test('dépôt inconnu sur un poste : le dossier rejoint le dépôt que ce même dossier a ailleurs, sauf s’il y en a deux', () => {
+    const row = (key: string, machine: string, project: string, repo: string) => ({ key, machine, project, repo, cwd: '', type: 'project', mtime: 1 });
+    expect(f.memGroups([row('a', '', 'C--code-depot', 'example.com/equipe/depot'), row('b', 'portable', 'c--code-depot', ''), row('c', 'portable', 'C--code-depot--claude-worktrees-x', '')])
+      .map((x) => [x.id, x.n])).toEqual([['repo:example.com/equipe/depot', 3]]);
+    expect(f.memGroups([row('a', '', 'C--code-depot', 'example.com/equipe/depot'), row('b', 'fixe', 'C--code-depot', 'example.com/autre/depot'), row('c', 'portable', 'C--code-depot', '')])
+      .map((x) => [x.id, x.n])).toEqual([['c--code-depot', 1], ['repo:example.com/autre/depot', 1], ['repo:example.com/equipe/depot', 1]]);
   });
 });
 
