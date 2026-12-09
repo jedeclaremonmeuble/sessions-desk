@@ -1,10 +1,10 @@
 // Automate « prompt » (src/automation-run.ts) : créneaux, prompt d'une passe, verdict, ligne d'historique, et une
 // passe entière avec un faux `claude` — aucune vraie session, aucun programme lancé.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { CATCHUP_MS, dueSlot, nextSlot, passLine, PromptRunner, readClaudeOut, readVerdict, runArgs, runName, runPrompt, type RunEnd } from '../src/automation-run.ts';
+import { CATCHUP_MS, dueSlot, nextSlot, passLine, PromptRunner, readClaudeOut, readMark, readVerdict, runArgs, runName, runPrompt, type RunEnd } from '../src/automation-run.ts';
 import { Automations, healthAlerts, passOf, type Pass } from '../src/automations.ts';
 import { parseAutomations, type AutomationDef, type AutomationRun } from '../src/modules.ts';
 import type { Dashboard } from '../src/state.ts';
@@ -184,5 +184,86 @@ describe('une passe entière, avec un faux claude', () => {
     expect((await autos.order('couts', 'run')).body.error).toMatch(/déjà|already/);
     release!(); await new Promise((ok) => setTimeout(ok, 20));
     expect(runner.busy).toBeNull();
+  });
+});
+
+describe('reprise après un redémarrage du serveur', () => {
+  // Une passe laissée par un serveur d'avant : son dossier, son témoin, et ce que `claude` a déjà imprimé (ou pas).
+  const left = (name: string, answer: string | null, startedAt: number, timeoutMs = 30 * 60000): { a: AutomationDef; runDir: string } => {
+    const root = join(dir, name); const runDir = join(root, 'runs', '20260115-080000'); mkdirSync(runDir, { recursive: true });
+    const a = def({ history: join(root, 'h.jsonl'), runs: join(root, 'runs'), run: run({ promptFile: join(root, 'p.md'), cwd: root }) });
+    writeFileSync(join(runDir, '.pass.json'), JSON.stringify({ id: a.id, startedAt, pid: 4242, timeoutMs }));
+    writeFileSync(join(runDir, '.pass-in'), 'prompt');
+    if (answer !== null) writeFileSync(join(runDir, '.pass-out'), answer);
+    return { a, runDir };
+  };
+  const lineOf = (a: AutomationDef): Record<string, unknown> & { pass: Record<string, unknown> } => JSON.parse(readFileSync(a.history, 'utf8').trim());
+
+  test('témoin : lisible ou ignoré', () => {
+    expect(readMark('{"id":"couts","startedAt":5,"pid":12.9,"timeoutMs":1000}')).toEqual({ id: 'couts', startedAt: 5, pid: 12, timeoutMs: 1000 });
+    expect(readMark('{"id":"couts","startedAt":5,"pid":0,"timeoutMs":1000}')).toBeNull();
+    expect(readMark('pas du json')).toBeNull();
+  });
+  test('passe finie pendant l\'arrêt : rapportée au démarrage, fichiers de service retirés', async () => {
+    const t0 = Date.now() - 10 * 60000; const { a, runDir } = left('finie', out('# Rapport\n\nPASS stable | tout va bien'), t0);
+    const runner = new PromptRunner('claude', { alive: () => false, spawn: async () => { throw new Error('rien ne doit être lancé'); } });
+    let ended = 0; runner.onEnd = () => { ended++; };
+    await Promise.all(runner.recover([a]));
+    expect(lineOf(a)).toMatchObject({ state: 'stable', pass: { status: 'ok', summary: 'tout va bien', startedAt: new Date(t0).toISOString(), runDir, files: ['report.md'] } });
+    expect(readFileSync(join(runDir, 'report.md'), 'utf8')).toBe('# Rapport\n');
+    expect(readdirSync(runDir)).toEqual(['report.md']);
+    expect(ended).toBe(1); expect(runner.busy).toBeNull(); expect(runner.lastStart(a.id)).toBe(t0);
+    // Un second démarrage ne rapporte pas la passe deux fois.
+    await Promise.all(runner.recover([a]));
+    expect(readFileSync(a.history, 'utf8').trim().split('\n')).toHaveLength(1);
+  });
+  test('passe encore en vie : suivie jusqu\'à sa fin, aucune autre ne part entre-temps', async () => {
+    const t0 = Date.now() - 60000; const { a, runDir } = left('vivante', '', t0);
+    let alive = true;
+    const runner = new PromptRunner('claude', { alive: () => alive, pollMs: 10, kill: () => { throw new Error('pas de délai dépassé ici'); } });
+    const following = runner.recover([a]);
+    expect(runner.busy).toEqual({ id: a.id, at: t0 });
+    writeFileSync(a.run!.promptFile, 'p');
+    expect(runner.start(a, null).error).toMatch(/déjà|already/);
+    await new Promise((ok) => setTimeout(ok, 40));
+    expect(existsSync(a.history)).toBe(false);
+    writeFileSync(join(runDir, '.pass-out'), out('PASS alert | facture doublée')); alive = false;
+    await Promise.all(following);
+    expect(lineOf(a)).toMatchObject({ state: 'alert', pass: { status: 'ok', summary: 'facture doublée' } });
+    expect(runner.busy).toBeNull();
+  });
+  test('passe disparue sans réponse : en échec, dite interrompue', async () => {
+    const { a, runDir } = left('disparue', null, Date.now() - 60000);
+    await Promise.all(new PromptRunner('claude', { alive: () => false }).recover([a]));
+    expect(lineOf(a).pass).toMatchObject({ status: 'failed', level: 'error', files: [] });
+    expect(String(lineOf(a).pass.summary)).toMatch(/interrompue|interrupted/);
+    expect(readdirSync(runDir)).toEqual([]);
+  });
+  test('passe en vie après son délai : arrêtée, en échec', async () => {
+    const { a } = left('tardive', '', Date.now() - 2 * H, 30 * 60000);
+    const killed: number[] = [];
+    await Promise.all(new PromptRunner('claude', { alive: () => true, pollMs: 10, kill: (pid) => { killed.push(pid); } }).recover([a]));
+    expect(killed).toEqual([4242]);
+    expect(String(lineOf(a).pass.summary)).toMatch(/délai|timed out/);
+  });
+  test('témoin d\'un autre automate ou illisible : retiré, rien n\'est rapporté', async () => {
+    const { a, runDir } = left('etranger', out('PASS stable | ok'), Date.now());
+    writeFileSync(join(runDir, '.pass.json'), JSON.stringify({ id: 'autre', startedAt: 1, pid: 1, timeoutMs: 1 }));
+    await Promise.all(new PromptRunner('claude', { alive: () => false }).recover([a]));
+    expect(existsSync(a.history)).toBe(false); expect(existsSync(join(runDir, '.pass.json'))).toBe(false);
+  });
+  test('une passe lancée ici laisse son témoin tant qu\'elle tourne, et le retire à la fin', async () => {
+    const root = join(dir, 'temoin'); mkdirSync(root, { recursive: true });
+    const a = def({ history: join(root, 'h.jsonl'), runs: join(root, 'runs'), run: run({ promptFile: join(root, 'p.md'), cwd: root }) });
+    writeFileSync(a.run!.promptFile, 'p');
+    let seen: ReturnType<typeof readMark> = null; let release: (() => void) | null = null;
+    const runner = new PromptRunner('claude', { spawn: (_e, _a, _c, _p, _t, runDir, pid) => new Promise((ok) => {
+      pid!(777); seen = readMark(readFileSync(join(runDir, '.pass.json'), 'utf8'));
+      release = () => ok({ code: 0, out: out('PASS stable | ok'), timedOut: false });
+    }) });
+    const r = runner.start(a, null);
+    expect(seen).toMatchObject({ id: a.id, pid: 777, timeoutMs: 30 * 60000 });
+    release!(); await r.done;
+    expect(readdirSync(join(root, 'runs', readdirSync(join(root, 'runs'))[0]!))).toEqual([]);
   });
 });

@@ -790,7 +790,13 @@ signature.**
   appended; no verdict, an error or the timeout is a `failed` pass. The order `run` of such an automation
   (`automationView` adds it, `Automations.order`) starts a pass on request. `healthAlerts` (pure) adds to `alerts()`
   the passes whose watched state is `error`, or a new `warn` — for these automations only: a script's own health
-  never notifies. The page is unchanged. Tests: `automation-run.test.ts`, with a fake `claude`.
+  never notifies. **A pass outlives the server**: `claude` is spawned detached, its input and output are files of the
+  pass folder (`.pass-in`, `.pass-out` — a child on pipes dies with the server), and `.pass.json` (automation, start,
+  pid, timeout) marks a pass not reported yet. `PromptRunner.recover`, called once when the runner is set, takes each
+  marker: a pass that ended meanwhile is reported at once from `.pass-out` (its exit code is unknown: a readable
+  answer stands), one still alive keeps `busy` and is polled until it ends or passes its timeout (killed only if the
+  pid is still a `claude` or `node` process), one gone without an answer is a `failed` pass said interrupted. The
+  marker goes when the history line is written. The page is unchanged. Tests: `automation-run.test.ts`, with a fake `claude`.
 - `automations.js` — the page part of the `automations` module: the passes in the list (one group per automation),
   their card in the overview, their detail and their orders. Stand-in: `automations-off.js` (`autoGroup` gives no
   group, `groupList` the core's own groups). The list and the card come from `/api/automations` (the day's passes
