@@ -1,5 +1,6 @@
 // Lecture et envoi sur des CONSOLES DE TEST (le pilote en mode --fake-console, chacune dans sa console conhost).
 // Jamais sur une vraie session : un envoi y écrirait un message.
+import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { DriverClient, FocusCode, SendCode } from '../src/driver.ts';
@@ -168,4 +169,19 @@ describe('plusieurs consoles', () => {
     expect(await c.call('read', { pid: t.pid })).toBeNull();
     expect(await c.call('send', { pid: t.pid, line: 'x' })).toBe(SendCode.Inaccessible);
   });
+});
+
+describe('console de test : --parent', () => {
+  const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  test('s\'arrête quand le process nommé n\'existe plus, même tué sans préavis', async () => {
+    const parent = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
+    try {
+      const t = await open('empty', { parent: parent.pid! });
+      await sleep(500);
+      expect(alive(t.pid)).toBe(true);          // tant que le process vit, la console reste
+      parent.kill('SIGKILL');
+      for (let i = 0; i < 150 && alive(t.pid); i++) await sleep(100);
+      expect(alive(t.pid)).toBe(false);
+    } finally { parent.kill('SIGKILL'); }
+  }, 40000);
 });

@@ -596,7 +596,9 @@ lists the few exceptions with their reason. The launcher's alerts (`launcher.ts`
   session can freeze user32), killed, and restarted at the next request: the server never hangs on it.
 - stdin closed ⇒ the driver exits. Adding an operation means: `Ops.cs`, `DriverOps`, a timeout, a test in
   `driver-protocol.test.ts` or `driver-console.test.ts`.
-- `--fake-console` turns the driver into a **test console**: a fake session the tests type into and read from.
+- `--fake-console` turns the driver into a **test console**: a fake session the tests type into and read from. It
+  ends by itself after `--ttl` seconds, and as soon as the process named by `--parent` is gone: the demo names
+  itself, so that it leaves no console behind however it is stopped.
 
 ### The tmux driver (macOS, Linux)
 
