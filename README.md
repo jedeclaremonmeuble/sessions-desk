@@ -282,6 +282,7 @@ longer explanations.
   the search box, the "Session" header sorts by relevance. Filters: words (title, last summary, tickets, pull
   requests, folder), open or closed, period of last activity, repository, machine and tag, each listing its values
   with their count; a click on a repository or a tag of a line filters on it. The filters are kept by the browser.
+  The table scrolls in its own frame: its headers stay at the top and the page buttons below it, always in view.
   A line opens its session when the page knows it, otherwise it offers to reopen it (here, or on its machine). With
   the `search` module, the table is the session cards kept in [Typesense](#search-through-typesense): every session
   of every machine pushing to it, since the module was turned on, 50 per page. Without it, or when Typesense does
