@@ -201,7 +201,7 @@ describe('doctor : modules', () => {
   const all = { exists: () => true, has: () => true };
   const mods = (over: Partial<Modules>): Modules => ({ ...NO_MODULES, ...over });
   const launcher = { root: 'C:\\l', cli: 'C:\\l\\cli.py', python: 'python', cardsApi: '', abandonReasons: [], takeoverNote: '' };
-  const automation = { id: 'menage', label: 'Ménage', icon: '', history: 'C:\\m\\h.jsonl', runs: '', cli: 'C:\\m\\cli.py', python: 'python', everyMinutes: null, orders: [], health: null };
+  const automation = { id: 'menage', label: 'Ménage', icon: '', history: 'C:\\m\\h.jsonl', runs: '', cli: 'C:\\m\\cli.py', python: 'python', everyMinutes: null, orders: [], health: null, run: null };
 
   test('search : fichier de clé présent ou absent, clé dans l\'environnement, serveur qui répond ou non', () => {
     const search = { url: 'http://127.0.0.1:8108', keyFile: 'C:\\k.txt', machine: '' };

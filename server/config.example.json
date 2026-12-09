@@ -253,6 +253,42 @@
             "incident"
           ]
         }
+      },
+      {
+        "id": "cost-review",
+        "label": "Cost review",
+        "icon": "💶",
+        "history": "%LOCALAPPDATA%\\cost-review\\history.jsonl",
+        "runs": "%LOCALAPPDATA%\\cost-review\\runs",
+        "run": {
+          "promptFile": "C:\\path\\to\\cost-review.md",
+          "cwd": "C:\\path\\to\\repo",
+          "at": [
+            "08:30"
+          ],
+          "days": [
+            1,
+            4
+          ],
+          "model": "sonnet",
+          "args": [
+            "--allowedTools",
+            "Read,Grep,Glob"
+          ],
+          "timeoutMinutes": 30
+        },
+        "health": {
+          "field": "state",
+          "ok": [
+            "stable"
+          ],
+          "warn": [
+            "drift"
+          ],
+          "error": [
+            "alert"
+          ]
+        }
       }
     ]
   },

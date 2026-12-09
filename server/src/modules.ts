@@ -112,6 +112,12 @@
 //   { "field": "level", "ok": ["calme"], "warn": ["degrade"], "error": ["incident"] } : `field` nomme une clé de la
 //   ligne d'historique (hors `pass`), les listes rangent ses valeurs. La page en fait une case de sa ligne de signaux.
 //
+//   `run` (facultatif) : l'automate est un PROMPT que le serveur lance lui-même (automation-run.ts), sans tâche
+//   planifiée ni script — { "promptFile": "C:\\outils\\couts.md", "cwd": "C:\\depot", "at": ["08:30"], "days": [1, 4],
+//   "model": "sonnet", "args": ["--allowedTools", "Read,Grep"], "timeoutMinutes": 30 }. `at` : heures locales des
+//   passes (aucune : seulement « Lancer maintenant ») ; `days` : 1 = lundi … 7 = dimanche (aucun : tous les jours) ;
+//   `args` : options passées telles quelles à `claude -p` (outils permis, mode de permission). Demande `runs`.
+//
 // - deployments : `{ "file": … }` — relevé de déploiement d'une application, tenu par un collecteur du poste
 //   (deployments.ts) : composants en production, commits en attente, arrivées en production.
 //
@@ -246,6 +252,16 @@ export interface AutomationDef {
   everyMinutes: number | null;  // période de la tâche planifiée : « prochaine passe » sur la carte
   orders: AutomationOrder[];
   health: AutomationHealth | null;
+  run: AutomationRun | null;    // prompt lancé par le serveur (automation-run.ts) ; null : un script du poste écrit l'historique
+}
+/** Un automate qui est un prompt : son fichier, où et quand `claude -p` le joue, avec quelles options. */
+export interface AutomationRun {
+  promptFile: string; cwd: string;
+  at: number[];                 // minutes du jour (heure locale), triées ; vide : seulement à la demande
+  days: number[];               // 1 = lundi … 7 = dimanche ; vide : tous les jours
+  model: string;                // '' : celui du poste
+  args: string[];               // options de `claude -p`, telles quelles
+  timeoutMinutes: number;
 }
 export interface Modules {
   launcher: LauncherModule | null;
@@ -320,6 +336,24 @@ function orderSession(v: unknown, env: PathEnv): { cwd: string; prompt: string }
   const cwd = absPath(o.cwd, env); const prompt = typeof o.prompt === 'string' ? o.prompt.trim() : '';
   return cwd && prompt && prompt.length <= 4000 ? { cwd, prompt } : null;
 }
+/** `run` d'un automate : un fichier de prompt et un dossier en chemins absolus, sinon null (l'automate reste lu, sans
+ *  être lancé). Une heure mal écrite ou un jour hors 1-7 sont ignorés ; 12 heures par jour, 40 options au plus. */
+export function parseRun(v: unknown, env: PathEnv): AutomationRun | null {
+  const r = obj(v); if (!r) return null;
+  const promptFile = absPath(r.promptFile, env); const cwd = absPath(r.cwd, env);
+  if (!promptFile || !cwd) return null;
+  const at = new Set<number>();
+  if (Array.isArray(r.at)) for (const x of r.at.slice(0, 12)) {
+    const m = typeof x === 'string' ? /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(x.trim()) : null;
+    if (m) at.add(Number(m[1]) * 60 + Number(m[2]));
+  }
+  const days = new Set<number>();
+  if (Array.isArray(r.days)) for (const x of r.days) if (typeof x === 'number' && Number.isInteger(x) && x >= 1 && x <= 7) days.add(x);
+  const args = Array.isArray(r.args) && r.args.length <= 40 && r.args.every((a) => typeof a === 'string' && a.length > 0 && a.length <= 400 && !/[\r\n\0]/.test(a)) ? r.args as string[] : [];
+  const t = typeof r.timeoutMinutes === 'number' && Number.isFinite(r.timeoutMinutes) ? Math.min(Math.max(Math.round(r.timeoutMinutes), 1), 240) : 30;
+  return { promptFile, cwd, at: [...at].sort((a, b) => a - b), days: [...days].sort((a, b) => a - b),
+    model: typeof r.model === 'string' && /^[\w.[\]-]{1,60}$/.test(r.model.trim()) ? r.model.trim() : '', args, timeoutMinutes: t };
+}
 /** `health` d'un automate : une clé simple et au moins une valeur rangée (10 par liste, 40 caractères) ; sinon null. */
 export function parseHealth(v: unknown): AutomationHealth | null {
   const h = obj(v); if (!h || typeof h.field !== 'string' || !/^[A-Za-z_][\w-]{0,39}$/.test(h.field) || h.field === 'pass') return null;
@@ -337,17 +371,18 @@ export function parseAutomations(v: unknown, env: PathEnv): AutomationDef[] {
     if (!ID.test(id) || seen.has(id) || !label || !history) continue;
     seen.add(id);
     const cli = absPath(a.cli, env);
+    const runs = absPath(a.runs, env); const run = runs ? parseRun(a.run, env) : null;
     const orders: AutomationOrder[] = []; const oseen = new Set<string>();
     if (Array.isArray(a.orders)) {
       for (const y of a.orders.slice(0, 6)) {
         const o = obj(y); const oid = typeof o?.id === 'string' ? o.id : ''; const ol = text(o?.label, 40);
         const session = orderSession(o?.session, env); const args = session ? [] : cli ? orderArgs(o?.args) : null;
-        if (!o || !ID.test(oid) || oseen.has(oid) || !ol || !args) continue;
+        if (!o || !ID.test(oid) || oseen.has(oid) || !ol || !args || (run && oid === 'run')) continue;   // « run » : l'ordre du prompt lui-même
         oseen.add(oid); orders.push({ id: oid, label: ol, args, session, confirm: typeof o.confirm === 'string' ? o.confirm.trim().slice(0, 400) : '' });   // texte de confirm() : sauts de ligne gardés
       }
     }
     const every = typeof a.everyMinutes === 'number' && Number.isFinite(a.everyMinutes) && a.everyMinutes >= 1 && a.everyMinutes <= 7 * 24 * 60 ? a.everyMinutes : null;
-    out.push({ id, label, icon: text(a.icon, 8), history, runs: absPath(a.runs, env), cli,
+    out.push({ id, label, icon: text(a.icon, 8), history, runs, cli, run,
       python: typeof a.python === 'string' && a.python.trim() ? a.python.trim() : 'python', everyMinutes: every, orders, health: parseHealth(a.health) });
   }
   return out;

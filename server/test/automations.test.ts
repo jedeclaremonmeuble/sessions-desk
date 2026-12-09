@@ -25,7 +25,7 @@ const iso = (ms: number): string => new Date(ms).toISOString().replace(/\.\d+Z$/
 function line(at: number, pass: Record<string, unknown> | null, extra: Record<string, unknown> = {}): string {
   return JSON.stringify({ startedAt: iso(at), outcome: 'done', level: 'calme', ...extra, ...(pass ? { pass: { v: 1, startedAt: iso(at), status: 'ok', level: 'ok', summary: 'résumé', minutes: 1, runDir: null, sessionId: null, costUsd: null, files: [], quiet: false, dryRun: false, ...pass } } : {}) });
 }
-const def = (o: Partial<AutomationDef> = {}): AutomationDef => ({ id: 'menage', label: 'Ménage', icon: '🧹', history: join(dir, 'h.jsonl'), runs: join(dir, 'runs'), cli: '', python: 'python', everyMinutes: 60, orders: [], health: null, ...o });
+const def = (o: Partial<AutomationDef> = {}): AutomationDef => ({ id: 'menage', label: 'Ménage', icon: '🧹', history: join(dir, 'h.jsonl'), runs: join(dir, 'runs'), cli: '', python: 'python', everyMinutes: 60, orders: [], health: null, run: null, ...o });
 
 describe('configuration', () => {
   test('absente : module éteint ; un automate mal décrit est ignoré sans éteindre les autres', () => {
@@ -43,7 +43,7 @@ describe('configuration', () => {
     expect(list.map((a) => a.id)).toEqual(['rapport', 'sans-cli']);
     expect(list[0]).toEqual({ id: 'rapport', label: 'Rapport', icon: '📊', history: 'C:\\Users\\moi\\AppData\\Local\\s\\history.jsonl', runs: 'C:\\Users\\moi\\AppData\\Local\\s\\runs',
       cli: 'C:\\s\\run.py', python: 'python', everyMinutes: 60,
-      orders: [{ id: 'blanc', label: 'À blanc', args: ['run', '--dry-run'], session: null, confirm: '' }, { id: 'vrai', label: 'Publier', args: ['run'], session: null, confirm: 'Publier ?' }], health: null });
+      orders: [{ id: 'blanc', label: 'À blanc', args: ['run', '--dry-run'], session: null, confirm: '' }, { id: 'vrai', label: 'Publier', args: ['run'], session: null, confirm: 'Publier ?' }], health: null, run: null });
     expect(list[1]).toMatchObject({ runs: '', cli: '', orders: [], everyMinutes: null });     // sans commande : aucun ordre
     expect(modulesView(parseModules({ modules: { automations: list } }, env)).automations).toBe(true);
   });

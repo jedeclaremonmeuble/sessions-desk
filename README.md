@@ -93,7 +93,7 @@ longer explanations.
 | `notion` | [Tasks that come from Notion pages](#tasks-from-notion-pages): the rows of your task databases to handle, and the page a session holds |
 | `tickets` | A connector to your ticket tool: the ticket a session is about, linked from its card, and the current subject when the prompts move on to another one |
 | `quota` | [Account usage](#account-usage): the 5-hour window and the week, with a projection to the reset |
-| `automations` | The passes of your own scheduled scripts: summary, files, live conversation, failures |
+| `automations` | The passes of your own scheduled scripts, or of a prompt run at set times: summary, files, live conversation, failures |
 | `deployments` | What production runs, what awaits deployment, and which sessions' pull requests have arrived |
 | `workflows` | The GitHub Actions runs of the repositories you follow |
 | `connections` | [Whether the command-line tools](#sign-in-of-command-line-tools) your sessions rely on are still signed in |
@@ -963,7 +963,7 @@ machine itself, never remotely.
 | `notion` | Tasks that come from Notion pages: the rows of the databases you name that are assigned to you and still to do, on a screen of their own (📄); a page handed over to a session, new or open, which shows on that session's line, header and sheet. Read with the token of an internal Notion integration; nothing is written to Notion. See [Tasks from Notion pages](#tasks-from-notion-pages) | `enabled` · `me` · `bases` (`id`, `label`, `person`, `people`, `status`, `todo`, `tag`, `tags`, `cwd`, `model`) · `everyMinutes` · `logo` |
 | `tickets` | The ticket a session is about, on its card, as a link to your ticket tool; its "current subject" when the prompts move on to another ticket. Nothing in sessions-desk knows a ticket tool: this module says how a reference looks, where a ticket lives and how to read one, and the launcher and the tagger go through it | `pattern`: a regular expression for a reference as you write it, whose first group is the ticket id (`"ABC-(\\d{4,10})"`) · `ref`: how a reference is written from its id (`"ABC-{id}"`; default: the literal start of `pattern`) · `url`: the address of a ticket (`"https://tickets.example.com/t/{id}"`) · `label`: the tool name shown in the page · `lookup`: a read-only command that prints one ticket as JSON (`["python", "C:/tools/tickets.py", "ticket", "{id}"]`; `{id}` is appended when absent), in the shape described under [Reading a ticket](#reading-a-ticket); protected · `done`: the status labels that mean a ticket is finished in your tool (`["Resolved", "Closed"]`, compared without case): a point a session left open while waiting for a ticket is announced when that ticket gets there; without it the status is shown and nothing is announced · `fromTools`: tools whose result names a ticket the session takes on, such as the one that creates a ticket (`[{ "tool": "mcp__tickets__create_ticket", "field": "reference" }]`): the session then carries that ticket like one cited in its first message. `field` is a key of the JSON object the tool returns as text, holding a reference or an id; a result without it (a dry run), an error or a call made by a subagent counts for nothing |
 | `quota` | An account usage banner: 5-hour window, week (all models) and week per model, with a projection to the weekly reset | `source`: `"usage-probe"` (built in, see below) · or `file`: a usage file written by a collector of your own |
-| `automations` | Your scheduled scripts (cleanups, reports…): one group per script in the list, a card in the overview, the detail of a pass (summary, files, live conversation of its `claude -p` session, with a « ＋ » on each entry of a list it wrote that opens the new-session form prefilled with that entry), failure notifications and « run now » buttons | A list: `id`, `label`, `icon`, `history` (its JSONL history) · `runs` (folder of its passes) · `everyMinutes` · `cli` + `python` + `orders` (`id`, `label`, `args`, `confirm`; or, instead of `args`, `session`: `cwd` + `prompt`, which opens an interactive Claude session in that folder — one the new-session form offers — to follow a job live, such as a guided run of what the script leaves to a human) · `health` (what the script watches, see below) |
+| `automations` | Your scheduled scripts (cleanups, reports…), and prompts the server plays itself at set times (`run`, see "An automation that is a prompt"): one group per script in the list, a card in the overview, the detail of a pass (summary, files, live conversation of its `claude -p` session, with a « ＋ » on each entry of a list it wrote that opens the new-session form prefilled with that entry), failure notifications and « run now » buttons | A list: `id`, `label`, `icon`, `history` (its JSONL history) · `runs` (folder of its passes) · `everyMinutes` · `cli` + `python` + `orders` (`id`, `label`, `args`, `confirm`; or, instead of `args`, `session`: `cwd` + `prompt`, which opens an interactive Claude session in that folder — one the new-session form offers — to follow a job live, such as a guided run of what the script leaves to a human) · `health` (what the script watches, see below) |
 | `deployments` | A deployment view (🚀) of one application: what each component runs in production, the commits of the main branch not deployed yet, the latest arrivals; a « in production » / « awaiting deployment » tag on the sessions whose pull request is merged, a "Deployment" section in the session's sheet (pull request not merged yet, awaiting deployment and by which components, rolling out, in production and since when), and a notification when it reaches production (for the open session that carries the pull request, otherwise for the last closed one that did: the click opens it in the page) | `file`: the JSON reading a collector of yours keeps up to date (format below) |
 | `gestures` | On a session's card, the engaging gestures it made in the last 24 hours (merge, deploy, send a message…) that you did not ask for, and those a tool of yours refused — see [Gestures journal](#gestures-journal) | `file`: the journal a tool of yours writes, one JSON line per gesture |
 | `team` | Hand a subject over to a colleague who runs Sessions Desk on their own machine, and receive theirs in an inbox — see [Team handover](#team-handover) | `members`: `[{ "name", "login", "machine" }]`, 30 at most; `receive` (default `true`) |
@@ -2091,6 +2091,38 @@ An automation that *watches* something can say how that thing is doing: declare 
 "ok": ["calm"], "warn": ["degraded"], "error": ["incident"] }` on it, where `field` names a key your script writes on
 each history line (beside `pass`, not inside it) and the lists sort its values. The latest pass that carries the key
 gives a cell of the signals line (a value no list sorts is shown as written, uncoloured).
+
+#### An automation that is a prompt
+
+An automation does not need a script. Declare it with `run` and the server plays a prompt file itself, with
+`claude -p`, at the times you give — a recurring review you used to ask a session for by hand: costs, open pull
+requests, whatever a session can read and report on.
+
+```json
+{ "id": "cost-review", "label": "Cost review", "icon": "💶",
+  "history": "%LOCALAPPDATA%\\cost-review\\history.jsonl", "runs": "%LOCALAPPDATA%\\cost-review\\runs",
+  "run": { "promptFile": "C:\\path\\to\\cost-review.md", "cwd": "C:\\path\\to\\repo",
+           "at": ["08:30"], "days": [1, 4], "model": "sonnet",
+           "args": ["--allowedTools", "Read,Grep,Glob"], "timeoutMinutes": 30 },
+  "health": { "field": "state", "ok": ["stable"], "warn": ["drift"], "error": ["alert"] } }
+```
+
+- `promptFile` is what you would have typed, in a text file read again at each pass: edit it, the next pass uses it.
+  `cwd` is the folder the session runs in. `at` are local times and `days` the days of the week (1 is Monday; none
+  means every day). With no `at`, the pass only runs when you press **Run now** in the page, which every such
+  automation offers.
+- A machine that was off at the time catches the pass up when it is back, for six hours; after that the slot is
+  skipped. One pass runs at a time. Only the main server of a machine runs them.
+- The session gets your prompt, then the report of the previous pass to compare with, then one rule: its final
+  answer is the report, and its last line is `PASS <value> | <one-sentence summary>`, where the value is one of the
+  `health` lists (or `ok` / `nothing` without `health`). The server saves the answer as `report.md` in the folder of
+  the pass and writes the history line: outcome, duration, cost, the session to read, the value. An answer without
+  that line, an error or a pass longer than `timeoutMinutes` is a failed pass.
+- You are notified of a failed pass, of every pass whose value is in `error`, and of a pass whose value is in `warn`
+  when the previous one said something else. The signals line carries the latest value.
+- **What the session may do is in `args`**, passed as they are to `claude -p`. Nobody is there to approve anything,
+  so a tool that needs an approval is refused unless `args` allow it (`--allowedTools`, `--permission-mode`,
+  `--mcp-config`). Give a review what it needs to read and nothing that writes.
 
 #### The signals line
 
