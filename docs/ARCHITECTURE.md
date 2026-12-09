@@ -983,7 +983,8 @@ the session waits for stays visible; the reply box is hidden while the session i
 (`#compose.dlgwait`), which is answered in the panel above. Labels too long for a phone end with a `.wl` span, hidden
 there.
 
-**Colours in a prompt box** (`hlAttach`, called by `slashAttach`: the reply box and the grouped message). The box
+**Colours in a prompt box** (`hlAttach`, called by `slashAttach` — the reply box and the grouped message —, by
+`mosaicReplyBox` and by the "New session" form, which hands it the commands of the chosen folder). The box
 stays a `textarea`; at its first draw once in the page it is wrapped in `.pwrap`, its text turns transparent and a
 layer behind it (`.phl`) draws the same text in colour. `promptMarks` (pure, `prompt-hl-page.test.ts`) gives the
 passages — command of the list, name being typed, unknown name, `!` line, `@` mention, address, backticks,

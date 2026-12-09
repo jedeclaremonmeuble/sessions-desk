@@ -6407,6 +6407,7 @@ function mosaicReplyBox(it) {
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); mosaicReplying.delete(it.key); mosaicNodes.delete(it.key); renderMosaic(); }
   });
   recallAttach(ta, () => byKey(it.key) || it);
+  loadCommands(cmdKey(it)).then(hlAttach(ta, () => ({ pid: cmdKey(byKey(it.key) || it) })));   // mêmes couleurs que dans le détail
   // 📋 Plan : comme dans le détail de la session — le message part en mode plan ; zone vide, la session change seulement de mode.
   const pl = el('button', null, '📋 Plan'); pl.onclick = e => { e.stopPropagation(); mosaicReply(it, true); };
   pl.title = T('Envoie le message en mode plan (/plan) : la session lit et propose un plan, elle ne modifie rien avant ton accord. Zone vide : passe seulement la session en mode plan.  ( Alt+Entrée )', 'Sends the message in plan mode (/plan): the session reads and proposes a plan, it changes nothing before you agree. Empty box: only switches the session to plan mode.  ( Alt+Enter )');
@@ -9467,7 +9468,8 @@ function promptParts(value, marks) {
 // La zone reste un textarea (correcteur, annulation, dictée, collage : rien ne change) ; son texte devient transparent
 // et une couche placée derrière elle redessine le même texte, coloré. Les couleurs ne changent ni la graisse ni la
 // largeur des lettres : les deux textes se superposent au pixel. La zone est enveloppée (.pwrap) à son premier dessin
-// une fois dans la page ; `ctx()` est celui du menu des commandes.
+// une fois dans la page ; `ctx()` est celui du menu des commandes — ou rend { commands }, la liste elle-même, là où
+// elle ne vient pas d'une session (formulaire « Nouvelle session »).
 const HL_COPY = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing', 'tabSize', 'paddingTop', 'paddingBottom', 'paddingLeft'];
 const taValue = typeof HTMLTextAreaElement === 'function' ? Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value') : null;
 function hlAttach(ta, ctx) {
@@ -9486,7 +9488,7 @@ function hlAttach(ta, ctx) {
   };
   const draw = () => {
     if (!wrap) { if (!ta.isConnected) return; mount(); }
-    const list = knownCommands(ctx().pid), text = taValue.get.call(ta), sig = list.length + '\n' + text;
+    const c = ctx(), list = c.commands || knownCommands(c.pid), text = taValue.get.call(ta), sig = list.length + '\n' + text;
     if (sig !== shown) {
       shown = sig;
       back.replaceChildren(...promptParts(text, promptMarks(text, list)).map(([k, t]) => k ? el('span', k, t) : document.createTextNode(t)), document.createTextNode('​'));
@@ -10753,6 +10755,8 @@ function renderNew() {
     if (!r) optBox.append(el('div', 'hint', T('Début du message retouché à la main : les options ne le réécrivent plus.', 'Start of the message edited by hand: the options no longer rewrite it.')));
   };
   pr.addEventListener('input', drawOptions);
+  // Couleurs de la saisie : les commandes sont celles du dossier choisi, relues avec les amorces.
+  let nfCommands = []; const nfDraw = hlAttach(pr, () => ({ commands: nfCommands }));
   // Relues à chaque changement de dossier (?cwd=) : une amorce « branche neuve » dépend du dépôt choisi.
   newStarters = [];
   loadStarters = () => {
@@ -10760,7 +10764,7 @@ function renderNew() {
     fetch(hx('/api/commands' + (dir ? '?cwd=' + encodeURIComponent(dir) : '')), { cache:'no-store' }).then(r => r.json()).then(r => {
       if (!newMode || !startBox.isConnected || newHost !== h || (cwd.disabled ? '' : cwd.value) !== dir) return;
       const found = startersShown(r.starters || [], (r.commands || []).map(c => c.name), r.branchStarters || []);
-      newStarters = found; startBox.replaceChildren();
+      newStarters = found; startBox.replaceChildren(); nfCommands = r.commands || []; nfDraw();
       for (const s of found) {
         const b = el('button', null, s.label); b.type = 'button';
         b.title = T('Commence le premier message par ' + s.cmd + (s.hint ? ' : ' + s.hint : '') + '. Tape le sujet à la suite.', 'Starts the first message with ' + s.cmd + (s.hint ? ': ' + s.hint : '') + '. Type the subject after it.')
