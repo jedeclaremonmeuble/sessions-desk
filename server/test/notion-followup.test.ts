@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { boardOf, commentPrompt, editStep, moveFollowups, moveLinks, readLinks, runPass, statusStep, applyFollowup, FOLLOWUP_NAMES, followedSessions, followupBlocks, followupBoard, followupPlan, followupProps, MAX_FOLLOWED, parseFollowup, parseNotionConfig, readDoc, readFollowups, richText, syncFollowups, wantFollowup,
+import { BOX_MARK, recordEditedAt, trackFeatures, type Feature, type TasksFile, boardOf, commentPrompt, editStep, moveFollowups, moveLinks, readLinks, runPass, statusStep, applyFollowup, FOLLOWUP_NAMES, followedSessions, followupBlocks, followupBoard, followupPlan, followupProps, MAX_FOLLOWED, parseFollowup, parseNotionConfig, readDoc, readFollowups, richText, syncFollowups, wantFollowup,
   type FBlock, type FDoc, type FollowPage, type NotionCall, type PassDeps, type PassResult } from '../src/notion-watcher.ts';
 import { PROTECTED } from '../src/config-edit.ts';
 import { followupDoc } from '../src/followup.ts';
@@ -27,7 +27,7 @@ const doc = (o: Partial<FDoc> = {}): FDoc => ({ key: 'session:' + S1, sessionId:
   ], ...o });
 
 /** Un faux Notion : une base, ses pages, et les blocs de chaque page dans l'ordre. */
-function fake(o: { schema?: Record<string, string>; deny?: string; comments?: unknown[]; docs?: Record<string, unknown>; sessions?: { sessionId: string; pid: number; status: string; headless?: boolean; aidlc?: unknown; startedAt?: number }[] | null } = {}) {
+function fake(o: { schema?: Record<string, string>; deny?: string; comments?: unknown[]; docs?: Record<string, unknown>; sessions?: { sessionId: string; pid: number; status: string; headless?: boolean; aidlc?: unknown; startedAt?: number; title?: string; statusSince?: number }[] | null } = {}) {
   const calls: string[] = [], sent: { pid: string | number; text: string }[] = [], pages: Record<string, { properties: Record<string, unknown>; blocks: { id: string; type: string; text: string; checked?: boolean }[] }> = {};
   let n = 0; const id = (k: string): string => `${k.repeat(8)}-0000-0000-0000-${String(++n).padStart(12, '0')}`;
   const textOf = (b: Record<string, unknown>): { type: string; text: string; checked?: boolean } => {
@@ -44,18 +44,21 @@ function fake(o: { schema?: Record<string, string>; deny?: string; comments?: un
     if (method === 'GET' && path.startsWith('/comments?block_id=')) return { results: o.comments ?? [] };
     if (method === 'GET' && path.startsWith('/users/')) return { name: 'Camille Martin' };
     if (method === 'PATCH' && pg) { const p = pages[pg[1]!]; if (!p) throw new Error('Notion 404 object_not_found'); Object.assign(p.properties, (body as { properties: Record<string, unknown> }).properties); return {}; }
+    const list = /^\/blocks\/([\w-]+)\/children\?/.exec(path);
+    if (method === 'GET' && list) { const p = pages[list[1]!]; if (!p) throw new Error('Notion 404 object_not_found'); return { results: p.blocks.map((b) => ({ id: b.id, type: b.type, [b.type]: { rich_text: [{ plain_text: b.text }] } })), has_more: false }; }
     const kids = /^\/blocks\/([\w-]+)\/children$/.exec(path);
     if (method === 'PATCH' && kids) {
       const p = pages[kids[1]!]; if (!p) throw new Error('Notion 404 object_not_found');
       const { children, after } = body as { children: Record<string, unknown>[]; after?: string }, made = children.map((c) => ({ id: id('f'), ...textOf(c) }));
       const at = after ? p.blocks.findIndex((b) => b.id === after) : -1; if (after && at < 0) throw new Error('Notion 400 validation_error : after');
       if (after) p.blocks.splice(at + 1, 0, ...made); else p.blocks.push(...made);
+      for (const b of made) if (b.type === 'callout') pages[b.id] = { properties: {}, blocks: [] };   // un cadre : ses blocs se rangent dessous
       return { results: made.map((b) => ({ id: b.id })) };
     }
     const blk = /^\/blocks\/([\w-]+)$/.exec(path);
     if (blk) for (const p of Object.values(pages)) {
       const i = p.blocks.findIndex((b) => b.id === blk[1]); if (i < 0) continue;
-      if (method === 'DELETE') p.blocks.splice(i, 1); else Object.assign(p.blocks[i]!, textOf(body as Record<string, unknown>));
+      if (method === 'DELETE') { p.blocks.splice(i, 1); delete pages[blk[1]!]; } else Object.assign(p.blocks[i]!, textOf(body as Record<string, unknown>));
       return {};
     }
     throw new Error('Notion 404 object_not_found');
@@ -308,5 +311,95 @@ describe('commentaires et passation', () => {
     const st = { now: 1, notion: { enabled: true, connected: true, sessions: {}, followup: { on: true, sessions: { a: { url: 'https://www.notion.so/x', title: 'A', at: 1 }, b: { url: '', title: '', at: 0, pending: true } } } } };
     expect((peerHost(st, new Set(['a']), 1) as { notion: unknown }).notion).toEqual({ enabled: true, connected: true, sessions: {}, followup: { on: true, sessions: { a: { url: 'https://www.notion.so/x', title: 'A', at: 1 } } } });
     expect((peerHost({ now: 1, notion: { enabled: true, connected: true, sessions: {} } }, new Set(['a']), 1) as { notion: object }).notion).not.toHaveProperty('followup');
+  });
+});
+
+describe('suivi écrit dans la fiche de fonctionnalité du ticket (`records`)', () => {
+  const FB = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', REC = 'dddddddd-dddd-dddd-dddd-dddddddddddd', E0 = NOW - 3_600_000;
+  const cfgR = (auto = true) => parseNotionConfig({ enabled: true, followup: { records: true, auto }, bases: [{ id: FB, label: 'Fiches', feature: true, ticket: 'Ticket' }] }, { pattern: 'HD-(\\d{6})' });
+  const feat = (o: Partial<Feature> = {}): Feature => ({ pageId: REC, base: FB, baseLabel: 'Fiches', title: 'HD-111111 — Rappels', url: 'https://www.notion.so/rec', status: 'En cours', people: [], editedAt: E0, ticket: 'HD-111111', ...o });
+  const file = (...fs: Feature[]): TasksFile => ({ v: 1, at: NOW, bases: [], tasks: {}, features: Object.fromEntries(fs.map((x) => [x.pageId, x])) });
+  const sess = (o: object = {}) => [{ sessionId: S1, pid: 1, status: 'idle', statusSince: NOW - 7_200_000, title: 'HD-111111 rappels', aidlc: { intent: 'x' }, ...o }];
+  const sheet = (f: ReturnType<typeof fake>) => { f.pages[REC] = { properties: { 'État': 'En cours' }, blocks: [{ id: 'aaaaaaaa-0000-0000-0000-000000000001', type: 'heading_2', text: 'Besoin initial' }, { id: 'aaaaaaaa-0000-0000-0000-000000000002', type: 'paragraph', text: 'Rappeler le week-end' }] }; return f; };
+  const box = (f: ReturnType<typeof fake>) => f.pages[f.pages[REC]!.blocks.find((b) => b.type === 'callout')!.id]!.blocks.map((b) => `${b.type}:${b.text}`);
+
+  test('réglage : `records` se passe de base', () => {
+    expect(parseFollowup({ records: true, auto: true })).toEqual({ base: '', auto: true, records: true, names: FOLLOWUP_NAMES });
+    expect(parseFollowup({ records: false })).toBeNull();
+  });
+  test('le document s’écrit dans un cadre en fin de fiche ; ni page créée, ni propriété, ni le reste du contenu', async () => {
+    const dir = tmp(), f = sheet(fake({ docs: { [S1]: doc() }, sessions: sess() }));
+    const r = res(); await syncFollowups(cfgR(), dir, f.deps, NOW, r, file(feat()));
+    expect(r).toMatchObject({ followed: 1, errors: [] });
+    expect(f.calls.some((c) => c === 'POST /pages' || c.startsWith('PATCH /pages') || c.startsWith('GET /databases'))).toBe(false);
+    expect(f.pages[REC]!.properties).toEqual({ 'État': 'En cours' });
+    const top = f.pages[REC]!.blocks.map((b) => `${b.type}:${b.text.slice(0, 30)}`);
+    expect(top).toEqual(['heading_2:Besoin initial', 'paragraph:Rappeler le week-end', `callout:${BOX_MARK}`]);
+    expect(box(f)).toEqual(['heading_3:En bref', 'bulleted_list_item:Session : Rappels', 'heading_3:Questions en attente', 'heading_3:Q1 — Le week-end ?', 'paragraph:réponse attendue']);
+    const fu = readFollowups(dir), page = fu.pages['record:' + REC]!;
+    expect(page).toMatchObject({ pageId: REC, url: 'https://www.notion.so/rec', title: 'HD-111111 — Rappels', sessions: [S1], at: NOW, before: E0, sig: 'a1' });
+    expect(readLinks(dir)[REC]).toMatchObject({ sessionId: S1, followup: true });
+    expect(followupBoard(fu)).toMatchObject({ on: true, records: true, sessions: { [S1]: { url: 'https://www.notion.so/rec', title: 'HD-111111 — Rappels' } } });
+  });
+  test('une entrée qui change est récrite en place, dans le même cadre ; rien quand rien ne bouge', async () => {
+    const dir = tmp(), docs: Record<string, unknown> = { [S1]: doc() }, f = sheet(fake({ docs, sessions: sess() }));
+    await syncFollowups(cfgR(), dir, f.deps, NOW, res(), file(feat()));
+    const boxId = readFollowups(dir).pages['record:' + REC]!.box, n = f.calls.length;
+    await syncFollowups(cfgR(), dir, f.deps, NOW + 300_000, res(), file(feat()));
+    expect(f.calls.length).toBe(n);
+    docs[S1] = doc({ sig: 'a2', sections: [doc().sections[0]!, { id: 'pending', title: 'Questions en attente', items: [item('q:Q1', 'p2', { t: 'h', text: 'Q1 — Le week-end ?' }, { t: 'p', text: 'relancée le 08/12' })] }] });
+    await syncFollowups(cfgR(), dir, f.deps, NOW + 600_000, res(), file(feat()));
+    expect(f.calls.slice(n).filter((c) => !c.startsWith('GET'))).toHaveLength(2);
+    expect(f.calls.slice(n).every((c) => /^PATCH \/blocks\/[\w-]+$/.test(c))).toBe(true);
+    expect(readFollowups(dir).pages['record:' + REC]!.box).toBe(boxId);
+    expect(box(f).at(-1)).toBe('paragraph:relancée le 08/12');
+  });
+  test('sans ticket, sans fiche, ou avec deux fiches : rien n’est écrit ; la page dit pourquoi quand le suivi a été demandé', async () => {
+    for (const [sessions, features, why] of [
+      [sess({ title: 'rappels', aidlc: undefined }), [feat()], 'la session ne nomme aucun ticket'],
+      [sess({ title: 'HD-222222 autre', aidlc: undefined }), [feat()], 'aucune fiche de fonctionnalité pour le ticket 222222'],
+      [sess({ aidlc: undefined }), [feat(), feat({ pageId: FB })], 'plusieurs fiches portent le ticket 111111'],
+    ] as const) {
+      const dir = tmp(), f = sheet(fake({ docs: { [S1]: doc() }, sessions: [...sessions] }));
+      await syncFollowups(cfgR(false), dir, f.deps, NOW, res(), file(...features)); wantFollowup(dir, S1, true, NOW);
+      const r = res(); await syncFollowups(cfgR(false), dir, f.deps, NOW, r, file(...features));
+      expect(r).toMatchObject({ followed: 0, errors: [] }); expect(f.writes()).toEqual([]);
+      expect(followupBoard(readFollowups(dir))!.sessions[S1]).toEqual({ url: '', title: '', at: 0, pending: true, note: why });
+    }
+    const dir = tmp(), f = sheet(fake({ docs: { [S1]: doc() }, sessions: sess({ title: 'rappels' }) }));     // suivie d'elle-même (AI-DLC) : rien n'est dit
+    await syncFollowups(cfgR(), dir, f.deps, NOW, res(), file(feat()));
+    expect(followupBoard(readFollowups(dir))!.sessions).toEqual({}); expect(f.writes()).toEqual([]);
+  });
+  test('fiche récrite d’un bloc : le cadre perdu est reposé à la passe suivante, sans doublon', async () => {
+    const dir = tmp(), docs: Record<string, unknown> = { [S1]: doc() }, f = sheet(fake({ docs, sessions: sess() }));
+    await syncFollowups(cfgR(), dir, f.deps, NOW, res(), file(feat()));
+    const old = f.pages[REC]!.blocks.pop()!; delete f.pages[old.id];                           // la session a récrit la fiche…
+    f.pages[REC]!.blocks.push({ id: 'aaaaaaaa-0000-0000-0000-000000000009', type: 'callout', text: `${BOX_MARK} — copie` });   // …en recopiant le cadre
+    docs[S1] = doc({ sig: 'a2', sections: [{ id: 'brief', title: 'En bref', items: [item('brief', 'b2', { t: 'li', text: 'Session : Rappels du samedi' })] }] });
+    const r = res(); await syncFollowups(cfgR(), dir, f.deps, NOW + 300_000, r, file(feat()));
+    expect(r.errors).toHaveLength(1); expect(readFollowups(dir).pages['record:' + REC]).toMatchObject({ sig: '', heads: {}, items: {} });
+    const r2 = res(); await syncFollowups(cfgR(), dir, f.deps, NOW + 600_000, r2, file(feat()));
+    expect(r2).toMatchObject({ followed: 1, errors: [] });
+    expect(f.pages[REC]!.blocks.filter((b) => b.type === 'callout')).toHaveLength(1);
+    expect(f.pages[REC]!.blocks.slice(0, 2).map((b) => b.text)).toEqual(['Besoin initial', 'Rappeler le week-end']);
+    expect(box(f)).toEqual(['heading_3:En bref', 'bulleted_list_item:Session : Rappels du samedi']);
+  });
+  test('recordEditedAt : notre écriture n’est la modification de personne', () => {
+    const page = { at: NOW, before: E0 };
+    expect(recordEditedAt(NOW - 40_000, page)).toBe(E0); expect(recordEditedAt(NOW + 60_000, page)).toBe(E0);
+    expect(recordEditedAt(NOW + 600_000, page)).toBe(NOW + 600_000); expect(recordEditedAt(E0, page)).toBe(E0);
+    expect(recordEditedAt(NOW, undefined)).toBe(NOW); expect(recordEditedAt(NOW, { at: 0 })).toBe(NOW);
+  });
+  test('la session reçoit quand même sa fiche, et l’écriture du veilleur ne lui est pas signalée comme une modification', async () => {
+    const dir = tmp(), docs: Record<string, unknown> = { [S1]: doc() }, f = sheet(fake({ docs, sessions: sess() })), c = cfgR();
+    await syncFollowups(c, dir, f.deps, NOW, res(), file(feat()));                              // le lien de suivi existe avant la remise
+    await trackFeatures(c, dir, f.deps, file(feat()), NOW, res());
+    expect(f.sent).toHaveLength(1); expect(f.sent[0]!.text).toContain('🧵 Fiche de fonctionnalité du ticket HD-111111');
+    const W = NOW + 600_000; docs[S1] = doc({ sig: 'a2' });
+    await syncFollowups(c, dir, f.deps, W, res(), file(feat()));
+    const r = res(); await trackFeatures(c, dir, f.deps, file(feat({ editedAt: W - 30_000 })), W + 300_000, r);
+    expect(f.sent).toHaveLength(1); expect(r.told).toBe(0);
+    const r2 = res(); await trackFeatures(c, dir, f.deps, file(feat({ editedAt: W + 1_200_000 })), W + 1_500_000, r2);   // quelqu'un d'autre, plus tard
+    expect(r2.told).toBe(1); expect(f.sent[1]!.text).toContain('a été modifiée');
   });
 });

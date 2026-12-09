@@ -96,7 +96,7 @@
 // - notion   : `{ "enabled": true, "me": "<id Notion>", "bases": [{ "id": "…", "label": "Tâches", "person": "Assigné",
 //              "todo": ["À faire"], "cwd": "C:\code\depot" }] }` — les tâches qui viennent de pages Notion, lues par
 //              notion-watcher.ts (state/notion-tasks) avec le jeton d'une intégration interne : un écran, et la page
-//              que tient chaque session sur sa fiche. `followup` (`{ "base": "…", "auto": true }`) : la base où le
+//              que tient chaque session sur sa fiche. `followup` (`{ "base": "…", "auto": true }`, ou `{ "records": true }` pour écrire dans la fiche de fonctionnalité du ticket) : la base où le
 //              veilleur tient la page de suivi d'une session (questions, décisions, plan), protégé. Une base
 //              `"feature": true, "ticket": "Ticket"` porte des fiches de fonctionnalité : une par ticket, tenue par
 //              les sessions de ce ticket (le motif de `tickets` les rapproche), jamais une tâche.

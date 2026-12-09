@@ -172,11 +172,12 @@
             "followup": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["base"],
-              "description": "Follow-up pages of sessions: a database where each followed session (or AI-DLC work) has a row, whose page the watcher writes and keeps up to date from the document the server composes — pending questions, decisions, plan, steps. It sends text of sessions to Notion: protected. The integration must be connected to the database, with the right to insert content.",
+              "anyOf": [{ "required": ["base"] }, { "required": ["records"], "properties": { "records": { "enum": [true] } } }],
+              "description": "Follow-up of sessions in Notion, written and kept up to date by the watcher from the document the server composes — pending questions, decisions, plan, steps. Either `base`: a database where each followed session (or AI-DLC work) gets a row and its page; or `records`: no page is created, the follow-up goes into the feature record of the session's ticket. It sends text of sessions to Notion: protected. The integration needs the right to insert content.",
               "properties": {
                 "base": { "type": "string", "minLength": 32, "maxLength": 400, "description": "The database of the follow-up pages: its id or its address." },
-                "auto": { "type": "boolean", "description": "A session that carries an AI-DLC work gets its page by itself. Without it, only the sessions asked for from the page." },
+                "auto": { "type": "boolean", "description": "A session that carries an AI-DLC work gets its follow-up by itself. Without it, only the sessions asked for from the page." },
+                "records": { "type": "boolean", "description": "Write the follow-up into the feature record of the session's ticket (a database marked `feature` in `bases`), inside a frame the watcher adds at the end of the record. Nothing else in the record is touched, no property is written, no record is created: a session without a ticket or without a record has no follow-up. `base`, `props` and `states` are then unused." },
                 "props": {
                   "type": "object",
                   "additionalProperties": false,
