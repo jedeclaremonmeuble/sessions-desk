@@ -46,6 +46,7 @@ import { isScope, isSha, relPathOk, Review, type ReviewOpt } from './review.ts';
 import { ownerRoot } from './review-turn.ts';
 import { sessionPlaces } from './review-places.ts';
 import { readPrFeedback } from './pr-feedback.ts';
+import { followupDoc, readQuestionnaires, type FollowupQuestion, type FollowupSession } from './followup.ts';
 import { reloadConfig, type Config } from './config.ts';
 import { channelEntries, checkConfig, editChannelList, editFolders, folderEntries, MAX_CHANNELS, openConfig, PROTECTED, saveConfig } from './config-edit.ts';
 import { readClaudeSettings, setClaudeSetting } from './claude-settings.ts';
@@ -116,7 +117,7 @@ export function vendorFile(path: string): [string, string] | null {
   return m ? [`vendor/monaco/${m[1]}`, m[2] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8'] : null;
 }
 const JSON_TYPE = 'application/json; charset=utf-8';
-export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/config/claude', '/api/config/channels', '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/notion-tasks', '/api/teams-mandates', '/api/teams-thread', '/api/teams-share', '/api/teams-pieces', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/transcript', '/api/prompt-history', '/api/indicators', '/api/find', '/api/sessions-table', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/mcp-host', '/api/config', '/config.schema.json']);
+export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/config/claude', '/api/config/channels', '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/notion-tasks', '/api/teams-mandates', '/api/teams-thread', '/api/teams-share', '/api/teams-pieces', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/followup', '/api/transcript', '/api/prompt-history', '/api/indicators', '/api/find', '/api/sessions-table', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/mcp-host', '/api/config', '/config.schema.json']);
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login', '/api/mcp-host/login']);
 /** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
 export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders', '/api/config/channels', '/api/config/claude', '/api/config/claude/set']);
@@ -732,6 +733,7 @@ export class Server {
         case '/api/review': case '/api/review/file': await this.#review(url, res, path === '/api/review/file'); return;
         case '/api/review/places': await this.#places(url, res); return;
         case '/api/pr-feedback': await this.#prFeedback(url, res); return;
+        case '/api/followup': await this.#followup(url, res); return;
         // Lectures du lanceur par une commande externe (ticket, cartes, diff de livraison : 20 à 60 s au plus) : hors de
         // la file — un ticket lent à lire ne retient ni les actions ni la boucle d'état. Module éteint : la file répond
         // 404, comme pour toute route d'un module absent.
@@ -1017,6 +1019,23 @@ export class Server {
       const fb = await readPrFeedback(pr);
       if (fb) json(res, 200, fb); else json(res, 400, { error: T('seules les pull requests GitHub sont lues', 'only GitHub pull requests are read') });
     } catch (e) { json(res, 500, { error: T(`retours illisibles : ${(e as Error).message}`, `feedback unreadable: ${(e as Error).message}`) }); }
+  }
+
+  /** `/api/followup?id=…` : le document de suivi de la session ouverte `id` (followup.ts), que le veilleur du module
+   *  `notion` recopie dans sa page. Lecture seule, hors de la file des actions : elle lit les questionnaires du plan
+   *  sur le disque. Composé depuis le dernier état publié — rien n'est recalculé ici — ; module éteint : 404. */
+  async #followup(url: URL, res: ServerResponse): Promise<void> {
+    if (!this.cfg.modules.notion) { json(res, 404, '{}'); return; }
+    const id = (url.searchParams.get('id') ?? '').trim().toLowerCase();
+    if (!GUID.test(id)) { json(res, 400, { error: T('identifiant de session invalide', 'invalid session id') }); return; }
+    type Published = { sessions?: FollowupSession[]; teams?: { validations?: Record<string, { items?: FollowupQuestion[] }> } | null };
+    let st = null as Published | null;
+    try { st = this.#state ? JSON.parse(this.#state.toString('utf8')) as Published : null; } catch { st = null; }
+    const s = st?.sessions?.find((x) => x.sessionId === id);
+    if (!s) { json(res, 404, { error: T('cette session n’est pas ouverte', 'this session is not open') }); return; }
+    try {
+      json(res, 200, followupDoc(s, st?.teams?.validations?.[id]?.items ?? [], s.aidlc ? await readQuestionnaires(s.aidlc) : []));
+    } catch (e) { json(res, 500, { error: T(`suivi illisible : ${(e as Error).message}`, `follow-up unreadable: ${(e as Error).message}`) }); }
   }
 
   /** Dossiers où chercher un fichier cité par la session `id` (files.ts) ; null si l'identifiant est invalide. */
