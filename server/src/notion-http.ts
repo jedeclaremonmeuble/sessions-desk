@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { T } from './i18n.ts';
-import { askDone, boardFile, linkPage, markSeen, moveLinks, notionId, parseNotionConfig, tasksView, unlinkPage, wantFollowup } from './notion-watcher.ts';
+import { askDone, askResume, boardFile, linkPage, markSeen, moveLinks, notionId, parseNotionConfig, tasksView, unlinkPage, wantFollowup } from './notion-watcher.ts';
 import type { Hold, WaitAlert } from './waits.ts';
 import { exists, fileStamp, isObjBody, nowMs, pget, psString, psTruthy, readJson } from './util.ts';
 
@@ -122,12 +122,20 @@ export class NotionHttp {
       const action = psString(pget(j, 'action')), pageId = notionId(psString(pget(j, 'pageId'))), sid = psString(pget(j, 'sessionId')), note = psString(pget(j, 'note')).slice(0, 2000), once = psTruthy(pget(j, 'once'));
       // Nouvelle session : dossier (parmi ceux proposés, comme /api/new) et modèle choisis dans la page ; vides : ceux de la base.
       const cwd = psString(pget(j, 'cwd')).replace(/\\+$/, ''), model = psString(pget(j, 'model')).trim();
-      const dirOk = action !== 'attach' || sid !== 'new' || !cwd ? null : (await this.#c.folders()).find((f) => f.path.toLowerCase() === cwd.toLowerCase()) ?? false;
+      const fresh = action === 'resume' || (action === 'attach' && sid === 'new');
+      const dirOk = !fresh || !cwd ? null : (await this.#c.folders()).find((f) => f.path.toLowerCase() === cwd.toLowerCase()) ?? false;
       let err: string | null = T('demande invalide', 'invalid request');
       if (dirOk === false) err = T('dossier non proposé', 'folder not offered');
       else if (pageId) {
         if (action === 'detach') err = unlinkPage(this.#dir(), pageId, nowMs());
         else if (action === 'done') err = askDone(this.#dir(), pageId, nowMs());                // « Fait » : écrit par la prochaine passe du veilleur
+        else if (action === 'resume') {            // « Reprendre » une fiche de fonctionnalité : une session neuve, ouverte par le veilleur
+          const conf = parseNotionConfig((readJson(this.#c.configFile) as { modules?: { notion?: unknown } } | undefined)?.modules?.notion);
+          const f = (tasksView(this.#dir()).features ?? []).find((x) => x.pageId === pageId), known = f ? conf.bases.find((b) => b.id === f.base) : undefined;
+          err = !f ? T('fiche inconnue du veilleur', 'record unknown to the watcher')
+            : dirOk || known?.cwd ? askResume(this.#dir(), pageId, randomUUID(), nowMs(), { ...(dirOk ? { cwd: dirOk.path } : {}), ...(model ? { model } : {}) })
+            : T('aucun dossier pour la session : en choisir un, ou donner `cwd` à la base dans modules.notion', 'no folder for the session: pick one, or give the base a `cwd` in modules.notion');
+        }
         else if (action === 'attach' && sid === 'new') {
           // Sans dossier choisi, la base de la page doit en donner un : sinon la session ne s'ouvrirait jamais.
           const conf = parseNotionConfig((readJson(this.#c.configFile) as { modules?: { notion?: unknown } } | undefined)?.modules?.notion);
@@ -138,7 +146,7 @@ export class NotionHttp {
         else if (action === 'attach' && /^[\w-]{1,80}$/.test(sid)) err = linkPage(this.#dir(), pageId, sid, nowMs(), { ...(note ? { note } : {}), ...(once ? { once } : {}) });
       }
       // Une passe tout de suite : la session reçoit la page sans attendre la tâche planifiée.
-      if (!err && (action === 'attach' || action === 'done')) this.#pass();
+      if (!err && (action === 'attach' || action === 'done' || action === 'resume')) this.#pass();
       body = JSON.stringify({ error: err });
       break;
     }

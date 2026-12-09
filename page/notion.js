@@ -172,7 +172,8 @@ function renderNotion() {
     const shared = notionSharedCount(feats), h = el('div', 'chead', T('Fonctionnalités', 'Features') + ' · ' + feats.length);
     h.append(el('span', 'tx', T('une fiche par ticket, tenue par les sessions de ce ticket' + (shared ? ' · ' + shared + ' tenue(s) par plusieurs sessions' : ''), 'one record per ticket, held by the sessions of that ticket' + (shared ? ' · ' + shared + ' held by several sessions' : ''))));
     box.append(h);
-    for (const f of feats) box.append(notionFeatureRow(f, bySession));
+    const openIds = new Set(allItems().filter(i => i.kind === 'open' && i.sessionId).map(i => i.sessionId));
+    for (const f of notionFeatureOrder(feats, openIds)) box.append(notionFeatureRow(f, bySession));
   }
   main.append(box); main.scrollTop = keep;
 }
@@ -224,6 +225,23 @@ function notionHolderChip(h, bySession) {
   t.title = T('Session qui a tenu cette fiche et n’est plus listée', 'A session that held this record and is no longer listed');
   return t;
 }
+// L'ordre des fiches à l'écran : d'abord celles qu'aucune session OUVERTE ne tient (elles sont à reprendre), puis
+// les autres ; dans chaque groupe, la plus récemment modifiée d'abord. `open` : les sessions ouvertes, par id. Pure.
+function notionFeatureOrder(features, open) {
+  const held = f => (f && Array.isArray(f.holders) ? f.holders : []).some(h => h && open.has(h.sessionId));
+  return (features || []).slice().sort((a, b) => (held(a) ? 1 : 0) - (held(b) ? 1 : 0) || (b.editedAt || 0) - (a.editedAt || 0));
+}
+// « Reprendre » : une session neuve s'ouvre sur la fiche, dans le dossier choisi (vide : celui de la base). Les
+// sessions qui tiennent déjà la fiche la gardent.
+function notionResumeBox(f) {
+  const box = el('div', 'cpick'), cwd = el('select', 'cwd'), go = el('button', null, T('Ouvrir la session', 'Open the session')), no = el('button', null, T('Annuler', 'Cancel'));
+  notionFillFolders(cwd);
+  go.onclick = () => { notionCwd = cwd.value; localStorage.setItem('cc.notioncwd', notionCwd);
+    notionPost('/api/notion-link', { pageId: f.pageId, action: 'resume', ...(cwd.value ? { cwd: cwd.value } : {}) }, T('une nouvelle session s’ouvre sur cette fiche', 'a new session is opening on this record')); };
+  no.onclick = () => { notionPicking = null; renderNotion(); };
+  box.append(cwd, go, no);
+  return box;
+}
 function notionFeatureRow(f, bySession) {
   const row = el('div', 'crow g-ok'), t = el('div', 'ct');
   t.append(withLogo(notionA(f, '🧵 ' + f.title + (notionUrl(f.url) ? ' ↗' : '')), 'notion'));
@@ -233,7 +251,18 @@ function notionFeatureRow(f, bySession) {
   else if (!f.ticket) s.append(el('span', 'tag', T('sans ticket : aucune session ne s’y rattache', 'no ticket: no session is matched to it')));
   for (const h of f.holders || []) s.append(notionHolderChip(h, bySession));
   if (!f.dup && f.ticket && !(f.holders || []).length) s.append(el('span', 'tag', T('aucune session pour l’instant', 'no session yet')));
+  if (f.resume) {
+    const r = el('span', 'tag' + (f.resume.error ? ' toreply' : ''), f.resume.error ? T('reprise non ouverte : ', 'resume not opened: ') + f.resume.error : T('reprise demandée : la session s’ouvre', 'resume requested: the session is opening'));
+    s.append(r);
+  }
+  if (canWrite && (!f.resume || f.resume.error)) {
+    const b = el('button', null, T('Reprendre', 'Resume'));
+    b.title = T('Ouvre une session neuve avec la fiche pour premier message : elle dit où en sont les lots. Les sessions qui tiennent déjà la fiche la gardent', 'Opens a fresh session with the record as its first message: it says where the lots stand. Sessions already holding the record keep it');
+    b.onclick = () => notionPick('f:' + f.pageId);
+    s.append(b);
+  }
   row.append(s);
+  if (notionPicking === 'f:' + f.pageId) row.append(notionResumeBox(f));
   return row;
 }
 // Sessions par identifiant (la première de chaque : une session, pas un run du lanceur). Pure.
