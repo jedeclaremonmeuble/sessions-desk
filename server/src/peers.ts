@@ -151,7 +151,9 @@ export function peerHost(state: unknown, ids: Set<string>, now: number): Record<
   const chats = t ? chatCounts(t.conversations) : null;
   if (t) out.teams = { enabled: t.enabled, reminders: t.reminders, ...(obj(t.hub) ? { hub: t.hub } : {}), ...(chats ? { conversations: chats } : {}), ...(Array.isArray(t.digests) ? { digests: t.digests } : {}), sessions: own(t.sessions, ids), inbound: own(t.inbound, ids), ...(obj(t.replies) ? { replies: own(t.replies, ids) } : {}), validations: own(t.validations, ids), ...(obj(t.mandates) ? { mandates: t.mandates } : {}), ...(obj(t.ownMandates) ? { ownMandates: own(t.ownMandates, ids) } : {}), ...(obj(t.rooms) ? { rooms: own(t.rooms, ids) } : {}) };
   const nt = obj(st.notion);   // pages Notion tenues par ses sessions (module « notion ») ; absent d'un pair plus ancien
-  if (nt) out.notion = { enabled: nt.enabled, connected: nt.connected, sessions: own(nt.sessions, ids) };
+  // Ses fiches de fonctionnalité : celles que tient une de ses sessions listées ici, avec ces seules sessions.
+  const feats = nt && Array.isArray(nt.features) ? nt.features.map((f) => { const o = obj(f), h = o && Array.isArray(o.holders) ? o.holders.filter((x) => { const id = obj(x)?.sessionId; return typeof id === 'string' && ids.has(id); }) : []; return o && h.length ? { ...o, holders: h } : null; }).filter((f) => !!f) : [];
+  if (nt) out.notion = { enabled: nt.enabled, connected: nt.connected, sessions: own(nt.sessions, ids), ...(feats.length ? { features: feats } : {}) };
   out.autoClose = own(st.autoClose, ids);
   if (obj(st.relaunchLater)) out.relaunchLater = own(st.relaunchLater, ids);   // absent d'un pair plus ancien
   if (obj(st.snoozed)) out.snoozed = own(st.snoozed, ids);                      // idem
