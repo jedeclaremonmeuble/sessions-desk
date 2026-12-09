@@ -534,7 +534,8 @@ main > .histframe .htable { border:none; }
 .htable th { position:sticky; top:0; background:var(--card); z-index:1; }
 .htable .hsort { background:none; border:none; padding:0; font:inherit; color:inherit; cursor:pointer; } .htable .hsort:hover, .htable .hsort.on { color:var(--ink); }
 .htable .hdot { width:14px; padding-right:0; } .htable .hdot .dot { margin-top:5px; }
-.htable tr.hrow.go { cursor:pointer; } .htable tr.hrow.go:hover td { background:var(--sel); }
+/* Ligne de tableau : .htr, pas .hrow — .hrow est la ligne des tags du bandeau (display:flex), qui cassait les lignes en blocs. */
+.htable tr.htr.go { cursor:pointer; } .htable tr.htr.go:hover td { background:var(--sel); }
 .htable .hname { white-space:normal; min-width:24ch; max-width:60ch; } .htable .ht { font-weight:600; overflow-wrap:anywhere; }
 .htable tr.closed .ht { font-weight:500; }
 .htable .hc { color:var(--mute); font-size:calc(12px * var(--subk, 1)); overflow-wrap:anywhere; }
