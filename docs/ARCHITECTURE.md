@@ -1088,6 +1088,17 @@ the actions on one line when the area is wide. When they do not fit — a long t
 to a second line (class `two`, the layout of narrower areas) instead of letting it be clipped; `stickTwo` (pure) decides,
 with some slack so that the line does not flip at each tick.
 
+**The header stays two lines high.** Outside the phone layout the row of tags, pull request, ticket and "details"
+(`.hrow`) lives in the sticky header too (class `hin`), on one line: the second line when the header is on one, after
+the state on the second line otherwise (`.sl2` holds both). `fitTags` hides the tags that do not fit behind "+N"
+(`tagsKept`, pure, says how many stay); when the state itself no longer fits beside the row, the row takes a third
+line (class `wrap2`). "details" (`cc.headmore`) unfolds everything: every tag, the other pull requests (counted on
+the link while folded), the full line saying where the session comes from — folded, a pill says it (`originPill`) —
+and the path, pid and id. On the phone the row stays in `#head`, which scrolls. The options of the conversation
+(`.convbar`) sit on the line of the view tabs, and the verb and timer of a working turn go to the title of the
+"Running" block under the conversation (`#clivebusy`) when it shows, instead of a line of their own above the reply
+box (`#cbusy`).
+
 **An answered card no run followed.** The stage alone would keep saying "your turn — decide what comes next" after
 the user has decided on a card. `decisionTodo` (pure) reads the latest answered card and what followed it
 (`afterDecision`): under an hour with no run, the launcher has not read it yet (`pending` — no "your turn", in the

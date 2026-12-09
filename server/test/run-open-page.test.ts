@@ -15,6 +15,7 @@ function cut<T>(name: string, sig: string): T {
 }
 const runOpenStep = cut<(w: object | null, sessions: object[] | null, where: string | null, now: number) => string>('runOpenStep', 'w, sessions, where, now');
 const stickTwo = cut<(need: number, room: number, was: boolean) => boolean>('stickTwo', 'need, room, was');
+const tagsKept = cut<(widths: number[], gap: number, more: number, room: number) => number>('tagsKept', 'widths, gap, more, room');
 
 const SID = '11111111-1111-1111-1111-111111111111', OTHER = '22222222-2222-2222-2222-222222222222';
 const w = { sid: SID, from: 'sel:hd:111111', until: 100_000 };
@@ -60,5 +61,21 @@ describe('bandeau du détail : une ligne ou deux', () => {
     expect(stickTwo(1260, 1300, true)).toBe(true);
     expect(stickTwo(1260, 1300, false)).toBe(false);
     expect(stickTwo(1240, 1300, true)).toBe(false);
+  });
+});
+
+describe('tags de l’en-tête sur une ligne', () => {
+  test('tout tient : tous gardés, sans « +N »', () => {
+    expect(tagsKept([50, 60, 70], 4, 30, 188)).toBe(3);
+    expect(tagsKept([], 4, 30, 0)).toBe(0);
+  });
+  test('ne tient pas : on garde ceux de gauche, avec la place de « +N »', () => {
+    expect(tagsKept([50, 60, 70], 4, 30, 187)).toBe(2);   // 50 + 4 + 60 + 4 + 30 = 148
+    expect(tagsKept([50, 60, 70], 4, 30, 147)).toBe(1);   // 50 + 4 + 30 = 84
+    expect(tagsKept([50, 60, 70], 4, 30, 84)).toBe(1);
+  });
+  test('pas même un tag : « +N » seul', () => {
+    expect(tagsKept([50, 60, 70], 4, 30, 83)).toBe(0);
+    expect(tagsKept([50], 4, 30, 10)).toBe(0);
   });
 });

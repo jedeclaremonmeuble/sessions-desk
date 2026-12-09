@@ -299,18 +299,40 @@ main { --paneh:max(320px, calc(100vh - 250px)); }
 .ampop button:hover:not(:disabled) { background:var(--line); } .ampop button.primary { color:var(--ink); font-weight:600; }   /* action principale rangée dans le menu (écran étroit) */
 /* En-tête condensé : tags, PR et « détails » sur une ligne ; chemin, pid, identifiant, version et dernier commit
    repliés tant que « détails » n'est pas ouvert (cc.headmore). */
-#head .hrow { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; margin-top:4px; } #head .hrow .dtags { margin-top:0; }
+.hrow { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; margin-top:4px; } .hrow .dtags { margin-top:0; }
 .clogo { height:1.1em; width:auto; vertical-align:-0.2em; margin-right:0.3em; } span.clogo { margin-right:0; }
-#head .hpr, #head .hreq, #head .hroom { font-size:calc(12px * var(--subk, 1)); }#head .hmore { font-size:calc(12px * var(--subk, 1)); color:var(--mute); text-decoration:none; } #head .hmore:hover { color:var(--ink); }
+.hrow :is(.hpr, .hreq, .hroom, .horig) { font-size:calc(12px * var(--subk, 1)); } .hrow .hmore { font-size:calc(12px * var(--subk, 1)); color:var(--mute); text-decoration:none; white-space:nowrap; } .hrow .hmore:hover { color:var(--ink); }
+/* Pastille d'origine (sujet détaché, reprise) : le nom de la session d'où elle vient, coupé ; la ligne entière
+   (.handoff .hl.in) ne s'affiche qu'avec « détails ». */
+.hrow .horig { max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:0 8px; border:1px solid var(--line); border-radius:999px; color:var(--mute); text-decoration:none; } .hrow .horig:hover { color:var(--ink); border-color:var(--mute); }
+#head:not(.more) .handoff .hl.in, #head:not(.more) .handoff.onlyin { display:none; }
 #head:not(.more) .dmeta, #head:not(.more) .gitbox .gl2, #head:not(.more) .envbox .gl2 { display:none; } #head .gitbox, #head .envbox { margin-top:4px; }
 /* Une seule ligne quand la zone est large. Plus étroite : le nom et les actions sur la première ligne, l'état sur
    toute la deuxième, plutôt que de tronquer le nom et de perdre les tokens ; le nom reste complet au survol. */
 #dstick .dtitle { flex:0 1 auto; min-width:0; margin:0; font-size:18px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #dstick .sline { flex:0 3 auto; min-width:0; overflow:hidden; display:flex; align-items:center; gap:6px; white-space:nowrap; }
-@container (max-width: 1200px) { #dstick { flex-wrap:wrap; } #dstick #dacts { order:1; } #dstick .sline { order:2; flex:1 1 100%; } }
+@container (max-width: 1200px) { #dstick { flex-wrap:wrap; --stk2:1; } #dstick .dtitle { flex:1 1 0; } #dstick #dacts { order:1; } #dstick .sline { order:2; flex:1 1 100%; } }
 /* Zone large où tout ne tient pas sur une ligne (titre long) : même mise en page, posée par la page (fitStick). Le nom
    part d'une largeur nulle et prend la place libre : les actions restent sur sa ligne. */
 #dstick.two { flex-wrap:wrap; } #dstick.two .dtitle { flex:1 1 0; } #dstick.two #dacts { order:1; } #dstick.two .sline { order:2; flex:1 1 100%; }
+/* Zone large : la ligne des tags (.hrow) est dans le bandeau (.hin, posé par renderDetail), sur UNE ligne — fitTags
+   replie derrière « +N » les tags qui dépassent. Bandeau sur une ligne : elle fait la deuxième. Bandeau sur deux
+   lignes (.two, ou zone de 1200 px au plus) : elle suit l'état sur la deuxième (.sl2 les réunit) ; si l'état n'y
+   tient plus, elle passe sur une troisième (.wrap2). « détails » ouvert (.more) : elle se replie librement, tout
+   est montré. Téléphone : pas de .hin, .sl2 ne fait pas de boîte et rien ne change. */
+.sl2 { display:contents; }
+#dstick.hin { flex-wrap:wrap; }
+#dstick.hin .hrow { order:3; flex:1 1 100%; min-width:0; margin:0; }
+#dstick.hin:not(.more) .hrow { flex-wrap:nowrap; overflow:hidden; } #dstick.hin:not(.more) .hrow > * { flex:none; }
+#dstick.hin:not(.more) .hrow > .dtags { flex:0 1 auto; min-width:0; flex-wrap:nowrap; overflow:hidden; } #dstick.hin:not(.more) .dtags > * { flex:none; margin-left:0; }
+.dtags > .tmore { padding:0 7px; border:1px dashed var(--line); border-radius:999px; color:var(--mute); font-size:calc(11px * var(--subk, 1)); text-decoration:none; white-space:nowrap; } .dtags > .tmore:hover { color:var(--ink); border-color:var(--mute); }
+#dstick.hin.two .sl2 { display:flex; align-items:center; gap:4px 14px; order:2; flex:1 1 100%; min-width:0; }
+#dstick.hin.two .sl2 > .sline { flex:0 1 auto; } #dstick.hin.two .sl2 > .hrow { flex:1 1000 auto; }   /* les tags cèdent la place avant l'état */
+@container (max-width: 1200px) {
+  #dstick.hin .sl2 { display:flex; align-items:center; gap:4px 14px; order:2; flex:1 1 100%; min-width:0; }
+  #dstick.hin .sl2 > .sline { flex:0 1 auto; } #dstick.hin .sl2 > .hrow { flex:1 1000 auto; }
+}
+#dstick.hin:is(.more, .wrap2) .sl2 { flex-wrap:wrap; } #dstick.hin:is(.more, .wrap2) .sl2 > .hrow { flex:1 1 100%; }
 .hpeer { flex:0 0 auto; white-space:nowrap; padding:1px 8px; border:1px solid var(--busy); border-radius:999px; color:var(--busy); font-size:calc(12px * var(--subk, 1)); font-weight:600; text-decoration:none; cursor:help; } a.hpeer { cursor:pointer; } a.hpeer:hover { background:color-mix(in srgb, var(--busy) 14%, transparent); }
 .hcwd { flex:0 0 auto; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--mute); font-size:calc(12px * var(--subk, 1)); }
 .dtitle { font-size:20px; font-weight:600; margin:0 0 4px; overflow-wrap:anywhere; }
@@ -770,7 +792,11 @@ button.userow { cursor:pointer; } button.userow:hover .ut { text-decoration:unde
 .qcard .qbar { height:7px; margin-bottom:10px; }
 .qcard dl { display:grid; grid-template-columns:auto minmax(0, 1fr); gap:3px 12px; margin:0; font-size:calc(12px * var(--subk, 1)); } .qcard dt { color:var(--mute); } .qcard dd { margin:0; font-variant-numeric:tabular-nums; }
 /* Conversation complète (transcript) : alternative à l'écran du terminal, qui ne garde que son tampon. */
-h2.viewtabs { display:flex; flex-wrap:wrap; gap:4px; } .viewtabs .vtab { font:inherit; text-transform:inherit; letter-spacing:inherit; padding:2px 10px; color:var(--mute); }
+h2.viewtabs { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
+/* Zone large : les options de la conversation (outils, étapes, ↓ fin, compte) sur la ligne des onglets ; le compte
+   prend la place qui reste, coupé, entier au survol. */
+.viewtabs > .convbar { flex:1 1 0; min-width:0; margin:0 0 0 10px; text-transform:none; letter-spacing:0; font-weight:400; white-space:nowrap; overflow:hidden; } .convbar[hidden] { display:none; }
+.viewtabs > .convbar > * { flex:none; } .viewtabs > .convbar > #convstat { flex:1 1 0; min-width:0; overflow:hidden; text-overflow:ellipsis; } .viewtabs .vtab { font:inherit; text-transform:inherit; letter-spacing:inherit; padding:2px 10px; color:var(--mute); }
 .viewtabs .vtab.on { color:var(--ink); border-color:var(--ink); }
 .viewtabs .ptoggle { margin-left:auto; font:inherit; text-transform:none; letter-spacing:0; padding:2px 10px; color:var(--mute); }
 .viewtabs .ptoggle.shown { color:var(--ink); }
@@ -802,6 +828,8 @@ main:has(> #compose) { display:flex; flex-direction:column; } main:has(> #compos
 .convagents.cards { max-height:min(24em, 45vh); }
 .convlive .cm.tool { padding:0 0 0 14px; margin-top:3px; } .cm.toolsum .cm.tool { padding:1px 0 1px 14px; }
 .convagents .cah { display:flex; align-items:center; gap:4px; } .convagents .cah .tx { flex:1; }
+/* Verbe et chrono du tour, au bout de la ligne « En cours » (à la place de la ligne au-dessus de la zone de réponse). */
+#clivebusy { display:inline-flex; align-items:center; gap:6px; margin-left:auto; padding-left:12px; white-space:nowrap; } #clivebusy[hidden], #clivebusy .dot { display:none; }
 .convagents .casw { margin-left:auto; font-size:inherit; padding:0 8px; background:none; border:1px solid var(--line); border-radius:6px; color:var(--mute); cursor:pointer; } .convagents .casw:hover { color:var(--ink); border-color:var(--busy); }
 .convagents .cagrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:6px; margin-top:6px; }
 .convagents .cac { min-width:0; padding:4px 8px; border:1px solid var(--line); border-radius:6px; background:var(--card); }
@@ -990,7 +1018,7 @@ body.filewin #app, body.filewin #offline { display:none; }
      cours sur deux lignes au plus, qui défilent. */
   h2.viewtabs { margin:6px 0 6px; }
   .convbar { flex-wrap:nowrap; gap:8px; margin-bottom:4px; } .convbar > label { white-space:nowrap; } #convstat { display:none; } .convbar > button.quick { margin-left:auto; }
-  #compose .cbusy { display:none; }
+  #compose .cbusy, #clivebusy { display:none; }
   .convagents, .convagents.cards { max-height:5.6em; padding:4px 8px; }
   /* Onglets de vue sur une ligne. */
   h2.viewtabs { flex-wrap:nowrap; margin:12px 0 8px; text-transform:none; letter-spacing:0; font-size:14px; } .viewtabs .vtab, .viewtabs .ptoggle { white-space:nowrap; padding:2px 12px; }
