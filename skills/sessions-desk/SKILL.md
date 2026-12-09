@@ -20,6 +20,7 @@ node "$HOME/.claude/skills/sessions-desk/sd.ts" <command>
 | `wait <session> [<session>…] [--all] [--until idle\|blocked\|any] [--timeout <s>]` | Waits until the session stops working; prints its state. With several sessions: returns once one of them is done (all of them with `--all`) and prints one line per session. |
 | `ask <session> <message…> [--timeout <s>] [--reopen]` | Sends, waits for the session's turn to end, prints its reply. |
 | `new <folder> <message…> [--name <title>] [--branch <name>] [--model <model>] [--report] [--delegated] [--plan]` | Starts a new session in a folder, on that first message; prints its id once it is listed. `--report`: its reply is typed into your session when its turn ends. `--delegated`: started on your own initiative, under your delegation mandate (implies `--report`). `--plan`: it starts in plan mode — it proposes a plan, then waits in its dialog for the user's approval, which only the user gives. Use it only when the user asks for a plan first. |
+| `close <session>` | Closes an idle session of this machine, the way the page does. Refuses a working or blocked one. |
 | `delegation` | Your delegation mandate: how many child sessions you may still start on your own. |
 
 `<session>` is the start of its id (as `list` prints it), its pid, or a piece of its title when only one session
@@ -38,6 +39,11 @@ Exit codes: `0` done · `1` refused or error · `2` bad command · `3` timed out
 - **On another machine**, paths and branches are that machine's: say so in your message when it matters. A machine that
   does not answer is named by `list`; its sessions cannot be reached until it is back. `new`, closed sessions and
   `--reopen` work on this machine only. A message you receive signed `(id@machine)` is answered with `send id@machine`.
+- **Close a session only when the user named it and asked for it.** Read its last reply first (`read`) and tell the
+  user what it was doing: a session that looks unused may hold work. `close` only closes an idle session of this
+  machine, never your own, and never forces: when it refuses (the session works, waits on a dialog, or would lose a
+  scheduled task), say why and stop — closing it anyway is the user's gesture, on the page. Its conversation stays
+  readable and can be reopened.
 - **A closed session is not reopened for you.** `list` shows open sessions only. When the session you name is
   closed, `read` still prints its last reply, and `send` or `ask` stop and name it. Add `--reopen` only when it
   is the session the user pointed at: it opens a new terminal tab on that conversation, waits until it is ready
