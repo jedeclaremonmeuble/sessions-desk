@@ -599,7 +599,8 @@ lists the few exceptions with their reason. The launcher's alerts (`launcher.ts`
   `driver-protocol.test.ts` or `driver-console.test.ts`.
 - `--fake-console` turns the driver into a **test console**: a fake session the tests type into and read from. It
   ends by itself after `--ttl` seconds, and as soon as the process named by `--parent` is gone: the demo names
-  itself, so that it leaves no console behind however it is stopped.
+  itself, so that it leaves no console behind however it is stopped. For the same reason the demo starts
+  `scripts/demo-watch.ts`, detached: once the demo is gone it stops the demo's server and removes its folder.
 
 ### The tmux driver (macOS, Linux)
 
