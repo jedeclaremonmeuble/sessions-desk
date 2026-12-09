@@ -3,7 +3,7 @@
 - **Sans ticket.** Origine : un besoin est souvent traité par plusieurs sessions, sur plusieurs jours, en lots qui
   s'ajoutent en cours de route. Rien ne garde aujourd'hui ce qui ne change pas d'une session à l'autre : le besoin de
   départ, les lots et leur état, les idées écartées, les questions restées ouvertes.
-- Date : 09/12/2026. **Lot 0 en place et lot 1 codé le 09/12/2026** ; les lots 2 à 4 ne sont pas codés.
+- Date : 09/12/2026. **Lot 0 en place, lots 1 et 2 codés le 09/12/2026** ; les lots 3 et 4 ne sont pas codés.
 - Voisins : le cadrage du connecteur Notion (même dossier), dont celui-ci est la suite ; `docs/ARCHITECTURE.md`
   (lignes « Tasks from Notion pages », « Tickets », et le paragraphe sur la liste de tâches d'une session) ;
   `server/src/notion-watcher.ts`, `server/src/tasks.ts`, `server/src/tickets.ts`.
@@ -133,7 +133,16 @@ Apporte seul : la page montre la fiche à côté de chaque session du ticket, pa
 - Recette : une fiche dont la propriété porte un ticket ; deux sessions sur ce ticket la montrent toutes les deux ;
   une session fermée reste dans l'histoire de la fiche.
 
-### Lot 2 — une session qui s'ouvre reçoit la fiche
+### Lot 2 — une session qui s'ouvre reçoit la fiche (codé le 09/12/2026)
+
+Écarts à ce qui suit, décidés en codant :
+
+- **Pas de premier message depuis le lanceur.** Une session ouverte par le lanceur reçoit la fiche comme les autres,
+  à son premier repos : le lanceur compose son premier message sans rien savoir de Notion, et le veilleur passe
+  toutes les cinq minutes. Avant ce premier repos, c'est la règle du lot 0 qui fait lire la fiche.
+- **Une fiche déjà confiée à la main à la session n'est pas renvoyée** : elle l'a reçue par le chemin d'une page
+  confiée.
+- **À l'allumage, les sessions déjà ouvertes la reçoivent aussi**, une fois chacune.
 
 - Une session dont le ticket vient d'être reconnu, et qui n'a pas encore reçu la fiche, la reçoit quand elle est au
   repos : un message d'une ligne qui la nomme (`pagePrompt`, avec la consigne de la lire et de la tenir à jour).

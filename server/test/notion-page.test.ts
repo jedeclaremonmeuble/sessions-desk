@@ -9,9 +9,10 @@ const js = readFileSync(join(import.meta.dirname, '..', '..', 'page', 'notion.js
 const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 const line = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{.*\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 type Page = { pageId?: string; title?: string; url?: string; status?: string; base?: string; baseLabel?: string; people?: string[]; editedAt?: number; gone?: boolean; rank?: string };
-const page = new Function(`const T = (fr) => fr; const ago = (ms) => Math.round(ms / 60000) + ' min';${cut('notionGroups')}${cut('notionCommentText')}${cut('notionFacts')}${line('notionUrl')}${cut('notionPagesOf')}${cut('notionHeadText')}${cut('notionPageRef')}${cut('followupView')}${cut('notionFeatureOf')}${cut('notionOtherHolders')}${cut('notionSharedCount')}${cut('notionFeatureFacts')}; return { notionFeatureOf, notionOtherHolders, notionSharedCount, notionFeatureFacts, notionGroups, notionFacts, notionUrl, notionPagesOf, notionHeadText, notionPageRef, notionCommentText, followupView };`)() as {
+const page = new Function(`const T = (fr) => fr; const ago = (ms) => Math.round(ms / 60000) + ' min';${cut('notionGroups')}${cut('notionCommentText')}${cut('notionFacts')}${line('notionUrl')}${cut('notionPagesOf')}${cut('notionHeadText')}${cut('notionPageRef')}${cut('followupView')}${cut('notionFeatureOf')}${cut('notionOtherHolders')}${cut('notionOwnHolder')}${cut('notionSharedCount')}${cut('notionFeatureFacts')}; return { notionFeatureOf, notionOtherHolders, notionOwnHolder, notionSharedCount, notionFeatureFacts, notionGroups, notionFacts, notionUrl, notionPagesOf, notionHeadText, notionPageRef, notionCommentText, followupView };`)() as {
   notionFeatureOf: (it: unknown, host: unknown) => Fiche | null;
   notionOtherHolders: (f: Fiche | null, sessionId: string) => { sessionId: string }[];
+  notionOwnHolder: (f: Fiche | null, sessionId: string) => { sessionId: string; toldAt?: number } | null;
   notionSharedCount: (features: unknown) => number;
   notionFeatureFacts: (f: Fiche, now: number) => string;
   followupView: (it: unknown, host: unknown) => { state: string; url?: string; title?: string; at?: number; error?: string } | null;
@@ -96,6 +97,8 @@ describe('fiche de fonctionnalité', () => {
     expect(page.notionOtherHolders(f2, 's3')).toEqual([]);
     expect(page.notionOtherHolders(null, 's1')).toEqual([]);
     expect(page.notionSharedCount([f1, f2])).toBe(1);
+    expect(page.notionOwnHolder(f1, 's1')).toMatchObject({ sessionId: 's1', last: 10 });
+    expect(page.notionOwnHolder(f1, 's9')).toBeNull(); expect(page.notionOwnHolder(null, 's1')).toBeNull();
     expect(page.notionSharedCount(null)).toBe(0);
   });
   test('en une ligne : ticket, état, personnes, dernière modification', () => {
