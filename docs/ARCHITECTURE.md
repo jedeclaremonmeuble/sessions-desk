@@ -1014,7 +1014,11 @@ them, for the colour (known, or refused by a closed list), the ghost text and Ta
 needs its `c` updated**; a wrong `cx` would flag a valid argument. `promptMarks` takes `refs` — the tickets
 connector (`data.tickets`) and the GitHub repository of the session's pull request (`prBase`, pure) — to mark a
 ticket reference and `#123`; `markUrl` (pure) gives the address a passage opens. The layer takes no pointer event:
-the box's own Ctrl+click reads the caret it just placed to find the passage. Font and padding are copied from the box (`fit`), so **no
+the box's own Ctrl+click reads the caret it just placed to find the passage. `sendNote` (pure) mirrors `submitLine`
+(`actions.ts`) to say, in the corner of the box (`.pnote`), the length of the line the server will type and the
+line breaks it flattens; a context gives `sent` when attachments add to the text, `max: 0` for a box that is not
+typed into a session. **A change to `submitLine` or to the 4,000 limit of `send` needs `sendNote` / `SEND_MAX`
+updated**; a test compares the two lengths. Font and padding are copied from the box (`fit`), so **no
 rule of `.phl` may change the width of a letter** (no bold, no padding on a span), or the caret drifts from the
 text. The layer follows `box.value = …` itself (a `value` property on the element), since many places write the
 box without an event. The wrapper takes the box's place in its row: flex rules of the box go on `.pwrap`, and
