@@ -1925,7 +1925,7 @@ function hostBlock(it) {
 // cours se lit en haut. Serveur : memories.ts (`/api/memories`, `/api/memory-file`), lu ici et, par le relais, sur
 // chaque poste joignable (`/api/peer/<poste>/memories`). Lecture seule : rien ne s'écrit ni ne se supprime d'ici.
 // Filtres retenus dans ce navigateur (sd.mem). Un clic sur une ligne déplie le texte du fichier. Deux présentations :
-// par projet (memGroups : un bloc par projet, tous postes confondus, ce qui est en cours d'abord) ou le tableau par date.
+// par projet (memGroups : un bloc par dépôt git, tous postes confondus, ce qui est en cours d'abord) ou le tableau par date.
 const MEM_DEFAULT = { q: '', type: '', machine: '', project: '', days: 0, view: 'projects' };   // view : 'projects' (synthèse par projet) ou 'table'
 const MEM_SHOWN = 300;
 let memMode = false, memSrc = null, memSeq = 0, memTimer = null, memTyping = null, memOpen = '';
@@ -1937,7 +1937,7 @@ function memTypeLabel(t) {
 }
 // Ce que chaque poste a rendu → le tableau. PURE (testée par server/test/memories-page.test.ts) :
 // (sources [{ machine ('' : ce poste), view: { projects } | absent }], filtres, maintenant) → { rows, facets, total }.
-// Une ligne : { key, machine, project, pk (poste|projet), cwd, file, name, description, type ('other' : pas dite),
+// Une ligne : { key, machine, project, pk (poste|projet), cwd, repo (dépôt git : `hote/proprietaire/nom`, '' : inconnu), file, name, description, type ('other' : pas dite),
 // size, mtime, listed, indexed (le projet a un index MEMORY.md) }. Filtre `machine` : '' tous, '.' ce poste, sinon son nom ; `project` : un `pk`. Chaque liste
 // de choix (`facets`) est comptée sur les lignes que les AUTRES filtres laissent passer. `total` ne suit aucun filtre.
 function memRows(sources, h, now) {
@@ -1951,12 +1951,12 @@ function memRows(sources, h, now) {
       const machine = s.machine || '', pk = machine + '|' + p.id, indexed = p.files.some(f => f && f.type === 'index');
       for (const f of p.files) {
         if (!f || !f.file) continue;
-        all.push({ key: pk + '|' + f.file, machine, project: p.id, pk, cwd: p.cwd || '', file: f.file, name: f.name || f.file, description: f.description || '', type: f.type || 'other', size: f.size || 0, mtime: f.mtime || 0, listed: !!f.listed, indexed });
+        all.push({ key: pk + '|' + f.file, machine, project: p.id, pk, cwd: p.cwd || '', repo: p.repo || '', file: f.file, name: f.name || f.file, description: f.description || '', type: f.type || 'other', size: f.size || 0, mtime: f.mtime || 0, listed: !!f.listed, indexed });
       }
     }
   }
   const words = norm(h.q).split(/\s+/).filter(Boolean), since = h.days ? now - h.days * DAY : 0;
-  const base = all.filter(r => { if (since && r.mtime < since) return false; if (!words.length) return true; const hay = norm([r.name, r.description, r.file, r.cwd || r.project, r.machine].join(' ')); return words.every(w => hay.includes(w)); });
+  const base = all.filter(r => { if (since && r.mtime < since) return false; if (!words.length) return true; const hay = norm([r.name, r.description, r.file, r.cwd || r.project, r.repo, r.machine].join(' ')); return words.every(w => hay.includes(w)); });
   const pass = (r, skip) => (skip === 'type' || !h.type || r.type === h.type) && (skip === 'machine' || !h.machine || (r.machine || '.') === h.machine) && (skip === 'project' || !h.project || r.pk === h.project);
   const facet = (skip, of) => { const by = new Map(); for (const r of base) if (pass(r, skip)) { const v = of(r), e = by.get(v); if (e) e.n++; else by.set(v, { v, n: 1, cwd: r.cwd, machine: r.machine, project: r.project }); } return [...by.values()].sort((a, b) => b.n - a.n || String(a.v).localeCompare(String(b.v))); };
   const rows = base.filter(r => pass(r, '')).sort((a, b) => b.mtime - a.mtime || a.key.localeCompare(b.key));
@@ -1989,16 +1989,20 @@ function memLinks(text, files) {
   return { text: out, links };
 }
 // Synthèse par projet. PURE (testée) : les lignes de memRows (déjà filtrées, de la plus récente à la plus ancienne) →
-// un bloc par projet, tous postes confondus, celui qui a bougé le plus récemment d'abord. Le même dossier sur deux
-// postes est UN projet ; un worktree (`…--claude-worktrees-<nom>`) est rangé avec son dépôt. Un bloc :
-// { id, project, cwd, machines ('' : ce poste), counts { sorte: n }, n, last, flight (mémoires de sorte « projet » :
-// ce qui est en cours), rest (les autres, hors index) }.
+// un bloc par dépôt git, tous postes confondus, celui qui a bougé le plus récemment d'abord. Le dépôt est celui que le
+// poste a lu (`repo`, l'adresse de son origine) : le même dépôt cloné à deux endroits, ou sous deux noms de dossier, est
+// UN projet, et ses worktrees aussi. Un dossier dont le dépôt n'est pas connu (pas de git, pas d'origine, chemin perdu)
+// est rangé par son nom de dossier, worktree (`…--claude-worktrees-<nom>`) avec son dépôt ; il rejoint le bloc d'un
+// dépôt quand ce même dossier, ailleurs, ne mène qu'à celui-là. Un bloc : { id, repo, project, cwd, machines ('' : ce
+// poste), counts { sorte: n }, n, last, flight (mémoires de sorte « projet » : ce qui est en cours), rest (les autres,
+// hors index) }.
 function memGroups(rows) {
-  const by = new Map(), WT = /--claude-worktrees-.*$/;
-  for (const r of rows || []) {
-    if (!r || !r.project) continue;
-    const main = !WT.test(r.project), project = r.project.replace(WT, ''), id = project.toLowerCase();
-    let g = by.get(id); if (!g) by.set(id, g = { id, project, cwd: '', machines: [], counts: {}, n: 0, last: 0, flight: [], rest: [] });
+  const by = new Map(), WT = /--claude-worktrees-.*$/, list = (rows || []).filter(r => r && r.project), known = new Map();
+  const dir = r => r.project.replace(WT, '').toLowerCase();
+  for (const r of list) if (r.repo) { const d = dir(r), had = known.get(d); known.set(d, had === undefined || had === r.repo ? r.repo : ''); }
+  for (const r of list) {
+    const main = !WT.test(r.project), project = r.project.replace(WT, ''), repo = r.repo || known.get(dir(r)) || '', id = repo ? 'repo:' + repo : project.toLowerCase();
+    let g = by.get(id); if (!g) by.set(id, g = { id, repo, project, cwd: '', machines: [], counts: {}, n: 0, last: 0, flight: [], rest: [] });
     if (main && r.cwd && !g.cwd) g.cwd = r.cwd;
     if (!g.machines.includes(r.machine || '')) g.machines.push(r.machine || '');
     g.counts[r.type] = (g.counts[r.type] || 0) + 1; g.n++; if (r.mtime > g.last) g.last = r.mtime;
@@ -2026,7 +2030,7 @@ function memCards(main, V, several, now) {
     return w;
   };
   for (const g of memGroups(V.rows)) {
-    const c = el('div', 'memgrp'), h = el('div', 'memgh'), nm = el('span', 'ht', short(g.cwd) || g.project); nm.title = g.cwd || g.project;
+    const c = el('div', 'memgrp'), h = el('div', 'memgh'), nm = el('span', 'ht', g.repo ? g.repo.slice(g.repo.indexOf('/') + 1) : short(g.cwd) || g.project); nm.title = g.repo ? T('Dépôt git : ', 'Git repository: ') + g.repo + (g.cwd ? '\n' + g.cwd : '') : (g.cwd || g.project) + T('\nDépôt git inconnu : rangé par nom de dossier', '\nGit repository unknown: grouped by folder name');
     h.append(nm);
     if (several) for (const m of g.machines) h.append(el('span', 'tag draft', m || T('ce poste', 'this machine')));
     const parts = ['project', 'feedback', 'user', 'reference', 'other'].filter(k => g.counts[k]).map(k => g.counts[k] + ' ' + memTypeLabel(k));

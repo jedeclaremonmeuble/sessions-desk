@@ -1,10 +1,10 @@
 // Mémoires du poste (memories.ts) : en-tête d'un fichier de mémoire, liens de l'index, chemin de travail d'un projet,
 // puis le lecteur sur un dossier d'essai — jamais le vrai `~/.claude`.
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { cwdFromDisk, cwdOfTranscript, encodePath, indexLinks, MAX_TEXT, Memories, memoryFileOk, memoryHead, projectIdOk } from '../src/memories.ts';
+import { cwdFromDisk, cwdOfTranscript, encodePath, indexLinks, MAX_TEXT, Memories, memoryFileOk, memoryHead, originOfConfig, projectIdOk, repoOfDir, repoOfRemote } from '../src/memories.ts';
 
 describe('en-tête d’un fichier de mémoire', () => {
   test('clés simples, guillemets retirés, sorte au premier niveau', () => {
@@ -74,6 +74,36 @@ describe('chemin de travail retrouvé sur le disque', () => {
     let n = 0;
     expect(await cwdFromDisk('C-' + '-a'.repeat(500) + '-z', async () => { n++; return ['a']; })).toBe('');
     expect(n).toBeLessThanOrEqual(60);
+  });
+});
+
+describe('dépôt git d’un projet', () => {
+  test('adresse d’origine → nom commun à tous les postes, sans protocole ni identifiants', () => {
+    for (const u of ['https://example.com/Equipe/Depot.git', 'https://moi:jeton@example.com/equipe/depot', 'git@example.com:equipe/depot.git', 'ssh://git@example.com:2222/equipe/depot.git/', 'example.com:equipe/depot'])
+      expect(repoOfRemote(u), u).toBe('example.com/equipe/depot');
+    expect(repoOfRemote('https://example.com/groupe/sous-groupe/depot.git')).toBe('example.com/groupe/sous-groupe/depot');
+    for (const u of ['', 'C:\\code\\depot', 'C:/code/depot', '/home/moi/depot.git', '../depot', 'file:///home/moi/depot', 'https://example.com/', 'https://example.com/a b'])
+      expect(repoOfRemote(u), u).toBe('');
+  });
+  test('origine lue dans la configuration du dépôt', () => {
+    expect(originOfConfig('[core]\n\tbare = false\n[remote "amont"]\n\turl = https://example.com/x/amont.git\n[remote "origin"]\n\tfetch = +refs/*\n\turl = "https://example.com/x/depot.git"\n[branch "main"]\n\turl = non\n')).toBe('https://example.com/x/depot.git');
+    expect(originOfConfig('[remote "amont"]\n\turl = https://example.com/x/amont.git\n')).toBe('');
+    expect(originOfConfig('')).toBe('');
+  });
+  test('le dépôt se trouve en remontant ; un worktree lié mène au dépôt commun, un dossier supprimé à celui qui le portait', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sd-mem-git-'));
+    try {
+      const read = async (f: string): Promise<string | null> => { try { return readFileSync(f, 'utf8'); } catch { return null; } };
+      const depot = join(root, 'depot'), admin = join(depot, '.git', 'worktrees', 'essai'), lie = join(root, 'ailleurs', 'essai');
+      mkdirSync(admin, { recursive: true }); mkdirSync(join(depot, 'src', 'a'), { recursive: true }); mkdirSync(lie, { recursive: true });
+      writeFileSync(join(depot, '.git', 'config'), '[remote "origin"]\n\turl = git@example.com:equipe/depot.git\n');
+      writeFileSync(join(admin, 'commondir'), '../..\n'); writeFileSync(join(lie, '.git'), `gitdir: ${admin}\n`);
+      mkdirSync(join(root, 'sans-origine', '.git'), { recursive: true }); writeFileSync(join(root, 'sans-origine', '.git', 'config'), '[core]\n');
+      for (const d of [depot, join(depot, 'src', 'a'), lie, join(depot, '.claude', 'worktrees', 'retire')]) expect(await repoOfDir(d, read), d).toBe('example.com/equipe/depot');
+      expect(await repoOfDir(join(root, 'sans-origine', 'sous'), read)).toBe('');
+      expect(await repoOfDir('', read)).toBe('');
+      expect(await repoOfDir('\\\\serveur\\partage\\depot', async () => { throw new Error('un partage réseau ne se lit pas'); })).toBe('');
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });
 

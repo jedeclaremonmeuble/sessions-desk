@@ -292,8 +292,10 @@ longer explanations.
   `~/.claude/projects/<folder>/memory/*.md`, one fact per file, and `MEMORY.md`, the index recalled when a session
   starts. Each machine has its own files; the screen reads this machine and, through the relay, every other machine
   of yours that answers ([Several machines](#several-machines)). Two layouts, chosen in the filter bar. **By project**
-  (the default): one block per project, all machines together — the same folder on two machines is one project, and a
-  worktree is filed with its repository —, the project that changed last first; a block lists its memories of kind
+  (the default): one block per git repository, all machines together — the repository is the one each machine reads
+  on its disk from the project's folder (the address of its `origin`, without running git), so the same repository
+  cloned at two places, under two folder names, or its worktrees, is one project; a folder whose repository is not
+  known (no git, no origin, folder gone) is grouped by its folder name —, the project that changed last first; a block lists its memories of kind
   "project", what is in flight, the six most recent first, and folds the rest (feedback, references, others).
   **Table by date**: every file on a line, most recently changed first. A line gives the kind the file declares (project, feedback, user,
   reference, or the index itself), its name and description, its project, its machine and when it last changed; a
