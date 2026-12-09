@@ -14,7 +14,7 @@ export type WindowKind = 'five_hour' | 'weekly_all' | 'weekly_scoped';
 export interface UsageWindow { kind: WindowKind; model: string | null; percent: number; resetsText: string; resetsAt: number | null }
 export interface UsageScreen { subscription: boolean; windows: UsageWindow[] }
 
-const LINE = /^\s*Current\s+(session|week\s*\(([^)]+)\))\s*:\s*(\d+(?:\.\d+)?)\s*%\s*used(?:\s*[·•-]\s*resets\s+(.+?))?\s*$/i;
+const LINE = /^\s*Current\s+(session|week\s*\(([^)]+)\))\s*:\s*(\d+(?:\.\d+)?)\s*%\s*used(?:\s*[·•](?!\s*resets\s)[^·•]*)*(?:\s*[·•-]\s*resets\s+(.+?))?\s*$/i;
 const SUBSCRIPTION = /using your subscription/i;
 
 /** Les fenêtres de quota d'un écran `/usage`. */

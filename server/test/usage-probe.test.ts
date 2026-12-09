@@ -36,6 +36,14 @@ describe('écran /usage', () => {
     const s = parseUsageScreen('Current session: 12.5% used · resets 9pm (Europe/Paris)', NOW);
     expect(s.windows).toEqual([{ kind: 'five_hour', model: null, percent: 12.5, resetsText: '9pm (Europe/Paris)', resetsAt: Date.parse('2026-11-20T20:00:00Z') }]);
   });
+  test('un segment entre « used » et « resets » (« day 5 of 7 ») est sauté', () => {
+    const s = parseUsageScreen('Current week (all models): 80% used · day 5 of 7 · resets Nov 25, 6:59pm (Europe/Paris)\nCurrent week (Fable): 50% used · resets Nov 25, 6:59pm (Europe/Paris)', NOW);
+    expect(s.windows).toEqual([
+      { kind: 'weekly_all', model: null, percent: 80, resetsText: 'Nov 25, 6:59pm (Europe/Paris)', resetsAt: RESET },
+      { kind: 'weekly_scoped', model: 'Fable', percent: 50, resetsText: 'Nov 25, 6:59pm (Europe/Paris)', resetsAt: RESET },
+    ]);
+    expect(parseUsageScreen('Current week (all models): 80% used · day 5 of 7', NOW).windows).toEqual([{ kind: 'weekly_all', model: null, percent: 80, resetsText: '', resetsAt: null }]);
+  });
   test('écran inconnu : rien de deviné', () => {
     expect(parseUsageScreen('Something else entirely\n42% of nothing', NOW)).toEqual({ subscription: false, windows: [] });
   });
@@ -119,6 +127,12 @@ describe('sonde', () => {
     const cfg = setup();
     expect((await new UsageProbe(cfg, reply({ result: 'You are currently using your subscription\nNew layout 27%' }), NOW).runOnce(NOW)).status).toBe('error:format');
     expect((await new UsageProbe(cfg, reply({ result: 'Usage is billed to your API key' }), NOW).runOnce(NOW)).status).toBe('no-subscription');
+  });
+
+  test('sans la ligne « tous modèles » ⇒ error:format, pas un relevé « ok » sans chiffre', async () => {
+    const cfg = setup();
+    const r = await new UsageProbe(cfg, reply({ result: 'You are currently using your subscription\nCurrent week (Fable): 49% used · resets Nov 25, 6:59pm (Europe/Paris)' }), NOW).runOnce(NOW);
+    expect(r.status).toBe('error:format');
   });
 
   test('bascule de compte (/login) ⇒ nouvelle sonde aussitôt, sans attendre les 15 min', async () => {
