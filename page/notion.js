@@ -179,7 +179,7 @@ function renderNotion() {
 // ── Fiches de fonctionnalité ── Une base marquée `feature` porte une fiche par fonctionnalité : ce qui doit survivre
 // aux sessions (besoin, lots, idées, questions). Le veilleur rapproche chaque session ouverte de la fiche de son
 // ticket et garde, par fiche, les sessions qui l'ont tenue. Elles arrivent dans l'état (`notion.features`) et dans
-// l'écran (/api/notion-tasks). Rien n'est remis à la session, rien n'est écrit dans la fiche.
+// l'écran (/api/notion-tasks). Le veilleur remet la fiche à chaque session une fois ; il n'écrit rien dans la fiche.
 // notionFeatureOf est PURE : la fiche que tient une session, d'après l'état de son poste ; null : aucune.
 function notionFeatureOf(it, host) {
   const l = host && host.notion && host.notion.features;
@@ -189,6 +189,10 @@ function notionFeatureOf(it, host) {
 // Les AUTRES sessions d'une fiche, la plus récemment vue d'abord (l'ordre du serveur). Pure.
 function notionOtherHolders(f, sessionId) {
   return (f && Array.isArray(f.holders) ? f.holders : []).filter(h => h && h.sessionId !== sessionId);
+}
+// Ce que la fiche sait de CETTE session : depuis quand elle la tient, et si elle lui a été remise. Pure.
+function notionOwnHolder(f, sessionId) {
+  return (f && Array.isArray(f.holders) ? f.holders : []).find(h => h && h.sessionId === sessionId) || null;
 }
 // Combien de fiches sont tenues par plus d'une session : la mesure du besoin d'un fil rouge. Pure.
 function notionSharedCount(features) {
@@ -313,6 +317,12 @@ function notionFeatureLine(it) {
   const l = el('div', 'tw room', T('Fiche de fonctionnalité : ', 'Feature record: ')), a = withLogo(notionA(f, f.title), 'notion'), now = data ? data.now : 0;
   a.title = T('Ouvrir dans Notion la fiche de ce ticket : besoin, lots, idées en réserve, questions ouvertes', 'Open this ticket’s record in Notion: need, lots, ideas set aside, open questions'); l.append(a);
   const facts = notionFeatureFacts(f, now); if (facts) l.append(el('span', 'tx', ' · ' + facts));
+  const own = notionOwnHolder(f, it.sessionId);
+  if (own && !it.headless) {
+    const t = el('span', 'tx', ' · ' + (own.toldAt ? T('remise à la session' + (now ? ' il y a ' + ago(Math.max(0, now - own.toldAt)) : ''), 'handed to the session' + (now ? ' ' + ago(Math.max(0, now - own.toldAt)) + ' ago' : '')) : T('pas encore remise à la session', 'not handed to the session yet')));
+    t.title = T('Le veilleur remet la fiche à la session une fois, en une ligne, quand elle est au repos : elle la lit par son connecteur Notion', 'The watcher hands the record to the session once, in one line, when it is idle: it reads it through its Notion connector');
+    l.append(t);
+  }
   const others = notionOtherHolders(f, it.sessionId);
   if (others.length) {
     const o = el('span', 'tx', ' · ' + T(others.length + ' autre(s) session(s) l’ont tenue', others.length + ' other session(s) held it'));

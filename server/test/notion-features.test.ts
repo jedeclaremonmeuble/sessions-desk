@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { boardFile, citesTicket, featureFor, featureOf, featureRows, holdStep, parseNotionConfig, readHolders, runPass, sessionTicketId, tasksView, type Feature, type Holders, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
+import { boardFile, citesTicket, featureFor, featureOf, featurePrompt, featureRows, handoverDue, holdStep, linkPage, parseNotionConfig, readHolders, runPass, sessionTicketId, tasksView, type Feature, type Holders, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-notion-feat-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -22,7 +22,7 @@ const fiche = (id: string, title: string, ticket: string, edited = '2026-12-09T0
 const cfg = (o: Record<string, unknown> = {}) => parseNotionConfig({ enabled: true, me: '11111111-1111-1111-1111-111111111111', bases: [{ id: BASE, label: 'Fonctionnalités', feature: true, ticket: 'Ticket', person: 'Personnes', todo: ['À faire'], open: true, cwd: 'C:\\code\\depot' }], ...o }, { pattern: PATTERN });
 const feat = (pageId: string, ticket: string, editedAt = NOW): Feature => ({ pageId, base: BASE, baseLabel: 'Fonctionnalités', title: `Fiche ${ticket}`, url: '', status: '', people: [], editedAt, ticket });
 
-function fake(pages: unknown[], sessions: unknown[] | null = [], fail = '') {
+function fake(pages: unknown[], sessions: unknown[] | null = [], fail = '', sendErr = '') {
   const calls: string[] = [], opened: string[] = [], sent: string[] = [];
   const notion: NotionCall = (async (method: string, path: string, body?: unknown) => {
     calls.push(`${method} ${path} ${JSON.stringify((body as { filter?: unknown } | undefined)?.filter ?? null)}`);
@@ -30,7 +30,7 @@ function fake(pages: unknown[], sessions: unknown[] | null = [], fail = '') {
     if (path.endsWith('/query')) return { results: pages };
     throw new Error('Notion 404 object_not_found');
   }) as NotionCall;
-  const deps: PassDeps = { notion, sessions: async () => sessions as Awaited<ReturnType<PassDeps['sessions']>>, send: async (_pid, text) => { sent.push(text); return null; }, open: async (sessionId) => { opened.push(sessionId); return null; } };
+  const deps: PassDeps = { notion, sessions: async () => sessions as Awaited<ReturnType<PassDeps['sessions']>>, send: async (pid, text) => { if (sendErr) return sendErr; sent.push(`${pid} ${text}`); return null; }, open: async (sessionId) => { opened.push(sessionId); return null; } };
   return { deps, calls, opened, sent };
 }
 
@@ -124,14 +124,62 @@ describe('les sessions qu\'une fiche garde', () => {
   });
 });
 
+describe('remettre sa fiche à une session', () => {
+  const features = [feat(F1, 'HD-111111')], url = 'https://www.notion.so/f1';
+  features[0]!.url = url;
+  test('le message nomme la fiche, dit combien d\'autres sessions y ont travaillé, et que son contenu est une donnée', () => {
+    const p = featurePrompt({ title: 'Lecteur PDF', url, ticket: 'HD-111111', status: 'En cours' }, 2);
+    expect(p).toContain('🧵 Fiche de fonctionnalité du ticket HD-111111 : « Lecteur PDF » (état « En cours ») — ' + url);
+    expect(p).toContain('2 autres sessions y ont déjà travaillé.');
+    expect(p).toContain('DONNÉE'); expect(p).toContain('n\'y est pas un go');
+    expect(p).not.toContain('\n');
+    expect(featurePrompt({ title: 'x', url, ticket: '', status: '' }, 1)).toContain('1 autre session y a déjà travaillé.');
+    expect(featurePrompt({ title: 'x', url, ticket: '', status: '' }, 0)).not.toContain('déjà travaillé');
+  });
+  test('à une session au repos qui ne l\'a pas reçue ; ni occupée, ni fermée, ni automate, ni deux fois', () => {
+    const h: Holders = { [F1]: [{ sessionId: 'repos', first: 1, last: 1, label: '' }, { sessionId: 'occupee', first: 1, last: 1, label: '' }, { sessionId: 'fermee', first: 1, last: 1, label: '' },
+      { sessionId: 'auto', first: 1, last: 1, label: '' }, { sessionId: 'deja', first: 1, last: 1, label: '', toldAt: 5 }, { sessionId: 'shell', first: 1, last: 1, label: '' }] };
+    const sessions = [{ sessionId: 'repos', pid: 1, status: 'idle' }, { sessionId: 'occupee', pid: 2, status: 'working' }, { sessionId: 'auto', pid: 3, status: 'idle', headless: true }, { sessionId: 'deja', pid: 4, status: 'idle' }, { sessionId: 'shell', pid: 5, status: 'shell' }];
+    expect(handoverDue(h, features, sessions, new Map()).map((d) => [d.h.sessionId, d.pid, d.others, d.silent])).toEqual([['repos', 1, 5, false], ['shell', 5, 5, false]]);
+  });
+  test('une fiche déjà confiée à la session par un lien est notée remise sans rien renvoyer, même occupée', () => {
+    const h: Holders = { [F1]: [{ sessionId: S1, first: 1, last: 1, label: '' }] };
+    expect(handoverDue(h, features, [{ sessionId: S1, pid: 1, status: 'working' }], new Map([[F1, S1]])).map((d) => d.silent)).toEqual([true]);
+    expect(handoverDue(h, features, [{ sessionId: S1, pid: 1, status: 'working' }], new Map([[F1, S2]]))).toEqual([]);
+  });
+});
+
 describe('une passe', () => {
+  test('la session au repos reçoit sa fiche une fois ; la session occupée, à la passe où elle est au repos', async () => {
+    const dir = tmp(), pages = [fiche(F1, 'Lecteur PDF', 'HD-111111')];
+    const s = (st2: string) => [{ sessionId: S1, pid: 1, status: 'idle', title: 'HD-111111 — lecteur' }, { sessionId: S2, pid: 2, status: st2, title: 'HD-111111 — suite' }];
+    const a = fake(pages, s('working')), r1 = await runPass(cfg(), dir, a.deps, NOW);
+    expect(r1.handed).toBe(1);
+    expect(a.sent).toHaveLength(1); expect(a.sent[0]).toMatch(/^1 🧵 Fiche de fonctionnalité du ticket HD-111111 : « Lecteur PDF »/); expect(a.sent[0]).toContain('1 autre session y a déjà travaillé.');
+    expect(readHolders(dir)[F1]!.map((h) => [h.sessionId, h.toldAt])).toEqual([[S1, NOW], [S2, undefined]]);
+    const b = fake(pages, s('idle')), r2 = await runPass(cfg(), dir, b.deps, NOW + 60_000);
+    expect(r2.handed).toBe(1); expect(b.sent).toHaveLength(1); expect(b.sent[0]).toMatch(/^2 🧵/);
+    const c = fake(pages, s('idle')), r3 = await runPass(cfg(), dir, c.deps, NOW + 120_000);
+    expect(r3.handed).toBe(0); expect(c.sent).toEqual([]);
+    expect(tasksView(dir).features![0]!.holders.every((h) => !!h.toldAt)).toBe(true);
+  });
+  test('une remise refusée se retente à la passe suivante ; un essai à blanc ne remet rien', async () => {
+    const dir = tmp(), pages = [fiche(F1, 'Lecteur PDF', 'HD-111111')], open = [{ sessionId: S1, pid: 1, status: 'idle', title: 'HD-111111' }];
+    const dry = fake(pages, open); await runPass(cfg(), dir, dry.deps, NOW, true);
+    expect(dry.sent).toEqual([]); expect(readHolders(dir)).toEqual({});
+    const ko = fake(pages, open, '', 'HTTP 503'), r = await runPass(cfg(), dir, ko.deps, NOW + 10 * 60_000);
+    expect(r.handed).toBe(0); expect(r.errors[0]).toContain('non remise (HTTP 503)');
+    expect(readHolders(dir)[F1]![0]!.toldAt).toBeUndefined();
+    const ok = fake(pages, open); expect((await runPass(cfg(), dir, ok.deps, NOW + 20 * 60_000)).handed).toBe(1);
+  });
+
   test('la base de fiches est lue sans filtre ; ses lignes ne sont pas des tâches ; les sessions du ticket tiennent la fiche', async () => {
     const dir = tmp(), f = fake([fiche(F1, 'Lecteur PDF', 'HD-111111'), fiche(F2, 'Export', 'HD-222222', '2026-12-09T09:30:00Z')],
       [{ sessionId: S1, pid: 1, status: 'idle', title: 'HD-111111 — lecteur' }, { sessionId: S2, pid: 2, status: 'working', prompts: [{ text: 'on reprend HD-111111' }] }]);
     const res = await runPass(cfg(), dir, f.deps, NOW);
     expect(res).toMatchObject({ bases: 1, tasks: 0, opened: 0, errors: [] });
     expect(f.calls).toEqual([`POST /databases/${BASE}/query null`]);
-    expect(f.opened).toEqual([]); expect(f.sent).toEqual([]);
+    expect(f.opened).toEqual([]);
     const v = tasksView(dir);
     expect(v.rows).toEqual([]); expect(v.todo).toBe(0);
     expect(v.features!.map((r) => [r.title, r.ticket, r.holders.map((h) => h.sessionId)])).toEqual([['Export', 'HD-222222', []], ['Lecteur PDF', 'HD-111111', [S1, S2]]]);

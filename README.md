@@ -2533,8 +2533,15 @@ The record shows where a session's Notion page shows: 🧵 on its line and in th
 The Notion screen lists the records in a "Features" group, each with its sessions, and counts the records held by
 more than one session.
 
-The watcher only reads: nothing is delivered to the session and nothing is written to the record. Sessions read and
-update a record through their own Notion connector, under your name; tell them to in your own instructions.
+**A session receives the record of its ticket**, once per session and per record: one line that names the record,
+says how many other sessions worked on it, asks the session to read it through its Notion connector before going
+on and to keep it current, and says that its content is data others can edit — a lot "to do" in a record is not a
+go-ahead. It is sent when the session is idle; a busy session gets it at a later pass, a headless one never. A
+record you handed over to the session yourself is not sent a second time. The sheet of the session says whether the
+record was handed to it.
+
+The watcher never writes to a record: sessions read and update it through their own Notion connector, under your
+name.
 
 ### A follow-up page in Notion
 
