@@ -22,25 +22,30 @@ export interface SlashCommand {
   dialog: '' | 'bare' | 'always'; risky: boolean; persist: boolean; immediate: boolean;
   /** Formes prêtes à l'emploi, sans menu (« /mcp reconnect all »). */
   forms: string[];
+  /** Premiers arguments que la commande reconnaît tels quels (« on », « off ») ; absent : aucun n'est connu ici.
+   *  `closed` : elle n'en accepte pas d'autre — la page signale alors un premier argument qui n'en est pas. */
+  choices?: string[]; closed?: boolean;
 }
-interface Builtin { n: string; fr: string; en: string; a?: string; d?: 'bare' | 'always'; r?: true; p?: true; i?: true; f?: string[]; al?: string[] }
+interface Builtin { n: string; fr: string; en: string; a?: string; d?: 'bare' | 'always'; r?: true; p?: true; i?: true; f?: string[]; al?: string[]; c?: string[]; cx?: true }
 
 // Relevé sur Claude Code 2.1.337, d'après la page « Commands » de sa documentation : toutes les commandes du terminal,
 // leurs autres noms (`al` : « /quit » pour /exit) et les skills livrés avec Claude Code (/ship, /simplify, /loop… :
 // aucun fichier sur le disque). N'y sont pas : les commandes retirées et celles de l'application de bureau seule.
+// `c` : les premiers arguments écrits tels quels dans `a` (pas les mots qui en décrivent un : « modèle », « nom ») ;
+// `cx` : `a` n'est fait que d'eux, la commande n'en accepte pas d'autre.
 // Une commande de la table peut manquer dans une session (offre, système, réglage) : Claude Code répond alors
 // lui-même qu'il ne la connaît pas. Une commande qui manque ici n'est pas interdite : la page propose « Envoyer
 // quand même ».
 const BUILTINS: readonly Builtin[] = [
   { n: '/access', fr: 'Programmes de vérification auxquels ton compte participe', en: 'Verification programs your account is in', d: 'always' },
   { n: '/add-dir', fr: 'Ajouter un dossier de travail', en: 'Add a working directory', a: '<chemin>' },
-  { n: '/advisor', fr: 'Modèle conseiller, consulté aux moments clés', en: 'Advisor model, consulted at key moments', a: '[modèle|off]', d: 'bare' },
+  { n: '/advisor', fr: 'Modèle conseiller, consulté aux moments clés', en: 'Advisor model, consulted at key moments', a: '[modèle|off]', d: 'bare', c: ['off'] },
   { n: '/agents', fr: 'Sous-agents disponibles', en: 'Available subagents' },
   { n: '/artifact-capabilities', fr: 'Référence : ce qu’un artefact publié peut faire', en: 'Reference: what a published artifact can do' },
   { n: '/artifact-diagramming', fr: 'Conseils pour les schémas d’un artefact', en: 'Guidance for diagrams in an artifact' },
   { n: '/artifacts', fr: 'Artefacts : en rattacher un, l’ouvrir, copier son lien', en: 'Artifacts: attach one, open it, copy its link', d: 'always' },
   { n: '/auto-mode-setup', fr: 'Préparer les réglages du mode auto', en: 'Draft the auto mode settings' },
-  { n: '/autocompact', fr: 'Seuil du compactage automatique', en: 'Auto-compact threshold', a: '[auto|<jetons>]', d: 'bare' },
+  { n: '/autocompact', fr: 'Seuil du compactage automatique', en: 'Auto-compact threshold', a: '[auto|<jetons>]', d: 'bare', c: ['auto'] },
   { n: '/autofix-pr', fr: 'Session cloud qui corrige la pull request de la branche', en: 'Cloud session that fixes the branch pull request', a: '[consigne]' },
   { n: '/background', fr: 'Détacher la session du terminal : elle continue en arrière-plan', en: 'Detach the session from the terminal: it goes on in the background', a: '[consigne]', r: true, al: ['/bg'] },
   { n: '/batch', fr: 'Grand changement découpé en lots menés en parallèle', en: 'Large change split into units run in parallel', a: '<consigne>' },
@@ -54,10 +59,10 @@ const BUILTINS: readonly Builtin[] = [
   { n: '/claude-in-chrome', fr: 'Confier une tâche à Claude dans le navigateur', en: 'Have Claude do a task in the browser', a: '[tâche]' },
   { n: '/clear', fr: 'Effacer la conversation et repartir de zéro', en: 'Clear the conversation and start over', a: '[nom]', r: true, al: ['/reset', '/new'] },
   { n: '/code-review', fr: 'Chercher les bugs du code modifié', en: 'Look for bugs in the changed code', a: '[niveau] [PR|branche]', al: ['/ship:review'] },
-  { n: '/color', fr: 'Couleur de la barre de saisie', en: 'Prompt bar colour', a: '[couleur|default]' },
+  { n: '/color', fr: 'Couleur de la barre de saisie', en: 'Prompt bar colour', a: '[couleur|default]', c: ['default'] },
   { n: '/compact', fr: 'Résumer la conversation pour libérer du contexte', en: 'Summarise the conversation to free context', a: '[consignes]' },
   { n: '/config', fr: 'Réglages de Claude Code', en: 'Claude Code settings', a: '[clé=valeur]', d: 'bare', p: true, al: ['/settings'] },
-  { n: '/context', fr: 'Occupation du contexte', en: 'Context usage', a: '[all]' },
+  { n: '/context', fr: 'Occupation du contexte', en: 'Context usage', a: '[all]', c: ['all'] },
   { n: '/copy', fr: 'Copier la dernière réponse', en: 'Copy the last answer', a: '[N]', d: 'always' },
   { n: '/dataviz', fr: 'Conseils pour les graphiques et tableaux de bord', en: 'Guidance for charts and dashboards', a: '[demande]' },
   { n: '/debug', fr: 'Journal de débogage de la session', en: 'Session debug log', a: '[description]' },
@@ -68,20 +73,20 @@ const BUILTINS: readonly Builtin[] = [
   { n: '/desktop', fr: 'Continuer la session dans l’application de bureau', en: 'Continue the session in the desktop app', r: true, al: ['/app'] },
   { n: '/diff', fr: 'Voir les changements du dossier de travail', en: 'See the working tree changes', d: 'always' },
   { n: '/doctor', fr: 'Diagnostic de l’installation', en: 'Installation check', a: '[prompt-audit [chemin]]', d: 'always', al: ['/checkup'] },
-  { n: '/effort', fr: 'Niveau d’effort de réflexion', en: 'Reasoning effort level', a: '[low|medium|high|xhigh|max|auto|status|ultracode [on|off]]', d: 'bare', p: true, i: true },
+  { n: '/effort', fr: 'Niveau d’effort de réflexion', en: 'Reasoning effort level', a: '[low|medium|high|xhigh|max|auto|status|ultracode [on|off]]', d: 'bare', p: true, i: true, c: ['low', 'medium', 'high', 'xhigh', 'max', 'auto', 'status', 'ultracode'], cx: true },
   { n: '/exit', fr: 'Quitter la session', en: 'Quit the session', r: true, al: ['/quit'] },
   { n: '/export', fr: 'Exporter la conversation', en: 'Export the conversation', a: '[fichier]', d: 'bare' },
-  { n: '/fast', fr: 'Mode rapide', en: 'Fast mode', a: '[on|off]', i: true },
+  { n: '/fast', fr: 'Mode rapide', en: 'Fast mode', a: '[on|off]', i: true, c: ['on', 'off'], cx: true },
   { n: '/feedback', fr: 'Envoyer un retour sur Claude Code', en: 'Send feedback about Claude Code', a: '[rapport]', d: 'always' },
   { n: '/fewer-permission-prompts', fr: 'Autoriser d’office les appels sans risque déjà vus', en: 'Allow the safe calls already seen' },
   { n: '/focus', fr: 'Vue épurée : dernière demande et réponse finale', en: 'Focus view: last prompt and final answer' },
   { n: '/fork', fr: 'Copier la conversation dans une session d’arrière-plan', en: 'Copy the conversation into a background session', a: '[consigne]' },
-  { n: '/goal', fr: 'Objectif à tenir d’un tour à l’autre', en: 'Goal to keep working towards across turns', a: '[condition|clear]' },
+  { n: '/goal', fr: 'Objectif à tenir d’un tour à l’autre', en: 'Goal to keep working towards across turns', a: '[condition|clear]', c: ['clear'] },
   { n: '/heapdump', fr: 'Écrire un instantané de la mémoire', en: 'Write a memory snapshot' },
   { n: '/help', fr: 'Aide et commandes disponibles', en: 'Help and available commands', d: 'always' },
   { n: '/hooks', fr: 'Hooks configurés', en: 'Configured hooks', d: 'always' },
   { n: '/ide', fr: 'Intégrations aux éditeurs', en: 'IDE integrations', d: 'always' },
-  { n: '/import', fr: 'Reprendre la configuration d’un autre assistant', en: 'Bring in the configuration of another assistant', a: '[codex|gemini|cursor] [--dry-run] [--yes]', d: 'bare' },
+  { n: '/import', fr: 'Reprendre la configuration d’un autre assistant', en: 'Bring in the configuration of another assistant', a: '[codex|gemini|cursor] [--dry-run] [--yes]', d: 'bare', c: ['codex', 'gemini', 'cursor'] },
   { n: '/init', fr: 'Écrire le CLAUDE.md du projet', en: 'Write the project CLAUDE.md' },
   { n: '/insights', fr: 'Rapport sur tes sessions récentes', en: 'Report on your recent sessions' },
   { n: '/install-github-app', fr: 'Installer l’application GitHub de Claude', en: 'Install the Claude GitHub App', d: 'always' },
@@ -91,7 +96,7 @@ const BUILTINS: readonly Builtin[] = [
   { n: '/login', fr: 'Changer de compte', en: 'Switch account', d: 'always', r: true },
   { n: '/logout', fr: 'Se déconnecter', en: 'Sign out', r: true },
   { n: '/loop', fr: 'Répéter une consigne à intervalle régulier', en: 'Repeat a prompt on an interval', a: '[intervalle] [consigne]', al: ['/proactive'] },
-  { n: '/mcp', fr: 'Serveurs MCP : état, reconnexion, authentification', en: 'MCP servers: status, reconnect, sign-in', a: '[reconnect|enable|disable <serveur|all>]', d: 'bare', f: ['/mcp reconnect all'] },
+  { n: '/mcp', fr: 'Serveurs MCP : état, reconnexion, authentification', en: 'MCP servers: status, reconnect, sign-in', a: '[reconnect|enable|disable <serveur|all>]', d: 'bare', f: ['/mcp reconnect all'], c: ['reconnect', 'enable', 'disable'] },
   { n: '/memory', fr: 'Fichiers de mémoire', en: 'Memory files', d: 'always' },
   { n: '/mobile', fr: 'QR code de l’application mobile', en: 'QR code of the mobile app', d: 'always', al: ['/ios', '/android'] },
   { n: '/model', fr: 'Changer de modèle', en: 'Switch model', a: '[nom]', d: 'bare', p: true, i: true },
@@ -99,7 +104,7 @@ const BUILTINS: readonly Builtin[] = [
   { n: '/passes', fr: 'Offrir une semaine de Claude Code', en: 'Share a free week of Claude Code' },
   { n: '/permissions', fr: 'Règles d’autorisation des outils', en: 'Tool permission rules', d: 'always', al: ['/allowed-tools'] },
   { n: '/plan', fr: 'Passer en mode plan', en: 'Enter plan mode', a: '[description]' },
-  { n: '/plugin', fr: 'Plugins', en: 'Plugins', a: '[list|install|enable|disable]', d: 'bare' },
+  { n: '/plugin', fr: 'Plugins', en: 'Plugins', a: '[list|install|enable|disable]', d: 'bare', c: ['list', 'install', 'enable', 'disable'] },
   { n: '/plugin-authoring', fr: 'Référence pour écrire un mod', en: 'Reference for writing a mod' },
   { n: '/powerup', fr: 'Découvrir Claude Code par de courtes leçons', en: 'Discover Claude Code through short lessons', d: 'always' },
   { n: '/privacy-settings', fr: 'Réglages de confidentialité', en: 'Privacy settings', d: 'always' },
@@ -140,14 +145,14 @@ const BUILTINS: readonly Builtin[] = [
   { n: '/teleport', fr: 'Ramener une session cloud dans ce terminal', en: 'Pull a cloud session into this terminal', d: 'always', r: true, al: ['/tp'] },
   { n: '/terminal-setup', fr: 'Régler le terminal (Maj+Entrée…)', en: 'Set up the terminal (Shift+Enter…)' },
   { n: '/theme', fr: 'Thème de couleurs', en: 'Colour theme', d: 'always', p: true },
-  { n: '/tui', fr: 'Moteur d’affichage du terminal, puis relance', en: 'Terminal renderer, then relaunch', a: '[classic|fullscreen]', d: 'bare', p: true },
+  { n: '/tui', fr: 'Moteur d’affichage du terminal, puis relance', en: 'Terminal renderer, then relaunch', a: '[classic|fullscreen]', d: 'bare', p: true, c: ['classic', 'fullscreen'], cx: true },
   { n: '/ultrareview', fr: 'Relecture approfondie dans le cloud (facturée)', en: 'Deep review in the cloud (billed)', a: '[PR|branche]', d: 'always' },
   { n: '/update-config', fr: 'Changer un réglage de settings.json', en: 'Change a settings.json setting', a: '[demande]' },
   { n: '/upgrade', fr: 'Passer à une offre supérieure', en: 'Upgrade to a higher plan' },
   { n: '/usage', fr: 'Quota et consommation', en: 'Quota and usage', d: 'always', i: true, al: ['/cost', '/stats'] },
   { n: '/usage-credits', fr: 'Crédits d’usage supplémentaires', en: 'Extra usage credits' },
   { n: '/verify', fr: 'Vérifier un changement en lançant l’application', en: 'Verify a change by running the app' },
-  { n: '/voice', fr: 'Dictée vocale', en: 'Voice dictation', a: '[hold|tap|off]' },
+  { n: '/voice', fr: 'Dictée vocale', en: 'Voice dictation', a: '[hold|tap|off]', c: ['hold', 'tap', 'off'], cx: true },
   { n: '/web-setup', fr: 'Relier GitHub aux sessions cloud', en: 'Connect GitHub to cloud sessions' },
   { n: '/whiteboard', fr: 'Tableau blanc publié en artefact', en: 'Whiteboard published as an artifact', a: '[brief]' },
   { n: '/workflow-authoring', fr: 'Référence pour écrire un workflow', en: 'Reference for writing a workflow' },
@@ -156,7 +161,7 @@ const BUILTINS: readonly Builtin[] = [
 
 /** Une ligne de la liste pour une intégrée, sous son nom ou sous un autre de ses noms (mêmes avertissements). */
 const builtin = (b: Builtin, name: string, desc: string): SlashCommand =>
-  ({ name, desc, args: b.a ?? '', source: 'builtin', dialog: b.d ?? '', risky: !!b.r, persist: !!b.p, immediate: !!b.i, forms: name === b.n ? b.f ?? [] : [] });
+  ({ name, desc, args: b.a ?? '', source: 'builtin', dialog: b.d ?? '', risky: !!b.r, persist: !!b.p, immediate: !!b.i, forms: name === b.n ? b.f ?? [] : [], ...(b.c ? { choices: b.c, closed: !!b.cx } : {}) });
 
 const NAME = /^\/[A-Za-z][A-Za-z0-9_.:-]{0,79}$/;
 /** La commande d'une ligne : son premier mot s'il a la forme « /nom » (minuscules), sinon null. Un chemin

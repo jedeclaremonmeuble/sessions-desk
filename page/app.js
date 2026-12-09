@@ -9520,12 +9520,22 @@ function atAttach(inp, live) {
     else if ((e.key === 'Tab' || e.key === 'Enter') && !e.shiftKey) { stop(); pick(shown.items[atSel]); }
   }, true);
 }
+// Calcul PUR (testé) : le premier argument d'une commande, d'après ce qui suit son nom (`rest`) et ses arguments
+// connus (`choices` ; `closed` : elle n'en accepte pas d'autre) → { at, word, kind, more }, ou null sans argument ni
+// arguments connus. `kind` : 'arg' reconnu, 'argx' refusé, '' ni l'un ni l'autre (début d'un argument connu, ou
+// commande qui en accepte d'autres) ; `more` : la fin de l'argument connu que le mot commence, s'il est le dernier.
+function argState(rest, cmd) {
+  const ch = cmd && Array.isArray(cmd.choices) ? cmd.choices : [], m = ch.length ? /^(\s+)(\S+)(\s*)/.exec(rest) : null; if (!m) return null;
+  const w = m[2].toLowerCase(), near = ch.find(c => c !== w && c.startsWith(w));
+  return { at: m[1].length, word: m[2], kind: ch.includes(w) ? 'arg' : cmd.closed && !near ? 'argx' : '', more: near && m[0].length === rest.length && !m[3] ? near.slice(w.length) : '' };
+}
 // ── Coloration de ce qu'on tape dans une zone de saisie (comme l'invite de Claude Code, et un peu plus) ──
 // Calcul PUR (testé) : les passages à colorer, dans l'ordre, sans chevauchement → [{ from, to, kind }…].
 //   cmd   commande « / » de la liste, en tête de la première ligne ;  cmdp  nom encore en cours de frappe (ou liste
 //   pas encore lue) ;  cmdx  nom absent de la liste : l'envoi sera refusé ;  bang  « ! » en tête : la ligne part au
 //   shell, pas au modèle ;  at  mention « @chemin » ;  url  adresse ;  code  passage entre accents graves ;
-//   kw  mot-clé que Claude Code reconnaît dans un prompt.
+//   kw  mot-clé que Claude Code reconnaît dans un prompt ;  arg  premier argument que la commande reconnaît tel
+//   quel ;  argx  premier argument qu'elle n'accepte pas (liste fermée).
 function promptMarks(value, commands) {
   const v = String(value || ''), out = [], nl = v.search(/[\r\n]/), first = nl < 0 ? v : v.slice(0, nl);
   let from = 0;
@@ -9535,6 +9545,8 @@ function promptMarks(value, commands) {
     if (st) {
       const kind = st.cmd ? 'cmd' : st.token.length < 2 || !commands.length || st.typing && st.items.length ? 'cmdp' : 'cmdx';
       from = lead + st.token.length; out.push({ from: lead, to: from, kind });
+      const a = argState(first.slice(from), st.cmd);
+      if (a && a.kind) { out.push({ from: from + a.at, to: from + a.at + a.word.length, kind: a.kind }); from += a.at + a.word.length; }
     }
   }
   const rx = /(https?:\/\/[^\s<>"'`]+)|(`[^`\n]+`)|(^|[^\w@.\/\\])(@"[^"\n]+"|@[\w.~\/\\:-]*[\w\/\\])|\b(ultrathink|ultracode)\b/gi;
@@ -9554,10 +9566,12 @@ function promptParts(value, marks) {
 }
 // Calcul PUR (testé) : le texte fantôme à montrer en gris après la fin de la saisie, '' s'il n'y en a pas. Pendant la
 // frappe d'un nom de commande : la fin du nom que Tab complétera (`sel`, la ligne surlignée du menu ; -1 : pas de
-// menu) et ses arguments attendus ; le nom complet tapé : ses arguments attendus ; plus rien dès qu'un argument est là.
+// menu) et ses arguments attendus ; le nom complet tapé : ses arguments attendus ; un premier argument commencé : la
+// fin de celui que la commande reconnaît ; plus rien ensuite.
 function promptGhost(value, commands, sel) {
   const v = String(value || ''); if (/[\r\n]/.test(v)) return '';
-  const st = slashState(v, commands); if (!st || st.args) return '';
+  const st = slashState(v, commands); if (!st) return '';
+  if (st.args) { const a = argState(v.replace(/^\s+/, '').slice(st.token.length), st.cmd); return a ? a.more : ''; }   // « /fast o » → « n » ou « ff » : le premier connu
   const pick = st.typing && sel >= 0 ? st.items[Math.min(sel, st.items.length - 1)] : null;
   if (pick && pick.name !== st.token) return pick.name.startsWith(st.token) ? pick.name.slice(st.token.length) + (pick.args ? ' ' + pick.args : '') : '';
   return st.cmd && st.cmd.args ? (/\s$/.test(v) ? '' : ' ') + st.cmd.args : '';
@@ -9646,6 +9660,11 @@ function slashAttach(inp, ctx) {
     const open = slashRender(inp, ctx); if (!open) return;
     const pick = open.items[slashSel], stop = () => { e.preventDefault(); e.stopPropagation(); };
     if (e.key === 'Escape') { stop(); slashShut = inp.value; slashRender(inp, ctx); draw(); }
+    // Tab sur le début d'un argument connu (« /fast o ») : le complète, comme le texte fantôme le montre.
+    else if (e.key === 'Tab' && !e.shiftKey && open.st.args && inp.selectionStart === inp.value.length && promptGhost(inp.value, knownCommands(ctx().pid), -1)) {
+      stop(); const more = promptGhost(inp.value, knownCommands(ctx().pid), -1);
+      if (!document.execCommand('insertText', false, more)) { inp.setRangeText(more, inp.value.length, inp.value.length, 'end'); inp.dispatchEvent(new Event('input', { bubbles: true })); }
+    }
     else if (!open.items.length) return;
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { stop(); slashSel = (slashSel + (e.key === 'ArrowDown' ? 1 : open.items.length - 1)) % open.items.length; slashRender(inp, ctx); draw(); }
     else if (e.key === 'Tab' && !e.shiftKey && pick) { stop(); slashComplete(inp, pick); }

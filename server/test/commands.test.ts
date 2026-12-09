@@ -107,6 +107,10 @@ describe('liste d\'une session', () => {
   test('indicateurs des intégrées', async () => {
     const all = await new Commands(claude, root).list(cwd), by = (n: string) => all.find((c) => c.name === n)!;
     expect(by('/mcp')).toMatchObject({ dialog: 'bare', risky: false, forms: ['/mcp reconnect all'] });
+    // Premiers arguments connus : ceux écrits tels quels dans l'aide de la commande ; liste fermée pour /fast.
+    expect(by('/mcp')).toMatchObject({ choices: ['reconnect', 'enable', 'disable'], closed: false });
+    expect(by('/fast')).toMatchObject({ choices: ['on', 'off'], closed: true });
+    expect(by('/model')!.choices).toBeUndefined();
     expect(by('/model')).toMatchObject({ dialog: 'bare', persist: true, immediate: true });
     expect(by('/clear')).toMatchObject({ risky: true, dialog: '' });
     expect(by('/permissions').dialog).toBe('always');

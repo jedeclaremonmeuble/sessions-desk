@@ -1272,7 +1272,7 @@ body.ro .crow .cb button { display:none; }
 .pwrap:has(> textarea:disabled) > .phl { opacity:.5; } .mreply .phl { background:var(--bg); }
 .phl .cmd, .phl .cmdp, .phl .url { color:var(--shell); } .phl .cmdp { opacity:.7; } .phl .url { text-decoration:underline; text-decoration-color:color-mix(in srgb, var(--shell) 45%, transparent); }
 .phl .cmdx { color:var(--waiting); text-decoration:underline wavy; text-decoration-thickness:1px; text-underline-offset:3px; }
-.phl .ghost { color:var(--mute); opacity:.7; } .phl .bang { color:var(--ask); } .phl .at { color:var(--done); } .phl .code { background:var(--line); border-radius:3px; }
+.phl .arg { color:var(--busy); } .phl .argx { color:var(--ask); text-decoration:underline dotted; text-underline-offset:3px; } .phl .ghost { color:var(--mute); opacity:.7; } .phl .bang { color:var(--ask); } .phl .at { color:var(--done); } .phl .code { background:var(--line); border-radius:3px; }
 .phl .kw { background:linear-gradient(90deg, var(--waiting), var(--ask), var(--fav), var(--busy), var(--shell), var(--done)); -webkit-background-clip:text; background-clip:text; color:transparent; }
 /* Suggestions de la recherche : par-dessus la liste, sous le champ (top posé par qBox). */
 .slashmenu.qmenu { position:absolute; left:0; right:0; z-index:40; max-height:320px; box-shadow:0 6px 18px rgba(0,0,0,.18); }
