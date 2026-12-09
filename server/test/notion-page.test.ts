@@ -9,12 +9,13 @@ const js = readFileSync(join(import.meta.dirname, '..', '..', 'page', 'notion.js
 const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 const line = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{.*\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 type Page = { pageId?: string; title?: string; url?: string; status?: string; base?: string; baseLabel?: string; people?: string[]; editedAt?: number; gone?: boolean; rank?: string };
-const page = new Function(`const T = (fr) => fr; const ago = (ms) => Math.round(ms / 60000) + ' min';${cut('notionGroups')}${cut('notionCommentText')}${cut('notionFacts')}${line('notionUrl')}${cut('notionPagesOf')}${cut('notionHeadText')}${cut('notionPageRef')}${cut('followupView')}${cut('notionFeatureOf')}${cut('notionOtherHolders')}${cut('notionOwnHolder')}${cut('notionFeatureSync')}${cut('notionFeatureOrder')}${cut('notionSharedCount')}${cut('notionFeatureFacts')}; return { notionFeatureOf, notionOtherHolders, notionOwnHolder, notionFeatureSync, notionFeatureOrder, notionSharedCount, notionFeatureFacts, notionGroups, notionFacts, notionUrl, notionPagesOf, notionHeadText, notionPageRef, notionCommentText, followupView };`)() as {
+const page = new Function(`const T = (fr) => fr; const ago = (ms) => Math.round(ms / 60000) + ' min';${cut('notionGroups')}${cut('notionCommentText')}${cut('notionFacts')}${line('notionUrl')}${cut('notionPagesOf')}${cut('notionHeadText')}${cut('notionPageRef')}${cut('followupView')}${cut('notionFeatureOf')}${cut('notionOtherHolders')}${cut('notionOwnHolder')}${cut('notionFeatureSync')}${cut('notionFeatureOrder')}${cut('notionHolderMarks')}${cut('notionSharedCount')}${cut('notionFeatureFacts')}; return { notionFeatureOf, notionOtherHolders, notionOwnHolder, notionFeatureSync, notionFeatureOrder, notionHolderMarks, notionSharedCount, notionFeatureFacts, notionGroups, notionFacts, notionUrl, notionPagesOf, notionHeadText, notionPageRef, notionCommentText, followupView };`)() as {
   notionFeatureOf: (it: unknown, host: unknown) => Fiche | null;
   notionOtherHolders: (f: Fiche | null, sessionId: string) => { sessionId: string }[];
   notionOwnHolder: (f: Fiche | null, sessionId: string) => { sessionId: string; toldAt?: number } | null;
   notionFeatureSync: (f: Fiche | null, it: unknown) => 'late' | 'ok' | null;
   notionFeatureOrder: (features: unknown, open: Set<string>) => { title: string }[];
+  notionHolderMarks: (list: unknown) => string[];
   notionSharedCount: (features: unknown) => number;
   notionFeatureFacts: (f: Fiche, now: number) => string;
   followupView: (it: unknown, host: unknown) => { state: string; url?: string; title?: string; at?: number; error?: string } | null;
@@ -116,6 +117,12 @@ describe('fiche de fonctionnalité', () => {
     const a = { title: 'a', editedAt: 30, holders: [{ sessionId: 's1' }] }, b = { title: 'b', editedAt: 10, holders: [{ sessionId: 'fermee' }] }, c = { title: 'c', editedAt: 20 }, d = { title: 'd', editedAt: 5, holders: [{ sessionId: 's1' }] };
     expect(page.notionFeatureOrder([a, b, c, d], new Set(['s1'])).map((f) => f.title)).toEqual(['c', 'b', 'a', 'd']);
     expect(page.notionFeatureOrder(null, new Set())).toEqual([]);
+  });
+  test('des sessions de même nom sur une fiche se distinguent par le début de leur identifiant ; un nom unique reste nu', () => {
+    const list = [{ name: 'Lecteur (Branch)', sessionId: 'c317ead7-eff3-4561-a714-f460346ce47d' }, { name: 'lecteur (branch) ', sessionId: '653c15c5-0000-4000-8000-000000000000' }, { name: 'Lecteur (Branch 2)', sessionId: '1e6d582c-0000-4000-8000-000000000000' }];
+    expect(page.notionHolderMarks(list)).toEqual(['#c317ea', '#653c15', '']);
+    expect(page.notionHolderMarks([{ name: '', sessionId: 'aaaaaaaa' }, { name: '', sessionId: 'bbbbbbbb' }])).toEqual(['#aaaaaa', '#bbbbbb']);
+    expect(page.notionHolderMarks(null)).toEqual([]);
   });
   test('en une ligne : ticket, état, personnes, dernière modification', () => {
     expect(page.notionFeatureFacts(f1, NOW)).toBe('HD-111111 · En cours · Alex Martin · modifiée il y a 2 min');
