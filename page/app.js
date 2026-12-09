@@ -1256,9 +1256,11 @@ function renderQuota() {
   }
   if (wait) {                                                                   // juste après un /login : dire qu'on mesure, ne rien emprunter à l'ancien compte
     const d = el('div', 'qline stale');
-    d.title = T('Compte connecté ' + wait.alias + ' : pas encore de relevé, la sonde le mesure (une minute au plus après la bascule).', 'Signed-in account ' + wait.alias + ': no reading yet, the probe is measuring it (within a minute of the switch).');
+    const failed = /^(error|no-)/.test(wait.status || '');                       // la sonde a tourné et n'a rien pu lire : ne pas promettre une mesure
+    d.title = failed ? T('Compte connecté ' + wait.alias + ' : la sonde n\'a pas pu lire son quota (' + wait.status + ').', 'Signed-in account ' + wait.alias + ': the probe could not read its quota (' + wait.status + ').')
+      : T('Compte connecté ' + wait.alias + ' : pas encore de relevé, la sonde le mesure (une minute au plus après la bascule).', 'Signed-in account ' + wait.alias + ': no reading yet, the probe is measuring it (within a minute of the switch).');
     const c = el('div', 'qcell'), t = el('span', 'qt'); if (wait.color) t.append(acctDot(wait.color)); t.append(el('b', null, '— %'), ' ' + wait.name);
-    c.append(t, el('span', 'qx', T('mesure en cours', 'measuring'))); d.append(c);
+    c.append(t, el('span', 'qx' + (failed ? ' warn' : ''), failed ? T('mesure ratée', 'measurement failed') : T('mesure en cours', 'measuring'))); d.append(c);
     box.append(d);
   }
   if (pc) {                                                                     // tous comptes : la date où il ne resterait plus rien, ou la marge

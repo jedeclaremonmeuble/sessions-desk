@@ -166,7 +166,9 @@ export class UsageProbe {
     if (Number(j.num_turns) > 0 || Number(j.total_cost_usd) > 0) { this.#halted = true; return this.#fail(acct, 'error:model-called', now); }
     const text = psString(j.result);
     const screen = parseUsageScreen(text, now);
-    if (!screen.windows.length) {
+    // Sans la ligne « tous modèles », le relevé n'a pas de chiffre : c'est une lecture ratée, pas un « ok » vide (la
+    // page attendrait sans fin une mesure « en cours »).
+    if (!screen.windows.some((w) => w.kind === 'weekly_all')) {
       try { mkdirSync(probeHome(this.cfg), { recursive: true }); setContentAtomic(lastScreenFile(this.cfg), keptLines(text).join('\r\n')); } catch { /* best effort */ }
       return this.#fail(acct, screen.subscription ? 'error:format' : 'no-subscription', now);
     }
