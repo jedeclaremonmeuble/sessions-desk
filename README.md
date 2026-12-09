@@ -2776,7 +2776,7 @@ transcript keeps what was known of it, until the read ends in the background (`l
 ## Keyboard shortcuts
 
 `Ctrl+K` go to a session, a pull request, a worktree or a screen by name · `/` search · `n` next session that needs you · `r` reply · `p` take the suggested prompt · `Shift+P` switch the selected session to plan mode, or leave it · `h` screen /
-conversation · `d` fork the selected session · `f` favourite · `x` close the session (or hide a closed one) ·
+conversation · `z` reading mode (header on one line, context column hidden) · `d` fork the selected session · `f` favourite · `x` close the session (or hide a closed one) ·
 `c` copy the command that resumes it · `s` seen, next (chaining on) · `b` back · `t` board · `g` mosaic · `l` launcher view · `y` deployments view · `w` worktrees · `a` all sessions · `e` memories · `o` machines ·
 `v` review the diff of the selected session.
 
