@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { ALERT_MS, NOTION_ROUTES, NotionHttp, notionAlertsDue, notionHolding } from '../src/notion-http.ts';
 import { joinWaits, type Hold } from '../src/waits.ts';
-import { readLinks, writeBoard } from '../src/notion-watcher.ts';
+import { readFollowups, readLinks, writeBoard } from '../src/notion-watcher.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-notion-http-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -24,7 +24,23 @@ const post = async (n: NotionHttp, path: string, v: unknown) => { const r = awai
 
 describe('NotionHttp : les routes du module notion', () => {
   test('les routes du module, et elles seules', () => {
-    expect([...NOTION_ROUTES].sort()).toEqual(['/api/notion-link', '/api/notion-seen', '/api/notion-tasks']);
+    expect([...NOTION_ROUTES].sort()).toEqual(['/api/notion-followup', '/api/notion-link', '/api/notion-seen', '/api/notion-tasks']);
+  });
+  test('page de suivi : refusée sans base de suivi ; demandée, elle lance une passe ; arrêtée, non', async () => {
+    const { n, dir, passes } = make();
+    expect((await post(n, '/api/notion-followup', { action: 'on', sessionId: S1 })).error).toContain('aucune base de suivi');
+    writeFileSync(join(dir, '_followups.json'), JSON.stringify({ v: 1, on: true, pages: {}, wanted: {} }));
+    expect((await post(n, '/api/notion-followup', { action: 'peut-être', sessionId: S1 })).error).toBe('demande invalide');
+    expect((await post(n, '/api/notion-followup', { action: 'on', sessionId: '../x' })).error).toBe('session illisible');
+    expect(passes()).toBe(0);
+    expect(await post(n, '/api/notion-followup', { action: 'on', sessionId: S1.toUpperCase() })).toEqual({ status: 200, error: null });
+    expect(passes()).toBe(1);
+    expect(readFollowups(dir).wanted[S1]!.off).toBeUndefined();
+    expect((n.summary() as { followup?: unknown }).followup).toEqual({ on: true, sessions: { [S1]: { url: '', title: '', at: 0, pending: true } } });
+    expect(await post(n, '/api/notion-followup', { action: 'off', sessionId: S1 })).toEqual({ status: 200, error: null });
+    expect(passes()).toBe(1);
+    expect(readFollowups(dir).wanted[S1]!.off).toBe(true);
+    expect((n.summary() as { followup?: unknown }).followup).toEqual({ on: true, sessions: {} });
   });
   test('dossier d\'état vide : aucune tâche, pas connecté, rien dans l\'état', async () => {
     const { n } = make();

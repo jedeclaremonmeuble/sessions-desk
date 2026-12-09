@@ -26,7 +26,7 @@ describe('réglages', () => {
     for (const v of ['', 'abc', null, 12, 'https://example.com/page']) expect(notionId(v)).toBeNull();
   });
   test('éteint par défaut ; une base sans id lisible est ignorée, un doublon aussi', () => {
-    expect(parseNotionConfig(undefined)).toEqual({ enabled: false, me: '', everyMinutes: 5, pages: [], comments: false, commentsOpen: false, bases: [], serverUrl: 'http://localhost:8765' });
+    expect(parseNotionConfig(undefined)).toEqual({ enabled: false, me: '', everyMinutes: 5, pages: [], comments: false, commentsOpen: false, bases: [], serverUrl: 'http://localhost:8765', followup: null });
     const c = parseNotionConfig({ enabled: true, everyMinutes: 500, bases: [{ id: 'x' }, { id: BASE, cwd: 'C:\\code\\depot\\' }, { id: BASE }], serverUrl: 'javascript:alert(1)' });
     expect(c.bases).toEqual([{ id: BASE, label: '', person: [], status: '', todo: [], tag: '', tags: [], cwd: 'C:\\code\\depot', model: '', started: '', done: '', open: false, openMax: 5 }]);
     expect(c.everyMinutes).toBe(60); expect(c.serverUrl).toBe('http://localhost:8765');

@@ -204,10 +204,47 @@ function notionHead(it) {
   box.append(a);
   return box;
 }
+// ── La page de suivi d'une session ── Avec une base de suivi (`followup` du module), le veilleur tient pour une
+// session une page Notion que d'autres peuvent lire et commenter : questions en attente, décisions, plan, étapes.
+// L'état en porte le résumé (`notion.followup.sessions`). followupView est PURE : null quand il n'y a rien à montrer
+// (pas de base de suivi, automate), sinon `state` — `none` (pas de page : on peut la demander), `pending` (demandée,
+// pas encore écrite), `ok` ou `error` (la dernière écriture a échoué) — et ce qu'on sait de la page.
+function followupView(it, host) {
+  const f = host && host.notion && host.notion.followup;
+  if (!f || !f.on || !it || !it.sessionId || it.headless) return null;
+  const p = f.sessions ? f.sessions[it.sessionId] : null;
+  if (!p) return { state: 'none' };
+  if (p.pending) return { state: 'pending' };
+  return { state: p.error ? 'error' : 'ok', url: notionUrl(p.url), title: String(p.title || ''), at: Number(p.at) || 0, error: String(p.error || '') };
+}
+const notionFollowup = (sessionId, action) => notionPost('/api/notion-followup', { sessionId, action },
+  action === 'on' ? T('page de suivi demandée : le veilleur l’écrit dans Notion', 'follow-up page requested: the watcher writes it to Notion') : T('suivi arrêté ; la page reste dans Notion', 'follow-up stopped; the page stays in Notion'));
+function followupLine(it) {
+  const v = followupView(it, hostOf(it, data)); if (!v) return null;
+  const here = !it.machine, now = data ? data.now : 0;
+  if (v.state === 'none' && !(canWrite && here)) return null;
+  const l = el('div', 'tw room', T('Page de suivi : ', 'Follow-up page: '));
+  if (v.state === 'none') l.append(el('span', 'tx', T('aucune', 'none')));
+  else if (v.state === 'pending') l.append(el('span', 'tx', T('demandée, le veilleur l’écrit à sa prochaine passe', 'requested, the watcher writes it at its next pass')));
+  else {
+    const a = withLogo(notionA({ url: v.url }, v.title || T('page de suivi', 'follow-up page')), 'notion');
+    a.title = T('Ouvrir dans Notion la page de suivi de cette session : questions en attente, décisions, plan, étapes', 'Open this session’s follow-up page in Notion: pending questions, decisions, plan, steps'); l.append(a);
+    if (v.at && now) l.append(el('span', 'tx', ' · ' + T('écrite il y a ' + ago(Math.max(0, now - v.at)), 'written ' + ago(Math.max(0, now - v.at)) + ' ago')));
+    if (v.error) l.append(el('span', 'tx', ' · ⚠ ' + v.error));
+  }
+  if (canWrite && here) {
+    const bs = el('span', 'twb'), b = el('button', null, v.state === 'none' ? T('Créer', 'Create') : T('Arrêter le suivi', 'Stop following'));
+    b.title = v.state === 'none' ? T('Crée dans Notion une page de suivi de cette session, tenue à jour par le veilleur : ses questions, ses décisions et son avancement y sont lisibles par ceux qui voient la base de suivi', 'Creates a follow-up page for this session in Notion, kept up to date by the watcher: its questions, decisions and progress are readable by whoever sees the follow-up database')
+      : T('La page n’est plus mise à jour ; rien n’est effacé dans Notion', 'The page is no longer updated; nothing is erased in Notion');
+    b.onclick = () => notionFollowup(it.sessionId, v.state === 'none' ? 'on' : 'off'); bs.append(b); l.append(bs);
+  }
+  return l;
+}
 function notionBlock(it) {
-  const pages = notionPagesOf(it, hostOf(it, data)); if (!pages) return null;
+  const pages = notionPagesOf(it, hostOf(it, data)), fl = followupLine(it); if (!pages && !fl) return null;
   const box = el('div', 'twaits rooms'), here = !it.machine;
-  for (const p of pages) {
+  if (fl) box.append(fl);
+  for (const p of pages || []) {
     const l = el('div', 'tw room', T('Page Notion : ', 'Notion page: ')), a = withLogo(notionA(p, p.title), 'notion');
     a.title = T('Ouvrir cette page dans Notion', 'Open this page in Notion'); l.append(a);
     const facts = notionFacts(p, data ? data.now : 0); if (facts) l.append(el('span', 'tx', ' · ' + facts));

@@ -1,5 +1,5 @@
 // MODULE « notion », côté HTTP — ce que le serveur fait pour le module, hors du cœur : ses routes (l'écran des tâches,
-// le pointage « Vu », une page confiée à une session ou détachée), le résumé publié dans l'état (`notion`), les
+// le pointage « Vu », une page confiée à une session ou détachée, la page de suivi d'une session), le résumé publié dans l'état (`notion`), les
 // lancements du veilleur (notion-watcher.ts) et ce qui suit une session lors d'une passation. http.ts ne fait que
 // l'assembler : il lui donne le dossier d'état du veilleur et de quoi savoir si le module est allumé, et lui passe les
 // requêtes de NOTION_ROUTES. Le serveur n'appelle jamais Notion : seul le veilleur a le jeton.
@@ -9,12 +9,12 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { T } from './i18n.ts';
-import { askDone, boardFile, linkPage, markSeen, moveLinks, notionId, parseNotionConfig, tasksView, unlinkPage } from './notion-watcher.ts';
+import { askDone, boardFile, linkPage, markSeen, moveLinks, notionId, parseNotionConfig, tasksView, unlinkPage, wantFollowup } from './notion-watcher.ts';
 import type { Hold, WaitAlert } from './waits.ts';
 import { exists, fileStamp, isObjBody, nowMs, pget, psString, psTruthy, readJson } from './util.ts';
 
 /** Les routes du module : refusées par le serveur quand il est éteint (404), servies par `NotionHttp.handle` sinon. */
-export const NOTION_ROUTES = new Set(['/api/notion-tasks', '/api/notion-seen', '/api/notion-link']);
+export const NOTION_ROUTES = new Set(['/api/notion-tasks', '/api/notion-seen', '/api/notion-link', '/api/notion-followup']);
 
 /** Sessions retenues par une attente Notion, d'après le résumé du veilleur : `replied` si une réponse est arrivée et
  *  n'a pas encore été remise, `open` sinon. PURE. */
@@ -139,6 +139,16 @@ export class NotionHttp {
       }
       // Une passe tout de suite : la session reçoit la page sans attendre la tâche planifiée.
       if (!err && (action === 'attach' || action === 'done')) this.#pass();
+      body = JSON.stringify({ error: err });
+      break;
+    }
+    case '/api/notion-followup': {                   // « Page de suivi » / « Arrêter le suivi » d'une session : écrite par le veilleur
+      const j = await payload();
+      if (!isObjBody(j)) { status = 400; break; }
+      const action = psString(pget(j, 'action')), sid = psString(pget(j, 'sessionId')).toLowerCase();
+      const err = action === 'on' || action === 'off' ? wantFollowup(this.#dir(), sid, action === 'on', nowMs()) : T('demande invalide', 'invalid request');
+      // Une passe tout de suite : la page de suivi existe sans attendre la tâche planifiée.
+      if (!err && action === 'on') this.#pass();
       body = JSON.stringify({ error: err });
       break;
     }
