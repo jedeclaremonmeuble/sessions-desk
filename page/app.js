@@ -2181,7 +2181,7 @@ function renderMem() {
     const thead = el('thead'); thead.append(head); tb.append(thead);
     const body = el('tbody'), LV = { project: 'open', feedback: 'pending', user: 'merged' };
     for (const r of V.rows.slice(0, MEM_SHOWN)) {
-      const on = memOpen === r.key, tr = el('tr', 'hrow go memrow' + (on ? ' on' : '')); tr.title = on ? T('Replier', 'Fold') : T('Lire ce fichier', 'Read this file');
+      const on = memOpen === r.key, tr = el('tr', 'htr go memrow' + (on ? ' on' : '')); tr.title = on ? T('Replier', 'Fold') : T('Lire ce fichier', 'Read this file');
       const kind = el('td', 'hrepo'); kind.append(el('span', 'tag ' + (LV[r.type] || 'draft'), memTypeLabel(r.type)));
       const name = el('td', 'hname'); name.append(el('div', 'ht', r.name));
       if (r.description) name.append(el('div', 'hc', r.description));
@@ -6855,7 +6855,7 @@ function renderHist() {
     const body = el('tbody'), now = data ? data.now : Date.now();
     for (const x of r.rows) {
       const it = byKey(x.sessionId), st = it ? it.state : 'closed';
-      const tr = el('tr', 'hrow ' + st + (it ? ' go' : ''));
+      const tr = el('tr', 'htr ' + st + (it ? ' go' : ''));
       const dot = el('td', 'hdot'); dot.append(el('span', 'dot')); dot.title = LABEL[st] || st;
       const name = el('td', 'hname');
       name.append(el('div', 'ht', (it ? label(it) : x.title) || T('session sans titre · ', 'untitled session · ') + x.sessionId.slice(0, 8)));
