@@ -26,6 +26,7 @@ longer explanations.
 | **Status line** | The usage of the signed-in account, the machine's vitals and the signals (deployments, CI runs, sign-in of command-line tools, the installed Claude Code version with the sessions still running an older one) folded into one line that turns to colour past a threshold |
 | **Mosaic** (`g`) | Everything that waits for you as tiles, made for a second screen; a dialog is answered and a reply typed from the tile |
 | **Board** (`t`) | One card per pull request (or ticket, or session), in the most advanced column: to scope → in progress → in review → to merge → shipped |
+| **All sessions** (`a`) | Every session, open or closed, of every machine, in one table: sorted by creation or last activity, filtered by words, state, period, repository, machine and tag — through [Typesense](#search-through-typesense) when it runs |
 | **Worktrees** (`w`) | Every git worktree of your repositories: branch, uncommitted and unpushed work, pull request, session; delivered ones are removed from there, each checked again by the server |
 | **Machines** (`o`) | With [several machines](#several-machines): each one on a line — reachable or not, sessions by status, usage of the account signed in there, vitals, version, installed Claude Code version |
 | **Read** | The live terminal screen of a session, or its full conversation rendered from the transcript |
@@ -271,6 +272,17 @@ longer explanations.
   [Context handoff](#context-handoff)): the session opens on an interview that writes its decisions down. A folder Claude
   Code has not trusted yet is flagged in the form and refused: the session would otherwise sit, unseen, on the "Do you trust the files in this
   folder?" question (see [Folder trust](#folder-trust)).
+- **All sessions** — one table of every session, open or closed (`📚`, key `a`, address `?view=sessions`): its
+  state, title and folder, repository, tickets and tags, pull requests, machine, creation and last activity. A click
+  on the "Created" or "Last activity" header sorts on that column, a second click reverses the order; with words in
+  the search box, the "Session" header sorts by relevance. Filters: words (title, last summary, tickets, pull
+  requests, folder), open or closed, period of last activity, repository, machine and tag, each listing its values
+  with their count; a click on a repository or a tag of a line filters on it. The filters are kept by the browser.
+  A line opens its session when the page knows it, otherwise it offers to reopen it (here, or on its machine). With
+  the `search` module, the table is the session cards kept in [Typesense](#search-through-typesense): every session
+  of every machine pushing to it, since the module was turned on, 50 per page. Without it, or when Typesense does
+  not answer, the page builds the same table from what it knows — the open sessions and those closed in the last
+  `closedDays` days — and the header says why.
 - **Worktrees** — every git worktree of the repositories you work in, on one screen (`🌿`, key `w`, address
   `?view=worktrees`): its branch, uncommitted files, unpushed commits, pull request, the session open in it, its
   last commit. Filters: in progress, to clean up (delivered: contained in a main branch that has moved on since, or
@@ -1614,6 +1626,12 @@ on the others. Anyone holding the key reads every conversation in the index: kee
   (`peers`). It is offered when `machine` is the name that machine has in `peers` — its name on the tailnet;
   otherwise the result says which machine holds the session. Reading the transcript of a closed session of another
   machine from here is not offered.
+
+**All sessions, in a table.** The session cards also feed the **All sessions** screen (key `a`): every session of
+every machine, sorted by creation or last activity and filtered by state, period, repository, machine and tag,
+counted by Typesense. The date a session was created is the field `first` of its card; a collection created before
+that field existed receives it on the next push (an optional field is added to the collection as it is, nothing is
+pushed again but the cards).
 
 **Sessions whose transcript is gone.** Claude Code deletes old transcripts; a session found in Typesense whose
 transcript is no longer on its machine stays in the results, tagged "transcript purged": its passages are still

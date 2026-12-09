@@ -79,6 +79,9 @@ export const SESSIONS_SCHEMA = {
     { name: 'prs', type: 'string[]' },
     { name: 'tags', type: 'string[]', facet: true },
     { name: 'last', type: 'int64' },
+    // Création de la session (premier horodatage de son transcript) : l'écran « Toutes les sessions » trie aussi par là.
+    // Ajouté après coup : une collection qui ne l'a pas le reçoit par PATCH (`#ensureOne`), sans repartir de zéro.
+    { name: 'first', type: 'int64', optional: true },
     // Le transcript de la session n'existe plus sur son poste : trouvable, plus reprenable. Absent tant que rien ne le dit.
     { name: 'purged', type: 'bool', optional: true },
   ],
@@ -88,7 +91,7 @@ export const SESSIONS_SCHEMA = {
 const RETIRED = ['sd_messages_v1'];
 
 export interface Doc { id: string; session: string; machine: string; role: string; repo: string; at: number; n: number; text: string }
-export interface SessionDoc { id: string; session: string; machine: string; repo: string; title: string; recap: string; cwd: string; prs: string[]; tags: string[]; last: number; purged?: boolean }
+export interface SessionDoc { id: string; session: string; machine: string; repo: string; title: string; recap: string; cwd: string; prs: string[]; tags: string[]; last: number; first?: number; purged?: boolean }
 
 /** Formes courantes de jetons et de clés, remplacées avant l'envoi. Ce filtre réduit le risque, il ne le supprime pas. */
 const SECRETS: RegExp[] = [
@@ -142,8 +145,17 @@ export function sessionDoc(machine: string, session: string, c: SessionCard, rep
     prs: c.prs.slice(-30).map((p) => `#${p.pr} ${p.url}`.slice(0, 300)),
     tags: [...new Set((c.tags ?? []).map((t) => `${t.axis}:${tagSlug(t.v)}`))].slice(0, 60),
     last: Math.round(c.last) || 0,
+    ...(c.first && c.first > 0 ? { first: Math.round(c.first) } : {}),
     ...(c.purged ? { purged: true } : {}),
   };
+}
+
+/** Les champs facultatifs du schéma qu'une collection existante n'a pas (`fields` : ce que Typesense dit d'elle). Une
+ *  réponse sans liste de champs ne dit rien : rien n'est ajouté. PURE. */
+export function missingFields<F extends { name: string; optional?: boolean }>(schema: readonly F[], fields: unknown): F[] {
+  if (!Array.isArray(fields)) return [];
+  const have = new Set(fields.map((f) => (f && typeof f === 'object' ? String((f as { name?: unknown }).name) : '')));
+  return schema.filter((f) => f.optional && !have.has(f.name));
 }
 
 /** Bornes d'un passage rendu par Typesense, posées autour des mots trouvés. Caractères de contrôle : jamais dans un message. */
@@ -347,6 +359,23 @@ export class RemoteSearch {
     return { status: r.status, text: await r.text() };
   }
 
+  /** Une recherche dans une collection, par `/multi_search` (un filtre long ne tient pas dans une adresse). Rend la
+   *  réponse de Typesense, ou pourquoi elle manque : 'key' (clé absente ou refusée), 'empty' (collection absente),
+   *  'unreachable', 'error'. */
+  async searchOne(mod: SearchModule, search: Record<string, unknown>): Promise<{ body: unknown } | { why: 'key' | 'empty' | 'unreachable' | 'error' }> {
+    let r;
+    try {
+      const key = await this.key(mod); if (!key) return { why: 'key' };
+      r = await this.#call(mod, key, 'POST', '/multi_search', JSON.stringify({ searches: [search] }), TIMEOUT_FIND);
+    } catch { return { why: 'unreachable' }; }
+    let first: { code?: number } | undefined;
+    try { first = r.status === 200 ? (JSON.parse(r.text) as { results?: { code?: number }[] }).results?.[0] : undefined; } catch { return { why: 'error' }; }
+    if (r.status === 200 && first && !first.code) return { body: first };
+    const code = r.status === 200 ? first?.code ?? 500 : r.status;
+    // 502, 503, 504 : le relais devant Typesense répond, Typesense non.
+    return { why: code === 401 || code === 403 ? 'key' : code === 404 ? 'empty' : [502, 503, 504].includes(r.status) ? 'unreachable' : 'error' };
+  }
+
   /** Recherche. Rend la forme de `Search.find`, avec `engine: 'typesense'` ; en cas d'échec, la recherche locale et
    *  `fallback` (pourquoi). Des filtres de tags dans la requête : recherche locale, sans le dire comme un échec. */
   async find(query: string, mod: SearchModule): Promise<Record<string, unknown>> {
@@ -427,11 +456,17 @@ export class RemoteSearch {
 
   /** Une collection existe-t-elle ? Sinon elle est créée. Rend sa date de création : une collection recréée (volume
    *  perdu, serveur changé) n'est plus celle que le registre décrit, et tout repart. */
-  async #ensureOne(mod: SearchModule, key: string, schema: { name: string }): Promise<number> {
+  async #ensureOne(mod: SearchModule, key: string, schema: { name: string; fields: readonly { name: string; optional?: boolean }[] }): Promise<number> {
     let r = await this.#call(mod, key, 'GET', `/collections/${schema.name}`, null, TIMEOUT_PUSH);
     if (r.status === 404) r = await this.#call(mod, key, 'POST', '/collections', JSON.stringify(schema), TIMEOUT_PUSH);
     if (r.status !== 200 && r.status !== 201) throw new Error(`Typesense : collection refusée (${r.status}) ${r.text.slice(0, 160)}`);
-    return Number((JSON.parse(r.text) as { created_at?: unknown }).created_at) || 0;
+    const j = JSON.parse(r.text) as { created_at?: unknown; fields?: unknown };
+    // Un champ FACULTATIF ajouté au schéma depuis la création de la collection : ajouté à la collection telle qu'elle est
+    // (ses documents restent). Un refus n'arrête pas l'envoi : les fiches partent sans que le champ soit indexé, et
+    // l'ajout est retenté à la passe suivante.
+    const missing = missingFields(schema.fields, j.fields);
+    if (missing.length) try { await this.#call(mod, key, 'PATCH', `/collections/${schema.name}`, JSON.stringify({ fields: missing }), TIMEOUT_PUSH); } catch { /* à la passe suivante */ }
+    return Number(j.created_at) || 0;
   }
   /** Les deux collections, et le retrait de celles d'un ancien schéma (une fois qu'elles n'existent plus : 404, sans suite). */
   async #ensure(mod: SearchModule, key: string): Promise<string> {

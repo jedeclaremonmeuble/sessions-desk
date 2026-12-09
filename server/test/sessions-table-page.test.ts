@@ -1,0 +1,97 @@
+// Page : fonctions PURES de l'écran « Toutes les sessions » (📚), extraites de app.js et exécutées seules — la
+// requête au serveur, et le tableau dressé par la page quand Typesense ne répond pas.
+import { describe, expect, test } from 'vitest';
+import { pageSource } from './page-source.ts';
+
+const js = pageSource().replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
+const cut = (sig: string): string => {
+  const m = new RegExp(`\\nfunction ${sig.replace(/[()[\]]/g, '\\$&')} \\{[\\s\\S]*?\\n\\}\\n`).exec(js);
+  if (!m) throw new Error(`${sig} introuvable dans la page`);
+  return m[0];
+};
+const line = (re: RegExp): string => { const m = re.exec(js); if (!m) throw new Error(`${re} introuvable dans la page`); return m[0] + '\n'; };
+const src = line(/\nconst norm = [^\n]*/) + line(/\nconst tagSlug = [^\n]*/) + line(/\nconst HIST_PER_PAGE = [^\n]*/)
+  + ['histOpenIds(items)', 'histParams(h, open)', 'histRepo(cwd)', 'histLocal(items, h, now)', 'histTagLabel(t)'].map(cut).join('');
+type Row = { sessionId: string; machine: string; repo: string; tags: string[]; first: number; last: number; open: boolean; prs: { n: number; url: string }[] };
+type Res = { rows: Row[]; found: number; pages: number; facets: Record<string, { v: string; n: number }[]> };
+const f = new Function(`${src}; return { histOpenIds, histParams, histRepo, histLocal, histTagLabel };`)() as {
+  histOpenIds: (items: unknown[]) => string[];
+  histParams: (h: Record<string, unknown>, open: string[]) => string;
+  histRepo: (cwd: string) => string;
+  histLocal: (items: unknown[], h: Record<string, unknown>, now: number) => Res;
+  histTagLabel: (t: string) => string;
+};
+const H = { q: '', sort: 'last', dir: 'desc', state: 'all', days: 0, repo: '', machine: '', tag: '', page: 1 };
+const DAY = 86400000, now = 100 * DAY;
+
+describe('requête au serveur', () => {
+  test('les ouvertes connues de la page, ici et ailleurs ; jamais les fermées', () => {
+    expect(f.histOpenIds([{ kind: 'open', sessionId: 'a' }, { kind: 'peer', sessionId: 'b' }, { kind: 'closed', sessionId: 'c' }, { kind: 'run' }, { kind: 'open', sessionId: 'a' }])).toEqual(['a', 'b']);
+  });
+  test('seulement ce qui diffère du défaut ; la liste des ouvertes seulement pour le filtre d’état', () => {
+    expect(f.histParams(H, ['a'])).toBe('');
+    expect(f.histParams({ ...H, q: 'export', sort: 'first', dir: 'asc', state: 'open', days: 7, repo: 'depot', tag: 'hd:hd-111111', page: 2 }, ['a', 'b'])).toBe('q=export&sort=first&dir=asc&state=open&days=7&repo=depot&tag=hd%3Ahd-111111&page=2&open=a%2Cb');
+  });
+});
+
+describe('tableau dressé par la page (sans Typesense)', () => {
+  const items = [
+    { kind: 'open', sessionId: 'o1', title: 'Export des factures', cwd: 'C:\\code\\depot\\.claude\\worktrees\\x', tags: [{ axis: 'hd', v: 'HD-111111' }], createdAt: 90 * DAY, statusSince: 99 * DAY, pr: 12, prUrl: 'https://github.com/exemple/depot/pull/12' },
+    { kind: 'peer', machine: 'poste-2', sessionId: 'p1', title: 'Relance', cwd: '/home/x/autre', tags: [], createdAt: 50 * DAY, statusSince: 98 * DAY },
+    { kind: 'closed', sessionId: 'c1', title: 'Vieille session', cwd: 'C:\\code\\depot', tags: [{ axis: 'hd', v: 'HD-111111' }], createdAt: 10 * DAY, lastActivity: 20 * DAY },
+    { kind: 'closed', sessionId: 'c2', title: 'Autre fermée', cwd: 'D:', tags: null, createdAt: 95 * DAY, lastActivity: 96 * DAY },
+    { kind: 'run', sessionId: 'r1', title: 'un run du lanceur' },
+  ];
+  const ids = (r: Res): string[] => r.rows.map((x) => x.sessionId);
+  test('par défaut : sessions et fermées, la plus récemment active d’abord ; les runs n’en sont pas', () => {
+    const r = f.histLocal(items, H, now);
+    expect(ids(r)).toEqual(['o1', 'p1', 'c2', 'c1']);
+    expect(r.found).toBe(4);
+    expect(r.rows[0]).toMatchObject({ repo: 'depot', tags: ['hd:hd-111111'], prs: [{ n: 12, url: 'https://github.com/exemple/depot/pull/12' }], first: 90 * DAY, last: 99 * DAY, open: true });
+    expect(r.rows[1]).toMatchObject({ machine: 'poste-2', repo: 'autre', open: true });
+  });
+  test('tri par création, dans un sens puis dans l’autre', () => {
+    expect(ids(f.histLocal(items, { ...H, sort: 'first' }, now))).toEqual(['c2', 'o1', 'p1', 'c1']);
+    expect(ids(f.histLocal(items, { ...H, sort: 'first', dir: 'asc' }, now))).toEqual(['c1', 'p1', 'o1', 'c2']);
+  });
+  test('état, période, mots (titre, dossier, tags, PR) : tous à la fois', () => {
+    expect(ids(f.histLocal(items, { ...H, state: 'closed' }, now))).toEqual(['c2', 'c1']);
+    expect(ids(f.histLocal(items, { ...H, state: 'open' }, now))).toEqual(['o1', 'p1']);
+    expect(ids(f.histLocal(items, { ...H, days: 30 }, now))).toEqual(['o1', 'p1', 'c2']);
+    expect(ids(f.histLocal(items, { ...H, q: 'hd-111111' }, now))).toEqual(['o1', 'c1']);
+    expect(ids(f.histLocal(items, { ...H, q: 'facture #12' }, now))).toEqual(['o1']);
+    expect(ids(f.histLocal(items, { ...H, q: 'VIEILLE' }, now))).toEqual(['c1']);
+  });
+  test('dépôt, poste, tag ; les comptes de chaque filtre ignorent ce filtre-là, pas les autres', () => {
+    const r = f.histLocal(items, { ...H, repo: 'depot' }, now);
+    expect(ids(r)).toEqual(['o1', 'c1']);
+    expect(r.facets.repo).toEqual([{ v: 'depot', n: 2 }, { v: 'autre', n: 1 }]);
+    expect(r.facets.tags).toEqual([{ v: 'hd:hd-111111', n: 2 }]);
+    expect(ids(f.histLocal(items, { ...H, machine: 'poste-2' }, now))).toEqual(['p1']);
+    expect(ids(f.histLocal(items, { ...H, tag: 'hd:hd-111111', state: 'closed' }, now))).toEqual(['c1']);
+  });
+  test('par pages de 50', () => {
+    const many = Array.from({ length: 120 }, (_, i) => ({ kind: 'closed', sessionId: 's' + i, title: 't', cwd: '', tags: [], lastActivity: i + 1 }));
+    const p3 = f.histLocal(many, { ...H, page: 3 }, now);
+    expect(p3.pages).toBe(3);
+    expect(p3.found).toBe(120);
+    expect(ids(p3)).toEqual(Array.from({ length: 20 }, (_, i) => 's' + (19 - i)));
+  });
+  test('rien à montrer', () => {
+    expect(f.histLocal([], H, now)).toEqual({ rows: [], found: 0, pages: 0, facets: { repo: [], machine: [], tags: [] } });
+  });
+});
+
+describe('lecture', () => {
+  test('le dépôt d’après le dossier : celui qui porte les worktrees, sinon le dernier ; un lecteur seul n’en est pas un', () => {
+    expect(f.histRepo('C:\\code\\Mon Depot\\.claude\\worktrees\\feat-x')).toBe('mon-depot');
+    expect(f.histRepo('/home/x/appli')).toBe('appli');
+    expect(f.histRepo('D:\\')).toBe('');
+    expect(f.histRepo('')).toBe('');
+  });
+  test('un ticket en majuscules, un autre tag « axe : valeur »', () => {
+    expect(f.histTagLabel('hd:hd-111111')).toBe('HD-111111');
+    expect(f.histTagLabel('domaine:facturation')).toBe('domaine : facturation');
+    expect(f.histTagLabel('seul')).toBe('seul');
+  });
+});
