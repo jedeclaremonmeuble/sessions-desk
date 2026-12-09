@@ -8,12 +8,12 @@ import { PAGE_DIR } from './helpers.ts';
 import { pageSource } from './page-source.ts';
 
 const js = pageSource().replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
-const m = /\nfunction signalsView\(autos, dep, flows, now, conns, mcp, peers, cc\) \{[\s\S]*?\n\}\n/.exec(js);
+const m = /\nfunction signalsView\(autos, dep, flows, now, conns, mcp, peers, cc, envs\) \{[\s\S]*?\n\}\n/.exec(js);
 if (!m) throw new Error('signalsView introuvable dans la page');
 const ml = /\nfunction loginState\(login, now\) \{[\s\S]*?\n\}\n/.exec(js);
 if (!ml) throw new Error('loginState introuvable dans la page');
 const loginState = new Function(`${ml[0]}; return loginState;`)() as (l: unknown, now: number) => { level: string; left: number | null; date: string } | null;
-const signalsView = new Function(`${ml[0]}${m[0]}; return signalsView;`)() as (autos: unknown, dep: unknown, flows: unknown, now: number, conns?: unknown, mcp?: unknown, peers?: unknown, cc?: unknown) => { cells: any[] } | null;
+const signalsView = new Function(`${ml[0]}${m[0]}; return signalsView;`)() as (autos: unknown, dep: unknown, flows: unknown, now: number, conns?: unknown, mcp?: unknown, peers?: unknown, cc?: unknown, envs?: unknown) => { cells: any[] } | null;
 
 const NOW = Date.UTC(2026, 10, 20, 14, 0); const MIN = 60000;
 const auto = (health: Record<string, unknown> | null, o: Record<string, unknown> = {}) => ({ id: 'sante', label: 'Santé prod', icon: '🩺', everyMinutes: 60,
@@ -319,5 +319,15 @@ describe('Claude Code du poste', () => {
   });
   test('entre les outils et les autres postes', () => {
     expect(signalsView(null, null, null, NOW, { list: [conn()] }, null, [{ name: 'portable', ok: true, at: NOW, error: null, since: 0, n: 1 }], cc())!.cells.map((c) => c.key)).toEqual(['conn:nuage', 'claude', 'peer:portable']);
+  });
+});
+
+describe('case des environnements de test (module « environments »)', () => {
+  test('préparée par le module : la dernière case, un clic ouvre l’écran ; module éteint : pas de case', () => {
+    const cell = { big: '3/3', level: 'waiting', stale: false, tip: 'plein' };
+    const v = signalsView(null, null, null, NOW, { list: [conn()] }, null, null, null, cell)!;
+    expect(v.cells.map((c) => c.key)).toEqual(['conn:nuage', 'envs']);
+    expect(v.cells[1]).toMatchObject({ icon: '🧪', big: '3/3', level: 'waiting', tip: 'plein', go: { view: 'envs' } });
+    expect(signalsView(null, null, null, NOW, null, null, null, null, null)).toBeNull();
   });
 });

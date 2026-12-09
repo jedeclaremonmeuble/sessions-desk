@@ -414,7 +414,8 @@ export function toastLaunch(url: string, kind: string, session: { sessionId: str
   if (pass) return `${url}?pass=${encodeURIComponent(pass)}`;
   if (hd) return `${url}?run=${hd}`;
   if (kind === 'launcher') return `${url}?view=launcher`;
-  if (kind === 'point') return `${url}?view=points`;   // un point peut être repris : l'écran des points, où il est marqué
+  if (kind === 'point') return `${url}?view=points`;
+  if (kind === 'environment') return `${url}?view=envs`;   // emplacements tous pris, libération en échec : l'écran des environnements   // un point peut être repris : l'écran des points, où il est marqué
   if (kind === 'launch' || kind === 'handoff' || kind === 'connection') return url;
   const sid = session.sessionId && /^[0-9a-f-]{36}$/i.test(session.sessionId) ? session.sessionId : null;
   if (!(session.pid > 0)) return sid ? `${url}?sel=${sid}` : url;

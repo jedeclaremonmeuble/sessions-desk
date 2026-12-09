@@ -8,7 +8,7 @@ import { Readable } from 'node:stream';
 import { afterAll, describe, expect, test } from 'vitest';
 import { accountLoginScript, Actions, SEMICOLON_REFUSED } from '../src/actions.ts';
 import { parseArgs } from '../src/config.ts';
-import { ACTIONS, CONFIG_ROUTES, MAX_BODY, PUSH_ROUTES, readBody, relayHostOk, REMOTE_NEVER, REMOTE_OK, vendorFile } from '../src/http.ts';
+import { ACTIONS, CONFIG_ROUTES, ENVIRONMENT_ROUTES, MAX_BODY, PUSH_ROUTES, readBody, relayHostOk, REMOTE_NEVER, REMOTE_OK, vendorFile } from '../src/http.ts';
 import { claudeArgsOk, loadSettings, parseClaudeArgs } from '../src/modules.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-securite-'));
@@ -87,6 +87,15 @@ describe('connexion d’un outil (connections.ts)', () => {
     expect(ACTIONS.has('/api/connections/login')).toBe(true);
     expect(REMOTE_NEVER.has('/api/connections/login')).toBe(true);
     expect(REMOTE_OK.has('/api/connections/login')).toBe(false);
+  });
+});
+
+describe('environnements de test (environments.ts)', () => {
+  test('libérer lance une commande du poste qui démonte l’environnement : une action, jamais à distance ; relire : une action', () => {
+    expect(ACTIONS.has('/api/environments/release')).toBe(true);
+    expect(REMOTE_NEVER.has('/api/environments/release')).toBe(true);
+    expect(ACTIONS.has('/api/environments/refresh')).toBe(true);
+    for (const r of ENVIRONMENT_ROUTES) expect(REMOTE_OK.has(r), r).toBe(false);
   });
 });
 
