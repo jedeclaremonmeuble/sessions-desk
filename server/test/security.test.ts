@@ -429,6 +429,14 @@ describe('rappel des prompts (recall.ts)', () => {
   });
 });
 
+describe('mentions « @fichier » (mention.ts)', () => {
+  test('les fichiers proposés après « @ » : une lecture, permise à distance au propriétaire, jamais une action', () => {
+    expect(REMOTE_OK.has('/api/mention-files')).toBe(true);
+    expect(ACTIONS.has('/api/mention-files')).toBe(false);
+    expect(REMOTE_NEVER.has('/api/mention-files')).toBe(false);
+  });
+});
+
 describe('mode de permission (Maj+Tab, perm-mode.ts)', () => {
   test('taper Maj+Tab dans une session : une action, jamais lue à distance', () => {
     expect(ACTIONS.has('/api/mode')).toBe(true);

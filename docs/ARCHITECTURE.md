@@ -983,6 +983,17 @@ the session waits for stays visible; the reply box is hidden while the session i
 (`#compose.dlgwait`), which is answered in the panel above. Labels too long for a phone end with a `.wl` span, hidden
 there.
 
+**`@` file mentions** (`mention.ts`; page `atAttach`, in the reply box and the mosaic box). `GET
+/api/mention-files?id=<session>&q=<typed>` (a read, remote allowed, relayed to a peer; answered outside the action
+queue) lists the folder the server holds for that session (`Meta.cwd`), never a path the page gives. `MentionIndex`
+keeps, per folder and for 30 s, what `git ls-files --cached --others --exclude-standard` says there (run without a
+shell, 8 s at most; `parseLsFiles`, pure) or, outside a repository, a bounded walk; names only, never a secrets file
+(`secretPath`). A stale list is answered as it is while the next one is read. `withDirs` (pure) adds the folders,
+`mentionRank` (pure) ranks for what is typed: exact name, start of the name, name containing, path containing,
+letters in order. Page side, `atState` (pure) finds the mention being typed before the caret and `atPick` (pure)
+what replaces it (quotes around a path with a space). The menu's key listener is registered in capture, so it comes
+before the prompt recall (↑ ↓), the commands menu and the send (Enter); with nothing to offer it takes no key.
+
 **Colours in a prompt box** (`hlAttach`, called by `slashAttach` — the reply box and the grouped message —, by
 `mosaicReplyBox` and by the "New session" form, which hands it the commands of the chosen folder). The box
 stays a `textarea`; at its first draw once in the page it is wrapped in `.pwrap`, its text turns transparent and a

@@ -6406,7 +6406,7 @@ function mosaicReplyBox(it) {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.stopPropagation(); mosaicReply(it, e.altKey); }   // Alt+Entrée : en mode plan
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); mosaicReplying.delete(it.key); mosaicNodes.delete(it.key); renderMosaic(); }
   });
-  recallAttach(ta, () => byKey(it.key) || it);
+  recallAttach(ta, () => byKey(it.key) || it); atAttach(ta, () => byKey(it.key) || it);
   loadCommands(cmdKey(it)).then(hlAttach(ta, () => ({ pid: cmdKey(byKey(it.key) || it) })));   // mêmes couleurs que dans le détail
   // 📋 Plan : comme dans le détail de la session — le message part en mode plan ; zone vide, la session change seulement de mode.
   const pl = el('button', null, '📋 Plan'); pl.onclick = e => { e.stopPropagation(); mosaicReply(it, true); };
@@ -9432,7 +9432,70 @@ function slashNotes(st, busy, many) {
 }
 const SLASH_SRC = { builtin: '', user: T('perso', 'user'), project: T('projet', 'project'), plugin: 'plugin' };
 let slashSel = 0, slashShut = null;                       // ligne surlignée ; texte pour lequel le menu a été fermé (Échap)
-function slashBox(inp) { const h = inp.closest('.pwrap') || inp; let b = h.parentNode.querySelector('.slashmenu'); if (!b) { b = el('div', 'slashmenu'); b.hidden = true; h.after(b); } return b; }
+function slashBox(inp) { const h = inp.closest('.pwrap') || inp; let b = h.parentNode.querySelector('.slashmenu:not(.atmenu)'); if (!b) { b = el('div', 'slashmenu'); b.hidden = true; h.after(b); } return b; }
+// ── Mentions « @fichier » : le menu des fichiers du dossier de la session, comme dans le terminal de Claude Code ──
+// Taper « @ » (en début de zone ou après un blanc) propose les fichiers et dossiers du dossier de la session
+// (/api/mention-files, mention.ts), triés pour ce qui est tapé à la suite. ↑ ↓ choisissent, Tab ou Entrée complètent,
+// Échap ferme. Un dossier se complète sans espace : la suite propose son contenu. Un chemin avec espace part entre
+// guillemets (@"mon dossier/a.txt"), comme Claude Code l'écrit.
+// Calcul PUR (testé) : la mention en cours de frappe juste avant le curseur → { from, to, q }, ou null.
+function atState(value, caret) {
+  const head = String(value || '').slice(0, caret), m = /(^|[\s(])@(?:"([^"\n]*)|([^\s"@]*))$/.exec(head);
+  return m ? { from: m.index + m[1].length, to: caret, q: m[2] != null ? m[2] : m[3] } : null;
+}
+// Calcul PUR (testé) : ce qui remplace la mention en cours pour le chemin choisi.
+function atPick(st, path) {
+  const dir = path.endsWith('/'), quoted = /\s/.test(path);
+  return { from: st.from, to: st.to, insert: '@' + (quoted ? '"' : '') + path + (dir ? '' : (quoted ? '"' : '') + ' ') };
+}
+let atSel = 0, atShut = null;                             // ligne surlignée ; texte pour lequel le menu a été fermé (Échap)
+function atBox(inp) { const h = inp.closest('.pwrap') || inp; let b = h.parentNode.querySelector('.atmenu'); if (!b) { b = el('div', 'slashmenu atmenu'); b.hidden = true; h.after(b); } return b; }
+// `live()` rend la session de la zone au moment de la frappe.
+function atAttach(inp, live) {
+  let seq = 0, timer = null, shown = null;                // shown : { st, items, more } de la dernière réponse affichée
+  const close = () => { seq++; clearTimeout(timer); shown = null; const b = atBox(inp); b.hidden = true; b.replaceChildren(); };
+  const pick = path => {
+    const r = atPick(shown.st, path); inp.focus(); inp.setSelectionRange(r.from, r.to);
+    if (!document.execCommand('insertText', false, r.insert)) { inp.setRangeText(r.insert, r.from, r.to, 'end'); inp.dispatchEvent(new Event('input', { bubbles: true })); }
+  };
+  const render = () => {
+    const box = atBox(inp); box.replaceChildren();
+    atSel = Math.max(0, Math.min(atSel, shown.items.length - 1));
+    shown.items.forEach((p, i) => {
+      const body = p.endsWith('/') ? p.slice(0, -1) : p, cut = body.lastIndexOf('/') + 1, r = el('div', 'srow' + (i === atSel ? ' sel' : ''));
+      r.append(el('span', 'sn', p.slice(cut)), el('span', 'sd', p.slice(0, cut)));
+      r.onmousedown = e => { e.preventDefault(); pick(p); };
+      box.append(r);
+    });
+    if (shown.more) box.append(el('div', 'snote', T('… d’autres encore : précise le nom', '… more of them: type more of the name')));
+    box.hidden = !shown.items.length;                     // rien de ce nom : pas de menu (« @quelqu'un » n'est pas un fichier)
+    const cur = box.querySelector('.srow.sel'); if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' });
+  };
+  const ask = () => {
+    const st = inp.selectionStart === inp.selectionEnd ? atState(inp.value, inp.selectionStart) : null, it = live();
+    if (!st || !it || !it.sessionId || atShut === inp.value) return close();
+    const n = ++seq; clearTimeout(timer);
+    timer = setTimeout(async () => {
+      try {
+        const r = await (await fetch(sx(it, '/api/mention-files?id=' + encodeURIComponent(it.sessionId) + '&q=' + encodeURIComponent(st.q)))).json();
+        if (n !== seq || document.activeElement !== inp) return;
+        shown = { st, items: Array.isArray(r.items) ? r.items : [], more: !!r.more }; atSel = 0; render();
+      } catch { /* serveur injoignable : pas de menu */ }
+    }, shown ? 80 : 0);
+  };
+  inp.addEventListener('input', () => { if (atShut !== inp.value) atShut = null; ask(); });
+  inp.addEventListener('click', ask);
+  inp.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== inp) close(); }, 150));
+  // En capture : ce menu passe avant le rappel des prompts (↑ ↓), le menu des commandes et l'envoi (Entrée).
+  inp.addEventListener('keydown', e => {
+    if (!shown || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+    if (!shown.items.length) return;
+    if (e.key === 'Escape') { stop(); atShut = inp.value; close(); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { stop(); atSel = (atSel + (e.key === 'ArrowDown' ? 1 : shown.items.length - 1)) % shown.items.length; render(); }
+    else if ((e.key === 'Tab' || e.key === 'Enter') && !e.shiftKey) { stop(); pick(shown.items[atSel]); }
+  }, true);
+}
 // ── Coloration de ce qu'on tape dans une zone de saisie (comme l'invite de Claude Code, et un peu plus) ──
 // Calcul PUR (testé) : les passages à colorer, dans l'ordre, sans chevauchement → [{ from, to, kind }…].
 //   cmd   commande « / » de la liste, en tête de la première ligne ;  cmdp  nom encore en cours de frappe (ou liste
@@ -9450,7 +9513,7 @@ function promptMarks(value, commands) {
       from = lead + st.token.length; out.push({ from: lead, to: from, kind });
     }
   }
-  const rx = /(https?:\/\/[^\s<>"'`]+)|(`[^`\n]+`)|(^|[^\w@.\/\\])(@[\w.~\/\\:-]*[\w\/\\])|\b(ultrathink|ultracode)\b/gi;
+  const rx = /(https?:\/\/[^\s<>"'`]+)|(`[^`\n]+`)|(^|[^\w@.\/\\])(@"[^"\n]+"|@[\w.~\/\\:-]*[\w\/\\])|\b(ultrathink|ultracode)\b/gi;
   for (const m of v.slice(from).matchAll(rx)) {
     const at = from + m.index + (m[3] || '').length;
     let text = m[1] || m[2] || m[4] || m[5]; if (m[1]) text = text.replace(/[.,;:!?)\]]+$/, '');
@@ -11115,7 +11178,7 @@ function renderDetail(force) {
       // Commandes « / » : menu sous la zone, et boutons de raccourci (une commande toute faite, en un clic).
       const live = () => byKey(inp.dataset.key) || it;
       slashAttach(inp, () => ({ pid: cmdKey(live()), busy: live().status === 'busy', many: false, it: live() }));
-      recallAttach(inp, live);
+      recallAttach(inp, live); atAttach(inp, live);
       const tg = el('button', 'quick moretg', '⋯'); tg.type = 'button'; tg.title = T('Afficher ou masquer les commandes raccourcies et le choix du modèle', 'Show or hide the shortcut commands and the model picker');
       tg.onclick = () => { const on = compose.classList.toggle('more'); localStorage.setItem('cc.composemore', on ? '1' : '0'); };
       const extra = el('div', 'cextra'), sc = el('span', 'shortcuts'); extra.append(sc, modelPicker(live));

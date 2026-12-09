@@ -10,8 +10,10 @@ function src(name: string, sig: string): string {
   return m[0];
 }
 type Mark = { from: number; to: number; kind: string };
-const { promptMarks, promptParts } = new Function(`${src('slashState', 'value, commands')}${src('promptMarks', 'value, commands')}${src('promptParts', 'value, marks')}
-  return { promptMarks, promptParts };`)() as { promptMarks: (v: string, c: unknown[]) => Mark[]; promptParts: (v: string, m: Mark[]) => [string, string][] };
+type At = { from: number; to: number; q: string };
+const { promptMarks, promptParts, atState, atPick } = new Function(`${src('slashState', 'value, commands')}${src('promptMarks', 'value, commands')}${src('promptParts', 'value, marks')}${src('atState', 'value, caret')}${src('atPick', 'st, path')}
+  return { promptMarks, promptParts, atState, atPick };`)() as { promptMarks: (v: string, c: unknown[]) => Mark[]; promptParts: (v: string, m: Mark[]) => [string, string][];
+  atState: (v: string, caret: number) => At | null; atPick: (st: At, path: string) => { from: number; to: number; insert: string } };
 
 const LIST = ['/mcp', '/model', '/clear', '/plan'].map(name => ({ name, desc: '', args: '', forms: [] }));
 /** Les passages colorés d'un texte : [kind, morceau]. */
@@ -47,11 +49,42 @@ describe('promptMarks', () => {
     expect(seen('lance `npm test` (voir https://example.com/x)')).toEqual([['code', '`npm test`'], ['url', 'https://example.com/x']]);
     expect(seen('Ultracode sur ce lot')).toEqual([['kw', 'Ultracode']]);
     expect(seen('/plan regarde @a.ts')).toEqual([['cmd', '/plan'], ['at', '@a.ts']]);
+    expect(seen('lis @"mon dossier/a b.txt" puis')).toEqual([['at', '@"mon dossier/a b.txt"']]);
   });
   test('passages dans l\'ordre, sans chevauchement', () => {
     const v = '/mcp `a @b` https://example.com/@c ultrathink @d/e', m = promptMarks(v, LIST);
     for (let i = 1; i < m.length; i++) expect(m[i]!.from).toBeGreaterThanOrEqual(m[i - 1]!.to);
     expect(seen(v).map(p => p[0])).toEqual(['cmd', 'code', 'url', 'kw', 'at']);
+  });
+});
+
+describe('atState', () => {
+  const at = (v: string, caret = v.length): At | null => atState(v, caret);
+  test('« @ » en début de zone ou après un blanc, jusqu\'au curseur', () => {
+    expect(at('@')).toEqual({ from: 0, to: 1, q: '' });
+    expect(at('lis @server/sr')).toEqual({ from: 4, to: 14, q: 'server/sr' });
+    expect(at('ligne\n(@ht')).toEqual({ from: 7, to: 10, q: 'ht' });
+    expect(at('lis @server/src et @pa', 15)).toEqual({ from: 4, to: 15, q: 'server/src' });
+  });
+  test('adresse de messagerie, mention finie ou texte ordinaire : rien', () => {
+    for (const v of ['', 'bonjour', 'a.b@example.com', 'lis @a.ts ', 'lis @a.ts puis', '@a@b']) expect(at(v)).toBeNull();
+  });
+  test('entre guillemets : les espaces font partie du chemin', () => {
+    expect(at('lis @"mon dossier/a')).toEqual({ from: 4, to: 19, q: 'mon dossier/a' });
+    expect(at('lis @"mon dossier/a.txt" ')).toBeNull();
+  });
+});
+
+describe('atPick', () => {
+  const st = { from: 4, to: 8, q: 'htt' };
+  test('un fichier : suivi d\'un espace ; un dossier : sans, la suite propose son contenu', () => {
+    expect(atPick(st, 'server/src/http.ts')).toEqual({ from: 4, to: 8, insert: '@server/src/http.ts ' });
+    expect(atPick(st, 'server/src/')).toEqual({ from: 4, to: 8, insert: '@server/src/' });
+  });
+  test('chemin avec espace : entre guillemets, laissés ouverts sur un dossier', () => {
+    expect(atPick(st, 'mon dossier/a b.txt').insert).toBe('@"mon dossier/a b.txt" ');
+    expect(atPick(st, 'mon dossier/').insert).toBe('@"mon dossier/');
+    expect(atState('lis ' + atPick(st, 'mon dossier/').insert, 18)).toMatchObject({ q: 'mon dossier/' });
   });
 });
 

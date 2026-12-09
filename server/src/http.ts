@@ -48,6 +48,7 @@ import { isScope, isSha, relPathOk, Review, type ReviewOpt } from './review.ts';
 import { ownerRoot } from './review-turn.ts';
 import { sessionPlaces } from './review-places.ts';
 import { readPrFeedback } from './pr-feedback.ts';
+import { MentionIndex, mentionRank } from './mention.ts';
 import { followupDoc, readQuestionnaires, type FollowupQuestion, type FollowupSession } from './followup.ts';
 import { reloadConfig, type Config } from './config.ts';
 import { channelEntries, checkConfig, editChannelList, editFolders, folderEntries, MAX_CHANNELS, openConfig, PROTECTED, saveConfig } from './config-edit.ts';
@@ -119,7 +120,7 @@ export function vendorFile(path: string): [string, string] | null {
   return m ? [`vendor/monaco/${m[1]}`, m[2] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8'] : null;
 }
 const JSON_TYPE = 'application/json; charset=utf-8';
-export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/config/claude', '/api/config/channels', '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/notion-tasks', '/api/teams-mandates', '/api/teams-thread', '/api/teams-share', '/api/teams-pieces', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/memories', '/api/memory-file', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/followup', '/api/transcript', '/api/prompt-history', '/api/indicators', '/api/find', '/api/sessions-table', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/mcp-host', '/api/config', '/config.schema.json']);
+export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/config/claude', '/api/config/channels', '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/notion-tasks', '/api/teams-mandates', '/api/teams-thread', '/api/teams-share', '/api/teams-pieces', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/memories', '/api/memory-file', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/followup', '/api/transcript', '/api/prompt-history', '/api/mention-files', '/api/indicators', '/api/find', '/api/sessions-table', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/mcp-host', '/api/config', '/config.schema.json']);
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login', '/api/mcp-host/login', '/api/environments/release']);
 /** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
 export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders', '/api/config/channels', '/api/config/claude', '/api/config/claude/set']);
@@ -699,6 +700,7 @@ export class Server {
         case '/api/closed': { const limit = nowMs() + 3000; const b = await this.#wait(() => (this.#closedOld && nowMs() < limit ? null : this.#closed), 30); if (b) { reply(res, 200, JSON_TYPE, b); return; } break; }
         case '/api/transcript': this.#transcript(url, res); return;
         case '/api/prompt-history': this.#promptHistory(url, res); return;
+        case '/api/mention-files': await this.#mentionFiles(url, res); return;
         case '/api/indicators': await this.#indicators(url, res); return;
         // Recherche plein texte : lectures asynchrones (search.ts), hors de la file — une recherche sur un disque lent
         // ne retient ni les actions ni la boucle d'état.
@@ -1021,6 +1023,19 @@ export class Server {
       if (r.outside) { await this.worktrees.freshen(); r = read(); }
       json(res, 200, r);
     } catch (e) { json(res, 500, { error: T(`lieux illisibles : ${(e as Error).message}`, `places unreadable: ${(e as Error).message}`) }); }
+  }
+
+  /** `/api/mention-files?id=…&q=…` : les fichiers du dossier de la session `id` à proposer après « @ » dans la zone
+   *  de réponse (mention.ts). Lecture seule, hors de la file des actions : un `git ls-files` au plus toutes les 30 s
+   *  par dossier. Le dossier est celui que le serveur tient pour la session, jamais un chemin donné par la page. */
+  #mentions = new MentionIndex();
+  async #mentionFiles(url: URL, res: ServerResponse): Promise<void> {
+    const id = (url.searchParams.get('id') ?? '').trim().toLowerCase();
+    if (!GUID.test(id)) { json(res, 400, { error: T('identifiant de session invalide', 'invalid session id') }); return; }
+    const root = this.d.metaCache.get(id)?.cwd ?? null;
+    if (!root || !exists(root)) { json(res, 200, { items: [], more: false, cut: false }); return; }
+    const l = await this.#mentions.list(root);
+    json(res, 200, { ...mentionRank(l.paths, (url.searchParams.get('q') ?? '').slice(0, 300)), cut: l.cut });
   }
 
   /** `/api/pr-feedback?id=…` : les checks en échec et les fils de revue non résolus de la pull request de la session
