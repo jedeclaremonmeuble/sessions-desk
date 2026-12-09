@@ -4499,6 +4499,28 @@ export const roomAddBody = (id: string): Record<string, unknown> => ({ ...roomMe
 export function directBody(meId: string, other: string): { chatType: 'oneOnOne'; members: unknown[] } {
   return { chatType: 'oneOnOne', members: [meId, other].map(roomMember) };
 }
+/** Boîte « Prompt rapide » de la page : un message à quelqu'un par son adresse de connexion (ou son id Entra), AU NOM de
+ *  l'utilisateur, sur son clic. `open` demande le chat 1:1 à Graph (Chat.Create : il rend celui qui existe), `post` y
+ *  écrit (ChatMessage.Send) ; la vue par conversation est tenue à jour si elle connaît déjà ce chat. Demande les deux
+ *  réglages qui accordent ces droits : la réponse depuis la page et les fils dédiés. Retourne l'erreur, ou null. */
+export async function sendDirect(dir: string, cfg: Pick<WatcherConfig, 'conversations' | 'rooms'>, a: { to: string; text: string }, now: number, me: string | null, open: GraphSend, post: GraphSend): Promise<string | null> {
+  if (!cfg.conversations.enabled || !cfg.conversations.reply) return 'réponse depuis la page éteinte ({ "conversations": { "reply": true } } dans modules.teams (config.json))';
+  if (!cfg.rooms.enabled) return 'ouverture d\'un chat éteinte ({ "rooms": { "enabled": true } } dans modules.teams (config.json), puis « login » : Chat.Create)';
+  const to = a.to.trim().toLowerCase(), body = a.text.trim();
+  if (!ROOM_MEMBER.test(to)) return `« ${clip(to, 60)} » n'est ni un id Entra ni une adresse de connexion`;
+  if (!body) return 'message vide';
+  if (body.length > 8000) return 'message trop long (8 000 caractères au plus)';
+  if (!me) return '_me.json absent : relancer « login »';
+  if (to === me.toLowerCase()) return 'ce destinataire, c\'est toi';
+  let chat: { id?: string };
+  try { chat = await open('/chats', directBody(me, to)); } catch (e) { return roomRefusal(e, [to], 'chat non ouvert'); }
+  if (!chat?.id) return 'chat non ouvert : réponse de Teams sans id de chat';
+  let sent: { id?: string; createdDateTime?: string };
+  try { sent = await postMentioned(post, chat.id, replyHtml(body), []); }
+  catch (e) { return `envoi refusé : ${String((e as Error).message)}`; }
+  noteOwnMessage(dir, chat.id, sent, body, now);
+  return null;
+}
 /** Un 1:1 rendu à une session lui est gardé ce temps-là : le temps qu'elle y écrive (son attente le tient ensuite). */
 export const ROOM_HOLD_MS = 10 * 60_000;
 /** Le chat 1:1 est-il pris par une AUTRE session : elle y attend une réponse, il lui est confié, ou il vient de lui être
@@ -5761,6 +5783,18 @@ async function main(argv: string[]): Promise<number> {
     const err = (argv[1] ?? '').startsWith(CHANNEL_PREFIX)
       ? (cfg.hub ? `« ${cfg.hub} » lit Teams pour ce poste : on répond à un canal depuis là-bas` : await sendChannelReply(dir, cfg, argv[1]!, readFileSync(0, 'utf8'), Date.now(), chanPost))
       : await sendChatReply(dir, cfg, argv[1] ?? '', readFileSync(0, 'utf8'), Date.now(), post, pagePeople(cfg, dir));
+    if (err) { console.error(err); return 1; }
+    console.log('envoyé'); return 0;
+  }
+  if (cmd === 'direct') {
+    // node teams-watcher.ts direct — sa demande `{ "to": "<adresse de connexion>", "text": "…" }` sur stdin (boîte « Prompt rapide » de la page).
+    if (cfg.hub) { console.error(`« ${cfg.hub} » lit Teams pour ce poste : le message part de là-bas`); return 1; }
+    let req: { to?: unknown; text?: unknown } | null;
+    try { req = JSON.parse(readFileSync(0, 'utf8')) as { to?: unknown; text?: unknown } | null; } catch { console.error('demande illisible'); return 1; }
+    let st = '';
+    const post: GraphSend = async (path, body) => graphPostJson(st ||= await accessToken(cfg, dir, cfg.sendScope).catch((e: Error) => { throw new Error(`${e.message} — relancer « login » pour accorder ChatMessage.Send`); }), path, body);
+    const err = await sendDirect(dir, cfg, { to: typeof req?.to === 'string' ? req.to : '', text: typeof req?.text === 'string' ? req.text : '' }, Date.now(),
+      readJson<{ id?: string }>(join(dir, '_me.json'))?.id ?? null, roomGraph(cfg, dir, []).post, post);
     if (err) { console.error(err); return 1; }
     console.log('envoyé'); return 0;
   }

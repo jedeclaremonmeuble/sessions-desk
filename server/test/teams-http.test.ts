@@ -23,7 +23,7 @@ const INVALID = { error: 'demande invalide' };
 
 describe('TeamsHttp : les routes du module teams', () => {
   test('les routes du module, et elles seules', () => {
-    expect([...TEAMS_ROUTES].sort()).toEqual(['/api/teams-attachment', '/api/teams-conversations', '/api/teams-digest', '/api/teams-graph', '/api/teams-link', '/api/teams-mandate', '/api/teams-mandates', '/api/teams-pieces', '/api/teams-pieces-read', '/api/teams-reply', '/api/teams-reply-queue', '/api/teams-room', '/api/teams-room-icon', '/api/teams-seen', '/api/teams-share', '/api/teams-thread', '/api/teams-validation-ticket', '/api/teams-wait']);
+    expect([...TEAMS_ROUTES].sort()).toEqual(['/api/teams-attachment', '/api/teams-conversations', '/api/teams-digest', '/api/teams-direct', '/api/teams-graph', '/api/teams-link', '/api/teams-mandate', '/api/teams-mandates', '/api/teams-pieces', '/api/teams-pieces-read', '/api/teams-reply', '/api/teams-reply-queue', '/api/teams-room', '/api/teams-room-icon', '/api/teams-seen', '/api/teams-share', '/api/teams-thread', '/api/teams-validation-ticket', '/api/teams-wait']);
   });
 
   test('lectures sur un dossier d\'état vide : liste absente, fil inconnu', async () => {
@@ -216,5 +216,32 @@ describe('TeamsHttp : captures et pièces d\'un message, sur sa carte', () => {
       expect(JSON.parse((await t.readPieces(JSON.stringify(bad))).body).error).toBe('demande invalide');
     expect(runs.length).toBe(n);
     expect(await make(false, async () => null, undefined, temp).t.readPieces('{}')).toEqual({ status: 404, body: '{}' });
+  });
+
+  test('message direct (boîte « Prompt rapide ») : la commande direct du veilleur, sa demande sur stdin, son erreur rendue', async () => {
+    const runs: [string[], string][] = [];
+    let answer: string | null = null;
+    const { t, changed } = make(true, async (a, text) => { runs.push([a, text]); return answer; });
+    expect(await t.direct(JSON.stringify({ to: ' Camille.Martin@Example.com ', text: 'Bonjour Camille' }))).toEqual({ status: 200, body: JSON.stringify({ error: null }) });
+    expect(runs).toEqual([[['direct'], JSON.stringify({ to: 'camille.martin@example.com', text: 'Bonjour Camille' })]]);
+    expect(changed()).toBe(1);
+    answer = 'envoi refusé : Graph 403';
+    expect(JSON.parse((await t.direct(JSON.stringify({ to: '11111111-1111-1111-1111-111111111111', text: 'x' }))).body)).toEqual({ error: 'envoi refusé : Graph 403' });
+  });
+
+  test('message direct : demande douteuse refusée sans rien lancer, un envoi à la fois par personne, module éteint', async () => {
+    const runs: string[][] = [];
+    let end: (v: string | null) => void = () => {};
+    const { t } = make(true, (a) => { runs.push(a); return new Promise((done) => { end = done; }); });
+    for (const bad of [{ to: 'Camille Martin', text: 'x' }, { to: 'camille.martin@example.com', text: '  ' }, { to: 'camille.martin@example.com' }, { to: 'a@example.com --flag', text: 'x' }, { to: 'camille.martin@example.com', text: 'x'.repeat(8001) }])
+      expect(JSON.parse((await t.direct(JSON.stringify(bad))).body), JSON.stringify(bad).slice(0, 60)).toEqual(INVALID);
+    expect((await t.direct('pas du json')).status).toBe(400);
+    expect((await t.direct('[]')).status).toBe(400);
+    expect(runs).toEqual([]);
+    const first = t.direct(JSON.stringify({ to: 'camille.martin@example.com', text: 'un' }));
+    expect(JSON.parse((await t.direct(JSON.stringify({ to: 'Camille.Martin@example.com', text: 'deux' }))).body).error).toMatch(/déjà en cours d’envoi/);
+    expect(runs).toHaveLength(1);
+    end(null); expect(JSON.parse((await first).body)).toEqual({ error: null });
+    expect(await make(false, async () => null).t.direct(JSON.stringify({ to: 'camille.martin@example.com', text: 'x' }))).toEqual({ status: 404, body: '{}' });
   });
 });

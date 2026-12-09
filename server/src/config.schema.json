@@ -867,6 +867,43 @@
             }
           }
         },
+        "prompts": {
+          "description": "The \"Quick prompt\" box of the page (the ⚡ button, key q): you dictate or type what you mean, a small model drafts it without opening a session (one tool-less `claude -p` per request, nothing kept between two requests), you review and correct the text, then it goes on your click. An object, {} for the built-in recipe: a Teams message to a colleague in your 1:1 chat with them, sent through the \"teams\" module. Read hot.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "model": {
+              "type": "string",
+              "description": "The model that drafts, as `claude --model` takes it. Default: haiku.",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,59}$"
+            },
+            "builtin": {
+              "type": "boolean",
+              "description": "false: without the built-in \"Teams message\" recipe. A recipe of yours with the id teams-message replaces it too. Default: true."
+            },
+            "recipes": {
+              "type": "array",
+              "description": "Your own prompts, shown after the built-in one: each is a drafting instruction and a destination. 12 recipes at most in the box.",
+              "maxItems": 50,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "label", "instruction"],
+                "properties": {
+                  "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" },
+                  "label": { "type": "string", "description": "The name on its button.", "minLength": 1, "maxLength": 40 },
+                  "icon": { "type": "string", "description": "An emoji before the name.", "maxLength": 8 },
+                  "output": {
+                    "enum": ["text", "teams"],
+                    "description": "Where the drafted text goes: \"text\" (default) is copied; \"teams\" asks for a recipient and is posted in your 1:1 chat with them."
+                  },
+                  "instruction": { "type": "string", "description": "What the model is told to write from your request. It never reaches the page.", "minLength": 1, "maxLength": 4000 },
+                  "hint": { "type": "string", "description": "What the input box expects, shown as its placeholder.", "maxLength": 200 }
+                }
+              }
+            }
+          }
+        },
         "push": {
           "description": "Push notifications to the browsers that subscribed from the page (Display → Notifications on this device), page closed: the server's notifications, at the same moments as the desktop one. An object, {} for the defaults. The message is encrypted for the subscribed device; the browser vendor's notification service carries it without being able to read it. Nothing is sent until a device subscribes.",
           "type": "object",

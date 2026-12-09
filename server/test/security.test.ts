@@ -8,7 +8,7 @@ import { Readable } from 'node:stream';
 import { afterAll, describe, expect, test } from 'vitest';
 import { accountLoginScript, Actions, SEMICOLON_REFUSED } from '../src/actions.ts';
 import { parseArgs } from '../src/config.ts';
-import { ACTIONS, CONFIG_ROUTES, ENVIRONMENT_ROUTES, MAX_BODY, peerRelayed, PUSH_ROUTES, readBody, relayHostOk, REMOTE_NEVER, REMOTE_OK, vendorFile } from '../src/http.ts';
+import { ACTIONS, CONFIG_ROUTES, ENVIRONMENT_ROUTES, MAX_BODY, peerRelayed, PROMPT_ROUTES, PROMPTS_DRAFT, PUSH_ROUTES, readBody, relayHostOk, REMOTE_NEVER, REMOTE_OK, vendorFile } from '../src/http.ts';
 import { claudeArgsOk, loadSettings, parseClaudeArgs } from '../src/modules.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-securite-'));
@@ -256,6 +256,27 @@ describe('notifications poussées (push.ts)', () => {
       expect(PUSH_ROUTES.has(r)).toBe(true);
     }
     expect(PUSH_ROUTES.has('/api/push')).toBe(true);
+  });
+});
+
+describe('prompts rapides (prompts.ts) et message direct Teams', () => {
+  test('les recettes se lisent à distance ; la rédaction attend le modèle hors de la file, avec ses propres contrôles', () => {
+    expect([...PROMPT_ROUTES].sort()).toEqual(['/api/prompts', '/api/prompts-draft']);
+    expect(PROMPTS_DRAFT).toBe('/api/prompts-draft');
+    expect(REMOTE_OK.has('/api/prompts')).toBe(true);
+    expect(ACTIONS.has('/api/prompts')).toBe(false);
+    // Ni lecture distante (un GET ne rédige rien) ni action de la file : POST de la page, serveur qui écrit.
+    expect(REMOTE_OK.has(PROMPTS_DRAFT)).toBe(false);
+    expect(ACTIONS.has(PROMPTS_DRAFT)).toBe(false);
+    expect(REMOTE_NEVER.has(PROMPTS_DRAFT)).toBe(false);
+  });
+  test('le message direct part du poste qui lit Teams : relayé comme la réponse d’une conversation, jamais lu par un GET', () => {
+    expect(REMOTE_OK.has('/api/teams-direct')).toBe(false);
+    expect(ACTIONS.has('/api/teams-direct')).toBe(false);
+    expect(REMOTE_NEVER.has('/api/teams-direct')).toBe(false);
+    expect(peerRelayed('POST', 'teams-direct')).toBe(true);
+    expect(peerRelayed('GET', 'teams-direct')).toBe(false);
+    expect(peerRelayed('POST', 'teams-reply')).toBe(true);
   });
 });
 

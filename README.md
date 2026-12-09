@@ -104,6 +104,7 @@ longer explanations.
 | `flags` | The state of the [feature flags](#feature-flags-of-a-session) a session concerns, per environment |
 | `tracking` | The [tracking boards](#tracking-boards-of-a-session) of what a session delivered: the indicators that tell whether it works |
 | `risk` | The [risk level](#risk-level-of-a-pull-request) a session wrote in the description of its pull request, as a gauge |
+| `prompts` | [Quick prompts](#quick-prompts): what you dictate or type is drafted by a small model, without opening a session — a Teams message to a colleague, or a prompt of your own |
 | `gestures` | The [engaging gestures](#gestures-journal) a session made that you did not ask for |
 | `team` | [Team handover](#team-handover) |
 | `events` | [Commands on events](#commands-on-events) |
@@ -1042,6 +1043,7 @@ machine itself, never remotely.
 | `aidlc` | For a session working under AI-DLC: a tag with its current stage and its progress on its line, and in its sheet the plan of its work — the stages played, the one in progress or awaiting your approval — with a link to each deliverable — see [Sessions under AI-DLC](#sessions-under-ai-dlc) | `enabled`: `true`; or `command` (and `everySeconds`): a command of the machine reads the plan, for another framework |
 | `flags` | The feature flags a session concerns, in its sheet: one tag per environment (on, partial, off, unknown) and how each flag is tied to the session; on its line, a tag when a declared flag is missing from the flag tool, or still off in production once the pull request is merged. A command of yours reads them; nothing is written. | `command`: the program and its arguments, run by the server; it prints the flags as JSON (see [Feature flags of a session](#feature-flags-of-a-session)) · `everyMinutes` (default 5) |
 | `risk` | A gauge (▰▱▱ low, ▰▰▱ medium, ▰▰▰ high, in green, orange, red) of the risk level a session wrote in the description of its open pull request, on its line, in its header and on the board; the line it was read from in the tooltip. Read with the state of the pull request; nothing is written. | `line`: a regular expression tried on each line of the description, case ignored, whose first group is the level · `levels`: the words of each level, `{ "low": […], "medium": […], "high": […] }` (see [Risk level of a pull request](#risk-level-of-a-pull-request)) |
+| `prompts` | A ⚡ button (key `q`) that opens the "Quick prompt" box: pick a recipe, dictate or type what you mean, read the text a small model drafted, correct it, send it. The built-in recipe writes a Teams message to a colleague — see [Quick prompts](#quick-prompts) | `{}`, or `model`, `builtin`, `recipes` |
 | `tracking` | The tracking boards (dashboards) of what a session delivered, in its sheet: each board with its state (published, indicators proposed, being prepared, in review), since when, and the indicators that will tell whether the feature works, with their target; on its line, a 📊 link to the board once one is published, greyed until then. A command of yours reads them; nothing is written. | `command`: the program and its arguments, run by the server; it prints the boards as JSON (see [Tracking boards of a session](#tracking-boards-of-a-session)) · `everyMinutes` (default 10) |
 | `events` | Runs a command of yours when the server notifies — a session waits for an answer, a long turn is done — so that what reaches the desktop can reach a phone, with the page closed — see [Commands on events](#commands-on-events) | a list of `{ "label", "on", "command" }` |
 | `search` | Search in conversations through a Typesense server you run: typo tolerance, ranking by relevance, a ticket number found on its own. The local search stays and answers whenever that server does not — see [Search through Typesense](#search-through-typesense) | `url`: the address of the Typesense server · `keyFile`: a file that holds its API key · `machine`: the name of this machine in the index (default: its host name) |
@@ -1895,6 +1897,54 @@ the sessions that have one:
 
 A command that fails, runs longer than 30 seconds or prints something else keeps the previous reading. The command
 is a protected setting: the settings page does not change it. It applies without a restart.
+
+### Quick prompts
+
+Some requests are three sentences long: "ask Alex whether tomorrow morning suits them for a review of the export".
+Opening a session for that is slow and heavy; the `prompts` module adds a ⚡ button (key `q`, and "Quick prompt" in
+the Ctrl+K palette) that opens a box instead:
+
+1. pick a recipe (with one recipe, there is nothing to pick);
+2. for a Teams message, name the recipient: a name among your 1:1 chats completes itself, or type a full sign-in
+   address (`first.last@example.com`) for someone you never wrote to;
+3. dictate (with the 🎤 of Display → Dictation) or type what you mean, then **Draft** (Ctrl+Enter);
+4. read the drafted text, correct it in place, draft again if needed, then **Send** (Ctrl+Enter in the text).
+
+Nothing is sent without that last click.
+
+**No session is opened, and none is kept.** Each draft is one `claude -p` call with no tool and no MCP server, on a
+small model: it lasts a few seconds, then nothing runs and nothing stays in memory. A resident session would hold a
+process for good and would mix one message with the next; a new interactive session per message would load a
+terminal, the MCP servers and a repository's context for three sentences. Two drafts at most run at once.
+
+```json
+"prompts": {}
+```
+
+is enough for the built-in recipe, **Teams message**. A message to a 1:1 chat you already have is posted like a reply
+from the Conversations screen; one to an address has its 1:1 chat opened first (Teams returns the existing one). Both
+are posted in your name by the machine that reads Teams, so they need the same settings there:
+`modules.teams.conversations.reply`, and `modules.teams.rooms.enabled` for an address (it grants `Chat.Create`).
+Without the `teams` module, the drafted message is copied instead of sent.
+
+**Your own prompts** are entries of `recipes`, shown after the built-in one — no code:
+
+```json
+"prompts": {
+  "model": "haiku",
+  "recipes": [
+    { "id": "rephrase", "label": "Rephrase", "icon": "✍", "output": "text",
+      "instruction": "Rewrite this text in plain, clear English. Keep every fact; add none.",
+      "hint": "The text to rephrase" }
+  ]
+}
+```
+
+- `instruction` is what the model is told to write from your request; it never reaches the page.
+- `output`: `"text"` (default) gives a **Copy** button; `"teams"` asks for a recipient and sends the text to them.
+- `model` is the one `claude --model` takes (default `haiku`); `"builtin": false` drops the built-in recipe, and a
+  recipe of yours with the id `teams-message` replaces it.
+- A recipe that is badly described is ignored without turning the others off. The setting applies without a restart.
 
 ### Risk level of a pull request
 
@@ -2804,7 +2854,7 @@ transcript keeps what was known of it, until the read ends in the background (`l
 
 `Ctrl+K` go to a session, a pull request, a worktree or a screen by name · `/` search · `n` next session that needs you · `r` reply · `p` take the suggested prompt · `Shift+P` switch the selected session to plan mode, or leave it · `h` screen /
 conversation · `z` reading mode (header on one line, context column hidden) · `d` fork the selected session · `f` favourite · `x` close the session (or hide a closed one) ·
-`c` copy the command that resumes it · `s` seen, next (chaining on) · `b` back · `t` board · `g` mosaic · `l` launcher view · `y` deployments view · `w` worktrees · `a` all sessions · `e` memories · `o` machines ·
+`c` copy the command that resumes it · `s` seen, next (chaining on) · `b` back · `t` board · `g` mosaic · `l` launcher view · `y` deployments view · `q` quick prompt · `w` worktrees · `a` all sessions · `e` memories · `o` machines ·
 `v` review the diff of the selected session.
 
 ## Phone access

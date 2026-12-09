@@ -63,6 +63,7 @@ function applyStaticText() {
   set('membtn', 'title', 'Mémoires : ce que Claude Code a retenu, projet par projet, sur ce poste et sur tes autres postes  ( e )', 'Memories: what Claude Code remembered, project by project, on this machine and on your other ones  ( e )');
   set('histbtn', 'title', 'Toutes les sessions, ouvertes ou fermées, de tous les postes : un tableau à trier par date et à filtrer  ( a )', 'Every session, open or closed, on every machine: a table to sort by date and filter  ( a )');
   set('wtbtn', 'title', 'Worktrees du poste : ce qui est en cours, ce qui est livré et peut être supprimé  ( w )', 'Worktrees on this machine: what is in progress, what is delivered and can be removed  ( w )');
+  set('promptsbtn', 'title', 'Prompt rapide : dicte ou tape ce que tu veux dire, un petit modèle le rédige, tu relis, puis il part — un message Teams à un collègue, par exemple  ( q )', 'Quick prompt: dictate or type what you mean, a small model drafts it, you review, then it goes — a Teams message to a colleague, for instance  ( q )');
   set('envsbtn', 'title', 'Environnements de test : les emplacements pris et libres, ce que chacun porte, lesquels libérer', 'Test environments: the slots taken and free, what each one holds, which to release'); set('lb-envsbtn', '', 'Environnements', 'Environments');
   set('deploybtn', 'title', 'Déploiements : ce que la production porte, ce qui attend d’y partir, ce qui vient d’y arriver  ( y )', 'Deployments: what production runs, what awaits deployment, what just arrived  ( y )');
   set('launchbtn', 'title', 'Demandes du lanceur : ce qui t’attend, ce qu’il travaille, ce que tu as répondu ; puis son état et ses runs  ( l )', 'Launcher requests: what waits for you, what it works on, what you answered; then its status and runs  ( l )');
@@ -14365,7 +14366,7 @@ async function tick() {
     ticking = false; return;
   }
   try {
-    data = srv; skew = data.now ? Date.now() - data.now : 0; pushSync(); adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); adoptRecent(data.recent); adoptShared(data.memory); adoptDocs(data.docs, data.now); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); $('envsbtn').hidden = envsOff(); if (envsMode && envsOff()) closeEnvs(); $('hostsbtn').hidden = hostsOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge(); notionBadge();
+    data = srv; skew = data.now ? Date.now() - data.now : 0; pushSync(); adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); adoptRecent(data.recent); adoptShared(data.memory); adoptDocs(data.docs, data.now); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); $('envsbtn').hidden = envsOff(); $('promptsbtn').hidden = promptsOff(); if (envsMode && envsOff()) closeEnvs(); $('hostsbtn').hidden = hostsOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge(); notionBadge();
     if (linkUp(data.server)) return;
     followClose(); followRestart(); followRunOpen(); followReopen(); soundTick(); accountTick();
     chainNote(); renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); } try { renderSignals(); } catch (e) { console.log('[sessions] signaux :', e); } try { renderStatus(); } catch (e) { console.log('[sessions] ligne d’état :', e); } try { applyRail(); } catch (e) { console.log('[sessions] colonne réduite :', e); }
@@ -14463,6 +14464,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'g') { mosaicMode ? closeMosaic() : openMosaic(); }
   else if (e.key === 'l') { launchMode ? closeLauncher() : openLauncher(); }
   else if (e.key === 'y') { deployMode ? closeDeploys() : openDeploys(); }
+  else if (e.key === 'q') { if (!promptsOff()) { e.preventDefault(); void openPrompts(); } }
   else if (e.key === 'w') { wtMode ? closeWorktrees() : openWorktrees(); }
   else if (e.key === 'a') { histMode ? closeHist() : openHist(); }
   else if (e.key === 'e') { memMode ? closeMem() : openMem(); }
@@ -14519,6 +14521,7 @@ function palEntries() {
   if (!hostsOff()) view('🖧', T('Postes', 'Machines'), 'o', () => openHosts(), 'postes machines peers hosts ordinateurs computers');
   if (!launcherOff()) view('🤖', T('Lanceur', 'Launcher'), 'l', () => openLauncher(), 'launcher lanceur demandes requests runs');
   if (!deploysOff()) view('🚀', T('Déploiements', 'Deployments'), 'y', () => openDeploys(), 'deployments deploiements production');
+  if (!promptsOff()) view('⚡', T('Prompt rapide', 'Quick prompt'), 'q', () => void openPrompts(), T('prompt rapide message teams ecrire rediger dicter collegue', 'quick prompt teams message write draft dictate colleague'));
   if (!envsOff()) view('🧪', T('Environnements de test', 'Test environments'), '', () => openEnvs(), 'environnements environments slots emplacements recette test branche liberer release');
   if (!chatsOff()) view('💬', T('Conversations Teams', 'Teams conversations'), 'm', () => openChats(), 'teams chats conversations');
   if (!notionOff()) view('📄', T('Tâches Notion', 'Notion tasks'), '', () => openNotion(), 'notion tâches tasks pages');
@@ -14613,6 +14616,7 @@ $('mosbtn').onclick = e => { const a = mosbtnAction(mosaicMode, e.shiftKey, wind
 $('launchbtn').onclick = () => launchMode ? closeLauncher() : openLauncher();
 $('deploybtn').onclick = () => deployMode ? closeDeploys() : openDeploys();
 $('envsbtn').onclick = () => envsMode ? closeEnvs() : openEnvs();
+$('promptsbtn').onclick = () => void openPrompts();
 $('wtbtn').onclick = () => wtMode ? closeWorktrees() : openWorktrees();
 $('histbtn').onclick = () => histMode ? closeHist() : openHist();
 $('membtn').onclick = () => memMode ? closeMem() : openMem();
