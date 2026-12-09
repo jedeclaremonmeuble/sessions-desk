@@ -243,6 +243,10 @@ longer explanations.
   a command of the session's list (paler while its name is still being typed, red and underlined when it is not in
   the list), a first line starting with `!` (it goes to the shell), `@file` mentions, addresses, `code` between
   backticks and the keywords `ultrathink` and `ultracode`.
+- **`@` file mentions** — type `@` in the reply box of a session (detail or mosaic tile) for the files and folders
+  of the session's folder, as in the terminal: those git knows there (tracked and new, not the ignored ones), ranked
+  for what you type next. ↑ ↓ choose, Tab or Enter complete, Esc closes; a folder completes without a space, and what
+  follows lists its content. Never a secrets file (`.env`, keys…).
 - **Plan mode in one gesture** — **📋 Plan** beside "Send" (Alt+Enter) sends the reply behind `/plan`: the session
   enters plan mode whatever its current mode, reads and proposes a plan, and changes nothing before you approve it
   in its dialog. With an empty box it only switches the session to plan mode. The "New session" form has the same
