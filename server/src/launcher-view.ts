@@ -158,8 +158,11 @@ export type ViewInput = {
   ask?: unknown;
   /** Numéro de la demande de cadrage ouverte depuis celle-ci (`scopingOf`) ; absent : aucune. */
   scoping?: unknown;
-  /** PR liée à la demande dans l'outil de tickets et MERGÉE (outside-prs.ts) ; absente : aucune, ou pas encore lue. */
-  outside?: { pr: number } | null;
+  /** PR liée à la demande dans l'outil de tickets et MERGÉE (outside-prs.ts) ; absente : aucune, ou pas encore lue.
+   *  `mergedAt` : la date de son merge, quand elle est connue. */
+  outside?: { pr: number; mergedAt?: string | null } | null;
+  /** Depuis quand la demande est à son étape (ms, `since` du fichier d'étapes) ; absent ou 0 : inconnu. */
+  since?: unknown;
   /** Qui l'étape attend d'après le lanceur (stages.json), même là où aucune attente n'est publiée. `recap` : plus
    *  personne — sujet abandonné, ou demande traitée dans l'outil de tickets hors du lanceur : rien n'est « à toi ». */
   waitingOn?: unknown;
@@ -286,6 +289,14 @@ function runLook(i: ViewInput, run: RunState, spec: Spec | null): Look {
 
 /** La PR mergée hors du lanceur, si la demande en a une. */
 const outsidePr = (i: ViewInput): number | null => { const n = Number(i.outside?.pr); return Number.isInteger(n) && n > 0 ? n : null; };
+/** Le diagnostic de l'étape a-t-il été posé APRÈS le merge de la PR liée ? Demande rouverte par le demandeur une fois
+ *  livrée : le lanceur la remet à « diagnostic posé », avec sa conclusion et qui il attend. La PR, toujours liée et
+ *  toujours mergée, la disait encore « livrée hors du lanceur » : close, sans « à toi », repliée avec les demandes
+ *  finies alors qu'un geste y était attendu. Une date inconnue (étape ou merge) ne rouvre rien. */
+const diagnosedAfterMerge = (i: ViewInput, spec: Spec | null): boolean => {
+  const since = Number(i.since), merged = Date.parse(str(i.outside?.mergedAt));
+  return !!spec?.concludes && since > 0 && Number.isFinite(merged) && since > merged;
+};
 
 /** La vue d'un run d'une demande : UNE étape et UN état de run, dont tout le reste découle. */
 export function requestView(i: ViewInput): RequestView {
@@ -310,7 +321,7 @@ export function requestView(i: ViewInput): RequestView {
   // « pas encore en production » y affirmaient le contraire.
   // Une PR liée à la demande est MERGÉE alors que le lanceur n'a rien livré : livrée par une autre voie. Le dire, plutôt
   // que « traitée hors du lanceur » (qui ne dit pas qu'elle est livrée) ou « feu vert attendu ».
-  const shipped = outsidePr(i);
+  const shipped = diagnosedAfterMerge(i, spec) ? null : outsidePr(i);
   const dull = !!staged && staged !== 'unknown' && BAND_LOOK[staged] === 'none';
   // Plus personne n'est attendu parce qu'une session interactive porte la demande : le dire, plutôt que « traitée hors
   // du lanceur », qui laisse croire que le travail est fini.
