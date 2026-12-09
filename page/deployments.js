@@ -14,7 +14,7 @@ async function loadDeploys() {
   deployAsked = true;
   try { const r = await fetch('/api/deployments', { cache:'no-store' }); deployData = r.ok ? await r.json() : null; if (deployMode) renderDeploys(); else if (data) { renderList(); renderDetail(); } } catch {}
 }
-function openDeploys() { if (deploysOff()) return; envsMode = false; wtMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); deployMode = true; setPane(true);
+function openDeploys() { if (deploysOff()) return; envsMode = false; wtMode = false; histMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); deployMode = true; setPane(true);
   renderList(); renderDetail(true); loadDeploys(); }
 function closeDeploys() { deployMode = false; setPane(false); renderDetail(true); }
 // deployOf est PURE (testée par server/test/deployments-page.test.ts) : où en est la PR MERGÉE d'une session —

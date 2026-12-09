@@ -487,6 +487,26 @@ mark { background:#fde68a; color:inherit; border-radius:2px; padding:0 1px; } @m
 .fhit .ft { font-weight:600; display:flex; gap:8px; align-items:baseline; } .fhit .ft .n { margin-left:auto; color:var(--mute); font-weight:400; font-size:calc(12px * var(--subk, 1)); white-space:nowrap; }
 .snip { margin-top:6px; font-size:13px; overflow-wrap:anywhere; } .snip .who { color:var(--mute); font-size:calc(11px * var(--subk, 1)); margin-right:6px; white-space:nowrap; }
 .fhit .actions { margin:8px 0 0; } .fhit .actions button { font-size:calc(12px * var(--subk, 1)); padding:3px 10px; }
+/* ── Toutes les sessions (📚) : barre de filtres, tableau trié au clic sur l'en-tête, pages. Sur un téléphone, le
+   tableau défile de côté dans son cadre, la page non. */
+.histbar { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0 6px; align-items:center; }
+.histbar input, .histbar select { font:inherit; padding:5px 8px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--ink); }
+.histbar input { flex:1 1 240px; min-width:0; } .histbar select { max-width:min(100%, 240px); }
+.histwrap { margin-top:10px; border-radius:8px; }
+.htable td, .htable th { padding:6px 10px; vertical-align:top; }
+.htable th { position:sticky; top:0; background:var(--card); z-index:1; }
+.htable .hsort { background:none; border:none; padding:0; font:inherit; color:inherit; cursor:pointer; } .htable .hsort:hover, .htable .hsort.on { color:var(--ink); }
+.htable .hdot { width:14px; padding-right:0; } .htable .hdot .dot { margin-top:5px; }
+.htable tr.hrow.go { cursor:pointer; } .htable tr.hrow.go:hover td { background:var(--sel); }
+.htable .hname { white-space:normal; min-width:24ch; max-width:60ch; } .htable .ht { font-weight:600; overflow-wrap:anywhere; }
+.htable tr.closed .ht { font-weight:500; }
+.htable .hc { color:var(--mute); font-size:calc(12px * var(--subk, 1)); overflow-wrap:anywhere; }
+.htable .hacts { display:flex; flex-wrap:wrap; gap:6px; margin-top:4px; } .htable .hacts button { font-size:calc(12px * var(--subk, 1)); padding:2px 8px; }
+.htable .hint { color:var(--mute); font-size:calc(12px * var(--subk, 1)); }
+.htable .htags { white-space:normal; min-width:12ch; } .htable .htags .tag { margin:0 4px 2px 0; color:var(--mute); }
+.htable .hf { cursor:pointer; } .htable .hf:hover { color:var(--shell); text-decoration:underline; } .htable .htags .tag.hf:hover { text-decoration:none; border-color:var(--shell); }
+.htable .hwhen, .htable .hmach, .htable .hrepo, .htable .hprs { color:var(--mute); font-size:calc(12px * var(--subk, 1)); }
+.histpages { display:flex; gap:10px; align-items:center; justify-content:center; margin:14px 0; }
 .keys { display:grid; grid-template-columns:auto 1fr; gap:6px 14px; align-items:center; max-width:560px; }
 /* Barre « ← Sessions » et lien vers les passages trouvés : écran étroit seulement (voir le bloc responsive en fin de fichier). */
 #mbar, #mfind { display:none; }

@@ -56,6 +56,7 @@ import { transcriptQuestions, type Both as Questions } from './parked.ts';
 import { promptDraft } from './prompt.ts';
 import { Search } from './search.ts';
 import { RemoteSearch } from './search-remote.ts';
+import { sessionTable, tableQuery } from './session-table.ts';
 import type { Dashboard } from './state.ts';
 import { readTranscript, subagentFile, subagentMeta } from './transcript.ts';
 import { IndicatorReader, resolveCited } from './indicators.ts';
@@ -115,7 +116,7 @@ export function vendorFile(path: string): [string, string] | null {
   return m ? [`vendor/monaco/${m[1]}`, m[2] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8'] : null;
 }
 const JSON_TYPE = 'application/json; charset=utf-8';
-export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/config/claude', '/api/config/channels', '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/notion-tasks', '/api/teams-mandates', '/api/teams-thread', '/api/teams-share', '/api/teams-pieces', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/transcript', '/api/prompt-history', '/api/indicators', '/api/find', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/mcp-host', '/api/config', '/config.schema.json']);
+export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/config/claude', '/api/config/channels', '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/notion-tasks', '/api/teams-mandates', '/api/teams-thread', '/api/teams-share', '/api/teams-pieces', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/transcript', '/api/prompt-history', '/api/indicators', '/api/find', '/api/sessions-table', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/mcp-host', '/api/config', '/config.schema.json']);
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login', '/api/mcp-host/login', '/api/environments/release']);
 /** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
 export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders', '/api/config/channels', '/api/config/claude', '/api/config/claude/set']);
@@ -698,6 +699,12 @@ export class Server {
           const qq = url.searchParams.get('q') ?? '';
           const q = qq.slice(0, Math.min(200, qq.length)), remote = this.cfg.modules.search;
           try { json(res, 200, remote ? await this.remoteSearch.find(q, remote) : await this.search.find(q)); } catch (e) { json(res, 500, { error: (e as Error).message }); }
+          return;
+        }
+        // Toutes les sessions en tableau (session-table.ts) : une recherche Typesense, hors de la file comme `/api/find`.
+        // Sans le module ou sans Typesense, la réponse le dit et la page dresse le tableau avec ce qu'elle connaît.
+        case '/api/sessions-table': {
+          try { json(res, 200, await sessionTable(this.remoteSearch, this.cfg.modules.search, tableQuery(url.searchParams))); } catch (e) { json(res, 500, { error: (e as Error).message }); }
           return;
         }
         case '/api/image': {

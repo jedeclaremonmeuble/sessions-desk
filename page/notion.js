@@ -16,7 +16,7 @@ function notionBadge() {
   $('notionn').textContent = badgeText(n.todo || 0);
   if (notionMode && notionData && n.at > notionData.loaded) loadNotion();   // le veilleur vient de refaire sa liste
 }
-function openNotion() { if (notionOff()) return; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); notionMode = true; setPane(true);
+function openNotion() { if (notionOff()) return; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; selected = null; sessionStorage.removeItem('cc.sel'); notionMode = true; setPane(true);
   clearInterval(notionTimer); notionTimer = setInterval(loadNotion, 30000); renderList(); renderDetail(true); loadNotion(); }
 function closeNotion() { notionMode = false; notionPicking = null; setPane(false); clearInterval(notionTimer); renderDetail(true); }
 async function loadNotion() {

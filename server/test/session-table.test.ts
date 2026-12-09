@@ -1,0 +1,120 @@
+// Toutes les sessions en tableau (session-table.ts) : la requête lue de l'adresse, la recherche demandée à Typesense,
+// la réponse lue — et la route entière contre un faux serveur HTTP. Aucun Typesense n'est lancé par les tests.
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { Search } from '../src/search.ts';
+import { RemoteSearch, SESSIONS, type SearchModule } from '../src/search-remote.ts';
+import { PER_PAGE, readTable, sessionTable, tableQuery, tableSearch } from '../src/session-table.ts';
+import type { Dashboard } from '../src/state.ts';
+
+const A = '11111111-aaaa-4aaa-8aaa-111111111111', B = '22222222-bbbb-4bbb-8bbb-222222222222';
+const q = (s: string): ReturnType<typeof tableQuery> => tableQuery(new URLSearchParams(s));
+
+describe('la requête du tableau', () => {
+  it('par défaut : toutes les sessions, la plus récemment active d\'abord, première page', () => {
+    expect(q('')).toEqual({ q: '', sort: 'last', dir: 'desc', state: 'all', days: 0, repo: '', machine: '', tag: '', page: 1, open: [] });
+  });
+  it('les valeurs lues sont bornées ; ce qui ne se lit pas prend la valeur par défaut', () => {
+    const t = q(`q=${encodeURIComponent('  export   factures ')}&sort=first&dir=asc&state=open&days=30&repo=depot&machine=poste-2&tag=hd:hd-111111&page=3&open=${A},pas un id,${A},${B}`);
+    expect(t).toEqual({ q: 'export factures', sort: 'first', dir: 'asc', state: 'open', days: 30, repo: 'depot', machine: 'poste-2', tag: 'hd:hd-111111', page: 3, open: [A, B] });
+    expect(q('sort=nimporte&dir=x&state=y&days=-4&page=0')).toMatchObject({ sort: 'last', dir: 'desc', state: 'all', days: 0, page: 1 });
+    expect(q('days=99999&page=99999')).toMatchObject({ days: 3650, page: 1000 });
+    expect(q('repo=' + encodeURIComponent('a`b')).repo).toBe('');
+    expect(q('q=' + 'x'.repeat(300)).q).toHaveLength(200);
+  });
+  it('la pertinence ne se demande qu\'avec des mots', () => {
+    expect(q('sort=match').sort).toBe('last');
+    expect(q('sort=match&q=export').sort).toBe('match');
+  });
+});
+
+describe('la recherche demandée à Typesense', () => {
+  const now = Date.UTC(2026, 11, 9);
+  it('sans filtre : toutes les fiches, sans clé de filtre, triées et comptées par valeur', () => {
+    const s = tableSearch(q(''), now)!;
+    expect(s).toMatchObject({ collection: SESSIONS, q: '*', sort_by: 'last:desc', facet_by: 'repo,machine,tags', per_page: PER_PAGE, page: 1 });
+    expect(s).not.toHaveProperty('filter_by');
+  });
+  it('chaque filtre s\'ajoute ; la période porte sur la dernière activité', () => {
+    const s = tableSearch(q(`q=export&repo=depot&machine=poste-2&tag=hd:hd-111111&days=7&sort=first&dir=asc`), now)!;
+    expect(s.q).toBe('export');
+    expect(s.filter_by).toBe(`repo:=\`depot\` && machine:=\`poste-2\` && tags:=\`hd:hd-111111\` && last:>=${now - 7 * 86400000}`);
+    expect(s.sort_by).toBe('first:asc,last:desc');
+    expect(tableSearch(q('q=export&sort=match'), now)!.sort_by).toBe('_text_match(buckets: 10):desc,last:desc');
+  });
+  it('ouvertes ou fermées : par la liste des ouvertes que la page envoie', () => {
+    expect(tableSearch(q(`state=open&open=${A},${B}`), now)!.filter_by).toBe(`session:=[\`${A}\`,\`${B}\`]`);
+    expect(tableSearch(q(`state=closed&open=${A}`), now)!.filter_by).toBe(`session:!=[\`${A}\`]`);
+    // Aucune ouverte : rien à demander pour les ouvertes, toutes pour les fermées.
+    expect(tableSearch(q('state=open'), now)).toBeNull();
+    expect(tableSearch(q('state=closed'), now)).not.toHaveProperty('filter_by');
+  });
+});
+
+describe('la réponse lue', () => {
+  it('les lignes, les PR et tags de la fiche, ce poste rendu par \'\' ; les facettes', () => {
+    const r = readTable({
+      found: 120,
+      hits: [
+        { document: { session: A, machine: 'ici', repo: 'depot', title: 'Export', cwd: 'C:/code/depot', prs: ['#12 https://github.com/exemple/depot/pull/12', 'illisible'], tags: ['hd:hd-111111'], last: 2000, first: 1000 } },
+        { document: { session: B, machine: 'poste-2', title: 'Autre', last: 3000, purged: true } },
+        { document: { title: 'sans identifiant' } },
+      ],
+      facet_counts: [{ field_name: 'repo', counts: [{ value: 'depot', count: 3 }, { value: '', count: 1 }] }, { field_name: 'tags', counts: [{ value: 'hd:hd-111111', count: 2 }] }, { field_name: 'autre', counts: [] }],
+    }, 'ici');
+    expect(r.rows).toEqual([
+      { sessionId: A, machine: '', title: 'Export', cwd: 'C:/code/depot', repo: 'depot', prs: [{ n: 12, url: 'https://github.com/exemple/depot/pull/12' }], tags: ['hd:hd-111111'], last: 2000, first: 1000, purged: false },
+      { sessionId: B, machine: 'poste-2', title: 'Autre', cwd: '', repo: '', prs: [], tags: [], last: 3000, first: 0, purged: true },
+    ]);
+    expect(r.found).toBe(120);
+    expect(r.pages).toBe(3);
+    expect(r.facets).toEqual({ repo: [{ v: 'depot', n: 3 }], machine: [], tags: [{ v: 'hd:hd-111111', n: 2 }] });
+  });
+  it('une réponse vide ou mal formée ne casse rien', () => {
+    expect(readTable(null, 'ici')).toEqual({ rows: [], found: 0, pages: 0, facets: { repo: [], machine: [], tags: [] } });
+  });
+});
+
+describe('la route contre un serveur', () => {
+  let server: Server, url = '', status = 200, asked: Record<string, unknown>[] = [], dir = '';
+  const answer = { found: 1, hits: [{ document: { session: A, machine: 'poste', title: 'Export', last: 5 } }], facet_counts: [] };
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'sd-table-')); writeFileSync(join(dir, 'cle.txt'), 'cle-de-test\n', 'utf8'); status = 200; asked = [];
+    delete process.env.SD_SEARCH_KEY;
+    server = createServer((req, res) => {
+      let body = ''; req.on('data', (c) => { body += c; }).on('end', () => {
+        res.statusCode = req.headers['x-typesense-api-key'] === 'cle-de-test' ? status : 401;
+        if (req.url === '/multi_search') asked = (JSON.parse(body) as { searches: Record<string, unknown>[] }).searches;
+        res.end(JSON.stringify(res.statusCode === 200 ? { results: [answer] } : { message: 'non' }));
+      });
+    });
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  afterEach(async () => { await new Promise((ok) => server.close(ok)); rmSync(dir, { recursive: true, force: true }); });
+  const rs = (): RemoteSearch => new RemoteSearch(new Search({ sf: () => dir } as unknown as Dashboard));
+  const mod = (): SearchModule => ({ url, keyFile: join(dir, 'cle.txt'), machine: 'poste' });
+
+  it('Typesense répond : les lignes, le moteur, ce poste nommé', async () => {
+    const r = await sessionTable(rs(), mod(), q('q=export'));
+    expect(r).toMatchObject({ engine: 'typesense', self: 'poste', page: 1, found: 1, rows: [{ sessionId: A, machine: '', title: 'Export' }] });
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ collection: SESSIONS, q: 'export' });
+  });
+  it('module éteint, clé refusée, serveur en panne ou injoignable : la page dresse le tableau, la réponse dit pourquoi', async () => {
+    expect(await sessionTable(rs(), null, q(''))).toEqual({ engine: 'local', fallback: 'off' });
+    expect(await sessionTable(rs(), { ...mod(), keyFile: join(dir, 'absente.txt') }, q(''))).toEqual({ engine: 'local', fallback: 'key' });
+    status = 502; expect(await sessionTable(rs(), mod(), q(''))).toEqual({ engine: 'local', fallback: 'unreachable' });
+    status = 404; expect(await sessionTable(rs(), mod(), q(''))).toEqual({ engine: 'local', fallback: 'empty' });
+    status = 400; expect(await sessionTable(rs(), mod(), q(''))).toEqual({ engine: 'local', fallback: 'error' });
+    expect(await sessionTable(rs(), { ...mod(), url: 'http://127.0.0.1:1' }, q(''))).toEqual({ engine: 'local', fallback: 'unreachable' });
+  });
+  it('les ouvertes seulement, aucune ouverte : rien n\'est demandé', async () => {
+    expect(await sessionTable(rs(), mod(), q('state=open'))).toMatchObject({ engine: 'typesense', rows: [], found: 0 });
+    expect(asked).toEqual([]);
+  });
+});

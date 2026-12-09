@@ -10,7 +10,7 @@
 // derniers jours, les libérations demandées. Rien n'est lu à part.
 let envsMode = false;
 const envsOff = () => !(data && data.modules && data.modules.environments);
-function openEnvs() { if (envsOff()) return; deployMode = false; wtMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); envsMode = true; setPane(true);
+function openEnvs() { if (envsOff()) return; deployMode = false; wtMode = false; histMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); envsMode = true; setPane(true);
   renderList(); renderDetail(true); }
 function closeEnvs() { envsMode = false; setPane(false); renderDetail(true); }
 // envSlots est PURE (testée par server/test/environments-screen.test.ts) : (état du module, sessions, maintenant) →

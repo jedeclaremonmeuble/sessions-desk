@@ -205,6 +205,14 @@ describe('routes des worktrees (worktrees.ts)', () => {
   });
 });
 
+describe('route du tableau des sessions (session-table.ts)', () => {
+  test('une lecture, admise à distance ; jamais une action', () => {
+    expect(REMOTE_OK.has('/api/sessions-table')).toBe(true);
+    expect(ACTIONS.has('/api/sessions-table')).toBe(false);
+    expect(REMOTE_NEVER.has('/api/sessions-table')).toBe(false);
+  });
+});
+
 describe('réglages d’enchaînement du lanceur', () => {
   test('changer ce qui part seul est une action, jamais à distance — même pour le propriétaire', () => {
     expect(ACTIONS.has('/api/launcher/mode')).toBe(true);
