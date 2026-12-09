@@ -6624,7 +6624,7 @@ function renderWorktrees() {
 // Typesense (module éteint, serveur injoignable), la page dresse le même tableau avec ce qu'elle connaît : les sessions
 // ouvertes, ici et sur les autres postes, et les fermées récentes (« Fermées »). Filtres et tri retenus dans ce
 // navigateur (sd.hist).
-let histMode = false, histRes = null, histSeq = 0, histTimer = null;
+let histMode = false, histRes = null, histSeq = 0, histTimer = null, histTop = false;
 const HIST_DEFAULT = { q: '', sort: 'last', dir: 'desc', state: 'all', days: 0, repo: '', machine: '', tag: '', page: 1 };
 let histQ = (() => { try { return { ...HIST_DEFAULT, ...JSON.parse(localStorage.getItem('sd.hist') || '{}'), page: 1 }; } catch { return { ...HIST_DEFAULT }; } })();
 const HIST_PER_PAGE = 50;
@@ -6698,7 +6698,7 @@ async function loadHist() {
   histRes = r; if (histMode) renderHist();
 }
 // Un filtre change : première page, retenu, relu.
-function histSet(patch) { histQ = { ...histQ, page: 1, ...patch }; histSave(); loadHist(); }
+function histSet(patch) { histQ = { ...histQ, page: 1, ...patch }; histTop = true; histSave(); loadHist(); }
 function histEngine(r) {
   if (r.engine === 'typesense') return T(' · Typesense, tous les postes, ', ' · Typesense, every machine, ') + r.ms + ' ms' + (r.pushError ? T(' — index en retard : ', ' — index behind: ') + r.pushError : '');
   const why = { off: T('module « search » éteint', '"search" module off'), key: T('clé absente ou refusée', 'key missing or refused'), empty: T('index pas encore créé', 'index not created yet'), unreachable: T('serveur injoignable', 'server unreachable') }[r.fallback] || T('erreur du serveur', 'server error');
@@ -6710,7 +6710,9 @@ function renderHist() {
   const main = $('main'), r = histRes, h = histQ; const first = detailKey !== '__hist__'; detailKey = '__hist__';
   // La zone de recherche garde la main pendant la frappe : l'écran est redessiné autour d'elle, pas à sa place.
   const had = document.activeElement && document.activeElement.id === 'histq', caret = had ? document.activeElement.selectionStart : 0;
-  const keepScroll = first ? 0 : main.scrollTop; main.replaceChildren();
+  // Le tableau défile dans son cadre (en-têtes collés en haut, pages toujours visibles dessous) : c'est sa position
+  // qui est gardée d'un dessin à l'autre, remise en haut par un changement de page.
+  const was = main.querySelector('.histframe'), keepScroll = first || histTop || !was ? 0 : was.scrollTop; histTop = false; main.replaceChildren();
   main.append(el('div', 'dtitle', T('Toutes les sessions', 'All sessions')));
   const bar = el('div', 'histbar');
   const q = el('input'); q.id = 'histq'; q.type = 'search'; q.value = h.q; q.placeholder = T('Titre, résumé, ticket, PR, dossier…', 'Title, summary, ticket, PR, folder…');
@@ -6743,7 +6745,7 @@ function renderHist() {
   main.append(el('div', 'meta', plural(r.found || 0, 'session', 'sessions') + histEngine(r)));
   if (!r.rows.length) main.append(el('div', 'empty', T('Aucune session ne répond à ces filtres.', 'No session matches these filters.')));
   else {
-    const wrap = el('div', 'tablewrap histwrap'), t = el('table', 'htable'), head = el('tr');
+    const wrap = el('div', 'tablewrap histwrap histframe'), t = el('table', 'htable'), head = el('tr');
     const col = (text, sortKey, cls) => {
       const th = el('th', cls || null);
       if (!sortKey) { th.textContent = text; return th; }
@@ -6795,15 +6797,14 @@ function renderHist() {
       if (it) { tr.title = T('Ouvrir le détail de la session', 'Open the session details'); tr.onclick = () => select(it.key, true); }
       body.append(tr);
     }
-    t.append(body); wrap.append(t); main.append(wrap);
+    t.append(body); wrap.append(t); main.append(wrap); wrap.scrollTop = keepScroll;
     if (r.pages > 1) {
       const nav = el('div', 'histpages'), page = r.page || h.page;
-      const go = (n, text) => { const b = el('button', null, text); b.type = 'button'; b.disabled = n < 1 || n > r.pages || n === page; b.onclick = () => { histQ = { ...histQ, page: n }; loadHist(); main.scrollTop = 0; }; return b; };
+      const go = (n, text) => { const b = el('button', null, text); b.type = 'button'; b.disabled = n < 1 || n > r.pages || n === page; b.onclick = () => { histQ = { ...histQ, page: n }; histTop = true; loadHist(); }; return b; };
       nav.append(go(page - 1, T('← Précédente', '← Previous')), el('span', 'meta', T('page ' + page + ' sur ' + r.pages, 'page ' + page + ' of ' + r.pages)), go(page + 1, T('Suivante →', 'Next →')));
       main.append(nav);
     }
   }
-  main.scrollTop = keepScroll;
   if (had) { const n = $('histq'); n.focus(); try { n.setSelectionRange(caret, caret); } catch {} }
 }
 
