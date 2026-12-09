@@ -8,7 +8,7 @@ import { Readable } from 'node:stream';
 import { afterAll, describe, expect, test } from 'vitest';
 import { accountLoginScript, Actions, SEMICOLON_REFUSED } from '../src/actions.ts';
 import { parseArgs } from '../src/config.ts';
-import { ACTIONS, CONFIG_ROUTES, ENVIRONMENT_ROUTES, MAX_BODY, PUSH_ROUTES, readBody, relayHostOk, REMOTE_NEVER, REMOTE_OK, vendorFile } from '../src/http.ts';
+import { ACTIONS, CONFIG_ROUTES, ENVIRONMENT_ROUTES, MAX_BODY, peerRelayed, PUSH_ROUTES, readBody, relayHostOk, REMOTE_NEVER, REMOTE_OK, vendorFile } from '../src/http.ts';
 import { claudeArgsOk, loadSettings, parseClaudeArgs } from '../src/modules.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-securite-'));
@@ -202,6 +202,17 @@ describe('routes des worktrees (worktrees.ts)', () => {
     expect(ACTIONS.has('/api/worktree-remove')).toBe(true);
     expect(REMOTE_NEVER.has('/api/worktree-remove')).toBe(true);
     expect(REMOTE_OK.has('/api/worktree-remove')).toBe(false);
+  });
+});
+
+describe('routes des mémoires du poste (memories.ts)', () => {
+  test('deux lectures, admises à distance et relayées vers un autre poste ; jamais une action', () => {
+    for (const r of ['/api/memories', '/api/memory-file']) {
+      expect(REMOTE_OK.has(r)).toBe(true);
+      expect(ACTIONS.has(r)).toBe(false);
+      expect(REMOTE_NEVER.has(r)).toBe(false);
+      expect(peerRelayed('GET', r.slice(5))).toBe(true);
+    }
   });
 });
 

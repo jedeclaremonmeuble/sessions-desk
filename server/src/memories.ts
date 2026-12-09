@@ -1,0 +1,199 @@
+// Mémoires du poste : les fichiers de mémoire que Claude Code tient par dossier de projet
+// (`~/.claude/projects/<dossier>/memory/*.md` : un fait par fichier, et `MEMORY.md`, l'index chargé à chaque session).
+// Cœur, sans module ni réglage : le serveur ne lit que `~/.claude`. Lecture seule — rien n'est écrit, déplacé ni
+// supprimé. `GET /api/memories` rend la liste (en-tête de chaque fichier : nom, description, sorte, date), `GET
+// /api/memory-file` le texte d'un fichier. Les deux se relaient vers un autre poste du propriétaire comme toute lecture
+// admise à distance : la page dresse ainsi la vue de tous les postes (page/app.js, écran « Mémoires »).
+//
+// Le format n'est pas un contrat : un en-tête `---` de clés simples (`name`, `description`, `type` au premier niveau ou
+// sous `metadata`). Ce qui ne se lit pas reste vide, jamais deviné ; un fichier sans en-tête prend son premier titre.
+// Le dossier d'un projet est le chemin de travail encodé (les séparateurs y sont perdus) : le vrai chemin est lu dans
+// la transcription la plus récente du dossier, sinon l'identifiant reste seul.
+import { open, readdir, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+
+/** Plafonds : dossiers de projet lus, fichiers par projet, octets lus pour un en-tête, pour l'index, pour un texte servi. */
+export const MAX_PROJECTS = 300, MAX_FILES = 300, MAX_HEAD = 8192, MAX_INDEX = 200_000, MAX_TEXT = 400_000;
+const MAX_NAME = 120, MAX_DESC = 500;
+/** Sortes connues ; `index` pour `MEMORY.md` ; '' : pas dite, ou autre chose. */
+export const MEMORY_TYPES: readonly string[] = ['project', 'feedback', 'user', 'reference'];
+export const INDEX_FILE = 'MEMORY.md';
+
+export interface MemoryHead { name: string; description: string; type: string }
+export interface MemoryFile extends MemoryHead {
+  file: string; size: number; mtime: number;
+  /** Cité par l'index `MEMORY.md` du projet : rappelé à chaque session. Toujours vrai pour l'index lui-même. */
+  listed: boolean;
+}
+export interface MemoryProject { id: string; cwd: string; files: MemoryFile[]; more: number }
+export interface MemoriesView { at: number; projects: MemoryProject[]; more: number }
+export interface MemoryText { project: string; file: string; text: string; size: number; mtime: number; truncated: boolean }
+
+/** Nom d'un dossier de projet, et d'un fichier de mémoire : un seul segment, jamais un chemin. */
+export const projectIdOk = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9._-]{1,255}$/.test(v) && !/^\.+$/.test(v);
+export const memoryFileOk = (v: unknown): v is string => typeof v === 'string' && v.length <= 160 && /^[^.\\/:*?"<>|\u0000-\u001f][^\\/:*?"<>|\u0000-\u001f]*\.md$/i.test(v);
+
+const clean = (s: string, max: number): string => s.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
+/** Valeur d'une clé d'en-tête : guillemets retirés (et leurs échappements pour les doubles). */
+function scalar(v: string): string {
+  const s = v.trim();
+  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) return s.slice(1, -1).replace(/\\(["\\])/g, '$1');
+  if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) return s.slice(1, -1).replace(/''/g, "'");
+  return s;
+}
+
+/** Début d'un fichier de mémoire → nom, description, sorte. Sans en-tête : le premier titre et la première ligne de
+ *  texte. Un en-tête coupé (fichier lu en partie) donne ce qui a été lu. PURE. */
+export function memoryHead(text: string): MemoryHead {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
+  const out: MemoryHead = { name: '', description: '', type: '' };
+  let body = 0;
+  if (lines[0]?.trim() === '---') {
+    let under = '';
+    for (body = 1; body < lines.length; body++) {
+      const l = lines[body]!;
+      if (l.trim() === '---') { body++; break; }
+      const m = /^(\s*)([A-Za-z_][\w-]*):\s*(.*)$/.exec(l);
+      if (!m) continue;
+      const key = m[2]!.toLowerCase(), val = scalar(m[3]!);
+      if (!m[1]) { under = val ? '' : key; if (key === 'name' || key === 'description' || key === 'type') out[key] = val; }
+      else if (under === 'metadata' && key === 'type' && !out.type) out.type = val;
+    }
+  }
+  if (!out.name || !out.description) {
+    for (const l of lines.slice(body)) {
+      const t = l.trim(); if (!t) continue;
+      const h = /^#{1,6}\s+(.*)$/.exec(t);
+      if (h) { if (!out.name) out.name = h[1]!; continue; }
+      if (!out.description) out.description = t.replace(/^[-*]\s+/, '');
+      break;
+    }
+  }
+  const type = out.type.toLowerCase();
+  return { name: clean(out.name, MAX_NAME), description: clean(out.description, MAX_DESC), type: MEMORY_TYPES.includes(type) ? type : '' };
+}
+
+/** Index `MEMORY.md` → fichier cité → son accroche (le texte après le lien, sans le tiret). PURE. */
+export function indexLinks(text: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const l of text.split(/\r?\n/)) {
+    for (const m of l.matchAll(/\[[^\]]*\]\(([^)\s]+\.md)\)/gi)) {
+      let f = m[1]!; try { f = decodeURIComponent(f); } catch { /* tel quel */ }
+      f = f.replace(/^\.\//, '');
+      if (!memoryFileOk(f) || out.has(f.toLowerCase())) continue;
+      const rest = l.slice((m.index ?? 0) + m[0].length).replace(/^\s*[—–:-]+\s*/, '');
+      out.set(f.toLowerCase(), clean(rest, MAX_DESC));
+    }
+  }
+  return out;
+}
+
+/** Chemin de travail dit par le début d'une transcription (`"cwd":"…"`) ; '' : aucun. PURE. */
+export function cwdOfTranscript(head: string): string {
+  const m = /"cwd":("(?:[^"\\]|\\.)*")/.exec(head);
+  if (!m) return '';
+  try { const v: unknown = JSON.parse(m[1]!); return typeof v === 'string' ? clean(v, 400) : ''; } catch { return ''; }
+}
+
+/** Les `max` premiers octets d'un fichier, en texte. */
+async function readStart(file: string, max: number): Promise<{ text: string; truncated: boolean }> {
+  const fh = await open(file, 'r');
+  try {
+    const buf = Buffer.alloc(max + 1), { bytesRead } = await fh.read(buf, 0, max + 1, 0);
+    return { text: buf.subarray(0, Math.min(bytesRead, max)).toString('utf8'), truncated: bytesRead > max };
+  } finally { await fh.close(); }
+}
+
+interface Kept { stamp: string; head: MemoryHead; links: Map<string, string> | null }
+
+/** Lecteur des mémoires d'un poste. Une passe à la fois, rendue telle quelle pendant `FRESH_MS` ; un fichier n'est
+ *  relu que si sa date ou sa taille a changé. */
+export class Memories {
+  static readonly FRESH_MS = 5000;
+  readonly dir: string;
+  #kept = new Map<string, Kept>();
+  #cwds = new Map<string, string>();
+  #last: MemoriesView | null = null;
+  #running: Promise<MemoriesView> | null = null;
+  constructor(projectsDir: string) { this.dir = projectsDir; }
+
+  view(now = Date.now()): Promise<MemoriesView> {
+    if (this.#last && now - this.#last.at < Memories.FRESH_MS) return Promise.resolve(this.#last);
+    this.#running ??= this.#scan(now).then((v) => { this.#last = v; return v; }).finally(() => { this.#running = null; });
+    return this.#running;
+  }
+
+  async #scan(now: number): Promise<MemoriesView> {
+    let dirs: string[];
+    try { dirs = (await readdir(this.dir, { withFileTypes: true })).filter((d) => d.isDirectory() && projectIdOk(d.name)).map((d) => d.name).sort(); }
+    catch { return { at: now, projects: [], more: 0 }; }
+    const projects: MemoryProject[] = [], seen = new Set<string>();
+    for (const id of dirs.slice(0, MAX_PROJECTS)) {
+      const p = await this.#project(id, seen);
+      if (p) projects.push(p);
+    }
+    for (const k of this.#kept.keys()) if (!seen.has(k)) this.#kept.delete(k);
+    const last = (p: MemoryProject): number => p.files[0]?.mtime ?? 0;
+    projects.sort((a, b) => last(b) - last(a) || a.id.localeCompare(b.id));
+    return { at: now, projects, more: Math.max(0, dirs.length - MAX_PROJECTS) };
+  }
+
+  async #project(id: string, seen: Set<string>): Promise<MemoryProject | null> {
+    const dir = join(this.dir, id, 'memory');
+    let names: string[];
+    try { names = (await readdir(dir, { withFileTypes: true })).filter((d) => d.isFile() && memoryFileOk(d.name)).map((d) => d.name); }
+    catch { return null; }
+    if (!names.length) return null;
+    const files: MemoryFile[] = []; let links: Map<string, string> | null = null;
+    // L'index d'abord : il dit quels fichiers sont cités, et leur accroche quand ils n'ont pas de description.
+    names.sort((a, b) => Number(b === INDEX_FILE) - Number(a === INDEX_FILE) || a.localeCompare(b));
+    for (const file of names.slice(0, MAX_FILES)) {
+      const path = join(dir, file), key = `${id}/${file}`, isIndex = file === INDEX_FILE;
+      let st; try { st = await stat(path); } catch { continue; }
+      const stamp = `${st.mtimeMs}.${st.size}`;
+      let k = this.#kept.get(key);
+      if (!k || k.stamp !== stamp) {
+        try {
+          const { text } = await readStart(path, isIndex ? MAX_INDEX : MAX_HEAD);
+          k = { stamp, head: isIndex ? { name: INDEX_FILE, description: '', type: 'index' } : memoryHead(text), links: isIndex ? indexLinks(text) : null };
+        } catch { continue; }
+        this.#kept.set(key, k);
+      }
+      seen.add(key);
+      if (isIndex) links = k.links;
+      const hook = links?.get(file.toLowerCase());
+      files.push({ file, name: k.head.name || file.replace(/\.md$/i, ''), description: k.head.description || hook || '', type: k.head.type,
+        size: st.size, mtime: Math.round(st.mtimeMs), listed: isIndex || hook !== undefined });
+    }
+    if (!files.length) return null;
+    files.sort((a, b) => b.mtime - a.mtime || a.file.localeCompare(b.file));
+    return { id, cwd: await this.#cwd(id), files, more: Math.max(0, names.length - MAX_FILES) };
+  }
+
+  /** Chemin de travail du projet, lu une fois dans sa transcription la plus récente. */
+  async #cwd(id: string): Promise<string> {
+    const had = this.#cwds.get(id); if (had !== undefined) return had;
+    let cwd = '';
+    try {
+      const dir = join(this.dir, id);
+      const logs = (await readdir(dir, { withFileTypes: true })).filter((d) => d.isFile() && d.name.endsWith('.jsonl')).map((d) => d.name).slice(0, 400);
+      let best = '', at = -1;
+      for (const f of logs) { try { const st = await stat(join(dir, f)); if (st.mtimeMs > at) { at = st.mtimeMs; best = f; } } catch { /* disparu */ } }
+      if (best) cwd = cwdOfTranscript((await readStart(join(dir, best), 65536)).text);
+    } catch { /* dossier illisible : l'identifiant seul */ }
+    if (cwd || this.#cwds.size < 2000) this.#cwds.set(id, cwd);
+    return cwd;
+  }
+
+  /** Le texte d'un fichier de mémoire, borné. null : nom refusé, ou fichier absent. */
+  async file(project: unknown, file: unknown): Promise<MemoryText | null> {
+    if (!projectIdOk(project) || !memoryFileOk(file)) return null;
+    const dir = join(this.dir, project, 'memory');
+    try {
+      // Le nom doit être celui d'un fichier du dossier (pas un lien, pas un dossier) : rien n'est lu ailleurs.
+      if (!(await readdir(dir, { withFileTypes: true })).some((d) => d.isFile() && d.name === file)) return null;
+      const path = join(dir, file), st = await stat(path), { text, truncated } = await readStart(path, MAX_TEXT);
+      return { project, file, text: text.replace(/^\uFEFF/, ''), size: st.size, mtime: Math.round(st.mtimeMs), truncated };
+    } catch { return null; }
+  }
+}
