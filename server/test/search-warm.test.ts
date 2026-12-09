@@ -184,7 +184,7 @@ describe('indexation des transcripts', () => {
     writeFileSync(join(index, 'manifest.json'), JSON.stringify({ [file]: { id: 'abc', offset: size } }), 'utf8');
     await run();
     expect(lines()).toEqual(['T\tuser\tpremier message', 'T\tuser\tsecond message']);
-    expect(manifest()[file]).toEqual({ id: 'abc', offset: size, v: INDEX_FORMAT });
+    expect(manifest()[file]).toMatchObject({ id: 'abc', offset: size, v: INDEX_FORMAT });
     // au format courant : rien n'est relu, la suite s'ajoute
     writeFileSync(join(index, 'abc.txt'), 'gardé\r\n', 'utf8');
     await run();
@@ -192,6 +192,32 @@ describe('indexation des transcripts', () => {
     appendFileSync(file, said('troisième message'), 'utf8');
     await run();
     expect(lines()).toEqual(['gardé', 'T\tuser\ttroisième message']);
+  });
+  it('le relevé de la session suit la lecture : tokens une fois par réponse, outils, messages, compactions, coût', async () => {
+    const projects = join(dir, 'projects'), index = join(dir, 'index'), file = join(projects, 'p', 'abc.jsonl');
+    mkdirSync(join(projects, 'p'), { recursive: true });
+    const usage = { input_tokens: 10, cache_creation_input_tokens: 100, cache_read_input_tokens: 1000, output_tokens: 5 };
+    const says = (id: string, content: unknown[], more: Record<string, unknown> = {}): string => JSON.stringify({ type: 'assistant', timestamp: 'T', message: { id, model: 'claude-opus-4-5', usage, content }, ...more }) + '\n';
+    const said = (t: string): string => JSON.stringify({ type: 'user', timestamp: 'T', message: { content: t } }) + '\n';
+    writeFileSync(file, said('bonjour')
+      + says('m1', [{ type: 'text', text: 'Je regarde.' }]) + says('m1', [{ type: 'tool_use', id: 'x', name: 'Read', input: { file_path: 'a' } }])   // une réponse, deux lignes
+      + JSON.stringify({ type: 'user', timestamp: 'T', message: { content: [{ type: 'tool_result', tool_use_id: 'x', content: 'lu' }] } }) + '\n'
+      + says('s1', [{ type: 'text', text: 'sous-agent' }], { isSidechain: true }), 'utf8');
+    const manifest = (): Record<string, { st?: Record<string, unknown> }> => JSON.parse(readFileSync(join(index, 'manifest.json'), 'utf8'));
+    const s = new Search({ sf: () => index, projectsDir: projects } as unknown as Dashboard);
+    await s.index();
+    expect(manifest()[file]!.st).toMatchObject({ ti: 10, tw: 100, tr: 1000, to: 5, m: { 'claude-opus-4-5': 5 }, u: 1, tools: 1, c: 0, usd: -1 });
+    // La suite s'ajoute au relevé déjà fait ; le dernier coût noté l'emporte.
+    appendFileSync(file, JSON.stringify({ parentUuid: 'p', isSidechain: false, type: 'system', subtype: 'compact_boundary', timestamp: '2026-11-18T08:00:00.000Z', compactMetadata: { trigger: 'auto', preTokens: 160000 } }) + '\n'
+      + said('ensuite') + says('m2', [{ type: 'text', text: 'Fait.' }])
+      + JSON.stringify({ type: 'cost-state', totalCostUSD: 1.5, totalAPIDuration: 60000, totalToolDuration: 0, totalLinesAdded: 12, totalLinesRemoved: 3, modelUsage: {} }) + '\n'
+      + JSON.stringify({ type: 'cost-state', totalCostUSD: 2.25, totalAPIDuration: 90000, totalToolDuration: 0, totalLinesAdded: 20, totalLinesRemoved: 4, modelUsage: {} }) + '\n', 'utf8');
+    await s.index();
+    expect(manifest()[file]!.st).toMatchObject({ ti: 20, tw: 200, tr: 2000, to: 10, u: 2, tools: 1, c: 1, usd: 2.25, add: 20, del: 4, api: 90000 });
+    // La fiche reprend le relevé du manifeste (un tableau de bord réduit à ce que `cards` lit).
+    const d = { sf: (n: string) => join(dir, n === 'session-tags' ? 'tags' : 'index'), projectsDir: projects, reloadTagsManual: () => undefined, tagsManual: new Map(), meta: () => ({ len: 0, title: null, cwd: null }) };
+    const card = (await new Search(d as unknown as Dashboard).cards(['abc'])).get('abc')!;
+    expect(card.stats).toMatchObject({ ti: 20, to: 10, u: 2, c: 1, usd: 2.25 });
   });
   it('ce que l\'indexeur vient d\'écrire se trouve à la recherche suivante, dans le même serveur', async () => {
     const projects = join(dir, 'projects'), index = join(dir, 'index'), file = join(projects, 'p', 'abc.jsonl');

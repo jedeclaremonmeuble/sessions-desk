@@ -11,17 +11,19 @@ const cut = (sig: string): string => {
 };
 const line = (re: RegExp): string => { const m = re.exec(js); if (!m) throw new Error(`${re} introuvable dans la page`); return m[0] + '\n'; };
 const src = line(/\nconst norm = [^\n]*/) + line(/\nconst tagSlug = [^\n]*/) + line(/\nconst HIST_PER_PAGE = [^\n]*/)
-  + ['histOpenIds(items)', 'histParams(h, open)', 'histRepo(cwd)', 'histLocal(items, h, now)', 'histTagLabel(t)'].map(cut).join('');
+  + ['histOpenIds(items)', 'histParams(h, open)', 'histRepo(cwd)', 'histLocal(items, h, now)', 'histTagLabel(t)', 'histNum(n, sep)', 'histModel(m)'].map(cut).join('');
 type Row = { sessionId: string; machine: string; repo: string; tags: string[]; first: number; last: number; open: boolean; prs: { n: number; url: string }[] };
 type Res = { rows: Row[]; found: number; pages: number; facets: Record<string, { v: string; n: number }[]> };
-const f = new Function(`${src}; return { histOpenIds, histParams, histRepo, histLocal, histTagLabel };`)() as {
+const f = new Function(`${src}; return { histOpenIds, histParams, histRepo, histLocal, histTagLabel, histNum, histModel };`)() as {
   histOpenIds: (items: unknown[]) => string[];
   histParams: (h: Record<string, unknown>, open: string[]) => string;
   histRepo: (cwd: string) => string;
   histLocal: (items: unknown[], h: Record<string, unknown>, now: number) => Res;
   histTagLabel: (t: string) => string;
+  histNum: (n: number, sep: string) => string;
+  histModel: (m: string) => string;
 };
-const H = { q: '', sort: 'last', dir: 'desc', state: 'all', days: 0, repo: '', machine: '', tag: '', page: 1 };
+const H = { q: '', sort: 'last', dir: 'desc', state: 'all', days: 0, repo: '', machine: '', tag: '', model: '', page: 1 };
 const DAY = 86400000, now = 100 * DAY;
 
 describe('requête au serveur', () => {
@@ -78,7 +80,7 @@ describe('tableau dressé par la page (sans Typesense)', () => {
     expect(ids(p3)).toEqual(Array.from({ length: 20 }, (_, i) => 's' + (19 - i)));
   });
   test('rien à montrer', () => {
-    expect(f.histLocal([], H, now)).toEqual({ rows: [], found: 0, pages: 0, facets: { repo: [], machine: [], tags: [] } });
+    expect(f.histLocal([], H, now)).toEqual({ rows: [], found: 0, pages: 0, facets: { repo: [], machine: [], tags: [], model: [] } });
   });
 });
 
@@ -93,5 +95,20 @@ describe('lecture', () => {
     expect(f.histTagLabel('hd:hd-111111')).toBe('HD-111111');
     expect(f.histTagLabel('domaine:facturation')).toBe('domaine : facturation');
     expect(f.histTagLabel('seul')).toBe('seul');
+  });
+});
+
+describe('relevé de la session', () => {
+  test('tokens en court, au séparateur de la page', () => {
+    expect([0, 950, 1234, 12345, 999999, 4_560_000, 12_345_678, 2_500_000_000].map((n) => f.histNum(n, ','))).toEqual(['0', '950', '1,2 k', '12 k', '1000 k', '4,56 M', '12,3 M', '2,50 G']);
+    expect(f.histNum(1234, '.')).toBe('1.2 k');
+    expect(f.histNum(Number.NaN, ',')).toBe('0');
+  });
+  test('modèle : sans « claude- » ni date de version', () => {
+    expect([f.histModel('claude-opus-4-5-20251101'), f.histModel('claude-sonnet-4-5'), f.histModel(''), f.histModel('autre')]).toEqual(['opus-4-5', 'sonnet-4-5', '', 'autre']);
+  });
+  test('le filtre de modèle part au serveur ; sans Typesense, il ne garde aucune ligne', () => {
+    expect(f.histParams({ ...H, model: 'claude-opus-4-5', sort: 'tokens' }, [])).toBe('sort=tokens&model=claude-opus-4-5');
+    expect(f.histLocal([{ kind: 'open', sessionId: 'o1', title: 'x', cwd: 'C:\\code\\depot', tags: [], createdAt: 1, statusSince: 2 }], { ...H, model: 'claude-opus-4-5' }, now).rows).toEqual([]);
   });
 });
