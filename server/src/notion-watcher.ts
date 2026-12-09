@@ -183,7 +183,8 @@ export function rowOf(page: unknown, base: NotionBase | null, me: string): Task 
 // doit survivre aux sessions (besoin, lots, idées, questions). Ses lignes sont lues sans filtre de personne ni d'état,
 // et ne passent jamais « à traiter ». Une fiche se rapproche des sessions par le TICKET : sa propriété `ticket` et le
 // ticket dont parle la session (`sessionTicketId`). Plusieurs sessions peuvent tenir la même fiche, et la fiche garde
-// celles qui l'ont tenue (`_features.json`), même fermées. Le veilleur n'écrit jamais dans une fiche.
+// celles qui l'ont tenue (`_features.json`), même fermées. Le veilleur n'écrit dans une fiche que son cadre de suivi
+// (`followup.records`, plus bas), jamais dans le reste de son contenu ni dans ses propriétés.
 
 /** Une fiche, telle que la page la montre. Jamais son contenu. */
 export interface Feature { pageId: string; base: string; baseLabel: string; title: string; url: string; status: string; people: string[]; editedAt: number; /** Ce que porte sa propriété `ticket`. */ ticket: string }
@@ -746,7 +747,8 @@ export async function trackFeatures(cfg: NotionConfig, dir: string, deps: Pick<P
   if (!sessions) return;
   let changed = holdStep(holders, features, sessions, cfg.ticketPattern, now) || resumed;
   if (res) {
-    const held = new Map(Object.entries(readLinks(dir)).filter(([, l]) => !!l.deliveredAt).map(([id, l]) => [id, l.sessionId]));
+    const held = new Map(Object.entries(readLinks(dir)).filter(([, l]) => !!l.deliveredAt && !l.followup).map(([id, l]) => [id, l.sessionId]));
+    const boxes = Object.values(readFollowups(dir).pages).filter((p) => !!p.box);     // fiches où le veilleur écrit son cadre
     for (const d of handoverDue(holders, features, sessions, held)) {
       if (!d.silent) {
         const err = await deps.send(d.pid, featurePrompt(d.f, d.others));
@@ -760,13 +762,14 @@ export async function trackFeatures(cfg: NotionConfig, dir: string, deps: Pick<P
     const after = Math.max(REMIND_AFTER_MS, 2 * cfg.everyMinutes * 60_000);
     for (const f of features) for (const h of Object.hasOwn(holders, f.pageId) ? holders[f.pageId]! : []) {
       if (h.toldAt === now) continue;                       // remise à cette passe : rien d'autre
-      const s = sessions.find((x) => x.sessionId === h.sessionId), step = featureStep(h, f, s, now, after);
+      const fx = { ...f, editedAt: recordEditedAt(f.editedAt, boxes.find((p) => p.pageId === f.pageId)) };   // nos écritures ne sont la modification de personne
+      const s = sessions.find((x) => x.sessionId === h.sessionId), step = featureStep(h, fx, s, now, after);
       if (step.edit === 'tell') {
         const err = await deps.send(s!.pid, featureEditPrompt(f));
         if (err) { res.errors.push(`fiche ${f.pageId.slice(0, 8)} : modification non signalée (${err})`); continue; }
         res.told++;
       }
-      if (step.edit === 'tell' || step.edit === 'own') { h.editSeen = f.editedAt; changed = true; }
+      if (step.edit === 'tell' || step.edit === 'own') { h.editSeen = fx.editedAt; changed = true; }
       if (step.remind) {
         const err = await deps.send(s!.pid, featureRemindPrompt(f));
         if (err) { res.errors.push(`fiche ${f.pageId.slice(0, 8)} : rappel non fait (${err})`); continue; }
@@ -1046,7 +1049,7 @@ export async function runPass(cfg: NotionConfig, dir: string, deps: PassDeps, no
     if (!dry) { await settleWaits(dir, deps, file, c, now, res); await tellComments(dir, deps, file, c, res, !cfg.comments); }
   }
   if (!dry) { try { await trackFeatures(cfg, dir, deps, file, now, res); } catch (e) { res.errors.push(`fiches de fonctionnalité : ${(e as Error).message.slice(0, 200)}`); } }
-  if (!dry) { try { await syncFollowups(cfg, dir, deps, now, res); } catch (e) { res.errors.push(`pages de suivi : ${(e as Error).message.slice(0, 200)}`); } }
+  if (!dry) { try { await syncFollowups(cfg, dir, deps, now, res, file); } catch (e) { res.errors.push(`pages de suivi : ${(e as Error).message.slice(0, 200)}`); } }
   writeBoard(dir, now, cfg.enabled);
   return res;
 }
@@ -1060,6 +1063,11 @@ export async function runPass(cfg: NotionConfig, dir: string, deps: PassDeps, no
 // ENTRÉE, jamais d'un bloc : supprimer un bloc emporte les commentaires posés dessus, donc une entrée dont la
 // signature n'a pas bougé n'est pas touchée, une entrée de même forme est récrite en place, une nouvelle s'ajoute à
 // la fin de sa section. `_followups.json` retient, par page, les blocs de chaque entrée.
+//
+// Avec `records`, il n'y a ni base de suivi ni page créée : le document s'écrit dans la FICHE DE FONCTIONNALITÉ du
+// ticket de la session (bases `feature`), à l'intérieur d'un cadre que le veilleur pose en fin de fiche (`box`). Rien
+// d'autre n'y est touché : ni le reste du contenu, ni les propriétés. Une session sans ticket ou sans fiche n'a pas
+// de suivi. Une fiche récrite d'un bloc par une session perd le cadre : il est reposé à la passe suivante.
 
 /** Un bloc du document de suivi (followup.ts) : titre, paragraphe, puce, case, citation. */
 export interface FBlock { t: 'h' | 'p' | 'li' | 'todo' | 'quote'; text: string; done?: boolean }
@@ -1069,10 +1077,14 @@ export interface FDoc { key: string; sessionId: string; title: string; sig: stri
 /** Ce qu'on retient d'une page de suivi. `heads` : le bloc de titre de chaque section ; `items` : les blocs de chaque
  *  entrée (`<section>/<clé>`), leur forme (`shape` : les types, dans l'ordre) et leur signature. */
 export interface FollowPage { pageId: string; url: string; title: string; sessions: string[]; at: number; sig: string;
-  heads: Record<string, string>; items: Record<string, { ids: string[]; shape: string; sig: string }>; error?: string }
+  heads: Record<string, string>; items: Record<string, { ids: string[]; shape: string; sig: string }>; error?: string;
+  /** `records` : le cadre, dans la fiche, où tout s'écrit. */ box?: string;
+  /** `records` : la dernière modification de la fiche qui n'est pas une écriture du veilleur. */ before?: number }
 /** `wanted` : ce que la page a demandé pour une session — suivie, ou (`off`) plus suivie, ce qui vaut aussi contre `auto`. */
 export interface Followups { v: 1; on: boolean; pages: Record<string, FollowPage>; wanted: Record<string, { at: number; off?: boolean }>;
-  /** Après une passation : la clé du document de la session neuve → la clé de la page que tenait l'ancienne. */ alias?: Record<string, string> }
+  /** Après une passation : la clé du document de la session neuve → la clé de la page que tenait l'ancienne. */ alias?: Record<string, string>;
+  /** Le suivi s'écrit dans les fiches de fonctionnalité. */ records?: boolean;
+  /** `records` : pourquoi une session dont le suivi a été demandé n'en a pas (pas de ticket, pas de fiche). */ none?: Record<string, string> }
 export const MAX_FOLLOWED = 10, APPEND_MAX = 100, RICH_MAX = 2000;
 const followupsFile = (dir: string): string => join(dir, '_followups.json');
 export function readFollowups(dir: string): Followups {
@@ -1085,7 +1097,7 @@ function writeFollowups(dir: string, f: Followups): void { mkdirSync(dir, { recu
 export function wantFollowup(dir: string, sessionId: string, on: boolean, now: number): string | null {
   if (!/^[\w-]{8,80}$/.test(sessionId)) return 'session illisible';
   const f = readFollowups(dir);
-  if (!f.on) return 'aucune base de suivi : `followup.base` dans modules.notion (config.json)';
+  if (!f.on) return 'aucune base de suivi ni suivi dans les fiches : `followup` dans modules.notion (config.json)';
   f.wanted[sessionId] = on ? { at: now } : { at: now, off: true };
   writeFollowups(dir, f);
   if (!on) {                                              // plus suivie : ses commentaires ne lui sont plus remis
@@ -1161,16 +1173,16 @@ export function followupPlan(prev: Pick<FollowPage, 'heads' | 'items'> | null, d
 
 /** Noms des propriétés de la base, et des valeurs de son état. */
 export interface FollowupNames { ticket: string; phase: string; progress: string; pending: string; state: string; session: string; pr: string; updated: string; states: Record<FDoc['props']['state'], string> }
-export interface FollowupConfig { base: string; auto: boolean; names: FollowupNames }
+export interface FollowupConfig { /** Vide avec `records`. */ base: string; auto: boolean; /** Écrire dans la fiche de fonctionnalité du ticket, au lieu d'une ligne créée dans `base`. */ records?: boolean; names: FollowupNames }
 export const FOLLOWUP_NAMES: FollowupNames = { ticket: 'Ticket', phase: 'Phase', progress: 'Avancement', pending: 'Questions en attente', state: 'État', session: 'Session', pr: 'Pull request', updated: 'Mis à jour',
   states: { running: 'En cours', waiting: 'Attend le métier', done: 'Terminé' } };
 /** `modules.notion.followup` → réglage ; null sans base lisible. PURE. */
 export function parseFollowup(raw: unknown): FollowupConfig | null {
-  const m = isObj(raw) ? raw : {}, base = notionId(m.base);
-  if (!base) return null;
+  const m = isObj(raw) ? raw : {}, records = m.records === true, base = records ? '' : notionId(m.base);
+  if (!base && !records) return null;
   const p = isObj(m.props) ? m.props : {}, st = isObj(m.states) ? m.states : {}, d = FOLLOWUP_NAMES;
   const n = (v: unknown, def: string): string => str(v, 80) || def;
-  return { base, auto: m.auto === true, names: { ticket: n(p.ticket, d.ticket), phase: n(p.phase, d.phase), progress: n(p.progress, d.progress), pending: n(p.pending, d.pending), state: n(p.state, d.state), session: n(p.session, d.session), pr: n(p.pr, d.pr), updated: n(p.updated, d.updated),
+  return { base: base ?? '', auto: m.auto === true, ...(records ? { records } : {}), names: { ticket: n(p.ticket, d.ticket), phase: n(p.phase, d.phase), progress: n(p.progress, d.progress), pending: n(p.pending, d.pending), state: n(p.state, d.state), session: n(p.session, d.session), pr: n(p.pr, d.pr), updated: n(p.updated, d.updated),
     states: { running: n(st.running, d.states.running), waiting: n(st.waiting, d.states.waiting), done: n(st.done, d.states.done) } } };
 }
 /** Les propriétés de la ligne, d'après celles que la base a (`schema` : nom → type) : une propriété absente, ou d'un
@@ -1201,7 +1213,7 @@ export async function applyFollowup(notion: NotionCall, page: FollowPage, ops: r
   const append = async (blocks: Record<string, unknown>[], after: string | null): Promise<string[]> => {
     const ids: string[] = []; let at = after;
     for (let i = 0; i < blocks.length; i += APPEND_MAX) {
-      const r = await notion<{ results?: { id?: unknown }[] }>('PATCH', `/blocks/${page.pageId}/children`, { children: blocks.slice(i, i + APPEND_MAX), ...(at ? { after: at } : {}) }); calls++;
+      const r = await notion<{ results?: { id?: unknown }[] }>('PATCH', `/blocks/${page.box ?? page.pageId}/children`, { children: blocks.slice(i, i + APPEND_MAX), ...(at ? { after: at } : {}) }); calls++;
       const got = (r.results ?? []).map((b) => notionId(b.id)).filter((x): x is string => !!x);
       if (!got.length) throw new Error('Notion n\'a rendu aucun bloc');
       ids.push(...got); at = got.at(-1)!;
@@ -1212,7 +1224,7 @@ export async function applyFollowup(notion: NotionCall, page: FollowPage, ops: r
     for (const id of ids) { try { await notion('DELETE', `/blocks/${id}`); } catch (e) { if (!/ 404 |object_not_found/.test(` ${(e as Error).message} `)) throw e; } calls++; }
   };
   for (const o of ops) {
-    if (o.op === 'head') { page.heads[o.section] = (await append([{ object: 'block', type: 'heading_2', heading_2: { rich_text: richText(o.title) } }], last(o.after)))[0]!; continue; }
+    if (o.op === 'head') { const type = page.box ? 'heading_3' : 'heading_2'; page.heads[o.section] = (await append([{ object: 'block', type, [type]: { rich_text: richText(o.title) } }], last(o.after)))[0]!; continue; }
     if (o.op === 'drop') {
       if (o.item) { await remove(page.items[o.item]?.ids ?? []); delete page.items[o.item]; }
       if (o.section) { const id = page.heads[o.section]; if (id) await remove([id]); delete page.heads[o.section]; }
@@ -1243,14 +1255,15 @@ export function followedSessions(sessions: readonly FollowSession[], wanted: Fol
 /** Tient à jour les pages de suivi : une ligne créée dans la base à la première lecture, puis les seules entrées
  *  dont la signature a changé. Plusieurs sessions d'un même travail ont la même page : la plus récente l'écrit. Une
  *  erreur reste sur sa page (`error`) sans arrêter les autres. */
-export async function syncFollowups(cfg: NotionConfig, dir: string, deps: PassDeps, now: number, res: PassResult): Promise<void> {
+export async function syncFollowups(cfg: NotionConfig, dir: string, deps: PassDeps, now: number, res: PassResult, file?: TasksFile): Promise<void> {
   const f = readFollowups(dir), fu = cfg.followup;
   if (!fu) { if (f.on) { f.on = false; writeFollowups(dir, f); } return; }
-  if (!f.on) { f.on = true; writeFollowups(dir, f); }
+  if (!f.on || !!f.records !== !!fu.records) { f.on = true; if (fu.records) f.records = true; else delete f.records; writeFollowups(dir, f); }
   if (!deps.followup) return;
   const sessions = await deps.sessions(); if (!sessions) return;
   const open = new Set(sessions.map((s) => s.sessionId));
   for (const id of Object.keys(f.wanted)) if (!open.has(id) && now - f.wanted[id]!.at > 30 * 86_400_000) delete f.wanted[id];
+  if (fu.records) { await syncRecords(cfg, dir, deps, now, res, f, sessions, Object.values(file?.features ?? {})); return; }
   let schema: Record<string, string> | null = null; const done = new Set<string>();
   for (const sid of followedSessions(sessions, f.wanted, fu.auto)) {
     const doc = readDoc(await deps.followup(sid));
@@ -1288,6 +1301,66 @@ export async function syncFollowups(cfg: NotionConfig, dir: string, deps: PassDe
   writeFollowups(dir, f);
 }
 
+/** Le cadre que le veilleur pose en fin de fiche, et par quoi il le reconnaît. */
+export const BOX_MARK = 'Suivi automatique des sessions';
+const BOX_TEXT = `${BOX_MARK} — questions posées au métier, décisions, avancement. Ce cadre est tenu à jour par Sessions Desk à partir des sessions de ce ticket : ce qu'on y écrit à la main est récrit. Un commentaire posé dans la fiche est remis à la session.`;
+const MARGIN_MS = 120_000;                               // Notion arrondit l'heure de modification à la minute
+/** L'heure de la dernière modification de la fiche qui n'est pas une écriture du veilleur : `editedAt` tombe-t-il
+ *  sur notre dernière écriture, c'est celle d'avant (`before`) qui compte. PURE. */
+export function recordEditedAt(editedAt: number, page: Pick<FollowPage, 'at' | 'before'> | undefined): number {
+  return page && page.at > 0 && Math.abs(editedAt - page.at) <= MARGIN_MS ? page.before ?? editedAt : editedAt;
+}
+/** Pose le cadre en fin de fiche, après avoir retiré ceux qui y traînent (fiche récrite d'un bloc, rangement perdu). */
+async function ensureBox(notion: NotionCall, page: FollowPage): Promise<void> {
+  if (page.box) return;
+  let cursor = '';
+  for (let i = 0; i < 10; i++) {
+    const r = await notion<{ results?: unknown[]; has_more?: unknown; next_cursor?: unknown }>('GET', `/blocks/${page.pageId}/children?page_size=100${cursor ? `&start_cursor=${encodeURIComponent(cursor)}` : ''}`);
+    for (const b of Array.isArray(r.results) ? r.results : []) {
+      const id = isObj(b) && b.type === 'callout' && isObj(b.callout) && plain(b.callout.rich_text).startsWith(BOX_MARK) ? notionId(b.id) : null;
+      if (id) await notion('DELETE', `/blocks/${id}`);
+    }
+    cursor = r.has_more === true ? str(r.next_cursor, 200) : ''; if (!cursor) break;
+  }
+  const made = await notion<{ results?: { id?: unknown }[] }>('PATCH', `/blocks/${page.pageId}/children`, { children: [{ object: 'block', type: 'callout', callout: { rich_text: richText(BOX_TEXT), icon: { type: 'emoji', emoji: '🤖' } } }] });
+  const box = notionId(made.results?.[0]?.id); if (!box) throw new Error('Notion n\'a pas rendu le cadre de suivi');
+  page.box = box; page.heads = {}; page.items = {};
+}
+/** `records` : le document de chaque session suivie s'écrit dans la fiche de son ticket. Aucune fiche n'est créée,
+ *  aucune propriété écrite. Plusieurs sessions d'un même ticket : la plus récente écrit. */
+async function syncRecords(cfg: NotionConfig, dir: string, deps: PassDeps, now: number, res: PassResult, f: Followups, sessions: readonly OpenSession[], features: readonly Feature[]): Promise<void> {
+  const done = new Set<string>(), none: Record<string, string> = {};
+  for (const sid of followedSessions(sessions, f.wanted, cfg.followup!.auto)) {
+    const s = sessions.find((x) => x.sessionId === sid)!, ticket = sessionTicketId(s as TicketSource, cfg.ticketPattern), rec = ticket ? featureFor(ticket, features) : null;
+    if (!rec) { if (Object.hasOwn(f.wanted, sid)) none[sid] = !ticket ? 'la session ne nomme aucun ticket' : features.some((x) => citesTicket(x.ticket, ticket)) ? `plusieurs fiches portent le ticket ${ticket}` : `aucune fiche de fonctionnalité pour le ticket ${ticket}`; continue; }
+    const key = `record:${rec.pageId}`;
+    if (done.has(key)) continue;
+    done.add(key);
+    const doc = readDoc(await deps.followup!(sid));
+    if (!doc) continue;
+    const page = (f.pages[key] ??= { pageId: rec.pageId, url: rec.url, title: rec.title, sessions: [sid], at: 0, sig: '', heads: {}, items: {} });
+    page.title = rec.title; page.url = rec.url;
+    if (page.sessions[0] !== sid) page.sessions = [sid, ...page.sessions.filter((x) => x !== sid)].slice(0, 10);
+    holdFollowup(dir, page, sid, now);
+    if (page.sig === doc.sig && page.box && !page.error) continue;
+    try {
+      const human = recordEditedAt(rec.editedAt, page);
+      await ensureBox(deps.notion, page);
+      delete page.error;
+      await applyFollowup(deps.notion, page, followupPlan(page, doc));
+      page.before = human; page.sig = doc.sig; page.at = now; res.followed++;
+    } catch (e) {
+      const error = (e as Error).message.slice(0, 200);
+      page.error = error;
+      // Un bloc qui n'existe plus (fiche récrite) : le cadre est à reposer, en entier, à la passe suivante.
+      if (/ 404 |object_not_found|archived|validation_error/.test(` ${error} `)) { delete page.box; page.heads = {}; page.items = {}; page.sig = ''; }
+      res.errors.push(`suivi dans la fiche ${rec.title.slice(0, 60)} : ${error}${/Notion 40[13]\b|restricted_resource/.test(error) ? ' (l\'intégration doit pouvoir insérer du contenu dans la base de fiches)' : ''}`);
+    } finally { writeFollowups(dir, f); }
+  }
+  if (Object.keys(none).length) f.none = none; else delete f.none;
+  writeFollowups(dir, f);
+}
+
 /** La session `sid` tient la page de suivi : un lien déjà « remis » (rien ne lui est envoyé pour la page elle-même),
  *  par lequel ses commentaires lui arrivent comme ceux d'une page confiée. La session la plus récente d'un travail
  *  le reprend. */
@@ -1313,12 +1386,12 @@ export function moveFollowups(dir: string, from: string, to: string): number {
 }
 
 /** Ce que le résumé dit du suivi, par session : sa page, ou (`pending`) une page demandée qui n'existe pas encore. PURE. */
-export function followupBoard(f: Followups): { on: boolean; sessions: Record<string, { url: string; title: string; at: number; error?: string; pending?: boolean }> } | null {
+export function followupBoard(f: Followups): { on: boolean; records?: boolean; sessions: Record<string, { url: string; title: string; at: number; error?: string; pending?: boolean; note?: string }> } | null {
   if (!f.on) return null;
-  const sessions: Record<string, { url: string; title: string; at: number; error?: string; pending?: boolean }> = {};
+  const sessions: Record<string, { url: string; title: string; at: number; error?: string; pending?: boolean; note?: string }> = {};
   for (const p of Object.values(f.pages)) for (const sid of p.sessions) if (!f.wanted[sid]?.off && !Object.hasOwn(sessions, sid)) sessions[sid] = { url: p.url, title: p.title, at: p.at, ...(p.error ? { error: p.error } : {}) };
-  for (const [sid, w] of Object.entries(f.wanted)) if (!w.off && !Object.hasOwn(sessions, sid)) sessions[sid] = { url: '', title: '', at: 0, pending: true };
-  return { on: true, sessions };
+  for (const [sid, w] of Object.entries(f.wanted)) if (!w.off && !Object.hasOwn(sessions, sid)) sessions[sid] = { url: '', title: '', at: 0, pending: true, ...(f.none && Object.hasOwn(f.none, sid) ? { note: f.none[sid]! } : {}) };
+  return { on: true, ...(f.records ? { records: true } : {}), sessions };
 }
 
 // ─────────────── serveur Sessions Desk ───────────────

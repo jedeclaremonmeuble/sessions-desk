@@ -330,14 +330,16 @@ function notionHead(it) {
 // session une page Notion que d'autres peuvent lire et commenter : questions en attente, décisions, plan, étapes.
 // L'état en porte le résumé (`notion.followup.sessions`). followupView est PURE : null quand il n'y a rien à montrer
 // (pas de base de suivi, automate), sinon `state` — `none` (pas de page : on peut la demander), `pending` (demandée,
-// pas encore écrite), `ok` ou `error` (la dernière écriture a échoué) — et ce qu'on sait de la page.
+// pas encore écrite ; `note` : pourquoi elle ne le sera pas), `ok` ou `error` (la dernière écriture a échoué) — et ce
+// qu'on sait de la page. `records` : le suivi s'écrit dans la fiche de fonctionnalité du ticket, aucune page n'est créée.
 function followupView(it, host) {
   const f = host && host.notion && host.notion.followup;
   if (!f || !f.on || !it || !it.sessionId || it.headless) return null;
   const p = f.sessions ? f.sessions[it.sessionId] : null;
-  if (!p) return { state: 'none' };
-  if (p.pending) return { state: 'pending' };
-  return { state: p.error ? 'error' : 'ok', url: notionUrl(p.url), title: String(p.title || ''), at: Number(p.at) || 0, error: String(p.error || '') };
+  const rec = f.records === true ? { records: true } : {};
+  if (!p) return { state: 'none', ...rec };
+  if (p.pending) return { state: 'pending', ...rec, ...(p.note ? { note: String(p.note) } : {}) };
+  return { state: p.error ? 'error' : 'ok', ...rec, url: notionUrl(p.url), title: String(p.title || ''), at: Number(p.at) || 0, error: String(p.error || '') };
 }
 const notionFollowup = (sessionId, action) => notionPost('/api/notion-followup', { sessionId, action },
   action === 'on' ? T('page de suivi demandée : le veilleur l’écrit dans Notion', 'follow-up page requested: the watcher writes it to Notion') : T('suivi arrêté ; la page reste dans Notion', 'follow-up stopped; the page stays in Notion'));
@@ -345,9 +347,10 @@ function followupLine(it) {
   const v = followupView(it, hostOf(it, data)); if (!v) return null;
   const here = !it.machine, now = data ? data.now : 0;
   if (v.state === 'none' && !(canWrite && here)) return null;
-  const l = el('div', 'tw room', T('Page de suivi : ', 'Follow-up page: '));
-  if (v.state === 'none') l.append(el('span', 'tx', T('aucune', 'none')));
-  else if (v.state === 'pending') l.append(el('span', 'tx', T('demandée, le veilleur l’écrit à sa prochaine passe', 'requested, the watcher writes it at its next pass')));
+  const l = el('div', 'tw room', v.records ? T('Suivi dans la fiche : ', 'Follow-up in the record: ') : T('Page de suivi : ', 'Follow-up page: '));
+  if (v.state === 'none') l.append(el('span', 'tx', v.records ? T('aucun', 'none') : T('aucune', 'none')));
+  else if (v.state === 'pending' && v.note) l.append(el('span', 'tx', '⚠ ' + v.note));
+  else if (v.state === 'pending') l.append(el('span', 'tx', v.records ? T('demandé, le veilleur l’écrit à sa prochaine passe', 'requested, the watcher writes it at its next pass') : T('demandée, le veilleur l’écrit à sa prochaine passe', 'requested, the watcher writes it at its next pass')));
   else {
     const a = withLogo(notionA({ url: v.url }, v.title || T('page de suivi', 'follow-up page')), 'notion');
     a.title = T('Ouvrir dans Notion la page de suivi de cette session : questions en attente, décisions, plan, étapes', 'Open this session’s follow-up page in Notion: pending questions, decisions, plan, steps'); l.append(a);
@@ -355,8 +358,9 @@ function followupLine(it) {
     if (v.error) l.append(el('span', 'tx', ' · ⚠ ' + v.error));
   }
   if (canWrite && here) {
-    const bs = el('span', 'twb'), b = el('button', null, v.state === 'none' ? T('Créer', 'Create') : T('Arrêter le suivi', 'Stop following'));
-    b.title = v.state === 'none' ? T('Crée dans Notion une page de suivi de cette session, tenue à jour par le veilleur : ses questions, ses décisions et son avancement y sont lisibles par ceux qui voient la base de suivi', 'Creates a follow-up page for this session in Notion, kept up to date by the watcher: its questions, decisions and progress are readable by whoever sees the follow-up database')
+    const bs = el('span', 'twb'), b = el('button', null, v.state === 'none' ? (v.records ? T('Suivre', 'Follow') : T('Créer', 'Create')) : T('Arrêter le suivi', 'Stop following'));
+    b.title = v.state === 'none' && v.records ? T('Le veilleur écrit et tient à jour, dans la fiche de fonctionnalité du ticket de cette session, un cadre de suivi : ses questions, ses décisions et son avancement. Rien d’autre n’est touché dans la fiche', 'The watcher writes and keeps up to date, in the feature record of this session’s ticket, a follow-up frame: its questions, decisions and progress. Nothing else is touched in the record')
+      : v.state === 'none' ? T('Crée dans Notion une page de suivi de cette session, tenue à jour par le veilleur : ses questions, ses décisions et son avancement y sont lisibles par ceux qui voient la base de suivi', 'Creates a follow-up page for this session in Notion, kept up to date by the watcher: its questions, decisions and progress are readable by whoever sees the follow-up database')
       : T('La page n’est plus mise à jour ; rien n’est effacé dans Notion', 'The page is no longer updated; nothing is erased in Notion');
     b.onclick = () => notionFollowup(it.sessionId, v.state === 'none' ? 'on' : 'off'); bs.append(b); l.append(bs);
   }

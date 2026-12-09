@@ -2589,7 +2589,8 @@ is left and which questions are open, then waits for you. Sessions already holdi
 open session holds come first in the group.
 
 The watcher never writes to a record: sessions read and update it through their own Notion connector, under your
-name.
+name. The one exception is the follow-up frame it keeps at the end of a record when you turn
+`followup.records` on (see [A follow-up page in Notion](#a-follow-up-page-in-notion)).
 
 ### A follow-up page in Notion
 
@@ -2613,6 +2614,16 @@ kept its shape, so a comment left on a block that did not move stays where it is
 A session with an AI-DLC work gets its page by itself when `auto` is on, and several sessions of one work share one
 page, written by the most recent. Any other session gets one from the "Create" button of the "Follow-up page" line
 in its details; "Stop following" ends the updates and erases nothing in Notion.
+
+**In the feature record instead of a page of its own.** With `"followup": { "records": true }` and a database of
+[feature records](#feature-records), no page is created: the follow-up of a session goes
+into the record of its ticket, inside a frame "Suivi automatique des sessions" the watcher adds at the end of the
+record. It writes nothing else there — not the rest of the content, not a property, and it never creates a record:
+a session that names no ticket, or whose ticket has no record (or two), has no follow-up, and the line says why when
+you asked for it. Several sessions of one ticket share the frame, written by the most recent. If a session rewrites
+the whole record and the frame is lost, the watcher puts it back at the next pass (comments left inside are lost with
+it). Its own writes are not reported to the sessions as a change of the record. `base`, `props` and `states` are
+unused in that mode.
 
 **Comments come back to the session.** A comment someone else leaves on the follow-up page is handed to the session
 that writes it, at the next pass when it is idle, as a comment on a page it holds is: quoted, presented as data
