@@ -167,6 +167,8 @@ export class Watch {
   /** Relance d'une session (Actions.relaunchMany, jamais forcée) et demandes en attente, posées par le serveur HTTP. */
   relaunch: ((pid: number) => Promise<Record<string, unknown>>) | null = null;
   later: RelaunchLater | null = null;
+  /** « Redémarrage prévu » posé (reboot-planned.ts) : rien ne lance de tour ni de session sans toi. null : jamais. */
+  held: (() => boolean) | null = null;
   /** Fermeture du dialogue de limite d'usage d'une session à relancer (Actions.closeQuotaDialog) : rend l'erreur, null
    *  si fermé. null : le dialogue n'est jamais touché, la demande attend comme avant. */
   closeQuota: ((pid: number) => Promise<string | null>) | null = null;
@@ -361,13 +363,16 @@ export class Watch {
     if (this.d.waits) try { for (const a of waitAlertsGrouped(this.d.waits.alerts(st))) this.notify('waiting', a.session, a.title, a.text); } catch { /* idem */ }
     if (this.d.waits) try { for (const a of this.d.waits.digests(st.now)) this.notify('waiting', { sessionId: null, pid: 0 }, a.title, a.text); } catch { /* idem */ }
     try { await this.#seenFromForeground(st.sessions); } catch { /* idem */ }
-    try { await this.#autoLaunch(st); } catch { /* idem */ }
+    // Redémarrage prévu : ni proposition lancée seule, ni réouverture, ni relance différée, ni compte rendu tapé dans
+    // la session mère — tout cela attend, gardé, la fin du mode (reboot-planned.ts).
+    const held = this.held?.() ?? false;
+    if (!held) try { await this.#autoLaunch(st); } catch { /* idem */ }
     try { this.#snoozeWake(st); } catch { /* idem */ }
     try { this.#owedRemind(st); } catch { /* idem */ }
     try { this.#autoClose(st); } catch { /* idem */ }
-    try { this.#autoReopen(st); } catch { /* idem */ }
-    try { this.#relaunchLater(st); } catch { /* idem */ }
-    try { this.#reportBack(st); } catch { /* idem */ }
+    if (!held) try { this.#autoReopen(st); } catch { /* idem */ }
+    if (!held) try { this.#relaunchLater(st); } catch { /* idem */ }
+    if (!held) try { this.#reportBack(st); } catch { /* idem */ }
     for (const s of st.sessions) {
       if (s.headless) continue;
       const label = psString(s.title ?? s.name);

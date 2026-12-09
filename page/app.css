@@ -583,6 +583,11 @@ main > .histframe .htable { border:none; }
 .reboot label { display:grid; grid-template-columns:20px minmax(0, 1fr) auto; gap:8px; align-items:baseline; cursor:pointer; }
 .reboot .rm { color:var(--mute); font-size:calc(12px * var(--subk, 1)); white-space:nowrap; }
 .reboot .actions { margin-top:10px; } .reboot .hint { color:var(--mute); font-size:calc(12px * var(--subk, 1)); margin-top:6px; }
+.reboot.rplan { border-left-color:var(--ask); } .reboot.rplan.ready { border-left-color:var(--busy); }
+.reboot.rplan .rt { cursor:default; } .reboot.rplan .rt:hover { color:inherit; }
+.reboot .rpw { display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:8px; align-items:baseline; } .reboot .rpw .lnk { cursor:pointer; } .reboot .rpw .lnk:hover { text-decoration:underline; }
+.rbanner.rplan { border-color:var(--ask); color:var(--ask); } .rbanner.rplan.ready { border-color:var(--busy); color:var(--busy); }
+#sendbtn.rpwarn { box-shadow:0 0 0 2px var(--ask); }
 .rbanner { margin:6px 4px 2px; padding:7px 10px; border:1px solid var(--shell); color:var(--shell); border-radius:6px; cursor:pointer; font-size:calc(12px * var(--subk, 1)); font-weight:600; }
 .rbanner:hover { background:var(--sel); }
 .rbanner.launchlate { border-color:var(--waiting); color:var(--ink); cursor:default; font-weight:400; } .rbanner.launchlate:hover { background:none; }

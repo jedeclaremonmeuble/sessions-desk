@@ -31,6 +31,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Actions } from './actions.ts';
 import { RelaunchLater } from './relaunch-later.ts';
+import { HAND_HEADER, RebootPlan, byHandOf, rebootGate } from './reboot-planned.ts';
 import { AccountCopy } from './account-copy.ts';
 import { Reports } from './report-back.ts';
 import { DELEGATION_MAX, delegationNotice, delegationRefusal } from './delegation.ts';
@@ -61,7 +62,7 @@ import { promptDraft } from './prompt.ts';
 import { Search } from './search.ts';
 import { RemoteSearch } from './search-remote.ts';
 import { sessionTable, tableQuery } from './session-table.ts';
-import type { Dashboard } from './state.ts';
+import type { Dashboard, Session } from './state.ts';
 import { readTranscript, subagentFile, subagentMeta } from './transcript.ts';
 import { IndicatorReader, resolveCited } from './indicators.ts';
 import { upload } from './upload.ts';
@@ -140,7 +141,7 @@ export function peerRelayed(method: string, op: string): boolean {
   if (method === 'GET') return REMOTE_OK.has(path);
   return method === 'POST' && !REMOTE_NEVER.has(path);
 }
-export const ACTIONS = new Set(['/api/environments/release', '/api/environments/refresh', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/relaunch', '/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/notion-seen', '/api/notion-link', '/api/notion-followup', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
+export const ACTIONS = new Set(['/api/environments/release', '/api/environments/refresh', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/relaunch', '/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/reboot-planned', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/notion-seen', '/api/notion-link', '/api/notion-followup', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/detach', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/delivery-diff', '/api/launcher/answer', '/api/test-launcher-alerts']);
@@ -316,6 +317,8 @@ export class Server {
   readonly reports: Reports;
   /** Sessions remises à plus tard (snooze.ts). */
   readonly snoozes: Snoozes;
+  /** « Redémarrage prévu » : plus de session neuve ni de tour lancé sans toi (reboot-planned.ts). */
+  readonly rebootPlan: RebootPlan;
   readonly push: Push;
 
   constructor(d: Dashboard) {
@@ -333,6 +336,9 @@ export class Server {
     this.watch.close = (pid) => this.actions.close(pid, false);
     this.watch.reopen = (ids) => this.actions.reopenMany(ids);
     this.later = new RelaunchLater(d.sf('sessions-dashboard-relaunch-later.json'));
+    this.rebootPlan = new RebootPlan(d.sf(`sessions-dashboard-reboot-planned${d.cfg.suffix}.json`), d.bootMs);
+    this.watch.held = () => this.rebootPlan.active;
+    if (this.rebootPlan.liftedFrom !== null) this.watch.note('event', T('Redémarrage constaté : le mode « redémarrage prévu » est levé', 'Restart seen: the “restart planned” mode is lifted'), T('les nouvelles sessions et les envois automatiques reprennent', 'new sessions and automatic messages resume'));
     this.accountCopy = new AccountCopy({
       read: async (pid) => { try { const s: unknown = await d.driver.call('read', { pid }); return typeof s === 'string' ? s : null; } catch { return null; } },
       press: async (pid, key) => { try { return (await d.driver.call('sendKeys', { pid, items: ['\u0001' + key] })) === 0; } catch { return false; } },
@@ -867,7 +873,9 @@ export class Server {
     if (raw === null) { tooBig(req, res); return; }
     req.resume();
     if (attach) { const j = parseBody(raw) as { paths?: unknown } | null; const a = await attachToPeer(this.peers, peer.name, j && typeof j === 'object' ? j.paths : null, this.uploadDir); json(res, a.status, a.body); return; }
-    const r = await this.peers.forward(peer.name, peer.op, post ? 'POST' : 'GET', url.searchParams.toString(), raw, header(req, 'x-sd-lang'));
+    // Ce poste relaie ce que SA page a demandé : le pair le saura (reboot-planned.ts, envois tapés à la main).
+    const hand = post && byHandOf({ site: header(req, 'sec-fetch-site') });
+    const r = await this.peers.forward(peer.name, peer.op, post ? 'POST' : 'GET', url.searchParams.toString(), raw, header(req, 'x-sd-lang'), hand);
     if (peer.op === 'image') res.setHeader('X-Content-Type-Options', 'nosniff');
     if (peer.op === 'file') {   // mêmes garde-fous que servi d'ici : jamais exécuté sur cette origine
       const name = (url.searchParams.get('name') ?? '').split(/[\\/]/).pop() ?? '';
@@ -883,7 +891,7 @@ export class Server {
     const launcherVersion = this.launcher.enabled ? this.launcher.version.view() : null;
     // Points encore à traiter de sessions fermées depuis (points.ts) : l'écran « Points à traiter » les montre aussi.
     const pointsClosed = this.d.points.others(new Set(((st as { sessions?: { sessionId: string }[] }).sessions ?? []).map((s) => s.sessionId)), (id) => this.d.metaCache.get(id)?.title ?? null);
-    return JSON.stringify({ ...st, ...(pointsClosed.length ? { pointsClosed } : {}), closing: this.actions.closeJob, ...(this.actions.closesView(now).length ? { closes: this.actions.closeJobs } : {}), ...(this.actions.relaunchJob ? { relaunching: this.actions.relaunchJob } : {}), ...(this.actions.relaunchesView(now).length ? { relaunches: this.actions.relaunchJobs } : {}), autoClose: this.watch.closeView, relaunchLater: this.later.view(), snoozed: this.snoozes.view(), handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
+    return JSON.stringify({ ...st, ...(pointsClosed.length ? { pointsClosed } : {}), closing: this.actions.closeJob, ...(this.actions.closesView(now).length ? { closes: this.actions.closeJobs } : {}), ...(this.actions.relaunchJob ? { relaunching: this.actions.relaunchJob } : {}), ...(this.actions.relaunchesView(now).length ? { relaunches: this.actions.relaunchJobs } : {}), autoClose: this.watch.closeView, relaunchLater: this.later.view(), snoozed: this.snoozes.view(), ...(this.rebootPlan.active ? { rebootPlanned: this.rebootPlan.view((st as { sessions?: Session[] }).sessions ?? []) } : {}), handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
       ...(paired ? { pairedBrowser: paired } : {}), ...(launcherVersion ? { launcherVersion } : {}), ...(this.cfg.modules.launcherHost ? { launcherHost: this.cfg.modules.launcherHost } : {}),
       // Sonde d'usage présente : la page offre « Remesurer » (/api/quota-refresh) et dit qu'une mesure tourne.
       ...(this.usageProbe ? { quotaProbe: { running: this.usageProbe.running, halted: this.usageProbe.halted } } : {}),
@@ -1156,12 +1164,13 @@ export class Server {
             lastWatch = now; setPhase('veille'); lw.step('veille');
             try { await this.watch.tick(st as never); } catch { /* idem */ }
             // Automates « prompt » (automation-run.ts) : le créneau dû est lancé ici, la passe tourne détachée de la boucle.
-            if (this.automations.runner) try { await this.automations.runTick(now); } catch { /* idem */ }
+            // Redémarrage prévu : aucune passe ne démarre (reboot-planned.ts) ; le créneau manqué suit la règle de l'automate.
+            if (this.automations.runner && !this.rebootPlan.active) try { await this.automations.runTick(now); } catch { /* idem */ }
             // Réglage `autoAccountCopy` : le dialogue de reprise sous un autre compte, validé seul (account-copy.ts).
             if (this.cfg.primary && this.cfg.allowWrite && this.cfg.autoAccountCopy) try { await this.accountCopy.tick((st as { sessions: never[] }).sessions, now); } catch (e) { this.logError(`reprise sous un autre compte : ${(e as Error).message}`); }
             if (this.cfg.primary) try { this.worktrees.tick((st as { sessions: never[] }).sessions); } catch { /* idem */ }   // passe détachée (worktrees.ts), principal seulement
             lw.step('passation');
-            if (this.cfg.primary) try { await this.handoffs.tick((st as { sessions: never[] }).sessions); } catch (e) { this.logError(`passation : ${(e as Error).message}`); }
+            if (this.cfg.primary && !this.rebootPlan.active) try { await this.handoffs.tick((st as { sessions: never[] }).sessions); } catch (e) { this.logError(`passation : ${(e as Error).message}`); }
             if (this.cfg.primary && this.cfg.modules.team) try { for (const run of this.transfers.tick((st as { sessions: never[] }).sessions)) void run.then(() => { this.#dirty = true; this.#wake?.(); }); } catch (e) { this.logError(`transfert : ${(e as Error).message}`); }
             try { this.teams.kick(st as { sessions?: unknown; teams?: unknown }, now); } catch { /* idem */ }
             if (this.cfg.primary) { this.search.maybeIndex(); const rs = this.cfg.modules.search; if (rs && !this.search.indexing) this.remoteSearch.maybePush(rs); }
@@ -1212,7 +1221,9 @@ export class Server {
       const knownPid = pidQ !== null && exists(join(this.d.sessionsDir, `${target}.json`));
       const payload = async (): Promise<unknown> => parseBody(raw);
       const headless = knownPid && HEADLESS_REFUSED.has(path) && (await this.d.openSessions()).some((s) => Number(s.pid) === target && s.headless);
+      const held = isAction && this.rebootPlan.active ? rebootGate(path, byHandOf({ site: header(req, 'sec-fetch-site'), peer: header(req, PEER_HEADER) !== undefined, hand: header(req, HAND_HEADER) })) : null;
       if (headless) { status = 409; body = JSON.stringify({ code: 4, error: T('automate sans terminal (claude -p) : il se pilote depuis son lanceur', 'automation without a terminal (claude -p): drive it from its launcher') }); }
+      else if (held) { req.resume(); status = 409; body = JSON.stringify({ error: held, rebootPlanned: true }); }
       else if ((!this.launcher.enabled && LAUNCHER_ROUTES.has(path)) || (!this.cfg.modules.teams && TEAMS_ROUTES.has(path)) || (!this.cfg.modules.notion && NOTION_ROUTES.has(path)) || (!this.automations.enabled && AUTOMATION_ROUTES.has(path)) || (!this.deployments.enabled && DEPLOYMENT_ROUTES.has(path)) || (!this.gestures.enabled && GESTURE_ROUTES.has(path)) || (!this.cfg.modules.team && TEAM_ROUTES.has(path)) || (!this.cfg.modules.connections.length && CONNECTION_ROUTES.has(path)) || (!this.environments && ENVIRONMENT_ROUTES.has(path)) || (!this.cfg.modules.push && PUSH_ROUTES.has(path))) { req.resume(); status = 404; body = '{}'; }
       else if (TEAMS_ROUTES.has(path)) { const r = await this.teams.handle(path, q, payload); status = r.status; body = r.body; }
       else if (NOTION_ROUTES.has(path)) { const r = await this.notion.handle(path, payload); status = r.status; body = r.body; }
@@ -1419,6 +1430,11 @@ export class Server {
         case '/api/reopen': body = JSON.stringify({ error: await this.actions.reopen(q.get('id') ?? '') }); break;
         case '/api/reopen-many': { const j = await payload(); if (!isObjBody(j)) { status = 400; body = '{}'; } else { this.d.rebootView.at = 0; body = JSON.stringify(await this.actions.reopenMany(arr(pget(j, 'ids')))); } break; }
         case '/api/reboot-dismiss': this.d.clearReboot(); body = '{"ok":true}'; break;
+        case '/api/reboot-planned': {                     // « Redémarrage prévu » posé ou retiré (reboot-planned.ts)
+          const j = await payload();
+          if (!isObjBody(j)) { status = 400; body = '{}'; } else body = JSON.stringify({ ok: true, planned: this.rebootPlan.set(psTruthy(pget(j, 'on')), nowMs()) });
+          break;
+        }
         case '/api/relay/restart': body = JSON.stringify(await this.restartRelay()); break;
         case '/api/test-launcher-alerts': if (this.cfg.noBackground) body = JSON.stringify({ alerts: await this.launcher.alerts({}) }); else { status = 404; body = '{}'; } break;
         case '/api/launcher': { let h = parseIntZero(q.get('hours')); if (h <= 0) h = 48; body = JSON.stringify(await this.launcher.view(Math.min(24 * 30, h), q.get('requests') === '1')); break; }
