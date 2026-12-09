@@ -1604,3 +1604,9 @@ select.modelpick.sending { cursor:progress; color:var(--shell); }
 .ctabs button .n { margin-left:6px; padding:0 6px; border-radius:9px; background:var(--ask); color:var(--bg); font-size:calc(11px * var(--subk, 1)); font-weight:600; }
 .ctabs .cfilter { margin:0 0 5px auto; width:240px; max-width:50%; font:inherit; font-size:calc(12px * var(--subk, 1)); padding:3px 8px; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:6px; }
 .chats .chead.csec { margin-top:16px; padding-top:8px; border-top:1px solid var(--line); align-items:center; } .chats .chead.csec button { font-size:calc(12px * var(--subk, 1)); padding:2px 8px; font-weight:400; }
+/* Écran « Environnements de test » (module « environments », page/environments.js) : une ligne par emplacement, le bouton « Libérer » à droite. */
+.notifs.envs .notif { grid-template-columns:14px 64px minmax(0, 1fr) auto; } .notifs.envs .notif .nt .tx { font-weight:400; color:var(--mute); }
+.notifs.envs .notif.idle .nt { font-weight:400; color:var(--mute); } .notifs.envs .nx a { color:inherit; text-decoration:underline; }
+.envrel { grid-column:4; grid-row:1 / span 2; align-self:center; } .envread { font-size:12px; font-weight:400; vertical-align:middle; }
+.envfull { margin-top:10px; padding:8px 12px; border:1px solid var(--line); border-left:3px solid #d33; border-radius:6px; background:var(--card); font-weight:600; }
+@media (max-width: 700px) { .notifs.envs .notif { grid-template-columns:14px minmax(0, 1fr); } .envrel { grid-column:2; grid-row:auto; justify-self:start; } }

@@ -198,7 +198,11 @@
         "node",
         "C:\\tools\\environments.mjs"
       ],
-      "everyMinutes": 5
+      "everyMinutes": 5,
+      "release": [
+        "node",
+        "C:\\tools\\release-environment.mjs"
+      ]
     },
     "team": {
       "members": [

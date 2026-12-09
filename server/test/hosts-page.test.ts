@@ -93,7 +93,7 @@ describe('total', () => {
 
 describe('câblage de l’écran', () => {
   test('adresse, touche, menu et case de la ligne de signaux mènent à l’écran', () => {
-    expect(js).toMatch(/\['board', 'launcher', 'deploys', 'worktrees', 'hosts', 'chats',/);
+    expect(js).toMatch(/\['board', 'launcher', 'deploys', 'envs', 'worktrees', 'hosts', 'chats',/);
     expect(js).toContain("hostsMode ? 'hosts' :");
     expect(js).toContain("else if (r.view === 'hosts') openHosts();");
     expect(js).toContain("else if (e.key === 'o') { if (hostsMode) closeHosts(); else if (!hostsOff()) openHosts(); }");
