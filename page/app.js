@@ -60,6 +60,7 @@ function applyStaticText() {
   set('notionbtn', 'title', 'Tâches Notion : les lignes de tes bases à traiter, les pages confiées à une session', 'Notion tasks: the rows of your bases to handle, the pages handed over to a session');
   set('chatsbtn', 'title', "Conversations Teams : tous tes chats actifs, ceux où c'est à toi de répondre, ceux à voir  ( m )", 'Teams conversations: all your active chats, the ones waiting for your reply, the ones to look at  ( m )');
   set('hostsbtn', 'title', 'Postes : ce poste et tes autres postes d’un coup d’œil — sessions, quota, état, version  ( o )', 'Machines: this machine and your other ones at a glance — sessions, quota, state, version  ( o )');
+  set('membtn', 'title', 'Mémoires : ce que Claude Code a retenu, projet par projet, sur ce poste et sur tes autres postes  ( e )', 'Memories: what Claude Code remembered, project by project, on this machine and on your other ones  ( e )');
   set('histbtn', 'title', 'Toutes les sessions, ouvertes ou fermées, de tous les postes : un tableau à trier par date et à filtrer  ( a )', 'Every session, open or closed, on every machine: a table to sort by date and filter  ( a )');
   set('wtbtn', 'title', 'Worktrees du poste : ce qui est en cours, ce qui est livré et peut être supprimé  ( w )', 'Worktrees on this machine: what is in progress, what is delivered and can be removed  ( w )');
   set('envsbtn', 'title', 'Environnements de test : les emplacements pris et libres, ce que chacun porte, lesquels libérer', 'Test environments: the slots taken and free, what each one holds, which to release'); set('lb-envsbtn', '', 'Environnements', 'Environments');
@@ -72,7 +73,7 @@ function applyStaticText() {
   set('cfgbtn', 'title', 'Configuration du poste (config.json)', 'Configuration of this machine (config.json)');
   set('dispbtn', 'title', 'Affichage : taille du texte, thème, densité (ce navigateur)', 'Display: text size, theme, density (this browser)');
   set('morebtn', 'title', 'Autres écrans et réglages', 'Other screens and settings');
-  set('lb-wtbtn', '', 'Worktrees du poste', 'Worktrees on this machine'); set('lb-histbtn', '', 'Toutes les sessions', 'All sessions'); set('lb-hostsbtn', '', 'Postes', 'Machines');
+  set('lb-wtbtn', '', 'Worktrees du poste', 'Worktrees on this machine'); set('lb-histbtn', '', 'Toutes les sessions', 'All sessions'); set('lb-membtn', '', 'Mémoires', 'Memories'); set('lb-hostsbtn', '', 'Postes', 'Machines');
   set('pointsbtn', 'title', 'Points à traiter : ce que tes sessions ont signalé ou remis à plus tard, toutes sessions confondues  ( i )', 'Points to handle: what your sessions flagged or put off, across all sessions  ( i )');
   set('lb-palbtn', '', 'Aller à…', 'Go to…'); set('palbtn', 'title', 'Sauter à une session, une PR, un worktree ou un écran  ( Ctrl+K )', 'Jump to a session, a PR, a worktree or a screen  ( Ctrl+K )');
   set('lb-deploybtn', '', 'Déploiements', 'Deployments'); set('lb-mandatesbtn', '', 'Suivi des mandats', 'Mandates log'); set('mandatesbtn', 'title', 'Suivi des mandats : chaque mandat donné, les décisions métier de son ticket, ce que les sessions ont fait sous son couvert', 'Mandates log: every mandate given, the business decisions on its ticket, what sessions did under it'); set('lb-bcbtn', '', 'Message à plusieurs sessions', 'Message to several sessions');
@@ -1251,7 +1252,7 @@ function renderQuota() {
       mc.title = T('Quota hebdomadaire propre au modèle ' + m.name, 'Weekly quota of the ' + m.name + ' model');
       mc.append(mt, el('span', 'qx'), quotaBar(m)); d.append(mc);
     }
-    d.onclick = () => { if (!v.active) sessionStorage.setItem('cc.qmore', '1');   /* un autre compte : sa carte repliée s'ouvre */ findMode = newMode = bcMode = boardMode = chatsMode = notionMode = mosaicMode = deployMode = envsMode = wtMode = histMode = hostsMode = pointsMode = cfgMode = reviewMode = false; if (launchMode) closeLauncher(); selected = null; sessionStorage.removeItem('cc.sel'); renderList(); renderDetail(true); };
+    d.onclick = () => { if (!v.active) sessionStorage.setItem('cc.qmore', '1');   /* un autre compte : sa carte repliée s'ouvre */ findMode = newMode = bcMode = boardMode = chatsMode = notionMode = mosaicMode = deployMode = envsMode = wtMode = histMode = memMode = hostsMode = pointsMode = cfgMode = reviewMode = false; if (launchMode) closeLauncher(); selected = null; sessionStorage.removeItem('cc.sel'); renderList(); renderDetail(true); };
     box.append(d);
   }
   if (wait) {                                                                   // juste après un /login : dire qu'on mesure, ne rien emprunter à l'ancien compte
@@ -1918,6 +1919,198 @@ function hostBlock(it) {
   return box;
 }
 
+// ── Mémoires (🧠, ?view=memory, touche e) : les fichiers de mémoire que Claude Code tient par dossier de projet
+// (`~/.claude/projects/<dossier>/memory` : un fait par fichier, et MEMORY.md, l'index rappelé à chaque session), ceux
+// de ce poste et de tes autres postes dans un seul tableau, du plus récemment modifié au plus ancien — ce qui est en
+// cours se lit en haut. Serveur : memories.ts (`/api/memories`, `/api/memory-file`), lu ici et, par le relais, sur
+// chaque poste joignable (`/api/peer/<poste>/memories`). Lecture seule : rien ne s'écrit ni ne se supprime d'ici.
+// Filtres retenus dans ce navigateur (sd.mem). Un clic sur une ligne déplie le texte du fichier.
+const MEM_DEFAULT = { q: '', type: '', machine: '', project: '', days: 0 };
+const MEM_SHOWN = 300;
+let memMode = false, memSrc = null, memSeq = 0, memTimer = null, memTyping = null, memOpen = '';
+const memTexts = new Map();   // clé de ligne → { text, truncated, mtime } | { error, mtime } | { loading, mtime }
+let memQ = (() => { try { return { ...MEM_DEFAULT, ...JSON.parse(localStorage.getItem('sd.mem') || '{}') }; } catch { return { ...MEM_DEFAULT }; } })();
+// Sorte d'une mémoire telle qu'elle se lit. PURE.
+function memTypeLabel(t) {
+  return { project: T('projet', 'project'), feedback: T('consigne', 'feedback'), user: T('utilisateur', 'user'), reference: T('référence', 'reference'), index: 'index' }[t] || T('autre', 'other');
+}
+// Ce que chaque poste a rendu → le tableau. PURE (testée par server/test/memories-page.test.ts) :
+// (sources [{ machine ('' : ce poste), view: { projects } | absent }], filtres, maintenant) → { rows, facets, total }.
+// Une ligne : { key, machine, project, pk (poste|projet), cwd, file, name, description, type ('other' : pas dite),
+// size, mtime, listed, indexed (le projet a un index MEMORY.md) }. Filtre `machine` : '' tous, '.' ce poste, sinon son nom ; `project` : un `pk`. Chaque liste
+// de choix (`facets`) est comptée sur les lignes que les AUTRES filtres laissent passer. `total` ne suit aucun filtre.
+function memRows(sources, h, now) {
+  const all = [], DAY = 86400000; let machines = 0, projects = 0;
+  for (const s of sources || []) {
+    if (!s || !s.view || !Array.isArray(s.view.projects)) continue;
+    machines++;
+    for (const p of s.view.projects) {
+      if (!p || !p.id || !Array.isArray(p.files)) continue;
+      projects++;
+      const machine = s.machine || '', pk = machine + '|' + p.id, indexed = p.files.some(f => f && f.type === 'index');
+      for (const f of p.files) {
+        if (!f || !f.file) continue;
+        all.push({ key: pk + '|' + f.file, machine, project: p.id, pk, cwd: p.cwd || '', file: f.file, name: f.name || f.file, description: f.description || '', type: f.type || 'other', size: f.size || 0, mtime: f.mtime || 0, listed: !!f.listed, indexed });
+      }
+    }
+  }
+  const words = norm(h.q).split(/\s+/).filter(Boolean), since = h.days ? now - h.days * DAY : 0;
+  const base = all.filter(r => { if (since && r.mtime < since) return false; if (!words.length) return true; const hay = norm([r.name, r.description, r.file, r.cwd || r.project, r.machine].join(' ')); return words.every(w => hay.includes(w)); });
+  const pass = (r, skip) => (skip === 'type' || !h.type || r.type === h.type) && (skip === 'machine' || !h.machine || (r.machine || '.') === h.machine) && (skip === 'project' || !h.project || r.pk === h.project);
+  const facet = (skip, of) => { const by = new Map(); for (const r of base) if (pass(r, skip)) { const v = of(r), e = by.get(v); if (e) e.n++; else by.set(v, { v, n: 1, cwd: r.cwd, machine: r.machine, project: r.project }); } return [...by.values()].sort((a, b) => b.n - a.n || String(a.v).localeCompare(String(b.v))); };
+  const rows = base.filter(r => pass(r, '')).sort((a, b) => b.mtime - a.mtime || a.key.localeCompare(b.key));
+  return { rows, facets: { type: facet('type', r => r.type), machine: facet('machine', r => r.machine || '.'), project: facet('project', r => r.pk) },
+    total: { machines, projects, files: all.length, recent: all.filter(r => r.mtime >= now - 7 * DAY).length } };
+}
+// Le texte d'un fichier de mémoire sans son en-tête `---` (nom, description, sorte : déjà sur la ligne). PURE.
+function memBody(text) {
+  const s = String(text == null ? '' : text).replace(/^﻿/, ''), m = /^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(s);
+  return (m ? s.slice(m[0].length) : s).replace(/^(?:[ \t]*\r?\n)+/, '');
+}
+// Liens d'une mémoire vers une autre du même projet — « [titre](fichier.md) » et « [[nom]] » — remplacés par un repère
+// (un passage de code qui ne porte qu'un caractère privé et un rang) que l'affichage change en lien. Hors des blocs de
+// code ; un lien vers un fichier que le projet n'a pas reste tel quel. PURE : (texte, fichiers [{ file, name }]) →
+// { text, links: [{ label, file }] }.
+function memLinks(text, files) {
+  const byFile = new Map(), byName = new Map(), links = [];
+  for (const f of files || []) { if (!f || !f.file) continue; byFile.set(String(f.file).toLowerCase(), f.file); if (f.name) byName.set(String(f.name).toLowerCase(), f.file); }
+  const put = (label, file) => { links.push({ label, file }); return '`' + (links.length - 1) + '`'; };
+  let fence = false;
+  const out = String(text == null ? '' : text).split('\n').map(l => {
+    if (/^\s*(?:```|~~~)/.test(l)) { fence = !fence; return l; }
+    if (fence) return l;
+    return l.replace(/\[\[([^\]|]+)\]\]|\[([^\]]+)\]\(([^)\s]+\.md)\)/gi, (m, wiki, label, href) => {
+      if (wiki) { const k = wiki.trim().toLowerCase(), f = byName.get(k) || byFile.get(k + '.md'); return f ? put(wiki.trim(), f) : m; }
+      let p = href.replace(/^\.\//, ''); try { p = decodeURIComponent(p); } catch {}
+      const f = byFile.get(p.toLowerCase()); return f ? put(label, f) : m;
+    });
+  }).join('\n');
+  return { text: out, links };
+}
+const memPath = (machine, path) => machine ? '/api/peer/' + encodeURIComponent(machine) + path.slice(4) : path;
+function openMem() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); memMode = true; setPane(true);
+  renderList(); renderDetail(true); loadMem(); clearInterval(memTimer); memTimer = setInterval(loadMem, 60000); }
+function closeMem() { memMode = false; clearInterval(memTimer); memTimer = null; setPane(false); renderDetail(true); }
+// Ce poste, et chaque autre poste par le relais. Un poste qui ne répond pas, ou qui ne connaît pas encore cette
+// lecture (version plus ancienne), est dit comme tel : ses mémoires manquent au tableau, elles ne sont pas inventées.
+async function loadMem() {
+  if (!memMode) { clearInterval(memTimer); memTimer = null; return; }
+  if (!data) { setTimeout(loadMem, 500); return; }   // ouvert par l'adresse avant le premier état : les autres postes ne sont pas encore connus
+  const seq = ++memSeq;
+  const read = async machine => {
+    try { const r = await fetch(memPath(machine, '/api/memories'), { cache: 'no-store' }); let j = null; try { j = await r.json(); } catch {}
+      return j && Array.isArray(j.projects) ? { machine, view: j } : { machine, error: r.status === 403 || r.status === 404 ? 'old' : 'failed' }; }
+    catch { return { machine, error: 'failed' }; }
+  };
+  const res = await Promise.all([read(''), ...(data.peers || []).filter(p => p && p.name).map(p => p.ok ? read(p.name) : Promise.resolve({ machine: p.name, error: 'down' }))]);
+  if (seq !== memSeq) return;
+  memSrc = res; if (memMode) renderMem();
+}
+async function memRead(r) {
+  const had = memTexts.get(r.key); if (had && had.mtime === r.mtime && !had.error) return;
+  memTexts.set(r.key, { loading: true, mtime: r.mtime });
+  let v;
+  try { const j = await (await fetch(memPath(r.machine, '/api/memory-file?project=' + encodeURIComponent(r.project) + '&file=' + encodeURIComponent(r.file)), { cache: 'no-store' })).json();
+    v = j && typeof j.text === 'string' ? { text: j.text, truncated: !!j.truncated, mtime: r.mtime } : { error: (j && j.error) || T('lecture refusée', 'read refused'), mtime: r.mtime }; }
+  catch { v = { error: T('poste injoignable', 'machine unreachable'), mtime: r.mtime }; }
+  memTexts.set(r.key, v); if (memMode && memOpen === r.key) renderMem();
+}
+function memSet(patch) { memQ = { ...memQ, ...patch }; try { localStorage.setItem('sd.mem', JSON.stringify(memQ)); } catch {} renderMem(); }
+function memToggle(r) { memOpen = memOpen === r.key ? '' : r.key; if (memOpen) memRead(r); renderMem(); }
+// Le texte d'une mémoire dépliée : son chemin, puis le markdown ; un lien vers une autre mémoire du projet l'ouvre.
+function memTextNode(r, rows) {
+  const box = el('div', 'memtext'), t = memTexts.get(r.key), head = el('div', 'hc');
+  head.append((r.cwd || r.project) + ' › memory › ' + r.file + ' · ' + (r.size < 1024 ? r.size + ' o' : Math.round(r.size / 1024) + ' ko'));
+  box.append(head);
+  if (!t || t.loading) { box.append(loader(T('lecture…', 'reading…'))); return box; }
+  if (t.error) { box.append(el('div', 'empty', T('Fichier non lu : ', 'File not read: ') + t.error)); return box; }
+  const same = rows.filter(x => x.pk === r.pk), L = memLinks(memBody(t.text), same), md = mdRender({ t: L.text });
+  for (const c of md.querySelectorAll('code')) {
+    const s = c.textContent; if (s.charCodeAt(0) !== 0xE001) continue;
+    const l = L.links[Number(s.slice(1))], to = l && same.find(x => x.file === l.file); if (!l) continue;
+    const a = el('a', 'lnk', l.label); a.href = '#'; a.title = l.file;
+    a.onclick = e => { e.preventDefault(); e.stopPropagation(); if (to) { memOpen = to.key; memRead(to); renderMem(); const n = document.querySelector('tr.memrow.on'); if (n) n.scrollIntoView({ block: 'nearest' }); } };
+    c.replaceWith(a);
+  }
+  box.append(md);
+  if (t.truncated) box.append(el('div', 'hint', T('Fichier long : seul son début est montré.', 'Long file: only its beginning is shown.')));
+  return box;
+}
+function renderMem() {
+  const main = $('main'), h = memQ, now = data ? data.now : Date.now(); const first = detailKey !== '__mem__'; detailKey = '__mem__';
+  // La zone de recherche garde la main pendant la frappe : l'écran est redessiné autour d'elle, pas à sa place.
+  const had = document.activeElement && document.activeElement.id === 'memq', caret = had ? document.activeElement.selectionStart : 0;
+  const keepScroll = first ? 0 : main.scrollTop; main.replaceChildren();
+  main.append(el('div', 'dtitle', T('Mémoires', 'Memories')));
+  main.append(el('div', 'meta', T('Ce que Claude Code a retenu, projet par projet, sur ce poste et sur tes autres postes : un fait par fichier, du plus récemment modifié au plus ancien. Chaque poste a ses propres fichiers ; rien ne s’écrit d’ici.', 'What Claude Code remembered, project by project, on this machine and on your other ones: one fact per file, most recently changed first. Each machine has its own files; nothing is written from here.')));
+  if (!memSrc) { main.append(loader(T('lecture…', 'reading…'), true)); return; }
+  const V = memRows(memSrc, h, now), t = V.total, several = memSrc.length > 1;
+  const tiles = el('div', 'tiles');
+  const tile = (lv, big, txt, tip, on) => { const d = el('div', 'tile ' + lv); d.append(el('b', null, big), el('span', null, txt)); if (tip) d.title = tip; if (on) { d.style.cursor = 'pointer'; d.onclick = on; } tiles.append(d); };
+  if (several) tile(t.machines === memSrc.length ? 'busy' : 'ask', t.machines + ' / ' + memSrc.length, T('postes lus', 'machines read'), T('Ce poste compris', 'This machine included'));
+  tile('idle', t.projects, T(t.projects > 1 ? 'projets' : 'projet', t.projects > 1 ? 'projects' : 'project'), T('Dossiers de projet qui ont au moins un fichier de mémoire', 'Project folders with at least one memory file'));
+  tile('idle', t.files, T(t.files > 1 ? 'fichiers de mémoire' : 'fichier de mémoire', t.files > 1 ? 'memory files' : 'memory file'), '');
+  tile('busy', t.recent, T('modifiés depuis 7 jours', 'changed in the last 7 days'), T('Clic : ne montrer que ceux-là', 'Click: show only those'), () => memSet({ days: 7 }));
+  main.append(tiles);
+  for (const s of memSrc) if (s.error) {
+    const why = { down: T('injoignable : ses mémoires ne sont pas dans le tableau', 'unreachable: its memories are not in the table'), old: T('ne connaît pas encore cette lecture (Sessions Desk plus ancien) : ses mémoires ne sont pas dans le tableau', 'does not know this reading yet (older Sessions Desk): its memories are not in the table') }[s.error] || T('lecture en échec : ses mémoires ne sont pas dans le tableau', 'reading failed: its memories are not in the table');
+    main.append(el('div', 'meta memwarn', (s.machine ? '🖧 ' + s.machine : T('🖥 ce poste', '🖥 this machine')) + ' — ' + why));
+  }
+  const bar = el('div', 'histbar');
+  const q = el('input'); q.id = 'memq'; q.type = 'search'; q.value = h.q; q.placeholder = T('Nom, description, projet…', 'Name, description, project…');
+  q.oninput = () => { clearTimeout(memTyping); memTyping = setTimeout(() => memSet({ q: q.value.trim() }), 250); };
+  bar.append(q);
+  const sel = (name, value, opts, on) => {
+    const s = el('select'); s.title = name; s.setAttribute('aria-label', name);
+    for (const [v, tx] of opts) { const o = el('option', null, tx); o.value = String(v); s.append(o); }
+    s.value = String(value); s.onchange = () => on(s.value); return s;
+  };
+  const facet = (name, all, key, list, lab) => {
+    const opts = [['', all]], seen = new Set();
+    for (const f of list) { opts.push([f.v, lab(f) + ' (' + f.n + ')']); seen.add(f.v); }
+    if (h[key] && !seen.has(h[key])) opts.push([h[key], lab({ v: h[key] }) + ' (0)']);   // le choix fait reste lisible, même vide
+    return sel(name, h[key], opts, v => memSet({ [key]: v }));
+  };
+  const mName = v => v === '.' ? T('ce poste', 'this machine') : v;
+  bar.append(facet(T('Sorte', 'Kind'), T('Toutes les sortes', 'Every kind'), 'type', V.facets.type, f => memTypeLabel(f.v)));
+  if (several || h.machine) bar.append(facet(T('Poste', 'Machine'), T('Tous les postes', 'Every machine'), 'machine', V.facets.machine, f => mName(f.v)));
+  bar.append(facet(T('Projet', 'Project'), T('Tous les projets', 'Every project'), 'project', V.facets.project, f => { const i = String(f.v).indexOf('|'), m = f.machine != null ? f.machine : String(f.v).slice(0, i); return (short(f.cwd) || f.project || String(f.v).slice(i + 1)) + (several && m ? ' · ' + m : ''); }));
+  bar.append(sel(T('Période', 'Period'), h.days, [[0, T('Toute période', 'Any time')], [1, T('Dernières 24 h', 'Last 24 h')], [7, T('7 derniers jours', 'Last 7 days')], [30, T('30 derniers jours', 'Last 30 days')], [90, T('3 derniers mois', 'Last 3 months')]], v => memSet({ days: Number(v) })));
+  if (JSON.stringify(h) !== JSON.stringify(MEM_DEFAULT)) { const b = el('button', null, T('Effacer les filtres', 'Clear filters')); b.type = 'button'; b.onclick = () => memSet({ ...MEM_DEFAULT }); bar.append(b); }
+  const again = el('button', null, '↻'); again.type = 'button'; again.title = T('Relire les mémoires de tous les postes (relues seules chaque minute tant que l’écran est ouvert)', 'Read the memories of every machine again (read by themselves every minute while the screen is open)'); again.onclick = () => loadMem(); bar.append(again);
+  main.append(bar);
+  main.append(el('div', 'meta', plural(V.rows.length, T('fichier', 'file'), T('fichiers', 'files')) + (V.rows.length < t.files ? T(' sur ', ' of ') + t.files : '')));
+  if (!V.rows.length) main.append(el('div', 'empty', t.files ? T('Aucune mémoire ne répond à ces filtres.', 'No memory matches these filters.') : T('Aucun fichier de mémoire sur les postes lus : Claude Code n’a encore rien retenu.', 'No memory file on the machines read: Claude Code has not remembered anything yet.')));
+  else {
+    const wrap = el('div', 'tablewrap histwrap'), tb = el('table', 'htable memtable'), head = el('tr'), th = tx => el('th', null, tx);
+    head.append(th(T('Sorte', 'Kind')), th(T('Mémoire', 'Memory')), th(T('Projet', 'Project')));
+    if (several) head.append(th(T('Poste', 'Machine')));
+    head.append(th(T('Modifiée', 'Changed')));
+    const thead = el('thead'); thead.append(head); tb.append(thead);
+    const body = el('tbody'), LV = { project: 'open', feedback: 'pending', user: 'merged' };
+    for (const r of V.rows.slice(0, MEM_SHOWN)) {
+      const on = memOpen === r.key, tr = el('tr', 'hrow go memrow' + (on ? ' on' : '')); tr.title = on ? T('Replier', 'Fold') : T('Lire ce fichier', 'Read this file');
+      const kind = el('td', 'hrepo'); kind.append(el('span', 'tag ' + (LV[r.type] || 'draft'), memTypeLabel(r.type)));
+      const name = el('td', 'hname'); name.append(el('div', 'ht', r.name));
+      if (r.description) name.append(el('div', 'hc', r.description));
+      if (!r.listed) { const x = el('span', 'hint', r.indexed ? T('hors index', 'not in the index') : T('projet sans index', 'project without an index'));
+        x.title = r.indexed ? T('MEMORY.md, l’index de ce projet, ne cite pas ce fichier : il n’est pas rappelé au début des sessions.', 'MEMORY.md, the index of this project, does not cite this file: it is not recalled when a session starts.') : T('Ce projet n’a pas de MEMORY.md : aucun index ne rappelle ses fichiers au début des sessions.', 'This project has no MEMORY.md: no index recalls its files when a session starts.'); name.append(x); }
+      const proj = el('td', 'hrepo hf', short(r.cwd) || r.project); proj.title = (r.cwd || r.project) + '\n' + T('Filtrer sur ce projet', 'Filter on this project'); proj.onclick = e => { e.stopPropagation(); memSet({ project: r.pk }); };
+      tr.append(kind, name, proj);
+      if (several) tr.append(el('td', 'hmach', r.machine || T('ce poste', 'this machine')));
+      const when = el('td', 'hwhen', histDate(r.mtime)); if (r.mtime) when.title = T('il y a ', '') + ago(now - r.mtime) + T('', ' ago'); tr.append(when);
+      tr.onclick = () => memToggle(r);
+      body.append(tr);
+      if (on) { memRead(r);   // fichier modifié depuis sa lecture : relu (sans effet sinon)
+        const x = el('tr', 'memopen'), td = el('td'); td.colSpan = several ? 5 : 4; td.append(memTextNode(r, V.rows)); x.append(td); body.append(x); }
+    }
+    tb.append(body); wrap.append(tb); main.append(wrap);
+    if (V.rows.length > MEM_SHOWN) main.append(el('div', 'meta', T('… et ' + (V.rows.length - MEM_SHOWN) + ' autres : affine les filtres.', '… and ' + (V.rows.length - MEM_SHOWN) + ' more: narrow the filters.')));
+  }
+  main.scrollTop = keepScroll;
+  if (had) { const n = $('memq'); n.focus(); try { n.setSelectionRange(caret, caret); } catch {} }
+}
+
 // ── Postes (🖧, ?view=hosts, touche o) : ce poste et les autres postes du propriétaire (`peers`) sur un seul écran —
 // joignable ou non, sessions par état, quota du compte connecté là-bas, signes vitaux, version. Tout vient de l'état
 // déjà lu (`data.peers`, serveur : peers.ts) : aucune route, rien ne se commande d'ici. Un poste qui ne répond pas
@@ -1967,7 +2160,7 @@ let hostsMode = false, pointsMode = false, cfgMode = false, cfgTab = 'file';   /
 const hostsOff = () => !(data && Array.isArray(data.peers) && data.peers.length);
 // Nom de ce poste sur le tailnet (relais), sinon celui de l'adresse quand la page est lue à distance ; '' : inconnu.
 const selfHostName = () => { const m = /^https:\/\/([^./]+)\./.exec((data && data.server && data.server.relay && data.server.relay.url) || ''); return m ? m[1].toLowerCase() : remoteHost(location.hostname).split('.')[0]; };
-function openHosts() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; reviewMode = false; chatsMode = false; notionMode = false; pointsMode = false; cfgMode = false; selected = null; sessionStorage.removeItem('cc.sel'); hostsMode = true; setPane(true);
+function openHosts() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; reviewMode = false; chatsMode = false; notionMode = false; pointsMode = false; cfgMode = false; selected = null; sessionStorage.removeItem('cc.sel'); hostsMode = true; setPane(true);
   renderList(); renderDetail(true); }
 function closeHosts() { hostsMode = false; cfgMode = false; pointsMode = false; setPane(false); renderDetail(true); }
 // Ce que l'écran lit de l'état : une entrée par poste, celui-ci d'abord, avec le poste (`host`) dont viennent quota,
@@ -4035,7 +4228,7 @@ function pointsBoard(items, closed, caveatsOf) {
   const pts = rows.flatMap(r => r.points), cav = rows.reduce((n, r) => n + r.caveats.length, 0);
   return { rows, total: pts.length + cav, open: pts.length, caveats: cav, waiting: pts.filter(p => p.wait).length, ready: pts.filter(ready).length, closed: rows.filter(r => r.kind === 'closed').length };
 }
-function openPoints() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; hostsMode = false; cfgMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); pointsMode = true; setPane(true);
+function openPoints() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); pointsMode = true; setPane(true);
   renderList(); renderDetail(true); }
 function closePoints() { pointsMode = false; setPane(false); renderDetail(true); }
 const pointsNow = () => pointsBoard(data ? allItems() : [], data && data.pointsClosed, it => attentionRows(attentionOf(it)).filter(r => r.open));
@@ -5147,7 +5340,7 @@ function stageOf(it) {
   return 'cadrer';
 }
 let boardMode = false, mosaicMode = false;   // mosaicMode : vue « Mosaïque », plus bas
-function openBoard() { mosaicMode = false; findMode = false; newMode = false; bcMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); boardMode = true; setPane(true); renderList(); renderDetail(true); }
+function openBoard() { mosaicMode = false; findMode = false; newMode = false; bcMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); boardMode = true; setPane(true); renderList(); renderDetail(true); }
 function closeBoard() { boardMode = false; setPane(false); renderDetail(true); }
 function boardCards() {
   const week = data.now - 7 * 86400000;
@@ -5486,7 +5679,7 @@ function mosaicBar(force) {
 const mosaicKinds = () => ['session'].concat(canWrite ? ['sug'] : [], launcherOff() ? [] : ['run'], chatsOff() ? [] : ['chat']);
 let mosaicBack = false, mosaicChatsAt = null, mosaicChatsTry = 0;
 const mosaicNodes = new Map();   // clé → { sig, node } : une tuile inchangée garde son nœud (et son défilement)
-function openMosaic() { findMode = false; newMode = false; bcMode = false; boardMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); mosaicBack = false; mosaicMode = true; setPane(true); renderList(); renderDetail(true); if (winChan) winChan.postMessage({ t:'hello' }); }
+function openMosaic() { findMode = false; newMode = false; bcMode = false; boardMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); mosaicBack = false; mosaicMode = true; setPane(true); renderList(); renderDetail(true); if (winChan) winChan.postMessage({ t:'hello' }); }
 function closeMosaic() { mosaicMode = false; setPane(false); renderDetail(true); }
 // Quitter le détail d'une session : retour à la mosaïque si c'est une tuile qui l'avait ouvert, sinon à la vue d'ensemble.
 function leaveDetail() { if (mosaicBack) openMosaic(); else select(null); }
@@ -6331,9 +6524,9 @@ async function loadWorktrees() {
   try { const r = await fetch('/api/worktrees', { cache:'no-store' }); if (!r.ok) return; const raw = await r.text(), same = raw.replace(/"now":\d+,?/, ''); if (same === wtRaw) return; wtRaw = same; wtData = JSON.parse(raw); } catch { return; }
   if (wtMode) renderWorktrees();
 }
-function openWorktrees() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); wtMode = true; setPane(true);
+function openWorktrees() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); wtMode = true; setPane(true);
   renderList(); renderDetail(true); loadWorktrees(); clearInterval(wtTimer); wtTimer = setInterval(loadWorktrees, 5000); }
-function closeWorktrees() { wtMode = false; histMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; clearInterval(wtTimer); setPane(false); renderDetail(true); }
+function closeWorktrees() { wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; clearInterval(wtTimer); setPane(false); renderDetail(true); }
 async function removeWorktree(w) {
   if (!canWrite || REMOTE) { say(T('suppression : sur le poste seulement', 'removal: on the machine only')); return; }
   const ok = await ask(T('Supprimer le worktree « ' + (w.branch || w.path) + ' » ?\n\n' + w.path + '\n\nLe dossier est retiré par git worktree remove, sans --force ; la branche reste. Le serveur revérifie avant : rien de non commité, aucune session ni aucun programme dedans, livré, aucune jonction.',
@@ -6490,9 +6683,9 @@ function histTagLabel(t) {
   return axis === 'hd' ? v.toUpperCase() : axis + ' : ' + v;
 }
 function histSave() { try { const { page, ...keep } = histQ; localStorage.setItem('sd.hist', JSON.stringify(keep)); } catch {} }
-function openHist() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); histMode = true; setPane(true);
+function openHist() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); histMode = true; setPane(true);
   renderList(); renderDetail(true); loadHist(); }
-function closeHist() { histMode = false; setPane(false); renderDetail(true); }
+function closeHist() { histMode = false; memMode = false; setPane(false); renderDetail(true); }
 async function loadHist() {
   if (!histMode) return;
   if (!data) { setTimeout(loadHist, 500); return; }   // ouvert par l'adresse avant le premier état : les ouvertes ne sont pas encore connues
@@ -6761,7 +6954,7 @@ const rvTargetItem = () => { const l = rvSessions(); return l.find(it => it.key 
 const rvSession = () => rvTargetItem();
 function openReview(dir, from, pick, pr) {
   if (!dir) { select(null); return; }
-  findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; hostsMode = false; cfgMode = false; pointsMode = false; chatsMode = false; notionMode = false; clearInterval(wtTimer);
+  findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; chatsMode = false; notionMode = false; clearInterval(wtTimer);
   // La session d'origine survit au rechargement de la page (même onglet, même dossier).
   if (from && from.sel) { try { sessionStorage.setItem('sd.rv.from', JSON.stringify({ dir, sel: from.sel })); } catch {} }
   else if (!from) { try { const f = JSON.parse(sessionStorage.getItem('sd.rv.from') || 'null'); if (f && f.sel && rvSameDir(f.dir, dir)) from = { sel: f.sel }; } catch {} }
@@ -7851,7 +8044,7 @@ function routeParse(search) {
   const p = new URLSearchParams(search), v = p.get('view');
   if (v === 'review' && p.get('dir')) return /^[1-9]\d{0,8}$/.test(p.get('pr') || '') ? { view: v, dir: p.get('dir'), pr: Number(p.get('pr')) } : { view: v, dir: p.get('dir') };
   if (v === 'config') return { view: v, tab: ['folders', 'claude'].includes(p.get('tab')) ? p.get('tab') : 'file' };
-  if (v && ['board', 'launcher', 'deploys', 'envs', 'worktrees', 'hosts', 'chats', 'points', 'notion', 'new', 'bc', 'find', 'mosaic', 'sessions'].includes(v)) return v === 'find' ? { view: v, q: p.get('q') || '' } : { view: v };
+  if (v && ['board', 'launcher', 'deploys', 'envs', 'worktrees', 'hosts', 'chats', 'points', 'notion', 'new', 'bc', 'find', 'mosaic', 'sessions', 'memory'].includes(v)) return v === 'find' ? { view: v, q: p.get('q') || '' } : { view: v };
   return p.get('sel') ? { sel: p.get('sel') } : {};
 }
 // Que faire de l'historique pour aller à url, l'entrée courante étant st (history.state) et stack l'adresse de chaque
@@ -7880,7 +8073,7 @@ let navApplying = false, navReplace = false, navBacking = false, pendingRoute = 
 function routeNow() {
   if (reviewMode) return rvPr ? { view: 'review', dir: rvDir || '', pr: rvPr } : { view: 'review', dir: rvDir || '' };
   if (cfgMode) return { view: 'config', tab: cfgTab };
-  const v = mosaicMode ? 'mosaic' : launchMode ? 'launcher' : deployMode ? 'deploys' : envsMode ? 'envs' : wtMode ? 'worktrees' : histMode ? 'sessions' : hostsMode ? 'hosts' : pointsMode ? 'points' : chatsMode ? 'chats' : notionMode ? 'notion' : boardMode ? 'board' : newMode ? 'new' : bcMode ? 'bc' : findMode ? 'find' : null;
+  const v = mosaicMode ? 'mosaic' : launchMode ? 'launcher' : deployMode ? 'deploys' : envsMode ? 'envs' : wtMode ? 'worktrees' : histMode ? 'sessions' : memMode ? 'memory' : hostsMode ? 'hosts' : pointsMode ? 'points' : chatsMode ? 'chats' : notionMode ? 'notion' : boardMode ? 'board' : newMode ? 'new' : bcMode ? 'bc' : findMode ? 'find' : null;
   return v ? { view: v, q: v === 'find' ? findQ : '' } : { sel: selected || '' };
 }
 function syncRoute() {
@@ -7896,7 +8089,7 @@ function syncRoute() {
 function applyRoute(r) {
   navApplying = true;
   try {
-    if (r.view === 'launcher') openLauncher(); else if (r.view === 'deploys') openDeploys(); else if (r.view === 'envs') openEnvs(); else if (r.view === 'worktrees') openWorktrees(); else if (r.view === 'sessions') openHist(); else if (r.view === 'hosts') openHosts(); else if (r.view === 'points') openPoints(); else if (r.view === 'chats') openChats(); else if (r.view === 'notion') openNotion(); else if (r.view === 'board') openBoard();
+    if (r.view === 'launcher') openLauncher(); else if (r.view === 'deploys') openDeploys(); else if (r.view === 'envs') openEnvs(); else if (r.view === 'worktrees') openWorktrees(); else if (r.view === 'sessions') openHist(); else if (r.view === 'memory') openMem(); else if (r.view === 'hosts') openHosts(); else if (r.view === 'points') openPoints(); else if (r.view === 'chats') openChats(); else if (r.view === 'notion') openNotion(); else if (r.view === 'board') openBoard();
     else if (r.view === 'new') openNew(); else if (r.view === 'bc') openBc(); else if (r.view === 'mosaic') openMosaic(); else if (r.view === 'review') openReview(r.dir, undefined, false, r.pr); else if (r.view === 'config') openCfg(r.tab);
     else if (r.view === 'find') { $('q').value = r.q; renderList(); if (r.q) runFind(r.q); }
     else select(r.sel || null);
@@ -7917,7 +8110,7 @@ for (const [id, way] of [['navback', -1], ['railback', -1], ['navfwd', 1], ['rai
 function select(key, scroll) {
   clearTimeout(recentTimer);
   if (key) recentTimer = setTimeout(() => { if (selected === key) { touchRecent(key); renderList(); } }, 1500);
-  selected = key; lastScreen = null; mosaicBack = false; newMode = false; findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false;
+  selected = key; lastScreen = null; mosaicBack = false; newMode = false; findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false;
   setPane(!!key);
   key ? sessionStorage.setItem('cc.sel', key) : sessionStorage.removeItem('cc.sel');
   chainNote();
@@ -7956,7 +8149,7 @@ let cfgBase = null, cfgLoaded = '', cfgHas = false;
   } }
 function openCfg(tab) {
   if (!canWrite) return;
-  findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; hostsMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel');
+  findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel');
   cfgMode = true; cfgTab = CFG_TABS.includes(tab) ? tab : 'file'; setPane(true);
   renderList(); renderDetail(true);
   void cfgLoad(false);
@@ -9759,7 +9952,7 @@ function scheduleFind() {
 }
 async function runFind(q) {
   const seq = ++findSeq;
-  if (!findMode) { findMode = true; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; findRes = null; findQ = q; renderDetail(true); }
+  if (!findMode) { findMode = true; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; findRes = null; findQ = q; renderDetail(true); }
   try {
     const r = await (await fetch('/api/find?q=' + encodeURIComponent(q), { cache:'no-store' })).json();
     if (seq !== findSeq) return;                   // une frappe plus récente a relancé la recherche
@@ -9910,7 +10103,7 @@ const autoKept = () => { try { return localStorage.getItem('cc.newhost') === 'au
 const autoKeep = on => { try { if (on) localStorage.setItem('cc.newhost', 'auto'); else localStorage.removeItem('cc.newhost'); } catch {} };
 let newMode = false, launching = false, newFork = null, newPrefill = null, newCwd = null;   // newCwd : dossier imposé (« + Session ici » d'un worktree)
 // « Auto » retenu du dernier lancement : seulement pour un formulaire libre — ni session source, ni poste demandé, ni dossier imposé, ni brouillon.
-function openNew(fork = null, prefill = null, cwd = null, host = '') { newHost = (fork && fork.machine) || host || ''; newCwdHost = newHost; newAuto = !fork && !host && !cwd && !(prefill && prefill.draft) && autoKept(); newFork = fork; newPrefill = prefill; newCwd = cwd; newTags = prefill ? prefill.tags.map(t => ({ ...t })) : forkTags(fork); findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); newMode = true; setPane(true); renderList(); renderDetail(true); }
+function openNew(fork = null, prefill = null, cwd = null, host = '') { newHost = (fork && fork.machine) || host || ''; newCwdHost = newHost; newAuto = !fork && !host && !cwd && !(prefill && prefill.draft) && autoKept(); newFork = fork; newPrefill = prefill; newCwd = cwd; newTags = prefill ? prefill.tags.map(t => ({ ...t })) : forkTags(fork); findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); newMode = true; setPane(true); renderList(); renderDetail(true); }
 function closeNew() { if (newPrefill && newPrefill.draft) clearAttachments('new'); newMode = false; newPrefill = null; setPane(false); renderList(); renderDetail(true); }
 // ── Brouillons : le formulaire enregistré sans être lancé (serveur : drafts.ts, gardé sur le poste) ──
 // Rouvert, il préremplit tout ; « Lancer » refait les contrôles du lancement et supprime le brouillon s'il réussit.
@@ -9987,7 +10180,7 @@ const bcSessions = () => allItems().filter(it => isLive(it) && !it.headless && i
 const bcCannot = s => T('« ' + s.label + ' » ne peut pas recevoir de message pour l’instant : ' + (LABEL[s.it.state] || s.it.state), '"' + s.label + '" cannot receive a message for now: ' + (LABEL[s.it.state] || s.it.state));
 const bcEligible = () => allItems().filter(it => isLive(it) && !it.headless && (it.status === 'idle' || it.status === 'shell'));
 // `o` : { from: clé de la session d'où l'on écrit, to: clé de la session à qui écrire, text: message prérempli }.
-function openBc(o) { findMode = false; newMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); bcMode = true; bcSeed = o || null; bcFrom = (o && o.from) || null; bcQ = ''; bcIdx = -1; setPane(true); renderList(); renderDetail(true); }
+function openBc(o) { findMode = false; newMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); bcMode = true; bcSeed = o || null; bcFrom = (o && o.from) || null; bcQ = ''; bcIdx = -1; setPane(true); renderList(); renderDetail(true); }
 function closeBc() {
   const back = bcFrom; bcMode = false; bcFrom = null;
   if (back && byKey(back)) { select(back); return; }
@@ -10711,13 +10904,13 @@ function renderDetail(force) {
   syncRoute();
   $('newbtn').classList.toggle('on', newMode); $('bcbtn').classList.toggle('on', bcMode); $('boardbtn').classList.toggle('on', boardMode); $('mosbtn').classList.toggle('on', mosaicMode);
   document.body.classList.toggle('mosaic', mosaicMode); winAnnounce();
-  $('launchbtn').classList.toggle('on', launchMode); $('deploybtn').classList.toggle('on', deployMode); $('envsbtn').classList.toggle('on', envsMode); $('wtbtn').classList.toggle('on', wtMode); $('histbtn').classList.toggle('on', histMode); $('hostsbtn').classList.toggle('on', hostsMode); $('pointsbtn').classList.toggle('on', pointsMode); $('cfgbtn').classList.toggle('on', cfgMode);
+  $('launchbtn').classList.toggle('on', launchMode); $('deploybtn').classList.toggle('on', deployMode); $('envsbtn').classList.toggle('on', envsMode); $('wtbtn').classList.toggle('on', wtMode); $('histbtn').classList.toggle('on', histMode); $('membtn').classList.toggle('on', memMode); $('hostsbtn').classList.toggle('on', hostsMode); $('pointsbtn').classList.toggle('on', pointsMode); $('cfgbtn').classList.toggle('on', cfgMode);
   { const n = data ? pointsNow().total : 0; $('lb-pointsbtn').textContent = T('Points à traiter', 'Points to handle') + (n ? ' · ' + n : ''); } $('chatsbtn').classList.toggle('on', chatsMode); $('notionbtn').classList.toggle('on', notionMode);
-  { const sig = [selected || '', newMode, bcMode, boardMode, launchMode, deployMode, envsMode, wtMode, histMode, hostsMode, pointsMode, cfgMode, chatsMode, notionMode, mosaicMode, reviewMode].join('|');   // une session ou un écran vient de s'ouvrir : la colonne dépliée par-dessus se replie
+  { const sig = [selected || '', newMode, bcMode, boardMode, launchMode, deployMode, envsMode, wtMode, histMode, memMode, hostsMode, pointsMode, cfgMode, chatsMode, notionMode, mosaicMode, reviewMode].join('|');   // une session ou un écran vient de s'ouvrir : la colonne dépliée par-dessus se replie
     if (railPeek && railSig !== null && sig !== railSig) setPeek(false); railSig = sig; }
-  $('morebtn').classList.toggle('on', bcMode || deployMode || envsMode || wtMode || histMode || hostsMode || pointsMode || cfgMode);   // un écran du menu est ouvert : « ⋯ » le dit
+  $('morebtn').classList.toggle('on', bcMode || deployMode || envsMode || wtMode || histMode || memMode || hostsMode || pointsMode || cfgMode);   // un écran du menu est ouvert : « ⋯ » le dit
   document.body.classList.toggle('finding', findMode);
-  const mt = reviewMode ? T('Relecture du diff', 'Diff review') : mosaicMode ? T('Mosaïque', 'Mosaic') : launchMode ? T('Lanceur', 'Launcher') : deployMode ? T('Déploiements', 'Deployments') : envsMode ? T('Environnements de test', 'Test environments') : wtMode ? T('Worktrees', 'Worktrees') : histMode ? T('Toutes les sessions', 'All sessions') : hostsMode ? T('Postes', 'Machines') : pointsMode ? T('Points à traiter', 'Points to handle') : cfgMode ? T('Configuration du poste', 'Configuration of this machine') : chatsMode ? T('Conversations Teams', 'Teams conversations') : notionMode ? T('Tâches Notion', 'Notion tasks') : boardMode ? T('Tableau par projet', 'Board by project') : newMode ? T('Nouvelle session', 'New session') : bcMode ? T('Message à plusieurs sessions', 'Message to several sessions') : findMode ? T('Recherche dans les conversations', 'Search in conversations') : null;
+  const mt = reviewMode ? T('Relecture du diff', 'Diff review') : mosaicMode ? T('Mosaïque', 'Mosaic') : launchMode ? T('Lanceur', 'Launcher') : deployMode ? T('Déploiements', 'Deployments') : envsMode ? T('Environnements de test', 'Test environments') : wtMode ? T('Worktrees', 'Worktrees') : histMode ? T('Toutes les sessions', 'All sessions') : memMode ? T('Mémoires', 'Memories') : hostsMode ? T('Postes', 'Machines') : pointsMode ? T('Points à traiter', 'Points to handle') : cfgMode ? T('Configuration du poste', 'Configuration of this machine') : chatsMode ? T('Conversations Teams', 'Teams conversations') : notionMode ? T('Tâches Notion', 'Notion tasks') : boardMode ? T('Tableau par projet', 'Board by project') : newMode ? T('Nouvelle session', 'New session') : bcMode ? T('Message à plusieurs sessions', 'Message to several sessions') : findMode ? T('Recherche dans les conversations', 'Search in conversations') : null;
   if (mt) setMobileTitle(mt); else { const cur = selected && byKey(selected); cur ? setMobileTitle(label(cur), cur.look || cur.state) : setMobileTitle(T('Vue d’ensemble', 'Overview')); }
   if (launchMode) { if (detailKey !== '__launch__' || force) renderLauncher(); return; }   // rafraîchie par son propre minuteur (10 s)
   if (deployMode) { if (detailKey !== '__deploys__' || force) renderDeploys(); return; }   // redessinée à chaque relevé lu (30 s)
@@ -10725,6 +10918,7 @@ function renderDetail(force) {
   if (reviewMode) { if (detailKey !== '__review__' || force) renderReview(); return; }   // redessinée à chaque lecture (liste, fichier) ; pas de minuteur
   if (wtMode) { if (detailKey !== '__worktrees__' || force) renderWorktrees(); return; }   // redessinée à chaque relevé qui change (5 s)
   if (histMode) { if (detailKey !== '__hist__' || force) renderHist(); return; }   // redessiné à chaque réponse du serveur, et quand la page redessine tout
+  if (memMode) { if (detailKey !== '__mem__' || force) renderMem(); return; }   // redessiné à chaque lecture (une par minute) et à chaque filtre
   if (cfgMode) { renderCfg(); return; }   // nœud gardé d'une ouverture à l'autre (texte en cours, éditeur) : replacé, jamais reconstruit
   if (hostsMode) { renderHosts(force); return; }
   if (pointsMode) { renderPoints(force); return; }   // suit l'état : redessiné quand ce qu'il montre change   // suit l'état : redessinée quand ce qu'elle montre change
@@ -13766,6 +13960,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'y') { deployMode ? closeDeploys() : openDeploys(); }
   else if (e.key === 'w') { wtMode ? closeWorktrees() : openWorktrees(); }
   else if (e.key === 'a') { histMode ? closeHist() : openHist(); }
+  else if (e.key === 'e') { memMode ? closeMem() : openMem(); }
   else if (e.key === 'o') { if (hostsMode) closeHosts(); else if (!hostsOff()) openHosts(); }
   else if (e.key === 'i') { pointsMode ? closePoints() : openPoints(); }
   else if (e.key === 'v') { const it = selected && byKey(selected); if (reviewMode) closeReview(); else if (it && it.kind === 'open') openReviewFor(it); else say(T('relecture : ouvre d’abord une session', 'review: open a session first')); }
@@ -13814,6 +14009,7 @@ function palEntries() {
   view('⊞', T('Mosaïque', 'Mosaic'), 'g', () => openMosaic(), 'mosaic mosaique tuiles tiles');
   view('🌿', T('Worktrees du poste', 'Worktrees on this machine'), 'w', () => openWorktrees(), 'worktrees git');
   view('📚', T('Toutes les sessions', 'All sessions'), 'a', () => openHist(), T('historique tableau fermées anciennes', 'history table closed old'));
+  view('🧠', T('Mémoires', 'Memories'), 'e', () => openMem(), T('memoire memory memories souvenirs retenu MEMORY.md postes en cours', 'memory memories remembered MEMORY.md machines in flight'));
   view('📌', T('Points à traiter', 'Points to handle'), 'i', () => openPoints(), 'points a traiter ouverts attention reserves caveats restes a faire todo taches tasks suivi');
   if (!hostsOff()) view('🖧', T('Postes', 'Machines'), 'o', () => openHosts(), 'postes machines peers hosts ordinateurs computers');
   if (!launcherOff()) view('🤖', T('Lanceur', 'Launcher'), 'l', () => openLauncher(), 'launcher lanceur demandes requests runs');
@@ -13900,7 +14096,7 @@ document.addEventListener('mouseup', e => {
 $('q').addEventListener('input', () => { renderList(); scheduleFind(); });
 qAttach();
 $('bell').onclick = () => { sharedSet('cc.notifSeen', String(Date.now())); select(null); setPane(true); $('main').scrollTop = 0; };
-$('mback').onclick = () => { if (selected) leaveDetail(); else if (reviewMode) closeReview(); else if (mosaicMode) closeMosaic(); else if (launchMode) closeLauncher(); else if (deployMode) closeDeploys(); else if (envsMode) closeEnvs(); else if (wtMode) closeWorktrees(); else if (histMode) closeHist(); else if (hostsMode) closeHosts(); else if (pointsMode) closePoints(); else if (cfgMode) closeCfg(); else if (chatsMode) closeChats(); else if (notionMode) closeNotion(); else if (boardMode) closeBoard(); else if (newMode) closeNew(); else if (bcMode) closeBc(); else setPane(false); };
+$('mback').onclick = () => { if (selected) leaveDetail(); else if (reviewMode) closeReview(); else if (mosaicMode) closeMosaic(); else if (launchMode) closeLauncher(); else if (deployMode) closeDeploys(); else if (envsMode) closeEnvs(); else if (wtMode) closeWorktrees(); else if (histMode) closeHist(); else if (memMode) closeMem(); else if (hostsMode) closeHosts(); else if (pointsMode) closePoints(); else if (cfgMode) closeCfg(); else if (chatsMode) closeChats(); else if (notionMode) closeNotion(); else if (boardMode) closeBoard(); else if (newMode) closeNew(); else if (bcMode) closeBc(); else setPane(false); };
 $('mfind').onclick = () => setPane(true);
 $('newbtn').onclick = () => newMode ? closeNew() : openNew();
 $('cfgbtn').hidden = !canWrite; $('cfgbtn').onclick = () => cfgMode ? closeCfg() : openCfg();   // à distance : montré quand /api/whoami accorde l'écriture
@@ -13914,6 +14110,7 @@ $('deploybtn').onclick = () => deployMode ? closeDeploys() : openDeploys();
 $('envsbtn').onclick = () => envsMode ? closeEnvs() : openEnvs();
 $('wtbtn').onclick = () => wtMode ? closeWorktrees() : openWorktrees();
 $('histbtn').onclick = () => histMode ? closeHist() : openHist();
+$('membtn').onclick = () => memMode ? closeMem() : openMem();
 $('hostsbtn').onclick = () => hostsMode ? closeHosts() : openHosts();
 $('pointsbtn').onclick = () => pointsMode ? closePoints() : openPoints();
 $('palbtn').onclick = () => openPalette();

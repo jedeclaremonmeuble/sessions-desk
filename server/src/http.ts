@@ -10,6 +10,7 @@ import { UsageProbe } from './usage-probe.ts';
 import { VitalsProbe } from './vitals.ts';
 import { ClaudeCodeProbe } from './claude-code.ts';
 import { ChangelogReader } from './claude-changelog.ts';
+import { Memories } from './memories.ts';
 import { WorkflowsProbe } from './workflows.ts';
 import { EnvironmentsProbe } from './environments.ts';
 import { AidlcMilestones, AidlcProbe, ticketIn, type AidlcMilestone, type AidlcWork } from './aidlc.ts';
@@ -118,7 +119,7 @@ export function vendorFile(path: string): [string, string] | null {
   return m ? [`vendor/monaco/${m[1]}`, m[2] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8'] : null;
 }
 const JSON_TYPE = 'application/json; charset=utf-8';
-export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/config/claude', '/api/config/channels', '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/notion-tasks', '/api/teams-mandates', '/api/teams-thread', '/api/teams-share', '/api/teams-pieces', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/followup', '/api/transcript', '/api/prompt-history', '/api/indicators', '/api/find', '/api/sessions-table', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/mcp-host', '/api/config', '/config.schema.json']);
+export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/config/claude', '/api/config/channels', '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/notion-tasks', '/api/teams-mandates', '/api/teams-thread', '/api/teams-share', '/api/teams-pieces', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/memories', '/api/memory-file', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/followup', '/api/transcript', '/api/prompt-history', '/api/indicators', '/api/find', '/api/sessions-table', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/mcp-host', '/api/config', '/config.schema.json']);
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login', '/api/mcp-host/login', '/api/environments/release']);
 /** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
 export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders', '/api/config/channels', '/api/config/claude', '/api/config/claude/set']);
@@ -256,6 +257,8 @@ export class Server {
   /** Claude Code installé sur le poste (claude-code.ts) : sa version, sa dernière mise à jour ; tâches de fond permises. */
   readonly claudeCode: ClaudeCodeProbe | null;
   readonly changelog: ChangelogReader;
+  /** Fichiers de mémoire de Claude Code, par projet (memories.ts). */
+  readonly memories: Memories;
   /** Exécutions GitHub Actions des dépôts suivis (module « workflows ») : tâches de fond permises et module allumé. */
   readonly workflows: WorkflowsProbe | null;
   /** Environnements de test par branche (module « environments ») : tâches de fond permises et module allumé. */
@@ -362,6 +365,7 @@ export class Server {
     this.usageProbe = this.cfg.modules.quota?.probe && this.cfg.primary && !this.cfg.noBackground ? new UsageProbe(this.cfg) : null;
     this.vitals = this.cfg.noBackground ? null : new VitalsProbe();
     this.changelog = new ChangelogReader(join(this.cfg.claude, 'cache', 'changelog.md'));
+    this.memories = new Memories(join(this.cfg.claude, 'projects'));
     this.claudeCode = this.cfg.noBackground ? null : new ClaudeCodeProbe({ file: join(this.cfg.claude, '.last-update-result.json'), exe: process.env.SD_CLAUDE_EXE ?? 'claude' });
     this.workflows = this.cfg.noBackground || !this.cfg.modules.workflows ? null : new WorkflowsProbe(this.cfg.modules.workflows.repos, undefined, this.cfg.modules.workflows.command ?? null);
     this.environments = this.cfg.noBackground || !this.cfg.modules.environments ? null : new EnvironmentsProbe(this.cfg.modules.environments, undefined, { usesDir: join(dirname(this.cfg.configFile), 'environments'), historyFile: d.sf('sessions-dashboard-environments.json'),
@@ -725,6 +729,13 @@ export class Server {
         case '/api/claude-changelog': {
           const v = await this.changelog.view(url.searchParams.get('from'), url.searchParams.get('to'), Number(url.searchParams.get('n')) || undefined);
           json(res, 200, v ?? { at: 0, from: null, to: null, versions: [], more: 0, missing: true });
+          return;
+        }
+        // Mémoires du poste (memories.ts) : la liste, puis le texte d'un fichier. Lectures asynchrones, hors de la file.
+        case '/api/memories': json(res, 200, await this.memories.view()); return;
+        case '/api/memory-file': {
+          const f = await this.memories.file(url.searchParams.get('project'), url.searchParams.get('file'));
+          json(res, f ? 200 : 404, f ?? { error: T('fichier de mémoire introuvable', 'memory file not found') });
           return;
         }
         case '/api/files': await this.#files(url, res); return;

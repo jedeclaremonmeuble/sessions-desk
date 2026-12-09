@@ -27,6 +27,7 @@ longer explanations.
 | **Mosaic** (`g`) | Everything that waits for you as tiles, made for a second screen; a dialog is answered and a reply typed from the tile |
 | **Board** (`t`) | One card per pull request (or ticket, or session), in the most advanced column: to scope → in progress → in review → to merge → shipped |
 | **All sessions** (`a`) | Every session, open or closed, of every machine, in one table: sorted by creation or last activity, filtered by words, state, period, repository, machine and tag — through [Typesense](#search-through-typesense) when it runs |
+| **Memories** (`e`) | What Claude Code remembered, project by project, on this machine and on your other ones: every memory file in one table, most recently changed first, read in place |
 | **Worktrees** (`w`) | Every git worktree of your repositories: branch, uncommitted and unpushed work, pull request, session; delivered ones are removed from there, each checked again by the server |
 | **Machines** (`o`) | With [several machines](#several-machines): each one on a line — reachable or not, sessions by status, usage of the account signed in there, vitals, version, installed Claude Code version |
 | **Read** | The live terminal screen of a session, or its full conversation rendered from the transcript |
@@ -286,6 +287,18 @@ longer explanations.
   of every machine pushing to it, since the module was turned on, 50 per page. Without it, or when Typesense does
   not answer, the page builds the same table from what it knows — the open sessions and those closed in the last
   `closedDays` days — and the header says why.
+- **Memories** — the memory files Claude Code keeps per project folder (`🧠`, key `e`, address `?view=memory`):
+  `~/.claude/projects/<folder>/memory/*.md`, one fact per file, and `MEMORY.md`, the index recalled when a session
+  starts. Each machine has its own files; the screen reads this machine and, through the relay, every other machine
+  of yours that answers ([Several machines](#several-machines)), and puts them in one table, most recently changed
+  first — what is in flight reads at the top. A line gives the kind the file declares (project, feedback, user,
+  reference, or the index itself), its name and description, its project, its machine and when it last changed; a
+  file its project's `MEMORY.md` does not cite says so (it is not recalled at the start of a session). Filters:
+  words, kind, machine, project and period, kept in the browser. A click unfolds the text of the file; a link to
+  another memory of the same project (`[title](file.md)` or `[[name]]`) opens that one. Read-only: nothing is
+  written, moved or deleted. A machine that does not answer, or that runs an older Sessions Desk, is named above the
+  table and its memories are missing from it. No setting and no module: it reads `~/.claude` only. A memory folder
+  moved elsewhere by Claude Code's own settings is not read.
 - **Worktrees** — every git worktree of the repositories you work in, on one screen (`🌿`, key `w`, address
   `?view=worktrees`): its branch, uncommitted files, unpushed commits, pull request, the session open in it, its
   last commit. Filters: in progress, to clean up (delivered: contained in a main branch that has moved on since, or
@@ -2674,7 +2687,7 @@ transcript keeps what was known of it, until the read ends in the background (`l
 
 `Ctrl+K` go to a session, a pull request, a worktree or a screen by name · `/` search · `n` next session that needs you · `r` reply · `p` take the suggested prompt · `Shift+P` switch the selected session to plan mode, or leave it · `h` screen /
 conversation · `d` fork the selected session · `f` favourite · `x` close the session (or hide a closed one) ·
-`c` copy the command that resumes it · `s` seen, next (chaining on) · `b` back · `t` board · `g` mosaic · `l` launcher view · `y` deployments view · `w` worktrees · `o` machines ·
+`c` copy the command that resumes it · `s` seen, next (chaining on) · `b` back · `t` board · `g` mosaic · `l` launcher view · `y` deployments view · `w` worktrees · `a` all sessions · `e` memories · `o` machines ·
 `v` review the diff of the selected session.
 
 ## Phone access

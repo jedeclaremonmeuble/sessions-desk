@@ -507,6 +507,11 @@ mark { background:#fde68a; color:inherit; border-radius:2px; padding:0 1px; } @m
 .htable .hf { cursor:pointer; } .htable .hf:hover { color:var(--shell); text-decoration:underline; } .htable .htags .tag.hf:hover { text-decoration:none; border-color:var(--shell); }
 .htable .hwhen, .htable .hmach, .htable .hrepo, .htable .hprs { color:var(--mute); font-size:calc(12px * var(--subk, 1)); }
 .histpages { display:flex; gap:10px; align-items:center; justify-content:center; margin:14px 0; }
+/* ── Mémoires (🧠) : le tableau de « Toutes les sessions », une ligne par fichier de mémoire ; un clic déplie le texte
+   du fichier sous sa ligne. */
+.memtable tr.memrow.on td { background:var(--sel); } .memtable .hname .hint { display:inline-block; margin-top:2px; }
+.memtable tr.memopen td { white-space:normal; padding:4px 14px 14px; } .memtext { max-width:110ch; overflow-wrap:anywhere; } .memtext .md { margin-top:8px; }
+.memwarn { color:var(--ask); }
 .keys { display:grid; grid-template-columns:auto 1fr; gap:6px 14px; align-items:center; max-width:560px; }
 /* Barre « ← Sessions » et lien vers les passages trouvés : écran étroit seulement (voir le bloc responsive en fin de fichier). */
 #mbar, #mfind { display:none; }
