@@ -242,7 +242,8 @@ longer explanations.
   message of a new session colour what Claude Code recognises in a prompt:
   a command of the session's list (paler while its name is still being typed, red and underlined when it is not in
   the list), a first line starting with `!` (it goes to the shell), `@file` mentions, addresses, `code` between
-  backticks and the keywords `ultrathink` and `ultracode`.
+  backticks and the keywords `ultrathink` and `ultracode`. While a command is being typed, the end of the name
+  that Tab will complete and the arguments it expects show in grey after the caret.
 - **`@` file mentions** — type `@` in the reply box of a session (detail or mosaic tile) for the files and folders
   of the session's folder, as in the terminal: those git knows there (tracked and new, not the ignored ones), ranked
   for what you type next. ↑ ↓ choose, Tab or Enter complete, Esc closes; a folder completes without a space, and what

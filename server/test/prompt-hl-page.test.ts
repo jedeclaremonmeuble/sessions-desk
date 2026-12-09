@@ -11,8 +11,8 @@ function src(name: string, sig: string): string {
 }
 type Mark = { from: number; to: number; kind: string };
 type At = { from: number; to: number; q: string };
-const { promptMarks, promptParts, atState, atPick } = new Function(`${src('slashState', 'value, commands')}${src('promptMarks', 'value, commands')}${src('promptParts', 'value, marks')}${src('atState', 'value, caret')}${src('atPick', 'st, path')}
-  return { promptMarks, promptParts, atState, atPick };`)() as { promptMarks: (v: string, c: unknown[]) => Mark[]; promptParts: (v: string, m: Mark[]) => [string, string][];
+const { promptMarks, promptParts, atState, atPick, promptGhost } = new Function(`${src('slashState', 'value, commands')}${src('promptMarks', 'value, commands')}${src('promptParts', 'value, marks')}${src('atState', 'value, caret')}${src('atPick', 'st, path')}${src('promptGhost', 'value, commands, sel')}
+  return { promptMarks, promptParts, atState, atPick, promptGhost };`)() as { promptGhost: (v: string, c: unknown[], sel: number) => string; promptMarks: (v: string, c: unknown[]) => Mark[]; promptParts: (v: string, m: Mark[]) => [string, string][];
   atState: (v: string, caret: number) => At | null; atPick: (st: At, path: string) => { from: number; to: number; insert: string } };
 
 const LIST = ['/mcp', '/model', '/clear', '/plan'].map(name => ({ name, desc: '', args: '', forms: [] }));
@@ -55,6 +55,29 @@ describe('promptMarks', () => {
     const v = '/mcp `a @b` https://example.com/@c ultrathink @d/e', m = promptMarks(v, LIST);
     for (let i = 1; i < m.length; i++) expect(m[i]!.from).toBeGreaterThanOrEqual(m[i - 1]!.to);
     expect(seen(v).map(p => p[0])).toEqual(['cmd', 'code', 'url', 'kw', 'at']);
+  });
+});
+
+describe('promptGhost', () => {
+  const G = [{ name: '/mcp', args: '[reconnect|enable|disable <serveur|all>]', forms: [] }, { name: '/model', args: '[nom]', forms: [] }, { name: '/memory', args: '', forms: [] }, { name: '/compact', args: '[consignes]', forms: [] }];
+  test('nom en cours de frappe : la fin du nom surligné et ses arguments', () => {
+    expect(promptGhost('/mo', G, 0)).toBe('del [nom]');
+    expect(promptGhost('/m', G, 1)).toBe('odel [nom]');
+    expect(promptGhost('/m', G, 2)).toBe('emory');
+    expect(promptGhost('/m', G, 99)).toBe('');                // dernière ligne : /compact, qui ne commence pas par « /m »
+    expect(promptGhost('/MO', G, 0)).toBe('del [nom]');
+  });
+  test('sans menu (-1) : pas de fin de nom, Tab ne la compléterait pas', () => {
+    expect(promptGhost('/mo', G, -1)).toBe('');
+    expect(promptGhost('/model', G, -1)).toBe(' [nom]');
+  });
+  test('nom complet : ses arguments attendus, avec l\'espace s\'il manque', () => {
+    expect(promptGhost('/model', G, 0)).toBe(' [nom]');
+    expect(promptGhost('/model ', G, 0)).toBe('[nom]');
+    expect(promptGhost('/memory', G, 0)).toBe('');
+  });
+  test('un argument tapé, plusieurs lignes, texte ordinaire ou commande inconnue : rien', () => {
+    for (const v of ['/model opus', '/model\nsuite', 'bonjour', '', '/zzz', '/zzz ']) expect(promptGhost(v, G, 0)).toBe('');
   });
 });
 
