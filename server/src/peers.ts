@@ -153,7 +153,8 @@ export function peerHost(state: unknown, ids: Set<string>, now: number): Record<
   const nt = obj(st.notion);   // pages Notion tenues par ses sessions (module « notion ») ; absent d'un pair plus ancien
   // Ses fiches de fonctionnalité : celles que tient une de ses sessions listées ici, avec ces seules sessions.
   const feats = nt && Array.isArray(nt.features) ? nt.features.map((f) => { const o = obj(f), h = o && Array.isArray(o.holders) ? o.holders.filter((x) => { const id = obj(x)?.sessionId; return typeof id === 'string' && ids.has(id); }) : []; return o && h.length ? { ...o, holders: h } : null; }).filter((f) => !!f) : [];
-  if (nt) out.notion = { enabled: nt.enabled, connected: nt.connected, sessions: own(nt.sessions, ids), ...(feats.length ? { features: feats } : {}) };
+  const nf = nt ? obj(nt.followup) : null;         // pages de suivi de ses sessions ; absent sans base de suivi
+  if (nt) out.notion = { enabled: nt.enabled, connected: nt.connected, sessions: own(nt.sessions, ids), ...(nf ? { followup: { on: nf.on === true, sessions: own(nf.sessions, ids) } } : {}), ...(feats.length ? { features: feats } : {}) };
   out.autoClose = own(st.autoClose, ids);
   if (obj(st.relaunchLater)) out.relaunchLater = own(st.relaunchLater, ids);   // absent d'un pair plus ancien
   if (obj(st.snoozed)) out.snoozed = own(st.snoozed, ids);                      // idem

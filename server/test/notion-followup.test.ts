@@ -5,10 +5,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { applyFollowup, FOLLOWUP_NAMES, followedSessions, followupBlocks, followupBoard, followupPlan, followupProps, MAX_FOLLOWED, parseFollowup, parseNotionConfig, readDoc, readFollowups, richText, syncFollowups, wantFollowup,
+import { boardOf, commentPrompt, editStep, moveFollowups, moveLinks, readLinks, runPass, statusStep, applyFollowup, FOLLOWUP_NAMES, followedSessions, followupBlocks, followupBoard, followupPlan, followupProps, MAX_FOLLOWED, parseFollowup, parseNotionConfig, readDoc, readFollowups, richText, syncFollowups, wantFollowup,
   type FBlock, type FDoc, type FollowPage, type NotionCall, type PassDeps, type PassResult } from '../src/notion-watcher.ts';
 import { PROTECTED } from '../src/config-edit.ts';
 import { followupDoc } from '../src/followup.ts';
+import { peerHost } from '../src/peers.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-notion-followup-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -26,8 +27,8 @@ const doc = (o: Partial<FDoc> = {}): FDoc => ({ key: 'session:' + S1, sessionId:
   ], ...o });
 
 /** Un faux Notion : une base, ses pages, et les blocs de chaque page dans l'ordre. */
-function fake(o: { schema?: Record<string, string>; deny?: string; docs?: Record<string, unknown>; sessions?: { sessionId: string; pid: number; status: string; headless?: boolean; aidlc?: unknown; startedAt?: number }[] | null } = {}) {
-  const calls: string[] = [], pages: Record<string, { properties: Record<string, unknown>; blocks: { id: string; type: string; text: string; checked?: boolean }[] }> = {};
+function fake(o: { schema?: Record<string, string>; deny?: string; comments?: unknown[]; docs?: Record<string, unknown>; sessions?: { sessionId: string; pid: number; status: string; headless?: boolean; aidlc?: unknown; startedAt?: number }[] | null } = {}) {
+  const calls: string[] = [], sent: { pid: string | number; text: string }[] = [], pages: Record<string, { properties: Record<string, unknown>; blocks: { id: string; type: string; text: string; checked?: boolean }[] }> = {};
   let n = 0; const id = (k: string): string => `${k.repeat(8)}-0000-0000-0000-${String(++n).padStart(12, '0')}`;
   const textOf = (b: Record<string, unknown>): { type: string; text: string; checked?: boolean } => {
     const type = String(b.type ?? Object.keys(b)[0]), v = b[type] as { rich_text: { text: { content: string } }[]; checked?: boolean };
@@ -39,6 +40,9 @@ function fake(o: { schema?: Record<string, string>; deny?: string; docs?: Record
     if (method === 'GET' && path === `/databases/${BASE}`) return { properties: Object.fromEntries(Object.entries(o.schema ?? { Nom: 'title', Ticket: 'rich_text', Phase: 'select', Avancement: 'rich_text', 'Questions en attente': 'number', 'État': 'status', Session: 'rich_text', 'Pull request': 'url', 'Mis à jour': 'date' }).map(([k, type]) => [k, { type }])) };
     if (method === 'POST' && path === '/pages') { const pid = id('e'); pages[pid] = { properties: (body as { properties: Record<string, unknown> }).properties, blocks: [] }; return { id: pid, url: `https://www.notion.so/${pid.replace(/-/g, '')}` }; }
     const pg = /^\/pages\/([\w-]+)$/.exec(path);
+    if (method === 'GET' && pg && pages[pg[1]!]) return { object: 'page', id: pg[1], url: `https://www.notion.so/${pg[1]!.replace(/-/g, '')}`, last_edited_time: '2026-12-08T09:00:00Z', created_time: '2026-12-07T09:00:00Z', properties: { Nom: { type: 'title', title: [{ plain_text: 'Rappels' }] } } };
+    if (method === 'GET' && path.startsWith('/comments?block_id=')) return { results: o.comments ?? [] };
+    if (method === 'GET' && path.startsWith('/users/')) return { name: 'Camille Martin' };
     if (method === 'PATCH' && pg) { const p = pages[pg[1]!]; if (!p) throw new Error('Notion 404 object_not_found'); Object.assign(p.properties, (body as { properties: Record<string, unknown> }).properties); return {}; }
     const kids = /^\/blocks\/([\w-]+)\/children$/.exec(path);
     if (method === 'PATCH' && kids) {
@@ -56,10 +60,10 @@ function fake(o: { schema?: Record<string, string>; deny?: string; docs?: Record
     }
     throw new Error('Notion 404 object_not_found');
   }) as NotionCall;
-  const deps: PassDeps = { notion, sessions: async () => (o.sessions === undefined ? [{ sessionId: S1, pid: 1, status: 'idle', aidlc: { intent: 'x' } }] : o.sessions), send: async () => null, open: async () => null,
+  const deps: PassDeps = { notion, sessions: async () => (o.sessions === undefined ? [{ sessionId: S1, pid: 1, status: 'idle', aidlc: { intent: 'x' } }] : o.sessions), send: async (pid, text) => { sent.push({ pid, text }); return null; }, open: async () => null,
     followup: async (sid) => o.docs?.[sid] ?? null };
   const only = () => Object.values(pages)[0]!;
-  return { deps, calls, pages, only, texts: () => only().blocks.map((b) => `${b.type}:${b.text}${b.checked === undefined ? '' : b.checked ? ' [x]' : ' [ ]'}`), writes: () => calls.filter((c) => !c.startsWith('GET')) };
+  return { deps, calls, sent, pages, only, texts: () => only().blocks.map((b) => `${b.type}:${b.text}${b.checked === undefined ? '' : b.checked ? ' [x]' : ' [ ]'}`), writes: () => calls.filter((c) => !c.startsWith('GET')) };
 }
 
 describe('réglage followup', () => {
@@ -240,5 +244,69 @@ describe('applyFollowup', () => {
     expect(f.texts().slice(0, 2)).toEqual(['heading_2:Questionnaires', 'bulleted_list_item:ligne 0']);
     expect(f.texts().at(-1)).toBe('bulleted_list_item:ligne 229');
     expect(page.items['q/file:a']!.ids).toHaveLength(230);
+  });
+});
+
+describe('commentaires et passation', () => {
+  const OTHER = '44444444-4444-4444-4444-444444444444';
+  const com = (at: string, text: string) => ({ object: 'comment', id: `99999999-9999-9999-9999-${String(Date.parse(at)).slice(-12).padStart(12, '0')}`, discussion_id: '88888888-8888-8888-8888-888888888888', created_time: at, created_by: { id: OTHER }, rich_text: [{ plain_text: text }] });
+  test('la session tient sa page de suivi : un lien déjà remis, hors de ses « pages Notion »', async () => {
+    const dir = tmp(), f = fake({ docs: { [S1]: doc() } });
+    await syncFollowups(cfg(), dir, f.deps, NOW, res());
+    const pageId = readFollowups(dir).pages['session:' + S1]!.pageId, l = readLinks(dir)[pageId]!;
+    expect(l).toMatchObject({ sessionId: S1, followup: true, deliveredAt: NOW, title: 'Rappels' });
+    expect(editStep(l, { editedAt: NOW + 5000 }, { status: 'idle' })).toBeNull();               // ses modifications sont les nôtres
+    expect(statusStep(l, { todo: ['À faire'], started: 'En cours', done: 'Fait' }, 'À faire', false)).toBeNull();
+    expect(boardOf({ v: 1, at: NOW, bases: [], tasks: { [pageId]: { pageId, base: '', baseLabel: '', title: 'Rappels', url: l.url, status: '', people: [], todo: false, editedAt: NOW, createdAt: NOW } } }, readLinks(dir), {}, { enabled: true, connected: true, now: NOW }).sessions).toEqual({});
+    expect(f.sent).toEqual([]);
+  });
+  test('un commentaire posé sur la page est remis à la session au repos, même `comments` éteint, une seule fois', async () => {
+    const dir = tmp(), f = fake({ docs: { [S1]: doc() }, comments: [com('2026-12-07T11:00:00Z', 'Le samedi aussi, pas le dimanche')] });
+    await runPass(cfg(), dir, f.deps, NOW);                                                    // la page est créée
+    expect(f.sent).toEqual([]);
+    const r = await runPass(cfg(), dir, f.deps, NOW + 3_700_000);
+    expect(r).toMatchObject({ said: 1 });
+    expect(f.sent).toHaveLength(1);
+    expect(f.sent[0]!.text).toContain('page Notion de suivi de cette session'); expect(f.sent[0]!.text).toContain('Camille Martin : « Le samedi aussi, pas le dimanche »'); expect(f.sent[0]!.text).toContain('DONNÉES');
+    await runPass(cfg(), dir, f.deps, NOW + 3_800_000);
+    expect(f.sent).toHaveLength(1);
+    expect(f.sent.some((x) => x.text.startsWith('📄'))).toBe(false);                            // ni page confiée, ni « modifiée »
+  });
+  test('commentPrompt : la page de suivi est nommée comme telle', () => {
+    const c = { id: 'c', discussion: 'd', at: 1, by: OTHER, who: 'Camille Martin', text: 'ok' };
+    expect(commentPrompt({ title: 'Rappels', url: 'u' }, [c], true)).toContain('sur la page Notion de suivi de cette session, « Rappels »');
+    expect(commentPrompt({ title: 'Rappels', url: 'u' }, [c])).toContain('sur la page Notion « Rappels » que tu tiens');
+  });
+  test('suivi arrêté : la session ne tient plus la page ; redemandé, elle la reprend', async () => {
+    const dir = tmp(), f = fake({ docs: { [S1]: doc() }, sessions: [{ sessionId: S1, pid: 1, status: 'idle' }] });
+    wantFollowup(dir, S1, true, NOW); expect(wantFollowup(dir, S1, true, NOW)).toContain('aucune base');
+    await syncFollowups(cfg(), dir, f.deps, NOW, res()); wantFollowup(dir, S1, true, NOW);
+    await syncFollowups(cfg(), dir, f.deps, NOW, res());
+    expect(Object.keys(readLinks(dir))).toHaveLength(1);
+    wantFollowup(dir, S1, false, NOW); expect(readLinks(dir)).toEqual({});
+    wantFollowup(dir, S1, true, NOW); await syncFollowups(cfg(), dir, f.deps, NOW + 60_000, res());
+    expect(Object.values(readLinks(dir))[0]).toMatchObject({ sessionId: S1, followup: true });
+    expect(Object.keys(f.pages)).toHaveLength(1);
+  });
+  test('passation : la page, son lien et la demande suivent la session neuve, qui écrit la même page', async () => {
+    const dir = tmp(), docs: Record<string, unknown> = { [S1]: doc() }, f = fake({ docs, sessions: [{ sessionId: S1, pid: 1, status: 'idle' }] });
+    await syncFollowups(cfg(), dir, f.deps, NOW, res()); wantFollowup(dir, S1, true, NOW); await syncFollowups(cfg(), dir, f.deps, NOW, res());
+    expect(moveLinks(dir, S1, S2, NOW)).toBe(2);                                               // le lien, et la page
+    const fu = readFollowups(dir);
+    expect(fu.pages['session:' + S1]!.sessions).toEqual([S2]); expect(fu.wanted).toEqual({ [S2]: { at: NOW } }); expect(fu.alias).toEqual({ ['session:' + S2]: 'session:' + S1 });
+    expect(Object.values(readLinks(dir))[0]!.sessionId).toBe(S2);
+    expect(followupBoard(fu)!.sessions[S2]).toMatchObject({ title: 'Rappels' });
+    const f2 = fake({ docs: { [S2]: doc({ key: 'session:' + S2, sessionId: S2, sig: 'b7' }) }, sessions: [{ sessionId: S2, pid: 2, status: 'idle' }] });
+    Object.assign(f2.pages, f.pages);
+    await syncFollowups(cfg(), dir, f2.deps, NOW + 60_000, res());
+    expect(Object.keys(f2.pages)).toHaveLength(1); expect(f2.calls).not.toContain('POST /pages');
+    expect(readFollowups(dir).pages['session:' + S1]!.sig).toBe('b7');
+    expect(moveFollowups(dir, 'inconnue', 'autre')).toBe(0);
+    expect(moveFollowups(dir, S2, S1)).toBe(1); expect(readFollowups(dir).alias).toEqual({ ['session:' + S1]: 'session:' + S1 });   // une seconde passation garde la page d'origine
+  });
+  test('autre poste : son résumé garde les pages de suivi de ses sessions', () => {
+    const st = { now: 1, notion: { enabled: true, connected: true, sessions: {}, followup: { on: true, sessions: { a: { url: 'https://www.notion.so/x', title: 'A', at: 1 }, b: { url: '', title: '', at: 0, pending: true } } } } };
+    expect((peerHost(st, new Set(['a']), 1) as { notion: unknown }).notion).toEqual({ enabled: true, connected: true, sessions: {}, followup: { on: true, sessions: { a: { url: 'https://www.notion.so/x', title: 'A', at: 1 } } } });
+    expect((peerHost({ now: 1, notion: { enabled: true, connected: true, sessions: {} } }, new Set(['a']), 1) as { notion: object }).notion).not.toHaveProperty('followup');
   });
 });
