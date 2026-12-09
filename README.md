@@ -73,6 +73,7 @@ longer explanations.
 | **[Commands on events](#commands-on-events)** | A command of yours runs when the server notifies, to tell you by any other means |
 | **[Launched but nothing running](#launched-but-nothing-running)** | A launch that produced no session is flagged, with its probable cause |
 | **[Folder trust](#folder-trust)** | A folder Claude Code has not trusted yet is flagged before the launch, instead of a session stuck unseen on the question |
+| **[Before a restart of the machine](#before-a-restart-of-the-machine)** | "Plan a restart": no new session, nothing typed into a session without you, and the page says when nothing works anymore |
 | **After a restart of the machine** | The sessions that were open are offered for reopening in one go |
 | **Without a click** | If you set them: suggestions launched by themselves (`autoLaunch`), merged sessions closed by themselves (`autoClose`), the sessions that were open reopened after a restart of the machine (`autoReopen`) |
 
@@ -672,6 +673,30 @@ you would drive by hand.
 
 It relies on behaviour Claude Code does not document — the layout of `~/.claude`, the transcript format, what the
 terminal screen looks like. A Claude Code update can break it.
+
+### Before a restart of the machine
+
+When you know you are about to restart a machine, **⏳ Plan a restart** (overview, right column) empties it without
+cutting anything (`POST /api/reboot-planned { on }`):
+
+- **No new session** on this machine: new session, reopening, handoff, detached subject, accepted transfer are refused,
+  whoever asks — the page, a session (`sd new`), a watcher, an automation.
+- **Nothing typed into an open session without you**: a message from a watcher or from another session, a suggestion
+  launched by itself (`autoLaunch`), a restart at the end of the turn, a report to the session that launched, an automatic
+  handoff, the scheduled pass of a prompt automation. What is refused is tried again later by its sender (a watcher at its
+  next pass); what is kept on disk waits.
+- **Your own messages typed in the page go through**: the send button is outlined and the confirmation reminds you that
+  this turn will hold the restart.
+
+The overview and the top of the list show what still holds the machine — sessions at work, waiting on a question or a
+dialog, background command or subagent, headless automations — then **✓ Ready to restart**. Tasks a session scheduled
+for itself (`CronCreate`, `ScheduleWakeup`) are listed but not held: they fire inside the session's process.
+
+The mode lifts itself at the first start of the server that sees the machine has restarted (the same check as the
+reopening offer); a restart of the server alone keeps it. **Remove the restart plan** lifts it by hand. "Typed in the
+page" means a request made by a browser (`Sec-Fetch-Site: same-origin`); a request relayed by another machine carries
+`x-sd-hand: 1` when it came from that machine's page. This is a safeguard against automatic messages, not a security
+boundary.
 
 ### Folder trust
 

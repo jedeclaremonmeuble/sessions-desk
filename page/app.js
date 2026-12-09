@@ -7491,6 +7491,65 @@ function rebootBannerText(rb, fr) {
   if (!back) return fr ? '↻ ' + n + (n > 1 ? ' sessions ouvertes' : ' session ouverte') + ' avant le redémarrage — rouvrir…' : '↻ ' + n + (n > 1 ? ' sessions' : ' session') + ' open before the restart — reopen…';
   return fr ? '↻ ' + n + (n > 1 ? ' sessions encore fermées' : ' session encore fermée') + ' depuis le redémarrage — rouvrir…' : '↻ ' + n + (n > 1 ? ' sessions' : ' session') + ' still closed since the restart — reopen…';
 }
+// REDÉMARRAGE PRÉVU (serveur : reboot-planned.ts) : plus de session neuve ni de tour lancé sans toi ; la page dit ce qui
+// retient encore le redémarrage. `rp` : data.rebootPlanned. Pures (testées : server/test/reboot-planned-page.test.ts).
+function rebootPlanHeadline(rp, fr, when) {
+  const n = rp.working.length;
+  if (!n) return fr ? '✓ Prête à redémarrer — plus aucune session au travail (redémarrage prévu depuis ' + when + ')' : '✓ Ready to restart — no session at work anymore (restart planned since ' + when + ')';
+  return fr ? '⏳ Redémarrage prévu depuis ' + when + ' — ' + n + (n > 1 ? ' sessions retiennent' : ' session retient') + ' encore le poste'
+    : '⏳ Restart planned since ' + when + ' — ' + n + (n > 1 ? ' sessions still hold' : ' session still holds') + ' the machine';
+}
+function rebootPlanBanner(rp, fr) {
+  const n = rp.working.length;
+  if (!n) return fr ? '✓ Redémarrage prévu : prête à redémarrer' : '✓ Restart planned: ready to restart';
+  return fr ? '⏳ Redémarrage prévu : ' + n + (n > 1 ? ' sessions encore au travail' : ' session encore au travail') : '⏳ Restart planned: ' + n + (n > 1 ? ' sessions still at work' : ' session still at work');
+}
+// Après un envoi tapé à la main pendant le mode (il passe : c'est toi qui lances le tour) — '' hors du mode.
+function rebootSentNote(rp, fr) {
+  if (!rp) return '';
+  return fr ? ' — redémarrage prévu : attends la fin de ce tour avant de redémarrer' : ' — restart planned: wait for this turn to end before restarting';
+}
+async function setRebootPlanned(on) {
+  if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
+  try {
+    const r = await (await fetch('/api/reboot-planned', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ on }) })).json();
+    if (r.error) say(T('échec : ', 'failed: ') + r.error);
+    else say(on ? T('redémarrage prévu : plus de nouvelle session ni d’envoi automatique sur ce poste', 'restart planned: no new session nor automatic message on this machine') : T('redémarrage prévu retiré : tout reprend', 'restart plan removed: everything resumes'));
+  } catch { say(T('échec de la demande', 'request failed')); }
+  tick();
+}
+function rebootPlanPanel() {
+  const rp = data.rebootPlanned; if (!rp) return null;
+  const box = el('div', 'reboot rplan' + (rp.working.length ? '' : ' ready'));
+  box.append(el('div', 'rt', rebootPlanHeadline(rp, LANG === 'fr', new Date(rp.at).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' }))));
+  if (rp.working.length) {
+    const ul = el('div', 'rl');
+    for (const w of rp.working) {
+      const it = allItems().find(x => !x.machine && x.sessionId === w.sessionId);
+      const row = el('div', 'rpw'); const t = el('span', null, w.title);
+      if (it) { t.className = 'lnk'; t.title = T('Clic : sélectionner la session', 'Click: select the session'); t.onclick = () => select(it.key); }
+      row.append(t, el('span', 'rm', (w.headless ? T('automate · ', 'automation · ') : '') + w.why)); ul.append(row);
+    }
+    box.append(ul);
+  }
+  if (rp.timers && rp.timers.length) {
+    const n = rp.timers.length, first = rp.timers[0];
+    box.append(el('div', 'hint', T('⏰ ' + n + (n > 1 ? ' tâches programmées' : ' tâche programmée') + ' par les sessions (première : « ' + first.title + ' »' + (first.at ? ' à ' + new Date(first.at).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' }) : '') + ') : le mode ne les retient pas, elles peuvent encore lancer un tour.',
+      '⏰ ' + n + ' scheduled task' + (n > 1 ? 's' : '') + ' set by sessions (first: "' + first.title + '"' + (first.at ? ' at ' + new Date(first.at).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' }) : '') + '): the mode does not hold them, they may still start a turn.')));
+  }
+  box.append(el('div', 'hint', T('Refusés tant que le mode est posé : nouvelles sessions, réouvertures, passations, et tout envoi qui ne vient pas de la page (veilleur, autre session, proposition lancée seule, relance différée, automates). Tes messages tapés ici passent. Levé seul au redémarrage de la machine.',
+    'Refused while the mode is set: new sessions, reopenings, handoffs, and any message not typed in the page (watcher, another session, auto-launched suggestion, deferred restart, automations). Messages you type here go through. Lifted by itself when the machine restarts.')));
+  const act = el('div', 'actions'); const b = el('button', null, T('Retirer le redémarrage prévu', 'Remove the restart plan')); b.onclick = () => setRebootPlanned(false);
+  if (canWrite) { act.append(b); box.append(act); }
+  return box;
+}
+function rebootPlanOffer() {
+  if (data.rebootPlanned || !canWrite) return null;
+  const sec = ovSec('bare', T('Redémarrer ce poste', 'Restart this machine'));
+  const b = el('button', null, T('⏳ Prévoir un redémarrage', '⏳ Plan a restart'));
+  b.title = T('Plus de nouvelle session ni d’envoi automatique sur ce poste ; la page dit quand plus rien ne travaille', 'No new session nor automatic message on this machine; the page says when nothing works anymore');
+  b.onclick = () => setRebootPlanned(true); sec.append(b); return sec;
+}
 function rebootPanel() {
   const rb = data.reboot; if (!rb) return null;
   const open = localStorage.getItem('sd.rebootOpen') !== '0';
@@ -7625,6 +7684,10 @@ function renderList() {
   $('sortbtn').title = sortMode === 'created' ? T('Trié par date de création (la plus récente d’abord) — clic : par dernière activité', 'Sorted by creation date (newest first) — click: by last activity') : T('Trié par dernière activité — clic : par date de création', 'Sorted by last activity — click: by creation date');
   const expandAll = tokens.length || favOnly;     // recherche ou filtre favoris : on cherche aussi dans les groupes repliés
   const list = el('div'); flat = [];   // construite hors du document, reportée sur #list à la fin (morphChildren)
+  if (data.rebootPlanned) {        // redémarrage prévu : ce qui retient encore le poste, détaillé dans la vue d'ensemble
+    const b = el('div', 'rbanner rplan' + (data.rebootPlanned.working.length ? '' : ' ready'), rebootPlanBanner(data.rebootPlanned, LANG === 'fr'));
+    b.title = T('Afficher le détail dans la vue d\'ensemble', 'Show the details in the overview'); b.onclick = () => select(null); list.append(b);
+  }
   if (data.reboot) {               // après un redémarrage de Windows : rappel en tête, la vue d'ensemble propose la réouverture
     const b = el('div', 'rbanner', rebootBannerText(data.reboot, LANG === 'fr'));
     b.title = T('Afficher la liste dans la vue d\'ensemble', 'Show the list in the overview'); b.onclick = () => select(null); list.append(b);
@@ -9844,7 +9907,7 @@ async function sendReply(force = false, plan = false) {
   try {
     const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(force ? { text, force: true } : { text }) })).json();
     if (r.unknownCommand && !force && await unknownAsk(r.unknownCommand)) { sending = false; return sendReply(true, plan); }
-    if (r.error) say(T('non envoyé : ', 'not sent: ') + r.error); else { recallCache.delete(it.key); draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); inp.value = ''; growArea(inp); clearAttachments(akey); chainFails.delete(it.key); sent = T('envoyé à « ' + label(it) + ' »', 'sent to "' + label(it) + '"'); say(queued ? T('mis en file pour « ' + label(it) + ' » — Claude Code le prendra dès qu’il peut', 'queued for "' + label(it) + '" — Claude Code will take it as soon as it can') : sent); }
+    if (r.error) say(T('non envoyé : ', 'not sent: ') + r.error); else { recallCache.delete(it.key); draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); inp.value = ''; growArea(inp); clearAttachments(akey); chainFails.delete(it.key); sent = T('envoyé à « ' + label(it) + ' »', 'sent to "' + label(it) + '"') + (it.machine ? '' : rebootSentNote(data.rebootPlanned, LANG === 'fr')); say(queued ? T('mis en file pour « ' + label(it) + ' » — Claude Code le prendra dès qu’il peut', 'queued for "' + label(it) + '" — Claude Code will take it as soon as it can') : sent); }
   } catch { say(T('échec de la demande', 'request failed')); }
   sending = false; if (sent) chainGo(it, cur, sent); tick();
 }
@@ -9882,6 +9945,9 @@ function syncSendBtn(it) {
     : s.endsWith('…') ? T('Accepte la proposition dans le terminal (Tab puis Entrée) : c’est son texte complet qui part, pas la version coupée', 'Accepts the suggestion in the terminal (Tab then Enter): its full text is sent, not the cut-off version')
     : T('Tape cette proposition dans la session et l’envoie (revérifiée à l’écran juste avant)  ( Entrée )', 'Types this suggestion into the session and sends it (checked again on screen just before)  ( Enter )');
   if (ed) ed.hidden = !s;
+  // Redémarrage prévu sur ce poste : l'envoi passe (c'est toi), mais le tour lancé retiendra le redémarrage.
+  const held = !!(data.rebootPlanned && it && !it.machine); btn.classList.toggle('rpwarn', held);
+  if (held) btn.title = T('Redémarrage prévu : ce message lance un tour, qui retiendra le redémarrage', 'Restart planned: this message starts a turn, which will hold the restart') + (btn.title ? '\n' + btn.title : '');
 }
 function fillSuggestion() {
   const inp = $('sendtext'); if (!inp || inp.disabled || !suggestion) return false;
@@ -11927,13 +11993,14 @@ function renderOverview() {
   }
   head.append(tiles);
   const cl = allItems().filter(closable);
-  const nsig = idleSig() + '/' + suggestSig() + '/' + restartSig() + '/' + ccNewsSig() + '/' + loginSig() + '/' + data.restarts.length + ':' + (data.restarts.length ? data.restarts[data.restarts.length - 1].at : 0) + '/' + data.notifs.length + '/' + (data.notifs.length ? data.notifs[data.notifs.length - 1].at : 0) + '/' + (data.reboot ? data.reboot.sessions.map(s => s.sessionId).join(',') : '') + '/' + cl.map(it => it.key + sugLine(it)).join(',') + '/' + closeSig()
+  const nsig = idleSig() + '/' + suggestSig() + '/' + restartSig() + '/' + ccNewsSig() + '/' + loginSig() + '/' + data.restarts.length + ':' + (data.restarts.length ? data.restarts[data.restarts.length - 1].at : 0) + '/' + data.notifs.length + '/' + (data.notifs.length ? data.notifs[data.notifs.length - 1].at : 0) + '/' + (data.reboot ? data.reboot.sessions.map(s => s.sessionId).join(',') : '') + '/' + (data.rebootPlanned ? data.rebootPlanned.at + ':' + data.rebootPlanned.working.map(w => w.sessionId + w.why).join(',') + ':' + (data.rebootPlanned.timers || []).length : '') + '/' + cl.map(it => it.key + sugLine(it)).join(',') + '/' + closeSig()
     + '/' + (quotaProbeOk() ? (quotaProbeBusy() ? 'p1' : 'p0') : '') + '/' + (data.quota || []).map(q => q.alias + ':' + q.weeklyPct + ':' + q.measuredAt + ':' + q.status + ':' + (q.active ? 1 : 0)).join(',') + '/' + (data.account ? data.account.uuid : '') + (canWrite ? 'w' : 'r') + '/' + acctSig() + '/' + useSig() + '/' + Math.floor(Date.now() / 60000) + '/' + (autoData ? autoData.now : '') + '/' + ovFoldSig();
   if (body.dataset.sig === 'overview' && body.dataset.n === nsig) return;
   body.dataset.sig = 'overview'; body.dataset.n = nsig; body.replaceChildren();
   // Deux colonnes quand la zone est large : à gauche ce qui se traite (propositions, fermetures, relances), à droite
   // ce qui se lit (quota, compte, automates). En bas, sur toute la largeur, ce qu'on ouvre rarement, replié.
   const ov = el('div', 'ov'), top = el('div', 'ovtop'), main = el('div', 'ovmain'), side = el('div', 'ovside'), foot = el('div', 'ovfoot');
+  const pp = rebootPlanPanel(); if (pp) top.append(pp);
   const rp = rebootPanel(); if (rp) top.append(rp);
   const sg = suggestPanel(); if (sg) main.append(sg);
   if (cl.length) main.append(closablePanel(cl));
@@ -11943,6 +12010,7 @@ function renderOverview() {
   const qs = quotaSection(), ap = accountPanel();
   if (qs || ap) { const q = ovSec('bare', qs ? T('Quota Claude de la semaine', 'Claude quota this week') : T('Compte Claude', 'Claude account')); if (qs) q.append(qs); if (ap) q.append(ap); side.append(q); }
   const as = automationSection(); if (as) { const a = ovSec('bare', T('Automates du poste', 'Automations on this machine')); a.append(as); side.append(a); }
+  const ro = rebootPlanOffer(); if (ro) side.append(ro);
   foot.append(usePanel());
   const cr = ccNewsNow(); if (cr) foot.append(ovFold('ccnews', ccNewsTitle(cr), ccNewsPanel));
   foot.append(ovFold('restarts', T('Dernières relances', 'Recent restarts') + (data.restarts.length ? ' — ' + data.restarts.length : ''), restartsTable), ovFold('keys', T('Raccourcis clavier', 'Keyboard shortcuts'), keysHelp));
