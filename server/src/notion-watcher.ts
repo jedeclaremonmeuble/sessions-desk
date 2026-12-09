@@ -52,6 +52,10 @@
 // bouton « Fait » de la page, si la ligne porte encore `started`. La page est RELUE juste avant chaque écriture : une
 // ligne changée à la main entre-temps n'est pas touchée. Un refus de droit est dit une fois, puis la ligne n'est plus
 // tentée. Sans `started` ni `done`, rien n'est écrit dans une base de tâches.
+// FICHES DE FONCTIONNALITÉ (`"feature": true, "ticket": "Ticket"` sur une base) : ses lignes ne sont pas des tâches
+// mais des fiches, une par fonctionnalité, lues sans filtre. Une fiche se rapproche des sessions par le ticket (le
+// motif de `modules.tickets`) : toute session ouverte dont le ticket est celui d'une fiche la tient, et la fiche
+// garde ses sessions passées. Rien n'est remis à la session, rien n'est écrit dans la fiche.
 // PAGE DE SUIVI (`followup` : une base à part) : l'autre écriture. Le veilleur y crée une ligne par session suivie et
 // recopie dans sa page le document que le serveur compose (voir « page de suivi d'une session », plus bas).
 //
@@ -63,6 +67,7 @@
 //   _waits.json    attentes des sessions qui ont posé une question en commentaire
 //   _auto.json     ouvertures toutes seules : depuis quand par base, heures des ouvertures, pages déjà ouvertes
 //   _followups.json pages de suivi : par page, les blocs de chaque entrée ; sessions dont le suivi est demandé ou arrêté
+//   _features.json fiches de fonctionnalité : par fiche, les sessions qui l'ont tenue (id, première et dernière vue, nom)
 //   _seen.json     pointages « Vu » de l'utilisateur par page — écrit par les boutons de la page seulement
 //   _board.json    résumé par session, SEUL fichier lu par l'état du serveur
 //   _watcher.log   une ligne JSON par passe (jamais de jeton, jamais de titre)
@@ -80,11 +85,13 @@ import { fileURLToPath } from 'node:url';
 export interface NotionBase { id: string; label: string; /** Les propriétés « personne » dont l'une doit nommer `me` (`person` puis `people` du réglage). Vide : toutes les lignes. */ person: string[]; status: string; todo: string[]; cwd: string; model: string;
   /** Filtre par étiquette : la propriété (liste ou liste multiple) et les valeurs dont une au moins retient la ligne. L'un des deux vide : pas de filtre. */ tag: string; tags: string[];
   /** Une nouvelle ligne à traiter ouvre sa session toute seule ; `openMax` par 24 h. */ open: boolean; openMax: number;
-  /** Valeurs d'état écrites par l'intégration : quand une session prend la ligne, quand son travail est mergé. Vides : rien n'est écrit. */ started: string; done: string }
+  /** Valeurs d'état écrites par l'intégration : quand une session prend la ligne, quand son travail est mergé. Vides : rien n'est écrit. */ started: string; done: string;
+  /** Base de FICHES DE FONCTIONNALITÉ : ses lignes ne sont pas des tâches ; `ticket` nomme la propriété qui porte la référence du ticket. */ feature: boolean; ticket: string }
 export interface NotionConfig { enabled: boolean; me: string; everyMinutes: number; bases: NotionBase[]; serverUrl: string;
   /** Pages suivies hors base, pour leurs commentaires. */ pages: string[]; /** Lire les commentaires des pages connues. */ comments: boolean;
   /** Une page où l'on attend l'utilisateur en commentaire ouvre une session (bases `open` seulement). */ commentsOpen: boolean;
-  /** La base des pages de suivi des sessions ; null : aucune page de suivi n'est écrite. */ followup: FollowupConfig | null }
+  /** La base des pages de suivi des sessions ; null : aucune page de suivi n'est écrite. */ followup: FollowupConfig | null;
+  /** Motif des références de ticket (`modules.tickets.pattern` du poste) : ce qui rapproche une session d'une fiche. Vide : aucun rapprochement. */ ticketPattern: string }
 export const MAX_PAGES = 30, MAX_COMMENT_PAGES = 40;
 export const MAX_BASES = 10, MAX_PERSON_PROPS = 5;
 const str = (v: unknown, max = 200): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -102,7 +109,7 @@ export function notionId(v: unknown): string | null {
 }
 
 /** `modules.notion` → réglages. Une base sans id lisible est ignorée, sans éteindre les autres ; `MAX_BASES` au plus. PURE. */
-export function parseNotionConfig(raw: unknown): NotionConfig {
+export function parseNotionConfig(raw: unknown, tickets?: unknown): NotionConfig {
   const m = isObj(raw) ? raw : {};
   const bases: NotionBase[] = [];
   for (const x of Array.isArray(m.bases) ? m.bases : []) {
@@ -112,12 +119,13 @@ export function parseNotionConfig(raw: unknown): NotionConfig {
     const tags = (Array.isArray(b.tags) ? b.tags : []).map((t) => str(t, 80)).filter(Boolean).slice(0, 20);
     const person = [...new Set([b.person, ...(Array.isArray(b.people) ? b.people : [])].map((p) => str(p, 80)).filter(Boolean))].slice(0, MAX_PERSON_PROPS);
     bases.push({ id, label: str(b.label, 80), person, status: str(b.status, 80), todo, tag: str(b.tag, 80), tags, cwd: str(b.cwd, 400).replace(/[\\/]+$/, ''), model: str(b.model, 80),
-      started: str(b.started, 80), done: str(b.done, 80), open: b.open === true, openMax: Number.isFinite(Number(b.openMax)) && b.openMax !== null && b.openMax !== '' ? Math.min(50, Math.max(1, Math.round(Number(b.openMax)))) : 5 });
+      started: str(b.started, 80), done: str(b.done, 80), feature: b.feature === true, ticket: b.feature === true ? str(b.ticket, 80) : '', open: b.open === true && b.feature !== true, openMax: Number.isFinite(Number(b.openMax)) && b.openMax !== null && b.openMax !== '' ? Math.min(50, Math.max(1, Math.round(Number(b.openMax)))) : 5 });
   }
   const every = Number(m.everyMinutes);
   return { enabled: m.enabled === true, me: notionId(m.me) ?? '', everyMinutes: Number.isFinite(every) ? Math.min(60, Math.max(1, Math.round(every))) : 5,
     pages: [...new Set((Array.isArray(m.pages) ? m.pages : []).map(notionId).filter((x): x is string => !!x))].slice(0, MAX_PAGES), comments: isObj(m.comments) && m.comments.enabled === true, commentsOpen: isObj(m.comments) && m.comments.enabled === true && m.comments.open === true,
-    bases, serverUrl: /^https?:\/\/[\w.:-]+$/.test(str(m.serverUrl)) ? str(m.serverUrl) : 'http://localhost:8765', followup: parseFollowup(m.followup) };
+    bases, serverUrl: /^https?:\/\/[\w.:-]+$/.test(str(m.serverUrl)) ? str(m.serverUrl) : 'http://localhost:8765', followup: parseFollowup(m.followup),
+    ticketPattern: isObj(tickets) ? str(tickets.pattern, 200) : '' };
 }
 
 // ─────────────── lignes et tâches : pur ───────────────
@@ -164,6 +172,94 @@ export function rowOf(page: unknown, base: NotionBase | null, me: string): Task 
     status, people, editedAt: ms(p.last_edited_time), createdAt: ms(p.created_time), todo: !!base && mine && wanted && tagged && !gone, ...(gone ? { gone: true } : {}) };
 }
 
+// ─────────────── fiches de fonctionnalité : pur ───────────────
+//
+// Une base marquée `feature` ne porte pas des tâches mais des FICHES : une page par fonctionnalité, qui garde ce qui
+// doit survivre aux sessions (besoin, lots, idées, questions). Ses lignes sont lues sans filtre de personne ni d'état,
+// et ne passent jamais « à traiter ». Une fiche se rapproche des sessions par le TICKET : sa propriété `ticket` et le
+// ticket dont parle la session (`sessionTicketId`). Plusieurs sessions peuvent tenir la même fiche, et la fiche garde
+// celles qui l'ont tenue (`_features.json`), même fermées. Le veilleur n'écrit jamais dans une fiche.
+
+/** Une fiche, telle que la page la montre. Jamais son contenu. */
+export interface Feature { pageId: string; base: string; baseLabel: string; title: string; url: string; status: string; people: string[]; editedAt: number; /** Ce que porte sa propriété `ticket`. */ ticket: string }
+/** Une session qui a tenu une fiche : depuis quand, vue pour la dernière fois quand, et son nom d'alors. */
+export interface Holder { sessionId: string; first: number; last: number; label: string }
+export type Holders = Record<string, Holder[]>;
+/** Une fiche et ses sessions. `dup` : une autre fiche porte le même ticket, aucune des deux n'est rapprochée. */
+export interface FeatureRow extends Feature { holders: Holder[]; dup?: boolean }
+export const MAX_HOLDERS = 30;
+
+/** Le texte d'une propriété, quel que soit son type simple (texte, titre, adresse, nombre, liste, formule). PURE. */
+function propText(v: unknown): string {
+  if (!isObj(v)) return '';
+  if (v.type === 'rich_text') return plain(v.rich_text);
+  if (v.type === 'title') return plain(v.title);
+  if (v.type === 'url') return str(v.url, 200);
+  if (v.type === 'number') return typeof v.number === 'number' ? String(v.number) : '';
+  if (v.type === 'select') return isObj(v.select) ? str(v.select.name, 80) : '';
+  if (v.type === 'formula' && isObj(v.formula)) return typeof v.formula.string === 'string' ? str(v.formula.string, 200) : typeof v.formula.number === 'number' ? String(v.formula.number) : '';
+  return '';
+}
+/** Une page d'une base de fiches → sa fiche. null : ce n'est pas une page, ou elle est supprimée. PURE. */
+export function featureOf(page: unknown, base: NotionBase): Feature | null {
+  const t = rowOf(page, { ...base, todo: [], tag: '', tags: [] }, '');
+  if (!t || t.gone) return null;
+  const props = isObj(page) && isObj(page.properties) ? page.properties : {};
+  const ticket = base.ticket && Object.hasOwn(props, base.ticket) ? propText(props[base.ticket]).replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+  return { pageId: t.pageId, base: t.base, baseLabel: t.baseLabel, title: t.title, url: t.url, status: t.status, people: t.people, editedAt: t.editedAt, ticket };
+}
+const rxEsc = (v: string): string => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** `text` cite-t-il le ticket `id`, en entier (« 111111 » ne vaut pas « 1111112 ») ? PURE. */
+export function citesTicket(text: string, id: string): boolean {
+  return !!id && new RegExp(`(?<![0-9A-Za-z])${rxEsc(id)}(?![0-9A-Za-z])`, 'i').test(text);
+}
+/** La fiche du ticket `id` : celle dont la propriété le cite. null : aucune, ou plusieurs (on ne choisit pas). PURE. */
+export function featureFor(id: string, features: readonly Feature[]): Feature | null {
+  const m = features.filter((f) => citesTicket(f.ticket, id));
+  return m.length === 1 ? m[0]! : null;
+}
+/** Ce qu'on lit d'une session de l'état pour connaître son ticket. */
+export interface TicketSource { topicHd?: unknown; title?: unknown; name?: unknown; tags?: unknown; prompts?: unknown }
+/** Le ticket dont parle une session — même règle que la page (`sessionTicket`), recopiée ici parce que ce fichier est
+ *  autonome : son sujet actuel, sinon le premier cité par son titre, son nom, ses étiquettes de ticket, puis ses
+ *  derniers messages, du plus récent au plus ancien. `pattern` : celui du module « tickets », dont le premier groupe
+ *  est l'identifiant. null : aucun, ou pas de motif. PURE. */
+export function sessionTicketId(s: TicketSource, pattern: string): string | null {
+  if (!pattern) return null;
+  let rx: RegExp; try { rx = new RegExp(`\\b(?:${pattern})(?![0-9A-Za-z])`, 'i'); } catch { return null; }
+  const tags = (Array.isArray(s.tags) ? s.tags : []).map((t) => (isObj(t) && t.axis === 'hd' ? t.v : ''));
+  const prompts = (Array.isArray(s.prompts) ? s.prompts : []).map((p) => (isObj(p) ? p.text : '')).reverse();
+  for (const v of [s.topicHd, s.title, s.name, ...tags, ...prompts]) {
+    const m = typeof v === 'string' ? rx.exec(v) : null;
+    if (m) return (m[1] || m[0]).slice(0, 80);
+  }
+  return null;
+}
+/** Note, pour chaque session ouverte, la fiche de son ticket. Rend vrai si `holders` a changé de façon à récrire le
+ *  fichier (nouvelle session, nouveau nom, ou dernière vue vieille de plus d'une heure). Une session garde sa place
+ *  une fois fermée ; au-delà de `MAX_HOLDERS`, les plus anciennes tombent. MODIFIE `holders`. */
+export function holdStep(holders: Holders, features: readonly Feature[], sessions: readonly (TicketSource & { sessionId: string; headless?: boolean })[], pattern: string, now: number): boolean {
+  let changed = false;
+  for (const id of Object.keys(holders)) if (!features.some((f) => f.pageId === id)) { delete holders[id]; changed = true; }   // fiche supprimée ou sortie de la base
+  for (const s of sessions) {
+    if (s.headless || !/^[\w-]{1,80}$/.test(s.sessionId)) continue;
+    const id = sessionTicketId(s, pattern), f = id ? featureFor(id, features) : null;
+    if (!f) continue;
+    const list = (holders[f.pageId] ??= []), label = str(s.title, 120) || str(s.name, 120), h = list.find((x) => x.sessionId === s.sessionId);
+    if (!h) { list.push({ sessionId: s.sessionId, first: now, last: now, label }); changed = true; if (list.length > MAX_HOLDERS) list.splice(0, list.length - MAX_HOLDERS); continue; }
+    if (h.label !== label && label) { h.label = label; changed = true; }
+    if (now - h.last > 3_600_000) changed = true;
+    h.last = now;
+  }
+  return changed;
+}
+/** Les fiches avec leurs sessions, la plus récemment modifiée d'abord. PURE. */
+export function featureRows(features: Record<string, Feature> | undefined, holders: Holders): FeatureRow[] {
+  const list = Object.values(features ?? {}), key = (f: Feature) => f.ticket.toLowerCase();
+  return list.map((f) => ({ ...f, holders: (Object.hasOwn(holders, f.pageId) ? holders[f.pageId]! : []).slice().sort((a, b) => b.last - a.last),
+    ...(f.ticket && list.some((o) => o !== f && key(o) === key(f)) ? { dup: true } : {}) })).sort((a, b) => b.editedAt - a.editedAt);
+}
+
 /** Une page confiée à une session. `fresh` : la session est à ouvrir (dans `cwd`, avec `model`) ; `deliveredAt` : la
  *  page lui a été remise ; `error` : pourquoi la dernière remise a échoué. */
 export interface PageLink { sessionId: string; at: number; title: string; url: string; fresh?: boolean; cwd?: string; model?: string; note?: string; deliveredAt?: number; error?: string;
@@ -177,7 +273,7 @@ export interface PageLink { sessionId: string; at: number; title: string; url: s
   /** La page de suivi de la session, écrite par le veilleur : seuls ses commentaires lui sont remis. */ followup?: boolean }
 export type Links = Record<string, PageLink>;
 export interface BaseState { id: string; label: string; at: number; count: number; error?: string }
-export interface TasksFile { v: 1; at: number; bases: BaseState[]; tasks: Record<string, Task>; error?: string }
+export interface TasksFile { v: 1; at: number; bases: BaseState[]; tasks: Record<string, Task>; error?: string; /** Fiches des bases `feature`, par page ; absent sans telle base. */ features?: Record<string, Feature> }
 export type Seen = Record<string, number>;
 
 /** Où en est une tâche : `held`, une session la tient ; `todo`, à traiter ; `seen`, vue depuis sa dernière
@@ -246,7 +342,7 @@ export function waitPrompt(t: { title: string; url: string }, w: Wait): string {
 
 export interface TaskRow extends Task { rank: Rank; sessionId?: string; fresh?: boolean; error?: string; /** Ses derniers commentaires (trois au plus). */ comments?: Comment[]; /** Sa session s'est ouverte toute seule. */ auto?: 'row' | 'mention'; /** État écrit dans Notion pour ce lien ; « Fait » proposable ; écriture refusée. */ statusSet?: 'started' | 'done'; doneOffer?: boolean; statusDenied?: string;
   /** Une session y attend une réponse à sa question. */ waiting?: { at: number; status: 'open' | 'replied'; excerpt: string } }
-export interface TasksView { at: number; connected: boolean; error: string | null; bases: BaseState[]; rows: TaskRow[]; todo: number }
+export interface TasksView { at: number; connected: boolean; error: string | null; bases: BaseState[]; rows: TaskRow[]; todo: number; /** Fiches de fonctionnalité et leurs sessions ; absent sans base de fiches. */ features?: FeatureRow[] }
 const ORDER: Record<Rank, number> = { reply: 0, todo: 1, held: 2, seen: 3, off: 4 };
 
 /** La vue de l'écran : les tâches retenues et les pages confiées, « à traiter » d'abord, puis la plus récemment
@@ -271,7 +367,8 @@ export function tasksRows(file: TasksFile | undefined, links: Links, seen: Seen,
 export interface SessionPage { pageId: string; title: string; url: string; status: string; base: string; people: string[]; editedAt: number; since: number; gone?: boolean; error?: string; /** Son dernier commentaire. */ comment?: { who: string; at: number; text: string };
   /** La session y attend une réponse (`replied` : arrivée, pas encore remise). */ waiting?: { at: number; status: 'open' | 'replied'; excerpt: string } }
 export interface Board { v: 1; at: number; enabled: boolean; connected: boolean; error: string | null; todo: number; sessions: Record<string, SessionPage[]>;
-  /** Pages de suivi, par session ; absent sans base de suivi. */ followup?: NonNullable<ReturnType<typeof followupBoard>> }
+  /** Pages de suivi, par session ; absent sans base de suivi. */ followup?: NonNullable<ReturnType<typeof followupBoard>>;
+  /** Fiches de fonctionnalité et les sessions qui les ont tenues ; absent sans base de fiches. */ features?: FeatureRow[] }
 export function boardOf(file: TasksFile | undefined, links: Links, seen: Seen, st: { enabled: boolean; connected: boolean; now: number }, comments?: CommentsFile, waits: Waits = {}): Board {
   const rows = tasksRows(file, links, seen, comments, waits), sessions: Record<string, SessionPage[]> = {};
   for (const r of rows) if (r.sessionId && !links[r.pageId]?.followup) (sessions[r.sessionId] ??= []).push({ pageId: r.pageId, title: r.title, url: r.url, status: r.status, base: r.baseLabel, people: r.people, editedAt: r.editedAt,
@@ -325,7 +422,8 @@ const readSeen = (dir: string): Seen => { const s = readJson<Seen>(seenFile(dir)
 const readTasks = (dir: string): TasksFile | undefined => { const f = readJson<TasksFile>(tasksFile(dir)); return f && f.v === 1 && isObj(f.tasks) ? f : undefined; };
 const commentsFile = (dir: string) => join(dir, '_comments.json'), usersFile = (dir: string) => join(dir, '_users.json');
 export const readComments = (dir: string): CommentsFile | undefined => { const f = readJson<CommentsFile>(commentsFile(dir)); return f && f.v === 1 && isObj(f.pages) ? f : undefined; };
-const waitsFile = (dir: string) => join(dir, '_waits.json');
+const waitsFile = (dir: string) => join(dir, '_waits.json'), holdersFile = (dir: string) => join(dir, '_features.json');
+export const readHolders = (dir: string): Holders => { const f = readJson<{ v?: unknown; holders?: unknown }>(holdersFile(dir)); return f && f.v === 1 && isObj(f.holders) ? f.holders as Holders : {}; };
 export const readWaits = (dir: string): Waits => { const w = readJson<Waits>(waitsFile(dir)); return isObj(w) ? w as Waits : {}; };
 /** Note l'attente d'une session (une par session et par page : une nouvelle question remplace l'ancienne). */
 export function recordWait(dir: string, w: Wait, now: number): void {
@@ -337,14 +435,15 @@ const connected = (dir: string): boolean => !!process.env.SD_NOTION_TOKEN || exi
 /** Récrit le résumé lu par l'état du serveur, à partir des fichiers. */
 export function writeBoard(dir: string, now: number, enabled = true): Board {
   const fu = followupBoard(readFollowups(dir));
-  const b: Board = { ...boardOf(readTasks(dir), readLinks(dir), readSeen(dir), { enabled, connected: connected(dir), now }, readComments(dir), readWaits(dir)), ...(fu ? { followup: fu } : {}) };
+  const file = readTasks(dir);
+  const b: Board = { ...boardOf(file, readLinks(dir), readSeen(dir), { enabled, connected: connected(dir), now }, readComments(dir), readWaits(dir)), ...(fu ? { followup: fu } : {}), ...(file?.features ? { features: featureRows(file.features, readHolders(dir)) } : {}) };
   mkdirSync(dir, { recursive: true }); writeAtomic(boardFile(dir), JSON.stringify(b));
   return b;
 }
 /** L'écran « Notion » : calculé à la demande à partir des fichiers. */
 export function tasksView(dir: string): TasksView {
   const f = readTasks(dir), c = readComments(dir), rows = tasksRows(f, readLinks(dir), readSeen(dir), c, readWaits(dir));
-  return { at: f?.at ?? 0, connected: connected(dir), error: f?.error ?? c?.error ?? null, bases: f?.bases ?? [], rows, todo: rows.filter((r) => r.rank === 'todo' || r.rank === 'reply').length };
+  return { at: f?.at ?? 0, connected: connected(dir), error: f?.error ?? c?.error ?? null, bases: f?.bases ?? [], rows, todo: rows.filter((r) => r.rank === 'todo' || r.rank === 'reply').length, ...(f?.features ? { features: featureRows(f.features, readHolders(dir)) } : {}) };
 }
 
 /** « Ouvrir une session » / « Confier » : la page `pageId` va à la session `sessionId` (`fresh` : à ouvrir). Une page
@@ -424,7 +523,7 @@ export function notionApi(tok: string, base = process.env.SD_NOTION_API ?? 'http
 
 // ─────────────── passe ───────────────
 
-interface OpenSession { sessionId: string; pid: string | number; status: string; headless?: boolean; prInfo?: { state?: unknown } | null; /** Travail AI-DLC de la session, et son démarrage : pour les pages de suivi. */ aidlc?: unknown; startedAt?: unknown }
+interface OpenSession extends TicketSource { sessionId: string; pid: string | number; status: string; headless?: boolean; prInfo?: { state?: unknown } | null; /** Travail AI-DLC de la session, et son démarrage : pour les pages de suivi. */ aidlc?: unknown; startedAt?: unknown }
 export interface PassDeps {
   notion: NotionCall;
   /** null = serveur injoignable. */
@@ -442,11 +541,27 @@ const PAGE_SIZE = 100;
  *  `_tasks.json`. Une base en erreur garde ses lignes précédentes et dit son erreur, sans arrêter les autres. */
 export async function readBases(cfg: NotionConfig, dir: string, deps: Pick<PassDeps, 'notion'>, now: number, res: PassResult): Promise<TasksFile> {
   const old = readTasks(dir), links = readLinks(dir);
-  const out: TasksFile = { v: 1, at: now, bases: [], tasks: {} };
+  const out: TasksFile = { v: 1, at: now, bases: [], tasks: {}, ...(cfg.bases.some((b) => b.feature) ? { features: {} } : {}) };
   for (const base of cfg.bases) {
     const prev = old?.bases.find((b) => b.id === base.id), kept = Object.values(old?.tasks ?? {}).filter((t) => t.base === base.id);
-    const keep = (st: BaseState) => { out.bases.push(st); for (const t of kept) out.tasks[t.pageId] = t; };
+    const keptF = base.feature ? Object.values(old?.features ?? {}).filter((f) => f.base === base.id) : [];
+    const keep = (st: BaseState) => { out.bases.push(st); for (const t of kept) out.tasks[t.pageId] = t; for (const f of keptF) out.features![f.pageId] = { ...f, baseLabel: base.label || f.baseLabel }; };
     if (prev && !prev.error && now - prev.at < cfg.everyMinutes * 60_000 - 30_000) { keep({ ...prev, label: base.label || prev.label }); continue; }
+    if (base.feature) {
+      // Base de fiches : toutes ses lignes, sans filtre de personne ni d'état ; aucune n'est une tâche.
+      try {
+        const r = await deps.notion<{ results?: unknown[] }>('POST', `/databases/${base.id}/query`, { sorts: [{ timestamp: 'last_edited_time', direction: 'descending' }], page_size: PAGE_SIZE });
+        let count = 0;
+        for (const p of Array.isArray(r.results) ? r.results : []) { const f = featureOf(p, base); if (f) { out.features![f.pageId] = f; count++; } }
+        out.bases.push({ id: base.id, label: base.label || prev?.label || '', at: now, count });
+        res.bases++;
+      } catch (e) {
+        const error = (e as Error).message.slice(0, 300);
+        keep({ id: base.id, label: base.label || prev?.label || '', at: prev?.at ?? 0, count: prev?.count ?? 0, error });
+        res.errors.push(`base ${base.label || base.id} : ${error}`);
+      }
+      continue;
+    }
     try {
       const mine = cfg.me ? base.person.map((property) => ({ property, people: { contains: cfg.me } })) : [];
       const filter = mine.length > 1 ? { filter: { or: mine } } : mine.length ? { filter: mine[0] } : {};
@@ -480,6 +595,17 @@ export async function readBases(cfg: NotionConfig, dir: string, deps: Pick<PassD
   res.tasks = Object.values(out.tasks).filter((t) => t.todo).length;
   mkdirSync(dir, { recursive: true }); writeAtomic(tasksFile(dir), JSON.stringify(out));
   return out;
+}
+
+/** Rapproche les sessions ouvertes des fiches par leur ticket et garde, par fiche, celles qui l'ont tenue. Sans base
+ *  de fiches ou sans motif de ticket : rien. Un serveur injoignable ne change rien. */
+export async function trackFeatures(cfg: NotionConfig, dir: string, deps: Pick<PassDeps, 'sessions'>, file: TasksFile, now: number): Promise<void> {
+  if (!file.features) return;
+  const holders = readHolders(dir), features = Object.values(file.features);
+  // Un ticket porté par deux fiches ne rapproche personne : `featureFor` n'en choisit aucune.
+  const sessions = cfg.ticketPattern && features.some((f) => f.ticket) ? await deps.sessions() : [];
+  if (!sessions) return;
+  if (holdStep(holders, features, sessions, cfg.ticketPattern, now)) { mkdirSync(dir, { recursive: true }); writeAtomic(holdersFile(dir), JSON.stringify({ v: 1, holders })); }
 }
 
 /** Remet les pages confiées qui ne l'ont pas encore été : session à ouvrir, ou message à une session au repos. Une
@@ -750,6 +876,7 @@ export async function runPass(cfg: NotionConfig, dir: string, deps: PassDeps, no
     const c = await readPageComments(cfg, dir, deps, file, now, res, waited);
     if (!dry) { await settleWaits(dir, deps, file, c, now, res); await tellComments(dir, deps, file, c, res, !cfg.comments); }
   }
+  if (!dry) { try { await trackFeatures(cfg, dir, deps, file, now); } catch (e) { res.errors.push(`fiches de fonctionnalité : ${(e as Error).message.slice(0, 200)}`); } }
   if (!dry) { try { await syncFollowups(cfg, dir, deps, now, res); } catch (e) { res.errors.push(`pages de suivi : ${(e as Error).message.slice(0, 200)}`); } }
   writeBoard(dir, now, cfg.enabled);
   return res;
@@ -1048,13 +1175,13 @@ async function main(argv: string[]): Promise<number> {
   const dir = process.env.SD_NOTION_DIR ?? defaultDir();
   const ci = argv.indexOf('--config');
   const cfgFile = (ci >= 0 ? argv[ci + 1] : undefined) ?? process.env.SD_CONFIG ?? join(process.env.USERPROFILE ?? homedir(), '.claude', 'sessions-desk', 'config.json');
-  let raw: unknown = null;
+  let raw: unknown = null, tickets: unknown = null;
   if (existsSync(cfgFile)) {
-    try { raw = (JSON.parse(readFileSync(cfgFile, 'utf8').replace(/^\uFEFF/, '')) as { modules?: { notion?: unknown } })?.modules?.notion; } catch (e) {
+    try { const mods = (JSON.parse(readFileSync(cfgFile, 'utf8').replace(/^\uFEFF/, '')) as { modules?: { notion?: unknown; tickets?: unknown } })?.modules; raw = mods?.notion; tickets = mods?.tickets; } catch (e) {
       process.stderr.write(`surveillant Notion arrêté : ${cfgFile} est illisible (${(e as Error).message})\n`); return 1;
     }
   }
-  const cfg = parseNotionConfig(raw), cmd = argv.find((a) => !a.startsWith('--') && a !== cfgFile) ?? '';
+  const cfg = parseNotionConfig(raw, tickets), cmd = argv.find((a) => !a.startsWith('--') && a !== cfgFile) ?? '';
   const api = (): NotionCall => notionApi(token(dir));
   const fail = (m: string): number => { console.error(m); return 1; };
 

@@ -34,7 +34,8 @@
           "openMax": 5,
           "started": "In progress",
           "done": "Done"
-        }
+        },
+        { "id": "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee", "label": "Features", "feature": true, "ticket": "Ticket", "person": "People" }
       ]
     },
     "teams": {

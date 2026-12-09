@@ -1,5 +1,6 @@
-// NOTION — la partie de la page propre au module « notion » : l'écran des tâches qui viennent de pages Notion, et la
-// page que tient une session (puce sur sa ligne, en-tête du détail, bloc « Page Notion » de sa fiche). Chargé après
+// NOTION — la partie de la page propre au module « notion » : l'écran des tâches qui viennent de pages Notion, la
+// page que tient une session (puce sur sa ligne, en-tête du détail, bloc « Page Notion » de sa fiche) et la fiche de
+// fonctionnalité de son ticket. Chargé après
 // le cœur (app.js) et avant le démarrage (start.js), dans la même portée ; le serveur ne l'envoie que si le module
 // est allumé — sinon la même adresse sert notion-off.js, qui définit à vide ce que le reste de la page en appelle
 // (server/src/page-modules.ts, server/test/page-syntax.test.ts).
@@ -166,7 +167,61 @@ function renderNotion() {
   if (canWrite && g.todo.length + g.reply.length > 1) { const b = el('button', 'cmore', T('Tout marquer vu', 'Mark all seen')); b.onclick = () => notionSeen('*', 'seen'); box.append(b); }
   group(g.held, T('En cours', 'In progress'), T('une session tient la page', 'a session holds the page'));
   group(g.seen, T('Vues', 'Seen'), '');
+  const feats = D.features || [];
+  if (feats.length) {
+    const shared = notionSharedCount(feats), h = el('div', 'chead', T('Fonctionnalités', 'Features') + ' · ' + feats.length);
+    h.append(el('span', 'tx', T('une fiche par ticket, tenue par les sessions de ce ticket' + (shared ? ' · ' + shared + ' tenue(s) par plusieurs sessions' : ''), 'one record per ticket, held by the sessions of that ticket' + (shared ? ' · ' + shared + ' held by several sessions' : ''))));
+    box.append(h);
+    for (const f of feats) box.append(notionFeatureRow(f, bySession));
+  }
   main.append(box); main.scrollTop = keep;
+}
+// ── Fiches de fonctionnalité ── Une base marquée `feature` porte une fiche par fonctionnalité : ce qui doit survivre
+// aux sessions (besoin, lots, idées, questions). Le veilleur rapproche chaque session ouverte de la fiche de son
+// ticket et garde, par fiche, les sessions qui l'ont tenue. Elles arrivent dans l'état (`notion.features`) et dans
+// l'écran (/api/notion-tasks). Rien n'est remis à la session, rien n'est écrit dans la fiche.
+// notionFeatureOf est PURE : la fiche que tient une session, d'après l'état de son poste ; null : aucune.
+function notionFeatureOf(it, host) {
+  const l = host && host.notion && host.notion.features;
+  if (!Array.isArray(l) || !it || !it.sessionId) return null;
+  return l.find(f => f && Array.isArray(f.holders) && f.holders.some(h => h && h.sessionId === it.sessionId)) || null;
+}
+// Les AUTRES sessions d'une fiche, la plus récemment vue d'abord (l'ordre du serveur). Pure.
+function notionOtherHolders(f, sessionId) {
+  return (f && Array.isArray(f.holders) ? f.holders : []).filter(h => h && h.sessionId !== sessionId);
+}
+// Combien de fiches sont tenues par plus d'une session : la mesure du besoin d'un fil rouge. Pure.
+function notionSharedCount(features) {
+  return (features || []).filter(f => f && Array.isArray(f.holders) && f.holders.length > 1).length;
+}
+// Ce qu'on sait d'une fiche, en une ligne : son ticket, son état, les personnes, sa dernière modification. Pure.
+function notionFeatureFacts(f, now) {
+  const out = [];
+  if (f.ticket) out.push(f.ticket);
+  if (f.status) out.push(f.status);
+  if (f.people && f.people.length) out.push(f.people.join(', '));
+  if (f.editedAt && now) out.push(T('modifiée il y a ' + ago(Math.max(0, now - f.editedAt)), 'edited ' + ago(Math.max(0, now - f.editedAt)) + ' ago'));
+  return out.join(' · ');
+}
+// Une session d'une fiche : un bouton vers elle si elle est encore listée, sinon son nom d'alors et depuis quand.
+function notionHolderChip(h, bySession) {
+  const it = bySession.get(h.sessionId), now = data ? data.now : 0;
+  if (it) { const b = el('button', 'chip', label(it)); b.title = T('Ouvrir cette session', 'Open this session'); b.onclick = () => select(it.key, true); return b; }
+  const t = el('span', 'tag', (h.label || T('session fermée', 'closed session')) + (h.last && now ? ' · ' + T('il y a ' + ago(Math.max(0, now - h.last)), ago(Math.max(0, now - h.last)) + ' ago') : ''));
+  t.title = T('Session qui a tenu cette fiche et n’est plus listée', 'A session that held this record and is no longer listed');
+  return t;
+}
+function notionFeatureRow(f, bySession) {
+  const row = el('div', 'crow g-ok'), t = el('div', 'ct');
+  t.append(withLogo(notionA(f, '🧵 ' + f.title + (notionUrl(f.url) ? ' ↗' : '')), 'notion'));
+  row.append(t, el('div', 'cm', notionFeatureFacts(f, data ? data.now : 0)));
+  const s = el('div', 'cs');
+  if (f.dup) { const d = el('span', 'tag toreply', T('une autre fiche porte ce ticket : aucune n’est rapprochée des sessions', 'another record carries this ticket: neither is matched to sessions')); s.append(d); }
+  else if (!f.ticket) s.append(el('span', 'tag', T('sans ticket : aucune session ne s’y rattache', 'no ticket: no session is matched to it')));
+  for (const h of f.holders || []) s.append(notionHolderChip(h, bySession));
+  if (!f.dup && f.ticket && !(f.holders || []).length) s.append(el('span', 'tag', T('aucune session pour l’instant', 'no session yet')));
+  row.append(s);
+  return row;
 }
 // Sessions par identifiant (la première de chaque : une session, pas un run du lanceur). Pure.
 function chatSessionIndexOf(items) {
@@ -190,7 +245,13 @@ function notionHeadText(pages) {
   return '📄 ' + (t.length > 48 ? t.slice(0, 47) + '…' : t) + (pages.length > 1 ? ' +' + (pages.length - 1) : '');
 }
 function notionChip(it) {
-  const pages = notionPagesOf(it, hostOf(it, data)); if (!pages) return null;
+  const pages = notionPagesOf(it, hostOf(it, data));
+  if (!pages) {
+    const f = notionFeatureOf(it, hostOf(it, data)); if (!f) return null;
+    const c = notionA(f, '🧵'); c.className = 'roomchip';
+    c.title = T('Fiche de fonctionnalité du ticket de cette session — ouvrir dans Notion', 'Feature record of this session’s ticket — open in Notion') + '\n' + f.title;
+    return c;
+  }
   const a = notionA(pages[0], '📄'); a.className = 'roomchip';
   const waits = pages.some(p => p.waiting);
   if (waits) a.textContent = '📄⏳';
@@ -198,7 +259,14 @@ function notionChip(it) {
   return a;
 }
 function notionHead(it) {
-  const pages = notionPagesOf(it, hostOf(it, data)); if (!pages) return null;
+  const pages = notionPagesOf(it, hostOf(it, data));
+  if (!pages) {
+    const f = notionFeatureOf(it, hostOf(it, data)); if (!f) return null;
+    const hb = el('span', 'hroom'), fa = withLogo(notionA(f, notionHeadText([{ title: f.title }]).replace('📄', '🧵') + (notionUrl(f.url) ? ' ↗' : '')), 'notion');
+    fa.title = T('Ouvrir dans Notion la fiche de fonctionnalité de ce ticket', 'Open this ticket’s feature record in Notion') + '\n' + f.title + (f.status ? ' — ' + f.status : '');
+    hb.append(fa);
+    return hb;
+  }
   const box = el('span', 'hroom'), a = withLogo(notionA(pages[0], notionHeadText(pages) + (notionUrl(pages[0].url) ? ' ↗' : '')), 'notion');
   a.title = T('Ouvrir dans Notion la page de cette session', 'Open this session’s page in Notion') + '\n' + pages.map(p => p.title + (p.status ? ' — ' + p.status : '')).join('\n');
   box.append(a);
@@ -240,9 +308,23 @@ function followupLine(it) {
   }
   return l;
 }
+function notionFeatureLine(it) {
+  const f = notionFeatureOf(it, hostOf(it, data)); if (!f) return null;
+  const l = el('div', 'tw room', T('Fiche de fonctionnalité : ', 'Feature record: ')), a = withLogo(notionA(f, f.title), 'notion'), now = data ? data.now : 0;
+  a.title = T('Ouvrir dans Notion la fiche de ce ticket : besoin, lots, idées en réserve, questions ouvertes', 'Open this ticket’s record in Notion: need, lots, ideas set aside, open questions'); l.append(a);
+  const facts = notionFeatureFacts(f, now); if (facts) l.append(el('span', 'tx', ' · ' + facts));
+  const others = notionOtherHolders(f, it.sessionId);
+  if (others.length) {
+    const o = el('span', 'tx', ' · ' + T(others.length + ' autre(s) session(s) l’ont tenue', others.length + ' other session(s) held it'));
+    o.title = others.map(h => (h.label || h.sessionId) + (h.last && now ? ' — ' + T('il y a ' + ago(Math.max(0, now - h.last)), ago(Math.max(0, now - h.last)) + ' ago') : '')).join('\n');
+    l.append(o);
+  }
+  return l;
+}
 function notionBlock(it) {
-  const pages = notionPagesOf(it, hostOf(it, data)), fl = followupLine(it); if (!pages && !fl) return null;
+  const pages = notionPagesOf(it, hostOf(it, data)), fl = followupLine(it), ft = notionFeatureLine(it); if (!pages && !fl && !ft) return null;
   const box = el('div', 'twaits rooms'), here = !it.machine;
+  if (ft) box.append(ft);
   if (fl) box.append(fl);
   for (const p of pages || []) {
     const l = el('div', 'tw room', T('Page Notion : ', 'Notion page: ')), a = withLogo(notionA(p, p.title), 'notion');

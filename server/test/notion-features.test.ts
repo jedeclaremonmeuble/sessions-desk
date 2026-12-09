@@ -1,0 +1,167 @@
+// Fiches de fonctionnalité du module « notion » (notion-watcher.ts) : le réglage d'une base de fiches, la lecture d'une
+// fiche, le ticket d'une session, le rapprochement par ticket, les sessions qu'une fiche garde, et une passe complète
+// contre un faux Notion — jamais le vrai.
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, test } from 'vitest';
+import { boardFile, citesTicket, featureFor, featureOf, featureRows, holdStep, parseNotionConfig, readHolders, runPass, sessionTicketId, tasksView, type Feature, type Holders, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
+
+const root = mkdtempSync(join(tmpdir(), 'sd-notion-feat-'));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+const tmp = () => mkdtempSync(join(root, 'd-'));
+const NOW = Date.parse('2026-12-09T10:00:00Z'), HOUR = 3_600_000;
+const BASE = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+const F1 = 'cccccccc-cccc-cccc-cccc-ccccccccccc1', F2 = 'cccccccc-cccc-cccc-cccc-ccccccccccc2', F3 = 'cccccccc-cccc-cccc-cccc-ccccccccccc3';
+const S1 = '22222222-2222-2222-2222-222222222221', S2 = '22222222-2222-2222-2222-222222222222';
+const PATTERN = 'HD-(\\d{6})';
+const fiche = (id: string, title: string, ticket: string, edited = '2026-12-09T09:00:00Z', extra: Record<string, unknown> = {}) => ({
+  object: 'page', id, url: `https://www.notion.so/${id.replace(/-/g, '')}`, last_edited_time: edited, created_time: '2026-12-01T09:00:00Z',
+  properties: { Nom: { type: 'title', title: [{ plain_text: title }] }, 'État': { type: 'status', status: { name: 'En cours' } }, Ticket: { type: 'rich_text', rich_text: [{ plain_text: ticket }] },
+    Personnes: { type: 'people', people: [{ id: '11111111-1111-1111-1111-111111111111', name: 'Alex Martin' }] } }, ...extra });
+const cfg = (o: Record<string, unknown> = {}) => parseNotionConfig({ enabled: true, me: '11111111-1111-1111-1111-111111111111', bases: [{ id: BASE, label: 'Fonctionnalités', feature: true, ticket: 'Ticket', person: 'Personnes', todo: ['À faire'], open: true, cwd: 'C:\\code\\depot' }], ...o }, { pattern: PATTERN });
+const feat = (pageId: string, ticket: string, editedAt = NOW): Feature => ({ pageId, base: BASE, baseLabel: 'Fonctionnalités', title: `Fiche ${ticket}`, url: '', status: '', people: [], editedAt, ticket });
+
+function fake(pages: unknown[], sessions: unknown[] | null = [], fail = '') {
+  const calls: string[] = [], opened: string[] = [], sent: string[] = [];
+  const notion: NotionCall = (async (method: string, path: string, body?: unknown) => {
+    calls.push(`${method} ${path} ${JSON.stringify((body as { filter?: unknown } | undefined)?.filter ?? null)}`);
+    if (fail) throw new Error(fail);
+    if (path.endsWith('/query')) return { results: pages };
+    throw new Error('Notion 404 object_not_found');
+  }) as NotionCall;
+  const deps: PassDeps = { notion, sessions: async () => sessions as Awaited<ReturnType<PassDeps['sessions']>>, send: async (_pid, text) => { sent.push(text); return null; }, open: async (sessionId) => { opened.push(sessionId); return null; } };
+  return { deps, calls, opened, sent };
+}
+
+describe('réglage d\'une base de fiches', () => {
+  test('`feature` et `ticket` ; une base de fiches n\'ouvre jamais de session toute seule', () => {
+    const b = cfg().bases[0]!;
+    expect(b).toMatchObject({ feature: true, ticket: 'Ticket', open: false });
+    expect(cfg().ticketPattern).toBe(PATTERN);
+  });
+  test('sans `feature`, `ticket` est ignoré ; sans module de tickets, aucun motif', () => {
+    const c = parseNotionConfig({ enabled: true, bases: [{ id: BASE, ticket: 'Ticket' }] });
+    expect(c.bases[0]).toMatchObject({ feature: false, ticket: '' });
+    expect(c.ticketPattern).toBe('');
+  });
+});
+
+describe('une fiche', () => {
+  const base = cfg().bases[0]!;
+  test('titre, état, personnes, ticket — sans filtre de personne ni d\'état', () => {
+    expect(featureOf(fiche(F1, 'Lecteur  PDF', ' HD-111111 '), base)).toEqual({ pageId: F1, base: BASE, baseLabel: 'Fonctionnalités', title: 'Lecteur PDF', url: `https://www.notion.so/${F1.replace(/-/g, '')}`,
+      status: 'En cours', people: ['Alex Martin'], editedAt: Date.parse('2026-12-09T09:00:00Z'), ticket: 'HD-111111' });
+  });
+  test('le ticket se lit dans un texte, une adresse, un nombre, une liste ; absent, il est vide', () => {
+    const withTicket = (v: unknown) => featureOf({ ...fiche(F1, 'x', ''), properties: { ...fiche(F1, 'x', '').properties, Ticket: v } }, base)!.ticket;
+    expect(withTicket({ type: 'url', url: 'https://tickets.example.com/HD-222222' })).toBe('https://tickets.example.com/HD-222222');
+    expect(withTicket({ type: 'number', number: 333333 })).toBe('333333');
+    expect(withTicket({ type: 'select', select: { name: 'HD-444444' } })).toBe('HD-444444');
+    expect(withTicket({ type: 'checkbox', checkbox: true })).toBe('');
+    expect(featureOf(fiche(F1, 'x', 'HD-111111'), { ...base, ticket: 'Autre' })!.ticket).toBe('');
+  });
+  test('une page supprimée, ou ce qui n\'est pas une page, n\'est pas une fiche', () => {
+    expect(featureOf(fiche(F1, 'x', 'HD-111111', undefined, { archived: true }), base)).toBeNull();
+    expect(featureOf({ object: 'database', id: F1 }, base)).toBeNull();
+  });
+});
+
+describe('le ticket d\'une session', () => {
+  test('son sujet actuel d\'abord, puis son titre, son nom, ses étiquettes, ses derniers messages', () => {
+    expect(sessionTicketId({ topicHd: 'HD-111111', title: 'HD-222222 — autre' }, PATTERN)).toBe('111111');
+    expect(sessionTicketId({ title: 'HD-222222 — export' }, PATTERN)).toBe('222222');
+    expect(sessionTicketId({ title: 'sans ticket', name: 'hd-333333' }, PATTERN)).toBe('333333');
+    expect(sessionTicketId({ tags: [{ axis: 'domaine', v: 'HD-999999' }, { axis: 'hd', v: 'HD-444444' }] }, PATTERN)).toBe('444444');
+    expect(sessionTicketId({ prompts: [{ text: 'regarde HD-555555' }, { text: 'puis HD-666666' }] }, PATTERN)).toBe('666666');
+  });
+  test('aucun ticket cité, pas de motif, motif illisible : null ; un numéro plus long n\'est pas ce ticket', () => {
+    expect(sessionTicketId({ title: 'rien' }, PATTERN)).toBeNull();
+    expect(sessionTicketId({ title: 'HD-111111' }, '')).toBeNull();
+    expect(sessionTicketId({ title: 'HD-111111' }, '(')).toBeNull();
+    expect(sessionTicketId({ title: 'HD-1111112' }, PATTERN)).toBeNull();
+  });
+});
+
+describe('rapprocher une session d\'une fiche', () => {
+  test('la fiche dont la propriété cite le ticket en entier', () => {
+    expect(citesTicket('HD-111111', '111111')).toBe(true);
+    expect(citesTicket('https://tickets.example.com/hd-111111/', 'HD-111111')).toBe(true);
+    expect(citesTicket('HD-1111112', '111111')).toBe(false);
+    expect(citesTicket('HD-111111', '')).toBe(false);
+    expect(featureFor('111111', [feat(F1, 'HD-111111'), feat(F2, 'HD-222222')])?.pageId).toBe(F1);
+    expect(featureFor('333333', [feat(F1, 'HD-111111')])).toBeNull();
+  });
+  test('un ticket porté par deux fiches ne rapproche aucune des deux, et la vue le dit', () => {
+    const two = [feat(F1, 'HD-111111'), feat(F2, 'hd-111111'), feat(F3, 'HD-333333')];
+    expect(featureFor('111111', two)).toBeNull();
+    const rows = featureRows(Object.fromEntries(two.map((f) => [f.pageId, f])), {});
+    expect(rows.filter((r) => r.dup).map((r) => r.pageId).sort()).toEqual([F1, F2]);
+  });
+});
+
+describe('les sessions qu\'une fiche garde', () => {
+  const features = [feat(F1, 'HD-111111'), feat(F2, 'HD-222222')];
+  test('deux sessions du même ticket tiennent la même fiche ; un automate, jamais', () => {
+    const h: Holders = {};
+    expect(holdStep(h, features, [{ sessionId: S1, title: 'HD-111111 — lecteur' }, { sessionId: S2, name: 'suite HD-111111' }, { sessionId: 'auto', title: 'HD-111111', headless: true }, { sessionId: 'autre', title: 'HD-999999' }], PATTERN, NOW)).toBe(true);
+    expect(h).toEqual({ [F1]: [{ sessionId: S1, first: NOW, last: NOW, label: 'HD-111111 — lecteur' }, { sessionId: S2, first: NOW, last: NOW, label: 'suite HD-111111' }] });
+  });
+  test('une session fermée reste ; la dernière vue avance sans récrire le fichier à chaque passe', () => {
+    const h: Holders = {};
+    holdStep(h, features, [{ sessionId: S1, title: 'HD-111111' }, { sessionId: S2, title: 'HD-111111' }], PATTERN, NOW);
+    expect(holdStep(h, features, [{ sessionId: S2, title: 'HD-111111' }], PATTERN, NOW + 5 * 60_000)).toBe(false);
+    expect(h[F1]!.map((x) => [x.sessionId, x.last - NOW])).toEqual([[S1, 0], [S2, 5 * 60_000]]);
+    expect(holdStep(h, features, [{ sessionId: S2, title: 'HD-111111' }], PATTERN, NOW + 2 * HOUR)).toBe(true);
+    expect(holdStep(h, features, [{ sessionId: S2, title: 'HD-111111 — renommée' }], PATTERN, NOW + 2 * HOUR + 1)).toBe(true);
+    expect(h[F1]![1]!.label).toBe('HD-111111 — renommée');
+  });
+  test('une fiche sortie de la base perd ses sessions ; la vue range les sessions, la plus récente d\'abord', () => {
+    const h: Holders = { [F3]: [{ sessionId: S1, first: 1, last: 1, label: '' }], [F1]: [{ sessionId: S1, first: 1, last: 10, label: 'a' }, { sessionId: S2, first: 2, last: 20, label: 'b' }] };
+    expect(holdStep(h, features, [], PATTERN, NOW)).toBe(true);
+    expect(Object.keys(h)).toEqual([F1]);
+    expect(featureRows({ [F1]: features[0]! }, h)[0]!.holders.map((x) => x.sessionId)).toEqual([S2, S1]);
+  });
+});
+
+describe('une passe', () => {
+  test('la base de fiches est lue sans filtre ; ses lignes ne sont pas des tâches ; les sessions du ticket tiennent la fiche', async () => {
+    const dir = tmp(), f = fake([fiche(F1, 'Lecteur PDF', 'HD-111111'), fiche(F2, 'Export', 'HD-222222', '2026-12-09T09:30:00Z')],
+      [{ sessionId: S1, pid: 1, status: 'idle', title: 'HD-111111 — lecteur' }, { sessionId: S2, pid: 2, status: 'working', prompts: [{ text: 'on reprend HD-111111' }] }]);
+    const res = await runPass(cfg(), dir, f.deps, NOW);
+    expect(res).toMatchObject({ bases: 1, tasks: 0, opened: 0, errors: [] });
+    expect(f.calls).toEqual([`POST /databases/${BASE}/query null`]);
+    expect(f.opened).toEqual([]); expect(f.sent).toEqual([]);
+    const v = tasksView(dir);
+    expect(v.rows).toEqual([]); expect(v.todo).toBe(0);
+    expect(v.features!.map((r) => [r.title, r.ticket, r.holders.map((h) => h.sessionId)])).toEqual([['Export', 'HD-222222', []], ['Lecteur PDF', 'HD-111111', [S1, S2]]]);
+    const board = JSON.parse(readFileSync(boardFile(dir), 'utf8')) as { todo: number; features: { pageId: string; holders: { sessionId: string }[] }[] };
+    expect(board.todo).toBe(0);
+    expect(board.features.find((x) => x.pageId === F1)!.holders).toHaveLength(2);
+  });
+  test('une base déjà lue garde ses fiches ; en erreur, elle les garde et dit son erreur', async () => {
+    const dir = tmp(), f = fake([fiche(F1, 'Lecteur PDF', 'HD-111111')]);
+    await runPass(cfg(), dir, f.deps, NOW);
+    await runPass(cfg(), dir, f.deps, NOW + 60_000);
+    expect(f.calls).toHaveLength(1);
+    expect(tasksView(dir).features).toHaveLength(1);
+    const res = await runPass(cfg(), dir, fake([], [], 'Notion 500').deps, NOW + 10 * 60_000);
+    expect(res.errors[0]).toContain('Notion 500');
+    expect(tasksView(dir).features!.map((r) => r.pageId)).toEqual([F1]);
+  });
+  test('serveur injoignable, ou pas de motif de ticket : les sessions gardées ne bougent pas', async () => {
+    const dir = tmp(), pages = [fiche(F1, 'Lecteur PDF', 'HD-111111')];
+    await runPass(cfg(), dir, fake(pages, [{ sessionId: S1, pid: 1, status: 'idle', title: 'HD-111111' }]).deps, NOW);
+    await runPass(cfg(), dir, fake(pages, null).deps, NOW + 10 * 60_000);
+    expect(readHolders(dir)[F1]!.map((h) => h.sessionId)).toEqual([S1]);
+    const noPattern = parseNotionConfig({ enabled: true, bases: [{ id: BASE, feature: true, ticket: 'Ticket' }] });
+    await runPass(noPattern, dir, fake(pages, [{ sessionId: S2, pid: 2, status: 'idle', title: 'HD-111111' }]).deps, NOW + 20 * 60_000);
+    expect(readHolders(dir)[F1]!.map((h) => h.sessionId)).toEqual([S1]);
+  });
+  test('sans base de fiches, ni la vue ni le résumé n\'en parlent', async () => {
+    const dir = tmp();
+    await runPass(parseNotionConfig({ enabled: true, bases: [{ id: BASE }] }), dir, fake([]).deps, NOW);
+    expect(tasksView(dir).features).toBeUndefined();
+    expect(JSON.parse(readFileSync(boardFile(dir), 'utf8')).features).toBeUndefined();
+  });
+});
