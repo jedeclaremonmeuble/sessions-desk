@@ -195,12 +195,15 @@ function notionOtherHolders(f, sessionId) {
 function notionOwnHolder(f, sessionId) {
   return (f && Array.isArray(f.holders) ? f.holders : []).find(h => h && h.sessionId === sessionId) || null;
 }
-// La fiche est-elle en retard sur la liste de tâches de la session ? `late` : une tâche a changé après la dernière
-// modification de la fiche ; `ok` : la fiche a été modifiée depuis ; null : la session ne tient pas de liste. Le
-// veilleur ne lit pas le contenu : ce sont deux dates comparées. Pure.
+// La fiche est-elle en retard sur la liste de tâches de la session ? Seules comptent les tâches DE CE TICKET (leur
+// intitulé ou leur lien `ticket` le cite en entier). `late` : l'une a changé après la dernière modification de la
+// fiche ; `ok` : la fiche a été modifiée depuis ; null : aucune tâche de ce ticket. Le veilleur ne lit pas le
+// contenu : ce sont deux dates comparées. Pure.
 function notionFeatureSync(f, it) {
   const items = it && it.tasks && Array.isArray(it.tasks.items) ? it.tasks.items : [];
-  const at = items.reduce((m, t) => Math.max(m, t && typeof t.at === 'number' ? t.at : 0), 0);
+  const id = f && f.ticket ? String(f.ticket).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '', rx = id ? new RegExp('(?<![0-9A-Za-z])' + id + '(?![0-9A-Za-z])', 'i') : null;
+  const own = t => !!rx && (rx.test(String(t.text || '')) || rx.test(String((t.links && t.links.ticket) || '')));
+  const at = items.reduce((m, t) => Math.max(m, t && typeof t.at === 'number' && own(t) ? t.at : 0), 0);
   if (!at || !f || !f.editedAt) return null;
   return at > f.editedAt ? 'late' : 'ok';
 }

@@ -157,6 +157,8 @@ Apporte seul : la page montre la fiche à côté de chaque session du ticket, pa
 
 - **Une tâche supprimée ne déclenche pas de rappel** : la liste publiée ne garde que l'heure des tâches présentes
   (création, changement d'état).
+- **Seules les tâches du ticket comptent** (corrigé le 09/12 après le premier rappel réel) : celles dont l'intitulé
+  ou le lien `ticket` cite la référence. Une session rattachée à une fiche travaille parfois à autre chose.
 - **Le rappel attend dix minutes** après le changement, pour laisser la session reporter d'elle-même, et ne part
   qu'une fois par changement.
 - **Qui a modifié la fiche se déduit de l'heure** : les sessions écrivent sous le nom de l'utilisateur, rien ne les
