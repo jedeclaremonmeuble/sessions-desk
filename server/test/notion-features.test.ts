@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { boardFile, citesTicket, featureFor, featureOf, featurePrompt, featureRows, handoverDue, holdStep, linkPage, parseNotionConfig, readHolders, runPass, sessionTicketId, tasksView, type Feature, type Holders, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
+import { boardFile, citesTicket, featureFor, featureOf, featureEditPrompt, featurePrompt, featureRemindPrompt, featureRows, featureStep, handoverDue, REMIND_AFTER_MS, tasksChangedAt, holdStep, linkPage, parseNotionConfig, readHolders, runPass, sessionTicketId, tasksView, type Feature, type Holders, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-notion-feat-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -149,7 +149,70 @@ describe('remettre sa fiche à une session', () => {
   });
 });
 
+describe('suivre la fiche après la remise', () => {
+  const MIN = 60_000, f = { editedAt: NOW };
+  const held = (o: Record<string, unknown> = {}) => ({ sessionId: S1, first: 1, last: 1, label: '', toldAt: NOW - HOUR, editSeen: NOW - HOUR, ...o }) as Holders[string][number];
+  const idle = (since: number, tasks?: unknown) => ({ sessionId: S1, pid: 1, status: 'idle', statusSince: since, ...(tasks ? { tasks } : {}) });
+  const list = (...at: number[]) => ({ items: at.map((a, i) => ({ id: String(i + 1), text: 'x', state: 'done', at: a })) });
+  test('l\'heure du dernier changement d\'une liste de tâches ; 0 sans liste', () => {
+    expect(tasksChangedAt(list(5, 30, 20))).toBe(30);
+    for (const v of [null, {}, { items: 'x' }, { items: [{ at: 'x' }, null] }]) expect(tasksChangedAt(v)).toBe(0);
+  });
+  test('modifiée pendant que la session était au repos : signalée ; pendant qu\'elle travaillait ou juste avant son repos : tenue pour la sienne', () => {
+    expect(featureStep(held(), f, idle(NOW - 30 * MIN), NOW + MIN).edit).toBe('tell');
+    expect(featureStep(held(), f, idle(NOW - 30_000), NOW + MIN).edit).toBe('own');
+    expect(featureStep(held(), f, idle(NOW + 5 * MIN), NOW + 6 * MIN).edit).toBe('own');
+    expect(featureStep(held(), f, { sessionId: S1, pid: 1, status: 'working', statusSince: NOW - 30 * MIN }, NOW + MIN).edit).toBe('own');
+    expect(featureStep(held(), f, idle(0), NOW + MIN).edit).toBe('own');
+  });
+  test('rien de nouveau : rien ; session fermée ou automate : attendre ; fiche pas encore remise : rien', () => {
+    expect(featureStep(held({ editSeen: NOW }), f, idle(NOW - HOUR), NOW + MIN)).toEqual({ edit: null, remind: 0 });
+    expect(featureStep(held(), f, undefined, NOW + MIN)).toEqual({ edit: 'wait', remind: 0 });
+    expect(featureStep(held(), f, { ...idle(NOW - HOUR), headless: true }, NOW + MIN)).toEqual({ edit: 'wait', remind: 0 });
+    expect(featureStep(held({ toldAt: undefined }), f, idle(NOW - HOUR), NOW + MIN)).toEqual({ edit: null, remind: 0 });
+  });
+  test('une session qui tenait sa fiche avant ce suivi part de l\'état présent, sans message', () => {
+    expect(featureStep(held({ editSeen: undefined }), f, idle(NOW - HOUR), NOW + MIN).edit).toBe('own');
+  });
+  test('rappel : la liste de tâches a changé après la fiche, depuis plus de dix minutes, session au repos', () => {
+    const seen = held({ editSeen: NOW }), changed = NOW + 5 * MIN;
+    expect(featureStep(seen, f, idle(NOW + 6 * MIN, list(NOW - MIN, changed)), changed + REMIND_AFTER_MS).remind).toBe(changed);
+    expect(featureStep(seen, f, idle(NOW + 6 * MIN, list(changed)), changed + REMIND_AFTER_MS - 1).remind).toBe(0);                       // trop tôt
+    expect(featureStep(seen, f, { sessionId: S1, pid: 1, status: 'working', tasks: list(changed) }, changed + HOUR).remind).toBe(0);       // occupée
+    expect(featureStep(seen, f, idle(NOW + 6 * MIN, list(NOW - MIN)), NOW + HOUR).remind).toBe(0);                                         // la fiche est plus récente
+    expect(featureStep(seen, f, idle(NOW + 6 * MIN), NOW + HOUR).remind).toBe(0);                                                          // pas de liste
+  });
+  test('un rappel par changement ; pas de rappel à la passe où une modification est signalée', () => {
+    const changed = NOW + 5 * MIN;
+    expect(featureStep(held({ editSeen: NOW, remindedFor: changed }), f, idle(NOW + 6 * MIN, list(changed)), changed + HOUR).remind).toBe(0);
+    expect(featureStep(held({ editSeen: NOW, remindedFor: changed }), f, idle(NOW + 6 * MIN, list(changed, changed + MIN)), changed + HOUR).remind).toBe(changed + MIN);
+    expect(featureStep(held(), f, idle(NOW - 30 * MIN, list(changed)), changed + HOUR)).toEqual({ edit: 'tell', remind: 0 });
+  });
+  test('les messages tiennent en une ligne, nomment la fiche et disent ce qu\'elle est', () => {
+    const e = featureEditPrompt({ title: 'Lecteur PDF', url: 'https://www.notion.so/f1', status: 'En cours' });
+    expect(e).toContain('« Lecteur PDF »'); expect(e).toContain('DONNÉE'); expect(e).not.toContain('\n');
+    const r = featureRemindPrompt({ title: 'Lecteur PDF', url: 'https://www.notion.so/f1' });
+    expect(r).toContain('Ta liste de tâches a changé'); expect(r).toContain('ne vaut go pour rien d\'autre'); expect(r).not.toContain('\n');
+  });
+});
+
 describe('une passe', () => {
+  test('après la remise : la modification d\'une autre session est signalée une fois, puis le rappel une fois par changement', async () => {
+    const dir = tmp(), MIN = 60_000, T0 = Date.parse('2026-12-09T09:00:00Z');
+    const s = (o: Record<string, unknown> = {}) => [{ sessionId: S1, pid: 1, status: 'idle', statusSince: T0 - HOUR, title: 'HD-111111', ...o }];
+    const first = fake([fiche(F1, 'Lecteur PDF', 'HD-111111')], s()); await runPass(cfg(), dir, first.deps, NOW);
+    expect(first.sent).toHaveLength(1);                                                             // la remise, rien d'autre à cette passe
+    const edited = [fiche(F1, 'Lecteur PDF', 'HD-111111', '2026-12-09T10:20:00Z')];
+    const a = fake(edited, s()), ra = await runPass(cfg(), dir, a.deps, NOW + 30 * MIN);
+    expect(ra.told).toBe(1); expect(a.sent[0]).toMatch(/^1 🧵 La fiche de fonctionnalité « Lecteur PDF » de ton ticket a été modifiée/);
+    const b = fake(edited, s()); await runPass(cfg(), dir, b.deps, NOW + 40 * MIN); expect(b.sent).toEqual([]);
+    const tasks = { items: [{ id: '1', text: 'Lot 1', state: 'done', at: NOW + 45 * MIN }] };
+    const early = fake(edited, s({ tasks })); await runPass(cfg(), dir, early.deps, NOW + 50 * MIN); expect(early.sent).toEqual([]);
+    const c = fake(edited, s({ tasks })), rc = await runPass(cfg(), dir, c.deps, NOW + 60 * MIN);
+    expect(rc.reminded).toBe(1); expect(c.sent[0]).toMatch(/^1 🧵 Ta liste de tâches a changé/);
+    const d = fake(edited, s({ tasks })); await runPass(cfg(), dir, d.deps, NOW + 70 * MIN); expect(d.sent).toEqual([]);
+    expect(readHolders(dir)[F1]![0]).toMatchObject({ remindedFor: NOW + 45 * MIN, editSeen: Date.parse('2026-12-09T10:20:00Z') });
+  });
   test('la session au repos reçoit sa fiche une fois ; la session occupée, à la passe où elle est au repos', async () => {
     const dir = tmp(), pages = [fiche(F1, 'Lecteur PDF', 'HD-111111')];
     const s = (st2: string) => [{ sessionId: S1, pid: 1, status: 'idle', title: 'HD-111111 — lecteur' }, { sessionId: S2, pid: 2, status: st2, title: 'HD-111111 — suite' }];

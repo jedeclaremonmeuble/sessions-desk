@@ -17,7 +17,7 @@ const tmp = () => mkdtempSync(join(root, 'd-'));
 const NOW = Date.parse('2026-12-07T10:00:00Z');
 const BASE = 'cccccccc-cccc-cccc-cccc-cccccccccccc', S1 = '22222222-2222-2222-2222-222222222222', S2 = '33333333-3333-3333-3333-333333333333';
 const cfg = (followup: unknown = { base: BASE, auto: true }) => parseNotionConfig({ enabled: true, followup });
-const res = (): PassResult => ({ bases: 0, tasks: 0, opened: 0, delivered: 0, deferred: 0, told: 0, commented: 0, said: 0, answered: 0, auto: 0, written: 0, followed: 0, handed: 0, errors: [] });
+const res = (): PassResult => ({ bases: 0, tasks: 0, opened: 0, delivered: 0, deferred: 0, told: 0, commented: 0, said: 0, answered: 0, auto: 0, written: 0, followed: 0, handed: 0, reminded: 0, errors: [] });
 const item = (key: string, sig: string, ...blocks: FBlock[]) => ({ key, sig, blocks });
 const doc = (o: Partial<FDoc> = {}): FDoc => ({ key: 'session:' + S1, sessionId: S1, title: 'Rappels', sig: 'a1',
   props: { ticket: 'HD-111111', phase: 'inception', progress: '1/3', pending: 1, state: 'waiting', session: 'Rappels', pr: 'https://github.com/acme/shop/pull/42' },

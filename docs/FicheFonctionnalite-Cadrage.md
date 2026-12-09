@@ -3,7 +3,7 @@
 - **Sans ticket.** Origine : un besoin est souvent traité par plusieurs sessions, sur plusieurs jours, en lots qui
   s'ajoutent en cours de route. Rien ne garde aujourd'hui ce qui ne change pas d'une session à l'autre : le besoin de
   départ, les lots et leur état, les idées écartées, les questions restées ouvertes.
-- Date : 09/12/2026. **Lot 0 en place, lots 1 et 2 codés le 09/12/2026** ; les lots 3 et 4 ne sont pas codés.
+- Date : 09/12/2026. **Lot 0 en place, lots 1 à 3 codés le 09/12/2026** ; le lot 4 n'est pas codé.
 - Voisins : le cadrage du connecteur Notion (même dossier), dont celui-ci est la suite ; `docs/ARCHITECTURE.md`
   (lignes « Tasks from Notion pages », « Tickets », et le paragraphe sur la liste de tâches d'une session) ;
   `server/src/notion-watcher.ts`, `server/src/tasks.ts`, `server/src/tickets.ts`.
@@ -151,7 +151,17 @@ Apporte seul : la page montre la fiche à côté de chaque session du ticket, pa
 - Recette : ouvrir une session sur un ticket doté d'une fiche, sans rien dire ; elle cite la fiche dans sa première
   réponse. Un ticket sans fiche : rien n'est envoyé.
 
-### Lot 3 — le rappel de mise à jour
+### Lot 3 — le rappel de mise à jour (codé le 09/12/2026)
+
+Écarts à ce qui suit, décidés en codant :
+
+- **Une tâche supprimée ne déclenche pas de rappel** : la liste publiée ne garde que l'heure des tâches présentes
+  (création, changement d'état).
+- **Le rappel attend dix minutes** après le changement, pour laisser la session reporter d'elle-même, et ne part
+  qu'une fois par changement.
+- **Qui a modifié la fiche se déduit de l'heure** : les sessions écrivent sous le nom de l'utilisateur, rien ne les
+  distingue. Une modification faite pendant que la session travaillait est tenue pour la sienne ; pendant son
+  repos, pour celle d'un autre, et lui est signalée.
 
 - Quand une tâche de la session (`tasks.ts`) passe à « terminée », ou qu'une tâche est créée ou supprimée, et que la
   fiche n'a pas été modifiée depuis : un rappel d'une ligne à la session au repos (décision 10).

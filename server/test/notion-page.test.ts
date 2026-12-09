@@ -9,10 +9,11 @@ const js = readFileSync(join(import.meta.dirname, '..', '..', 'page', 'notion.js
 const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 const line = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{.*\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 type Page = { pageId?: string; title?: string; url?: string; status?: string; base?: string; baseLabel?: string; people?: string[]; editedAt?: number; gone?: boolean; rank?: string };
-const page = new Function(`const T = (fr) => fr; const ago = (ms) => Math.round(ms / 60000) + ' min';${cut('notionGroups')}${cut('notionCommentText')}${cut('notionFacts')}${line('notionUrl')}${cut('notionPagesOf')}${cut('notionHeadText')}${cut('notionPageRef')}${cut('followupView')}${cut('notionFeatureOf')}${cut('notionOtherHolders')}${cut('notionOwnHolder')}${cut('notionSharedCount')}${cut('notionFeatureFacts')}; return { notionFeatureOf, notionOtherHolders, notionOwnHolder, notionSharedCount, notionFeatureFacts, notionGroups, notionFacts, notionUrl, notionPagesOf, notionHeadText, notionPageRef, notionCommentText, followupView };`)() as {
+const page = new Function(`const T = (fr) => fr; const ago = (ms) => Math.round(ms / 60000) + ' min';${cut('notionGroups')}${cut('notionCommentText')}${cut('notionFacts')}${line('notionUrl')}${cut('notionPagesOf')}${cut('notionHeadText')}${cut('notionPageRef')}${cut('followupView')}${cut('notionFeatureOf')}${cut('notionOtherHolders')}${cut('notionOwnHolder')}${cut('notionFeatureSync')}${cut('notionSharedCount')}${cut('notionFeatureFacts')}; return { notionFeatureOf, notionOtherHolders, notionOwnHolder, notionFeatureSync, notionSharedCount, notionFeatureFacts, notionGroups, notionFacts, notionUrl, notionPagesOf, notionHeadText, notionPageRef, notionCommentText, followupView };`)() as {
   notionFeatureOf: (it: unknown, host: unknown) => Fiche | null;
   notionOtherHolders: (f: Fiche | null, sessionId: string) => { sessionId: string }[];
   notionOwnHolder: (f: Fiche | null, sessionId: string) => { sessionId: string; toldAt?: number } | null;
+  notionFeatureSync: (f: Fiche | null, it: unknown) => 'late' | 'ok' | null;
   notionSharedCount: (features: unknown) => number;
   notionFeatureFacts: (f: Fiche, now: number) => string;
   followupView: (it: unknown, host: unknown) => { state: string; url?: string; title?: string; at?: number; error?: string } | null;
@@ -100,6 +101,13 @@ describe('fiche de fonctionnalité', () => {
     expect(page.notionOwnHolder(f1, 's1')).toMatchObject({ sessionId: 's1', last: 10 });
     expect(page.notionOwnHolder(f1, 's9')).toBeNull(); expect(page.notionOwnHolder(null, 's1')).toBeNull();
     expect(page.notionSharedCount(null)).toBe(0);
+  });
+  test('en retard quand une tâche de la session a changé après la fiche ; rien sans liste de tâches', () => {
+    const it = (...at: number[]) => ({ tasks: { items: at.map((a) => ({ at: a })) } });
+    expect(page.notionFeatureSync(f1, it(NOW - 300_000, NOW - 60_000))).toBe('late');
+    expect(page.notionFeatureSync(f1, it(NOW - 300_000))).toBe('ok');
+    expect(page.notionFeatureSync(f1, {})).toBeNull(); expect(page.notionFeatureSync(f1, { tasks: { items: [] } })).toBeNull();
+    expect(page.notionFeatureSync({ title: 'x' }, it(NOW))).toBeNull(); expect(page.notionFeatureSync(null, it(NOW))).toBeNull();
   });
   test('en une ligne : ticket, état, personnes, dernière modification', () => {
     expect(page.notionFeatureFacts(f1, NOW)).toBe('HD-111111 · En cours · Alex Martin · modifiée il y a 2 min');
