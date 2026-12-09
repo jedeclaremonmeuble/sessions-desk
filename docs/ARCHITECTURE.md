@@ -999,7 +999,9 @@ before the prompt recall (↑ ↓), the commands menu and the send (Enter); with
 stays a `textarea`; at its first draw once in the page it is wrapped in `.pwrap`, its text turns transparent and a
 layer behind it (`.phl`) draws the same text in colour. `promptMarks` (pure, `prompt-hl-page.test.ts`) gives the
 passages — command of the list, name being typed, unknown name, `!` line, `@` mention, address, backticks,
-keyword — and `promptParts` (pure) the pieces to draw. Font and padding are copied from the box (`fit`), so **no
+keyword — and `promptParts` (pure) the pieces to draw. `promptGhost` (pure) gives the grey text drawn after the
+end, only while the caret is there: the end of the command name Tab will complete (the highlighted line of the
+commands menu, where the box has one: `menu` in the context) and the arguments the command expects. Font and padding are copied from the box (`fit`), so **no
 rule of `.phl` may change the width of a letter** (no bold, no padding on a span), or the caret drifts from the
 text. The layer follows `box.value = …` itself (a `value` property on the element), since many places write the
 box without an event. The wrapper takes the box's place in its row: flex rules of the box go on `.pwrap`, and

@@ -9552,11 +9552,22 @@ function promptParts(value, marks) {
   if (at < v.length) out.push(['', v.slice(at)]);
   return out;
 }
+// Calcul PUR (testé) : le texte fantôme à montrer en gris après la fin de la saisie, '' s'il n'y en a pas. Pendant la
+// frappe d'un nom de commande : la fin du nom que Tab complétera (`sel`, la ligne surlignée du menu ; -1 : pas de
+// menu) et ses arguments attendus ; le nom complet tapé : ses arguments attendus ; plus rien dès qu'un argument est là.
+function promptGhost(value, commands, sel) {
+  const v = String(value || ''); if (/[\r\n]/.test(v)) return '';
+  const st = slashState(v, commands); if (!st || st.args) return '';
+  const pick = st.typing && sel >= 0 ? st.items[Math.min(sel, st.items.length - 1)] : null;
+  if (pick && pick.name !== st.token) return pick.name.startsWith(st.token) ? pick.name.slice(st.token.length) + (pick.args ? ' ' + pick.args : '') : '';
+  return st.cmd && st.cmd.args ? (/\s$/.test(v) ? '' : ' ') + st.cmd.args : '';
+}
 // La zone reste un textarea (correcteur, annulation, dictée, collage : rien ne change) ; son texte devient transparent
 // et une couche placée derrière elle redessine le même texte, coloré. Les couleurs ne changent ni la graisse ni la
 // largeur des lettres : les deux textes se superposent au pixel. La zone est enveloppée (.pwrap) à son premier dessin
 // une fois dans la page ; `ctx()` est celui du menu des commandes — ou rend { commands }, la liste elle-même, là où
-// elle ne vient pas d'une session (formulaire « Nouvelle session »).
+// elle ne vient pas d'une session (formulaire « Nouvelle session »). `menu` : la zone a le menu des commandes, Tab y
+// complète le nom surligné — le texte fantôme le montre.
 const HL_COPY = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing', 'tabSize', 'paddingTop', 'paddingBottom', 'paddingLeft'];
 const taValue = typeof HTMLTextAreaElement === 'function' ? Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value') : null;
 function hlAttach(ta, ctx) {
@@ -9575,17 +9586,20 @@ function hlAttach(ta, ctx) {
   };
   const draw = () => {
     if (!wrap) { if (!ta.isConnected) return; mount(); }
-    const c = ctx(), list = c.commands || knownCommands(c.pid), text = taValue.get.call(ta), sig = list.length + '\n' + text;
+    const c = ctx(), list = c.commands || knownCommands(c.pid), text = taValue.get.call(ta);
+    // Fantôme : seulement curseur en fin de texte, zone active — ailleurs il se lirait comme du texte tapé.
+    const end = document.activeElement === ta && ta.selectionStart === text.length && ta.selectionEnd === text.length;
+    const ghost = end ? promptGhost(text, list, c.menu && slashShut !== text ? slashSel : -1) : '', sig = list.length + '\n' + ghost + '\n' + text;
     if (sig !== shown) {
       shown = sig;
-      back.replaceChildren(...promptParts(text, promptMarks(text, list)).map(([k, t]) => k ? el('span', k, t) : document.createTextNode(t)), document.createTextNode('​'));
+      back.replaceChildren(...promptParts(text, promptMarks(text, list)).map(([k, t]) => k ? el('span', k, t) : document.createTextNode(t)), ghost ? el('span', 'ghost', ghost) : '', document.createTextNode('​'));
     }
     fit();
   };
   // Beaucoup d'endroits écrivent `zone.value = …` sans événement (brouillon repris, proposition, raccourci) : la
   // couche suit l'écriture elle-même plutôt que de compter sur chacun d'eux.
   Object.defineProperty(ta, 'value', { configurable: true, get() { return taValue.get.call(ta); }, set(x) { taValue.set.call(ta, x); draw(); } });
-  ta.addEventListener('input', draw); ta.addEventListener('focus', draw);
+  for (const ev of ['input', 'focus', 'blur', 'keyup', 'click']) ta.addEventListener(ev, draw);   // keyup, click : le curseur a pu quitter la fin
   ta.addEventListener('scroll', () => { back.scrollTop = ta.scrollTop; });
   requestAnimationFrame(draw);
   return draw;
@@ -9622,7 +9636,7 @@ function slashRender(inp, ctx) {
   return box.hidden ? null : { st, items };
 }
 function slashAttach(inp, ctx) {
-  const draw = hlAttach(inp, ctx);
+  const draw = hlAttach(inp, () => ({ ...ctx(), menu: true }));
   loadCommands(ctx().pid).then(draw);                     // liste lue : une commande tapée avant prend sa couleur
   inp.addEventListener('input', () => { if (slashShut !== inp.value) slashShut = null; slashRender(inp, ctx); });
   inp.addEventListener('blur', () => { const b = slashBox(inp); setTimeout(() => { if (document.activeElement !== inp) b.hidden = true; }, 150); });
@@ -9631,9 +9645,9 @@ function slashAttach(inp, ctx) {
     if (e.ctrlKey || e.metaKey || e.altKey || slashBox(inp).hidden) return;
     const open = slashRender(inp, ctx); if (!open) return;
     const pick = open.items[slashSel], stop = () => { e.preventDefault(); e.stopPropagation(); };
-    if (e.key === 'Escape') { stop(); slashShut = inp.value; slashRender(inp, ctx); }
+    if (e.key === 'Escape') { stop(); slashShut = inp.value; slashRender(inp, ctx); draw(); }
     else if (!open.items.length) return;
-    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { stop(); slashSel = (slashSel + (e.key === 'ArrowDown' ? 1 : open.items.length - 1)) % open.items.length; slashRender(inp, ctx); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { stop(); slashSel = (slashSel + (e.key === 'ArrowDown' ? 1 : open.items.length - 1)) % open.items.length; slashRender(inp, ctx); draw(); }
     else if (e.key === 'Tab' && !e.shiftKey && pick) { stop(); slashComplete(inp, pick); }
     // Entrée : complète tant que le nom tapé n'est pas exactement une commande (ou qu'une autre ligne est surlignée) ; sinon elle envoie.
     else if (e.key === 'Enter' && !e.shiftKey && pick && (!open.st.cmd || pick.name !== open.st.cmd.name)) { stop(); slashComplete(inp, pick); }
