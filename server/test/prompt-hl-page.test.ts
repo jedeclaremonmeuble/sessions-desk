@@ -11,7 +11,7 @@ function src(name: string, sig: string): string {
 }
 type Mark = { from: number; to: number; kind: string };
 type At = { from: number; to: number; q: string };
-const { promptMarks, promptParts, atState, atPick, promptGhost } = new Function(`${src('slashState', 'value, commands')}${src('promptMarks', 'value, commands')}${src('promptParts', 'value, marks')}${src('atState', 'value, caret')}${src('atPick', 'st, path')}${src('promptGhost', 'value, commands, sel')}
+const { promptMarks, promptParts, atState, atPick, promptGhost } = new Function(`${src('slashState', 'value, commands')}${src('promptMarks', 'value, commands')}${src('promptParts', 'value, marks')}${src('atState', 'value, caret')}${src('atPick', 'st, path')}${src('argState', 'rest, cmd')}${src('promptGhost', 'value, commands, sel')}
   return { promptMarks, promptParts, atState, atPick, promptGhost };`)() as { promptGhost: (v: string, c: unknown[], sel: number) => string; promptMarks: (v: string, c: unknown[]) => Mark[]; promptParts: (v: string, m: Mark[]) => [string, string][];
   atState: (v: string, caret: number) => At | null; atPick: (st: At, path: string) => { from: number; to: number; insert: string } };
 
@@ -55,6 +55,33 @@ describe('promptMarks', () => {
     const v = '/mcp `a @b` https://example.com/@c ultrathink @d/e', m = promptMarks(v, LIST);
     for (let i = 1; i < m.length; i++) expect(m[i]!.from).toBeGreaterThanOrEqual(m[i - 1]!.to);
     expect(seen(v).map(p => p[0])).toEqual(['cmd', 'code', 'url', 'kw', 'at']);
+  });
+});
+
+describe('premier argument d\'une commande (argState)', () => {
+  const A = [{ name: '/fast', args: '[on|off]', forms: [], choices: ['on', 'off'], closed: true }, { name: '/mcp', args: '', forms: [], choices: ['reconnect', 'enable', 'disable'], closed: false }, { name: '/model', args: '[nom]', forms: [] }];
+  const marks = (v: string): [string, string][] => promptParts(v, promptMarks(v, A)).filter(p => p[0]);
+  test('argument reconnu : coloré, sans casse', () => {
+    expect(marks('/fast on')).toEqual([['cmd', '/fast'], ['arg', 'on']]);
+    expect(marks('/mcp  Reconnect all')).toEqual([['cmd', '/mcp'], ['arg', 'Reconnect']]);
+  });
+  test('liste fermée : un autre argument est signalé, pas le début d\'un argument connu', () => {
+    expect(marks('/fast maybe')).toEqual([['cmd', '/fast'], ['argx', 'maybe']]);
+    expect(marks('/fast o')).toEqual([['cmd', '/fast']]);
+    expect(marks('/fast')).toEqual([['cmd', '/fast']]);
+  });
+  test('liste ouverte ou commande sans arguments connus : rien de signalé', () => {
+    expect(marks('/mcp status')).toEqual([['cmd', '/mcp']]);
+    expect(marks('/model opus')).toEqual([['cmd', '/model']]);
+  });
+  test('la suite du texte reste colorée après l\'argument', () => {
+    expect(marks('/mcp reconnect @a.ts')).toEqual([['cmd', '/mcp'], ['arg', 'reconnect'], ['at', '@a.ts']]);
+  });
+  test('texte fantôme : la fin du premier argument connu que le mot commence', () => {
+    expect(promptGhost('/fast o', A, 0)).toBe('n');
+    expect(promptGhost('/fast of', A, 0)).toBe('f');
+    expect(promptGhost('/mcp re', A, -1)).toBe('connect');
+    for (const v of ['/fast on', '/fast o ', '/fast x', '/fast o n', '/model o']) expect(promptGhost(v, A, 0)).toBe('');
   });
 });
 
