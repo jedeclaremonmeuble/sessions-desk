@@ -6718,7 +6718,7 @@ function renderWorktrees() {
 // ouvertes, ici et sur les autres postes, et les fermées récentes (« Fermées »). Filtres et tri retenus dans ce
 // navigateur (sd.hist).
 let histMode = false, histRes = null, histSeq = 0, histTimer = null, histTop = false;
-const HIST_DEFAULT = { q: '', sort: 'last', dir: 'desc', state: 'all', days: 0, repo: '', machine: '', tag: '', page: 1 };
+const HIST_DEFAULT = { q: '', sort: 'last', dir: 'desc', state: 'all', days: 0, repo: '', machine: '', tag: '', model: '', page: 1 };
 let histQ = (() => { try { return { ...HIST_DEFAULT, ...JSON.parse(localStorage.getItem('sd.hist') || '{}'), page: 1 }; } catch { return { ...HIST_DEFAULT }; } })();
 const HIST_PER_PAGE = 50;
 // Les sessions ouvertes que la page connaît (ici et sur les autres postes) : le serveur s'en sert pour le filtre
@@ -6734,7 +6734,7 @@ function histParams(h, open) {
   if (h.dir !== 'desc') p.set('dir', h.dir);
   if (h.state !== 'all') p.set('state', h.state);
   if (h.days) p.set('days', String(h.days));
-  for (const k of ['repo', 'machine', 'tag']) if (h[k]) p.set(k, h[k]);
+  for (const k of ['repo', 'machine', 'tag', 'model']) if (h[k]) p.set(k, h[k]);
   if (h.page > 1) p.set('page', String(h.page));
   if (h.state !== 'all' && open.length) p.set('open', open.join(','));
   return p.toString();
@@ -6755,15 +6755,16 @@ function histLocal(items, h, now) {
     if (!it || !it.sessionId || (it.kind !== 'open' && it.kind !== 'closed' && it.kind !== 'peer')) continue;
     const prs = Array.isArray(it.prs) && it.prs.length ? it.prs.map(p => ({ n: p.pr, url: p.url })) : it.pr && it.prUrl ? [{ n: it.pr, url: it.prUrl }] : [];
     rows.push({ sessionId: it.sessionId, machine: it.machine || '', title: it.title || '', cwd: it.cwd || '', repo: histRepo(it.cwd),
-      prs, tags: (it.tags || []).map(t => t.axis + ':' + tagSlug(t.v)), last: it.lastActivity || it.statusSince || 0, first: it.createdAt || 0, purged: false, open: it.kind !== 'closed' });
+      prs, tags: (it.tags || []).map(t => t.axis + ':' + tagSlug(t.v)), last: it.lastActivity || it.statusSince || 0, first: it.createdAt || 0, purged: false, open: it.kind !== 'closed', stats: null });
   }
   const words = norm(h.q).split(/\s+/).filter(w => w.length >= 2);
   const since = h.days ? now - h.days * 86400000 : 0;
   const base = rows.filter(r => (h.state === 'all' || (h.state === 'open') === r.open) && (!since || r.last >= since)
     && (!words.length || words.every(w => norm([r.title, r.cwd, r.tags.join(' '), r.prs.map(p => '#' + p.n).join(' ')].join(' ')).includes(w))));
-  const keep = (r, skip) => (skip === 'repo' || !h.repo || r.repo === h.repo) && (skip === 'machine' || !h.machine || r.machine === h.machine) && (skip === 'tags' || !h.tag || r.tags.includes(h.tag));
+  // Sans Typesense, aucune ligne n'a de relevé (modèle, tokens) : un filtre de modèle n'en garde aucune.
+  const keep = (r, skip) => (skip === 'repo' || !h.repo || r.repo === h.repo) && (skip === 'machine' || !h.machine || r.machine === h.machine) && (skip === 'tags' || !h.tag || r.tags.includes(h.tag)) && (!h.model || (r.stats && r.stats.model) === h.model);
   const count = (k, of) => { const m = new Map(); for (const r of base) if (keep(r, k)) for (const v of of(r)) if (v) m.set(v, (m.get(v) || 0) + 1); return [...m].map(([v, n]) => ({ v, n })).sort((a, b) => b.n - a.n || (a.v < b.v ? -1 : 1)); };
-  const facets = { repo: count('repo', r => [r.repo]), machine: count('machine', r => [r.machine]), tags: count('tags', r => r.tags) };
+  const facets = { repo: count('repo', r => [r.repo]), machine: count('machine', r => [r.machine]), tags: count('tags', r => r.tags), model: [] };
   const key = h.sort === 'first' ? 'first' : 'last', sign = h.dir === 'asc' ? 1 : -1;
   const found = base.filter(r => keep(r)).sort((a, b) => sign * (a[key] - b[key]) || b.last - a.last);
   const pages = Math.ceil(found.length / HIST_PER_PAGE);
@@ -6774,6 +6775,16 @@ function histTagLabel(t) {
   const i = String(t).indexOf(':'); if (i < 0) return String(t);
   const axis = t.slice(0, i), v = t.slice(i + 1);
   return axis === 'hd' ? v.toUpperCase() : axis + ' : ' + v;
+}
+// Un nombre de tokens, court : « 950 », « 12,3 k », « 4,56 M ». `sep` : le séparateur décimal de la page. PURE.
+function histNum(n, sep) {
+  const x = Math.max(0, Math.round(Number(n) || 0));
+  const s = x < 1000 ? String(x) : x < 1e6 ? (x / 1e3).toFixed(x < 1e4 ? 1 : 0) + ' k' : x < 1e9 ? (x / 1e6).toFixed(x < 1e7 ? 2 : 1) + ' M' : (x / 1e9).toFixed(2) + ' G';
+  return s.replace('.', sep || '.');
+}
+// Le nom d'un modèle, court : sans « claude- » ni la date de version (« claude-opus-4-5-20251101 » → « opus-4-5 »). PURE.
+function histModel(m) {
+  return String(m || '').replace(/^claude-/i, '').replace(/-\d{8}$/, '');
 }
 function histSave() { try { const { page, ...keep } = histQ; localStorage.setItem('sd.hist', JSON.stringify(keep)); } catch {} }
 function openHist() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); histMode = true; setPane(true);
@@ -6799,6 +6810,34 @@ function histEngine(r) {
     ' · without Typesense (' + why + '): open sessions and those closed in the last ' + ((closedData && closedData.days) || '?') + ' days');
 }
 function histDate(ms) { return ms ? new Date(ms).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' }) : ''; }
+// Les cellules du relevé d'une ligne : modèle, messages (et outils, compactions), tokens (et sortie), coût (et lignes
+// écrites). Le détail complet au survol. Pas encore relevé : des cellules vides, qui le disent au survol.
+function histStatCells(s) {
+  const sep = T(',', '.'), cell = (main, sub) => { const td = el('td', 'hnum'); td.append(el('div', null, main)); if (sub) td.append(el('div', 'hc', sub)); return td; };
+  if (!s) {
+    const out = [cell(''), cell(''), cell(''), cell('')];
+    for (const td of out) td.title = T('pas encore relevé : la passe d’indexation de son poste ne l’a pas encore lu', 'not counted yet: the indexing pass of its machine has not read it yet');
+    return out;
+  }
+  const full = n => Math.round(n).toLocaleString(LOCALE);
+  const money = s.usd === null ? '' : s.usd.toLocaleString(LOCALE, { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const title = [
+    'Tokens : ' + full(s.tokens) + T(' — entrée ', ' — input ') + full(s.tin) + T(', cache écrit ', ', cache write ') + full(s.tcw) + T(', cache lu ', ', cache read ') + full(s.tcr) + T(', sortie ', ', output ') + full(s.tout),
+    s.model ? T('Modèle principal : ', 'Main model: ') + s.model : '',
+    plural(s.msgs, T('message', 'message'), T('messages', 'messages')) + T(' de la personne · ', ' from the person · ') + plural(s.tools, T('appel d’outil', 'tool call'), T('appels d’outil', 'tool calls')) + ' · ' + plural(s.compacts, 'compaction', 'compactions'),
+    s.usd === null ? T('Aucun coût noté par Claude Code', 'No cost noted by Claude Code')
+      : T('Coût noté par Claude Code (tarif de l’API) : ', 'Cost noted by Claude Code (API prices): ') + money + T(' · temps dans l’API ', ' · time in the API ') + ago(s.apims) + T(' · lignes ', ' · lines ') + '+' + full(s.added) + ' −' + full(s.removed),
+    T('Session elle-même, sans ses sous-agents.', 'The session itself, without its subagents.'),
+  ].filter(Boolean).join('\n');
+  const out = [
+    cell(histModel(s.model)),
+    cell(full(s.msgs), plural(s.tools, T('outil', 'tool'), T('outils', 'tools')) + (s.compacts ? ' · ' + s.compacts + ' ⟲' : '')),
+    cell(histNum(s.tokens, sep), T('sortie ', 'out ') + histNum(s.tout, sep)),
+    cell(money, s.usd === null || !(s.added || s.removed) ? '' : '+' + histNum(s.added, sep) + ' −' + histNum(s.removed, sep)),
+  ];
+  for (const td of out) td.title = title;
+  return out;
+}
 function renderHist() {
   const main = $('main'), r = histRes, h = histQ; const first = detailKey !== '__hist__'; detailKey = '__hist__';
   // La zone de recherche garde la main pendant la frappe : l'écran est redessiné autour d'elle, pas à sa place.
@@ -6829,6 +6868,7 @@ function renderHist() {
   const self = r && r.self;
   if ((fc.machine || []).length > 1 || h.machine) bar.append(facet(T('Poste', 'Machine'), T('Tous les postes', 'Every machine'), 'machine', fc.machine, v => !v || v === self ? T('ce poste', 'this machine') : v));
   bar.append(facet('Tag', T('Tous les tags', 'Every tag'), 'tag', fc.tags, histTagLabel));
+  if ((fc.model || []).length || h.model) bar.append(facet(T('Modèle', 'Model'), T('Tous les modèles', 'Every model'), 'model', fc.model, histModel));
   if (JSON.stringify({ ...h, page: 1, sort: 'last', dir: 'desc' }) !== JSON.stringify({ ...HIST_DEFAULT, sort: 'last', dir: 'desc' })) {
     const b = el('button', null, T('Effacer les filtres', 'Clear filters')); b.type = 'button'; b.onclick = () => { histQ = { ...HIST_DEFAULT, sort: histQ.sort === 'match' ? 'last' : histQ.sort, dir: histQ.dir }; histSave(); loadHist(); };
     bar.append(b);
@@ -6848,6 +6888,10 @@ function renderHist() {
       th.append(b); th.setAttribute('aria-sort', h.sort === sortKey ? (sortKey === 'match' || h.dir === 'desc' ? 'descending' : 'ascending') : 'none'); return th;
     };
     head.append(col('', null, 'hdot'), col(T('Session', 'Session') + (h.q ? T(' · pertinence', ' · relevance') : ''), h.q ? 'match' : null), col(T('Dépôt', 'Repository')), col(T('Tickets et tags', 'Tickets and tags')), col('PR'));
+    // Le relevé de la session (tokens, échanges, coût) : servi par Typesense, une fois que la passe d'indexation de
+    // son poste l'a fait (server/src/session-stats.ts).
+    const stats = r.rows.some(x => x.stats) || ['tokens', 'usd', 'msgs'].includes(h.sort);
+    if (stats) head.append(col(T('Modèle', 'Model'), null, 'hnum'), col(T('Messages', 'Messages'), 'msgs', 'hnum'), col('Tokens', 'tokens', 'hnum'), col(T('Coût', 'Cost'), 'usd', 'hnum'));
     const machines = r.rows.some(x => x.machine);
     if (machines) head.append(col(T('Poste', 'Machine')));
     head.append(col(T('Créée', 'Created'), 'first'), col(T('Dernière activité', 'Last activity'), 'last'));
@@ -6884,6 +6928,7 @@ function renderHist() {
       const prs = el('td', 'hprs');
       for (const p of x.prs.slice(-3)) { const a = el('a', null, '#' + p.n); a.href = p.url; a.target = '_blank'; a.rel = 'noopener'; a.onclick = e => e.stopPropagation(); prs.append(a, ' '); }
       tr.append(dot, name, repo, tags, prs);
+      if (stats) tr.append(...histStatCells(x.stats));
       if (machines) tr.append(el('td', 'hmach', x.machine || T('ce poste', 'this machine')));
       const when = (ms) => { const td = el('td', 'hwhen', histDate(ms)); if (ms) td.title = T('il y a ', '') + ago(now - ms) + T('', ' ago'); return td; };
       tr.append(when(x.first), when(x.last));

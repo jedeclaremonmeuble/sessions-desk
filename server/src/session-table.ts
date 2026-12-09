@@ -2,7 +2,7 @@
 //
 // Les fiches de session que le module « search » pousse vers Typesense (collection SESSIONS, search-remote.ts) tiennent
 // toutes les sessions de tous les postes, ouvertes ou fermées, depuis toujours. Typesense les filtre (texte, dépôt,
-// poste, tag, période, ouvertes ou fermées), les trie (dernière activité, création, pertinence), les compte par valeur
+// poste, tag, période, ouvertes ou fermées), les trie (dernière activité, création, pertinence, tokens, coût, messages), les compte par valeur
 // (facettes) et les découpe en pages.
 //
 // Sans Typesense (module éteint, serveur injoignable, clé refusée), la réponse le dit (`fallback`) sans lignes : la
@@ -13,7 +13,9 @@
 import type { SearchModule, RemoteSearch } from './search-remote.ts';
 import { plain, SESSIONS } from './search-remote.ts';
 
-export type TableSort = 'last' | 'first' | 'match';
+export type TableSort = 'last' | 'first' | 'match' | 'tokens' | 'usd' | 'msgs';
+/** Tris sur un champ du relevé de la session (session-stats.ts). */
+const STAT_SORTS: readonly TableSort[] = ['tokens', 'usd', 'msgs'];
 export interface TableQuery {
   /** Mots cherchés dans le titre, le résumé, les PR, les tags et le dossier. '' : toutes. */
   q: string;
@@ -21,7 +23,7 @@ export interface TableQuery {
   state: 'all' | 'open' | 'closed';
   /** Dernière activité dans les N derniers jours ; 0 : sans limite. */
   days: number;
-  repo: string; machine: string; tag: string;
+  repo: string; machine: string; tag: string; model: string;
   page: number;
   /** Les sessions ouvertes, ici et sur les autres postes (identifiants). */
   open: string[];
@@ -36,7 +38,7 @@ export function tableQuery(p: URLSearchParams): TableQuery {
   const one = (k: string): string => { const v = (p.get(k) ?? '').trim(); return VALUE.test(v) ? v : ''; };
   const q = (p.get('q') ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
   const sortRaw = p.get('sort');
-  let sort: TableSort = sortRaw === 'first' || sortRaw === 'match' ? sortRaw : 'last';
+  let sort: TableSort = sortRaw === 'first' || sortRaw === 'match' || STAT_SORTS.includes(sortRaw as TableSort) ? sortRaw as TableSort : 'last';
   if (sort === 'match' && !q) sort = 'last';
   const state = p.get('state') === 'open' || p.get('state') === 'closed' ? p.get('state') as 'open' | 'closed' : 'all';
   const days = Math.trunc(Number(p.get('days')));
@@ -45,7 +47,7 @@ export function tableQuery(p: URLSearchParams): TableQuery {
   return {
     q, sort, dir: p.get('dir') === 'asc' ? 'asc' : 'desc', state,
     days: Number.isFinite(days) && days > 0 ? Math.min(days, 3650) : 0,
-    repo: one('repo'), machine: one('machine'), tag: one('tag'),
+    repo: one('repo'), machine: one('machine'), tag: one('tag'), model: one('model'),
     page: Number.isFinite(page) && page > 1 ? Math.min(page, 1000) : 1,
     open,
   };
@@ -62,6 +64,7 @@ export function tableSearch(t: TableQuery, now: number): Record<string, unknown>
   if (t.repo) parts.push(`repo:=${fv(t.repo)}`);
   if (t.machine) parts.push(`machine:=${fv(t.machine)}`);
   if (t.tag) parts.push(`tags:=${fv(t.tag)}`);
+  if (t.model) parts.push(`model:=${fv(t.model)}`);
   if (t.days) parts.push(`last:>=${Math.round(now - t.days * 86400000)}`);
   if (t.state !== 'all' && t.open.length) parts.push(`session:${t.state === 'open' ? '=' : '!='}[${t.open.map(fv).join(',')}]`);
   return {
@@ -71,10 +74,10 @@ export function tableSearch(t: TableQuery, now: number): Record<string, unknown>
     // Tous les mots tapés sont exigés, sans faute dans les nombres : « 111111 » ne doit pas trouver « 111112 ».
     drop_tokens_threshold: 0, enable_typos_for_numerical_tokens: false,
     ...(parts.length ? { filter_by: parts.join(' && ') } : {}),
-    sort_by: t.sort === 'match' ? '_text_match(buckets: 10):desc,last:desc' : t.sort === 'first' ? `first:${t.dir},last:desc` : `last:${t.dir}`,
-    facet_by: 'repo,machine,tags', max_facet_values: 60,
+    sort_by: t.sort === 'match' ? '_text_match(buckets: 10):desc,last:desc' : t.sort === 'first' || STAT_SORTS.includes(t.sort) ? `${t.sort}:${t.dir},last:desc` : `last:${t.dir}`,
+    facet_by: 'repo,machine,tags,model', max_facet_values: 60,
     per_page: PER_PAGE, page: t.page,
-    include_fields: 'session,machine,repo,title,cwd,prs,tags,last,first,purged',
+    include_fields: 'session,machine,repo,title,cwd,prs,tags,last,first,purged,tokens,tin,tcw,tcr,tout,model,msgs,tools,compacts,usd,added,removed,apims',
     highlight_fields: 'none',
   };
 }
@@ -89,9 +92,17 @@ export interface TableRow {
   /** Dernière activité indexée et création (ms) ; 0 : inconnue. */
   last: number; first: number;
   purged: boolean;
+  /** Relevé de la session (session-stats.ts) ; null : pas encore relevé. */
+  stats: RowStats | null;
+}
+export interface RowStats {
+  tokens: number; tin: number; tcw: number; tcr: number; tout: number; model: string;
+  msgs: number; tools: number; compacts: number;
+  /** Coût noté par Claude Code (USD) ; null : la session n'en a pas noté. */
+  usd: number | null; added: number; removed: number; apims: number;
 }
 export interface Facet { v: string; n: number }
-export interface TableResult { rows: TableRow[]; found: number; pages: number; facets: { repo: Facet[]; machine: Facet[]; tags: Facet[] } }
+export interface TableResult { rows: TableRow[]; found: number; pages: number; facets: { repo: Facet[]; machine: Facet[]; tags: Facet[]; model: Facet[] } }
 
 /** La réponse de Typesense → les lignes du tableau, le total, les valeurs de chaque filtre et leur compte. `self` :
  *  le nom de ce poste dans l'index, rendu '' sur les lignes. PURE. */
@@ -108,11 +119,16 @@ export function readTable(body: unknown, self: string): TableResult {
       prs: (Array.isArray(d.prs) ? d.prs : []).map((p) => /^#(\d+) (\S+)/.exec(str(p))).filter((m): m is RegExpExecArray => !!m).map((m) => ({ n: Number(m[1]), url: m[2]! })),
       tags: (Array.isArray(d.tags) ? d.tags : []).map(str).filter(Boolean),
       last: num(d.last), first: num(d.first), purged: d.purged === true,
+      stats: typeof d.tokens === 'number' ? {
+        tokens: num(d.tokens), tin: num(d.tin), tcw: num(d.tcw), tcr: num(d.tcr), tout: num(d.tout), model: str(d.model),
+        msgs: num(d.msgs), tools: num(d.tools), compacts: num(d.compacts),
+        usd: typeof d.usd === 'number' && Number.isFinite(d.usd) && d.usd >= 0 ? d.usd : null, added: num(d.added), removed: num(d.removed), apims: num(d.apims),
+      } : null,
     });
   }
-  const facets: TableResult['facets'] = { repo: [], machine: [], tags: [] };
+  const facets: TableResult['facets'] = { repo: [], machine: [], tags: [], model: [] };
   for (const f of Array.isArray(b.facet_counts) ? b.facet_counts : []) {
-    const name = str(f?.field_name); if (name !== 'repo' && name !== 'machine' && name !== 'tags') continue;
+    const name = str(f?.field_name); if (name !== 'repo' && name !== 'machine' && name !== 'tags' && name !== 'model') continue;
     facets[name] = (Array.isArray(f.counts) ? f.counts : []).map((c) => ({ v: str(c?.value), n: num(c?.count) })).filter((c) => c.v && c.n);
   }
   const found = num(b.found) || rows.length;
@@ -125,7 +141,7 @@ export async function sessionTable(rs: RemoteSearch, mod: SearchModule | null, t
   const t0 = performance.now(), self = rs.machineOf(mod);
   const search = tableSearch(t, Date.now());
   const ms = (): number => Math.round(performance.now() - t0);
-  if (!search) return { engine: 'typesense', self, page: 1, rows: [], found: 0, pages: 0, facets: { repo: [], machine: [], tags: [] }, ms: ms() };
+  if (!search) return { engine: 'typesense', self, page: 1, rows: [], found: 0, pages: 0, facets: { repo: [], machine: [], tags: [], model: [] }, ms: ms() };
   const r = await rs.searchOne(mod, search);
   if ('why' in r) return { engine: 'local', fallback: r.why };
   return { engine: 'typesense', self, page: t.page, ...readTable(r.body, self), ...(rs.pushError ? { pushError: rs.pushError } : {}), ms: ms() };

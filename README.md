@@ -26,7 +26,7 @@ longer explanations.
 | **Status line** | The usage of the signed-in account, the machine's vitals and the signals (deployments, CI runs, sign-in of command-line tools, the installed Claude Code version with the sessions still running an older one) folded into one line that turns to colour past a threshold |
 | **Mosaic** (`g`) | Everything that waits for you as tiles, made for a second screen; a dialog is answered and a reply typed from the tile |
 | **Board** (`t`) | One card per pull request (or ticket, or session), in the most advanced column: to scope → in progress → in review → to merge → shipped |
-| **All sessions** (`a`) | Every session, open or closed, of every machine, in one table: sorted by creation or last activity, filtered by words, state, period, repository, machine and tag — through [Typesense](#search-through-typesense) when it runs |
+| **All sessions** (`a`) | Every session, open or closed, of every machine, in one table: model, messages, tokens and cost of each, sorted by creation, last activity, tokens, cost or messages, filtered by words, state, period, repository, machine, tag and model — through [Typesense](#search-through-typesense) when it runs |
 | **Memories** (`e`) | What Claude Code remembered, project by project, on this machine and on your other ones: every memory file in one table, most recently changed first, read in place |
 | **Worktrees** (`w`) | Every git worktree of your repositories: branch, uncommitted and unpushed work, pull request, session; delivered ones are removed from there, each checked again by the server |
 | **Machines** (`o`) | With [several machines](#several-machines): each one on a line — reachable or not, sessions by status, usage of the account signed in there, vitals, version, installed Claude Code version |
@@ -1705,6 +1705,15 @@ every machine, sorted by creation or last activity and filtered by state, period
 counted by Typesense. The date a session was created is the field `first` of its card; a collection created before
 that field existed receives it on the next push (an optional field is added to the collection as it is, nothing is
 pushed again but the cards).
+
+Each card also carries what the session consumed, counted by the indexing pass of its machine as it reads the
+transcript: tokens (input, cache write, cache read, output; a reply written over several lines counts once), the
+model that wrote the most, the person's messages, tool calls, compactions, and the cost, API time and lines added and
+removed that Claude Code notes in its last `cost-state` line (API prices, not a subscription's quota). The session
+itself only: its subagents have transcripts of their own. The table shows them in four columns (model, messages,
+tokens, cost; the full detail on hover), sorts on the last three and filters by model. Counting them came with a new
+index format: each machine reads its transcripts again once, over several passes, and a card shows empty cells until
+then.
 
 **Sessions whose transcript is gone.** Claude Code deletes old transcripts; a session found in Typesense whose
 transcript is no longer on its machine stays in the results, tagged "transcript purged": its passages are still

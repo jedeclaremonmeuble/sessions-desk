@@ -62,6 +62,15 @@ describe('ce qui part vers l\'index', () => {
     // Transcript purgé : la fiche le dit ; sinon le champ est absent.
     expect(sessionDoc('poste', 'abc', { title: null, cwd: null, repo: '', recap: null, prs: [], tags: null, last: 0, purged: true }, '')).toMatchObject({ title: '', recap: '', cwd: '', prs: [], tags: [], last: 0, purged: true });
   });
+  it('sessionDoc : le relevé de la session en champs de sa fiche ; sans coût noté, ni coût ni lignes', () => {
+    const base = { title: 'x', cwd: null, repo: '', recap: null, prs: [], tags: null, last: 1, purged: false };
+    const stats = { ti: 10, tw: 100, tr: 1000, to: 5.4, m: { 'claude-opus-4-5': 5, 'claude-haiku-4-5': 1 }, u: 3, tools: 7, c: 1, usd: 1.234, add: 12, del: 3, api: 60000, ids: ['m1'] };
+    expect(sessionDoc('poste', 'abc', { ...base, stats }, '')).toMatchObject({ tokens: 1115, tin: 10, tcw: 100, tcr: 1000, tout: 5, model: 'claude-opus-4-5', msgs: 3, tools: 7, compacts: 1, usd: 1.23, added: 12, removed: 3, apims: 60000 });
+    const none = sessionDoc('poste', 'abc', { ...base, stats: { ...stats, usd: -1, m: {} } }, '');
+    expect(none).toMatchObject({ tokens: 1115, msgs: 3 });
+    for (const k of ['usd', 'added', 'removed', 'apims', 'model']) expect(none).not.toHaveProperty(k);
+    expect(sessionDoc('poste', 'abc', { ...base, stats: null }, '')).not.toHaveProperty('tokens');
+  });
 });
 
 describe('champs ajoutés au schéma', () => {

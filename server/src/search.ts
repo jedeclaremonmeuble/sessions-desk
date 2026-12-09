@@ -10,6 +10,8 @@ import { setPhase } from './stall.ts';
 import { applyManual, cleanTags, ntfsSort } from './state.ts';
 import { absorbedOf, maybeAbsorbed } from './queued.ts';
 import { imatch, isRequestCopy, leaf, netTrim, nowMs, parent, readJson, setContent, stripBom } from './util.ts';
+import { applyAssistant, applyCost, mergeStats, newStats, readStats, type SessionStats } from './session-stats.ts';
+import { compactionOf, costOf } from './session-totals.ts';
 
 /** ConvertTo-SearchNorm */
 export function norm(s: string): string { return s.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC'); }
@@ -79,7 +81,7 @@ export function repoOf(cwd: string | null | undefined, slug?: string | null): st
 
 /** Ce qu'une session EST, pour sa fiche dans l'index distant : titre, dossier, dépôt, dernier résumé, pull requests,
  *  tags, dernière activité indexée. */
-export interface SessionCard { title: string | null; cwd: string | null; repo: string; recap: string | null; prs: { pr: number; url: string }[]; tags: { axis: string; v: string }[] | null; last: number; first?: number | null; purged: boolean }
+export interface SessionCard { title: string | null; cwd: string | null; repo: string; recap: string | null; prs: { pr: number; url: string }[]; tags: { axis: string; v: string }[] | null; last: number; first?: number | null; purged: boolean; stats?: SessionStats | null }
 
 /** Titre d'une session sans titre (lancée par un script, Claude Code ne lui en donne pas) : le rôle que dit le nom de
  *  son worktree (« auto-dev-hd-111111 » → « dev », « auto-analyse » → « analyse »), puis ses tickets. null s'il
@@ -96,9 +98,9 @@ export function autoTitle(cwd: string | null | undefined, tickets: string[]): st
 const ticketsOf = (tags: { axis: string; v: string }[] | null): string[] => (tags ?? []).filter((t) => t.axis === 'hd').map((t) => t.v);
 
 /** Format de l'index, noté par transcript dans le manifeste. À augmenter quand l'indexeur retient autre chose d'une
- *  même ligne (2 : les messages pris en cours de tour ; 3 : les commandes lancées et les fichiers écrits) : chaque
- *  poste relit alors ses transcripts, une fois. */
-export const INDEX_FORMAT = 3;
+ *  même ligne (2 : les messages pris en cours de tour ; 3 : les commandes lancées et les fichiers écrits ; 4 : le
+ *  relevé de la session, session-stats.ts) : chaque poste relit alors ses transcripts, une fois. */
+export const INDEX_FORMAT = 4;
 
 /** Outils dont l'appel dit ce que la session a FAIT : une commande lancée, un fichier écrit. Le résultat d'un outil
  *  n'est jamais indexé — c'est là que se trouvent les données lues, et le volume. */
@@ -135,6 +137,8 @@ export class Search {
   #paths: Record<string, string> = {};
   /** Par session, la somme des octets de transcript déjà indexés (manifeste) : elle change quand son .norm a pu changer. */
   #sigs: Record<string, number> = {};
+  /** Par session, son relevé (tokens, échanges…), tenu par la passe d'indexation dans le manifeste. */
+  #stats: Record<string, SessionStats> = {};
   #manAt = -1;
   #syncing: Promise<string[]> | null = null;
   indexing = false;
@@ -171,13 +175,15 @@ export class Search {
     const man = join(this.dir, 'manifest.json');
     let mt = 0; try { mt = (await stat(man)).mtimeMs; } catch { /* absent */ }
     if (!mt || mt === this.#manAt) return;
-    const p: Record<string, string> = {}; const g: Record<string, number> = {};
+    const p: Record<string, string> = {}; const g: Record<string, number> = {}; const st: Record<string, SessionStats> = {};
     try {
-      for (const [path, v] of Object.entries(JSON.parse(stripBom(await readFile(man, 'utf8'))) as Record<string, { id: string; offset?: unknown }>)) {
+      for (const [path, v] of Object.entries(JSON.parse(stripBom(await readFile(man, 'utf8'))) as Record<string, { id: string; offset?: unknown; v?: unknown; st?: unknown }>)) {
         p[v.id] = path; g[v.id] = (g[v.id] ?? 0) + (Number(v.offset) || 0);
+        const one = v.v === INDEX_FORMAT ? readStats(v.st) : null;
+        if (one) st[v.id] = st[v.id] ? mergeStats(st[v.id]!, one) : one;
       }
     } catch { /* illisible : comme vide */ }
-    this.#paths = p; this.#sigs = g; this.#manAt = mt;
+    this.#paths = p; this.#sigs = g; this.#stats = st; this.#manAt = mt;
   }
   /** Met la mémoire à jour avec le dossier de l'index, et rend les .norm présents (ordre NTFS). AUCUNE lecture
    *  synchrone, et aucun `stat` pour un fichier déjà en mémoire : une recherche en faisait un par fichier de l'index
@@ -386,7 +392,7 @@ export class Search {
       out.set(id, {
         title: title ?? autoTitle(meta.cwd, ticketsOf(tags)), cwd: meta.cwd, repo: repoOf(meta.cwd, meta.cwd ? this.d.repoSlug?.(meta.cwd) ?? null : null),
         recap: meta.recap ?? null, prs: meta.prs ?? [], tags, last: this.#cache.get(join(this.dir, id + '.norm'))?.at ?? 0, first: meta.createdAt ?? null,
-        purged: await this.#isGone(id),
+        purged: await this.#isGone(id), stats: this.#stats[id] ?? null,
       });
     }
     return out;
@@ -405,8 +411,14 @@ export class Search {
     const manFile = join(this.dir, 'manifest.json');
     // Un transcript indexé sous un autre format (INDEX_FORMAT) repart de l'octet 0 : son index est réécrit quand la
     // passe l'atteint, et reste lisible tel quel d'ici là. La reprise s'étale donc sur plusieurs passes sans rien perdre.
-    const man: Record<string, { id: string; offset: number; v?: number }> = {};
-    try { for (const [k, v] of Object.entries((readJson(manFile) ?? {}) as Record<string, { id: string; offset: number; v?: unknown }>)) man[k] = v.v === INDEX_FORMAT ? { id: v.id, offset: Number(v.offset) || 0, v: INDEX_FORMAT } : { id: v.id, offset: 0 }; } catch { /* idem */ }
+    // Le relevé de la session (st) suit l'octet lu : il repart de zéro avec lui.
+    const man: Record<string, { id: string; offset: number; v?: number; st?: SessionStats }> = {};
+    try {
+      for (const [k, v] of Object.entries((readJson(manFile) ?? {}) as Record<string, { id: string; offset: number; v?: unknown; st?: unknown }>)) {
+        const st = v.v === INDEX_FORMAT ? readStats(v.st) : null;
+        man[k] = v.v === INDEX_FORMAT ? { id: v.id, offset: Number(v.offset) || 0, v: INDEX_FORMAT, ...(st ? { st } : {}) } : { id: v.id, offset: 0 };
+      }
+    } catch { /* idem */ }
     const deadline = nowMs() + 5 * 60000;
     const save = (): void => { setContent(manFile + '.tmp', JSON.stringify(man)); renameSync(manFile + '.tmp', manFile); };
     const files: { path: string; size: number; mtime: number; id: string }[] = [];
@@ -436,28 +448,38 @@ export class Search {
       const last = buf.lastIndexOf(10, got - 1);
       if (last < 0) continue;
       const o: string[] = []; const nn: string[] = []; const written = new Set<string>();
+      const st = off > 0 && e?.st ? e.st : newStats();
       for (const l of buf.toString('utf8', 0, last + 1).split('\n')) {
-        if (l.length < 20 || isRequestCopy(l) || l.includes('"isSidechain":true') || l.includes('"isMeta":true')) continue;
+        if (l.length < 20 || isRequestCopy(l) || l.includes('"isSidechain":true')) continue;
+        // Relevé : le coût noté par Claude Code et les compactions, lignes qui ne sont ni « user » ni « assistant ».
+        if (l.startsWith('{"type":"cost-state"')) { const c = costOf(l); if (c) applyCost(st, c); continue; }
+        if (l.includes('"subtype":"compact_boundary"') && compactionOf(l)) { st.c++; continue; }
+        if (l.includes('"isMeta":true')) continue;
         const taken = maybeAbsorbed(l);   // message pris en cours de tour : pas de ligne « user », une pièce
         if (!taken && !(l.includes('"type":"user"') || l.includes('"type":"assistant"'))) continue;
         try {
           if (taken) {
             const a = absorbedOf(JSON.parse(l));
-            if (a && a.kind === 'human') for (const x of a.texts) { const t = netTrim(x.replace(/\s+/g, ' ')); if (t.length >= 2) { o.push(`${a.at ?? ''}\tuser\t${t}`); nn.push(norm(t)); } }
+            let said = false;
+            if (a && a.kind === 'human') for (const x of a.texts) { const t = netTrim(x.replace(/\s+/g, ' ')); if (t.length >= 2) { o.push(`${a.at ?? ''}\tuser\t${t}`); nn.push(norm(t)); said = true; } }
+            if (said) st.u++;
             continue;
           }
           const root = JSON.parse(l) as { type?: unknown; timestamp?: unknown; message?: { content?: unknown } };
           const role = root.type;
           if (role !== 'user' && role !== 'assistant') continue;
+          if (role === 'assistant') applyAssistant(st, root.message);
           const ts = typeof root.timestamp === 'string' ? root.timestamp : '';
           const c = root.message!.content;
           const parts = typeof c === 'string' ? [c] : (c as { type?: unknown; text?: unknown }[]).filter((b) => b && b.type === 'text').map((b) => b.text as string);
+          let said = false;
           for (let t of parts) {
             if (!t) continue;
             t = netTrim(t.replace(/\s+/g, ' '));
             if (t.length < 2 || /^(<local-command|<system-reminder|<command-name>|Caveat:|\[Request interrupted)/i.test(t)) continue;
-            o.push(`${ts}\t${role}\t${t}`); nn.push(norm(t));
+            o.push(`${ts}\t${role}\t${t}`); nn.push(norm(t)); said = true;
           }
+          if (said && role === 'user') st.u++;
           if (role === 'assistant') for (const t of toolLines(c, written)) { o.push(`${ts}\ttool\t${t}`); nn.push(norm(t)); }
         } catch { /* ligne cassée */ }
       }
@@ -466,7 +488,7 @@ export class Search {
       if (off === 0) { writeFileSync(txt, lines(o), 'utf8'); writeFileSync(nrm, lines(nn), 'utf8'); }
       else if (o.length) { appendFileSync(txt, lines(o), 'utf8'); appendFileSync(nrm, lines(nn), 'utf8'); }
       this.#cache.delete(nrm);   // relu par la prochaine recherche (sync), sans attendre le manifeste
-      man[f.path] = { id: f.id, offset: off + last + 1, v: INDEX_FORMAT };
+      man[f.path] = { id: f.id, offset: off + last + 1, v: INDEX_FORMAT, st };
       if (++n % 100 === 0) save();
       // Ne pas monopoliser la boucle d'événements : la main est rendue tous les 20 fichiers, et dès 4 Mo lus (une
       // reprise de format relit des transcripts entiers).

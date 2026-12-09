@@ -23,6 +23,7 @@ import type { Search, SessionCard } from './search.ts';
 import { FIND_TOKEN, norm, repoOf, TAG_TOKEN, tagSlug, splitN } from './search.ts';
 export { repoOf };
 import { nowMs, stripBom } from './util.ts';
+import { mainModel } from './session-stats.ts';
 
 export interface SearchModule {
   /** Adresse du serveur Typesense (« http://127.0.0.1:8108 »), sans barre finale. */
@@ -84,6 +85,22 @@ export const SESSIONS_SCHEMA = {
     { name: 'first', type: 'int64', optional: true },
     // Le transcript de la session n'existe plus sur son poste : trouvable, plus reprenable. Absent tant que rien ne le dit.
     { name: 'purged', type: 'bool', optional: true },
+    // Le relevé de la session (session-stats.ts) : tokens (total, puis entrée, cache écrit, cache lu, sortie), modèle
+    // principal, messages de la personne, appels d'outil, compactions, coût noté par Claude Code (USD, tarif de l'API),
+    // lignes ajoutées et retirées, temps passé dans l'API (ms). Absent tant que la passe d'indexation ne l'a pas fait.
+    { name: 'tokens', type: 'int64', optional: true },
+    { name: 'tin', type: 'int64', optional: true },
+    { name: 'tcw', type: 'int64', optional: true },
+    { name: 'tcr', type: 'int64', optional: true },
+    { name: 'tout', type: 'int64', optional: true },
+    { name: 'model', type: 'string', facet: true, optional: true },
+    { name: 'msgs', type: 'int32', optional: true },
+    { name: 'tools', type: 'int32', optional: true },
+    { name: 'compacts', type: 'int32', optional: true },
+    { name: 'usd', type: 'float', optional: true },
+    { name: 'added', type: 'int32', optional: true },
+    { name: 'removed', type: 'int32', optional: true },
+    { name: 'apims', type: 'int64', optional: true },
   ],
   default_sorting_field: 'last',
   token_separators: [...SEPARATORS],
@@ -91,7 +108,9 @@ export const SESSIONS_SCHEMA = {
 const RETIRED = ['sd_messages_v1'];
 
 export interface Doc { id: string; session: string; machine: string; role: string; repo: string; at: number; n: number; text: string }
-export interface SessionDoc { id: string; session: string; machine: string; repo: string; title: string; recap: string; cwd: string; prs: string[]; tags: string[]; last: number; first?: number; purged?: boolean }
+export interface SessionDoc { id: string; session: string; machine: string; repo: string; title: string; recap: string; cwd: string; prs: string[]; tags: string[]; last: number; first?: number; purged?: boolean;
+  tokens?: number; tin?: number; tcw?: number; tcr?: number; tout?: number; model?: string; msgs?: number; tools?: number; compacts?: number;
+  usd?: number; added?: number; removed?: number; apims?: number }
 
 /** Formes courantes de jetons et de clés, remplacées avant l'envoi. Ce filtre réduit le risque, il ne le supprime pas. */
 const SECRETS: RegExp[] = [
@@ -147,6 +166,21 @@ export function sessionDoc(machine: string, session: string, c: SessionCard, rep
     last: Math.round(c.last) || 0,
     ...(c.first && c.first > 0 ? { first: Math.round(c.first) } : {}),
     ...(c.purged ? { purged: true } : {}),
+    ...statsFields(c.stats),
+  };
+}
+
+/** Le relevé d'une session en champs de sa fiche ; rien tant qu'il n'y en a pas. Entiers bornés à ce que le schéma
+ *  accepte (int32). PURE. */
+function statsFields(s: SessionCard['stats']): Partial<SessionDoc> {
+  if (!s) return {};
+  const i32 = (n: number): number => Math.min(Math.round(n), 2147483647);
+  const model = mainModel(s);
+  return {
+    tokens: Math.round(s.ti + s.tw + s.tr + s.to), tin: Math.round(s.ti), tcw: Math.round(s.tw), tcr: Math.round(s.tr), tout: Math.round(s.to),
+    ...(model ? { model: model.slice(0, 80) } : {}),
+    msgs: i32(s.u), tools: i32(s.tools), compacts: i32(s.c),
+    ...(s.usd >= 0 ? { usd: Math.round(s.usd * 100) / 100, added: i32(s.add), removed: i32(s.del), apims: Math.round(s.api) } : {}),
   };
 }
 
