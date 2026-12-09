@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Search } from '../src/search.ts';
-import { COLLECTION, dateOf, docsOf, findFilters, marksOf, mergeHits, parseSearch, plain, readCards, readGroups, readInfos, redact, REDACTED, RemoteSearch, repoOf, searchBody, sessionDoc, SESSIONS, TEXT_MAX, type Doc, type SearchModule, type SessionDoc } from '../src/search-remote.ts';
+import { COLLECTION, dateOf, missingFields, SESSIONS_SCHEMA, docsOf, findFilters, marksOf, mergeHits, parseSearch, plain, readCards, readGroups, readInfos, redact, REDACTED, RemoteSearch, repoOf, searchBody, sessionDoc, SESSIONS, TEXT_MAX, type Doc, type SearchModule, type SessionDoc } from '../src/search-remote.ts';
 import { parseModules } from '../src/modules.ts';
 import type { Dashboard } from '../src/state.ts';
 
@@ -61,6 +61,15 @@ describe('ce qui part vers l\'index', () => {
     expect(doc).toEqual({ id: 'poste.abc', session: 'abc', machine: 'poste', repo: 'depot', title: 'Export des factures', recap: `résumé avec ${REDACTED}`, cwd: 'C:/code/depot', prs: ['#42 https://github.com/exemple/depot/pull/42'], tags: ['domaine:tickets-vues', 'hd:hd-111111'], last: 1235 });
     // Transcript purgé : la fiche le dit ; sinon le champ est absent.
     expect(sessionDoc('poste', 'abc', { title: null, cwd: null, repo: '', recap: null, prs: [], tags: null, last: 0, purged: true }, '')).toMatchObject({ title: '', recap: '', cwd: '', prs: [], tags: [], last: 0, purged: true });
+  });
+});
+
+describe('champs ajoutés au schéma', () => {
+  it('missingFields : les champs facultatifs absents de la collection ; sans liste de champs, rien', () => {
+    const schema = [{ name: 'a', type: 'string' }, { name: 'b', type: 'int64', optional: true }, { name: 'c', type: 'bool', optional: true }];
+    expect(missingFields(schema, [{ name: 'a' }, { name: 'c' }])).toEqual([{ name: 'b', type: 'int64', optional: true }]);
+    expect(missingFields(schema, [{ name: 'b' }, { name: 'c' }])).toEqual([]);
+    expect(missingFields(schema, undefined)).toEqual([]);
   });
 });
 
@@ -138,9 +147,9 @@ describe('ce qui est demandé et rendu', () => {
 });
 
 // ── faux Typesense : les deux collections, l'import, le retrait par filtre, une recherche par sous-chaîne ──
-interface Fake { server: Server; url: string; docs: Map<string, Doc>; cards: Map<string, SessionDoc>; created: Record<string, number>; calls: string[]; key: string; fail: number; asked: Record<string, unknown>[] }
+interface Fake { server: Server; url: string; docs: Map<string, Doc>; cards: Map<string, SessionDoc>; created: Record<string, number>; calls: string[]; key: string; fail: number; asked: Record<string, unknown>[]; fields: Record<string, string[]>; patched: unknown[] }
 async function fakeTypesense(): Promise<Fake> {
-  const f: Fake = { server: null as never, url: '', docs: new Map(), cards: new Map(), created: {}, calls: [], key: 'cle-de-test', fail: 0, asked: [] };
+  const f: Fake = { server: null as never, url: '', docs: new Map(), cards: new Map(), created: {}, calls: [], key: 'cle-de-test', fail: 0, asked: [], fields: {}, patched: [] };
   f.server = createServer((req, res) => {
     const u = new URL(req.url ?? '/', 'http://x'); let body = '';
     req.on('data', (c) => { body += c; }).on('end', () => {
@@ -165,7 +174,8 @@ async function fakeTypesense(): Promise<Fake> {
       const [, name, rest] = one as unknown as [string, string, string | undefined];
       if (req.method === 'DELETE' && !rest) { const had = name in f.created; delete f.created[name]; return send(had ? 200 : 404, {}); }
       if (!(name in f.created)) return send(404, {});
-      if (req.method === 'GET' && !rest) return send(200, { created_at: f.created[name] });
+      if (req.method === 'GET' && !rest) return send(200, { created_at: f.created[name], ...(f.fields[name] ? { fields: f.fields[name]!.map((n) => ({ name: n })) } : {}) });
+      if (req.method === 'PATCH' && !rest) { f.patched.push(JSON.parse(body)); return send(200, {}); }
       if (req.method === 'POST' && rest === '/documents/import') {
         const out = body.split('\n').map((l) => { const d = JSON.parse(l) as Doc & SessionDoc; if (name === SESSIONS) f.cards.set(d.id, d); else f.docs.set(d.id, d); return '{"success":true}'; });
         return send(200, out.join('\n'));
@@ -223,6 +233,17 @@ describe('envoi et recherche contre un serveur', () => {
     appendFileSync(join(dir, 'a.txt'), ' enfin\r\n'); manifest({ a: 30 });
     expect(await r.push(mod)).toBe(1);
     expect(fake.docs.get('poste.a.3')!.text).toBe('ligne sans fin enfin');
+  });
+
+  it('une collection de fiches qui n\'a pas un champ facultatif ajouté depuis le reçoit, sans être recréée', async () => {
+    fake.created[COLLECTION] = 111; fake.created[SESSIONS] = 222;
+    fake.fields[SESSIONS] = SESSIONS_SCHEMA.fields.filter((x) => x.name !== 'first').map((x) => x.name);
+    said('a', 'premier message'); manifest({ a: 10 });
+    metas.set('a', { ...metas.get('a')!, createdAt: 1700000000000 });
+    await remote().push(mod);
+    expect(fake.patched).toEqual([{ fields: [{ name: 'first', type: 'int64', optional: true }] }]);
+    expect(fake.calls).not.toContain('POST /collections');
+    expect(fake.cards.get('poste.a')!.first).toBe(1700000000000);
   });
 
   it('la fiche d\'une session part avec ses messages, et repart quand elle change', async () => {

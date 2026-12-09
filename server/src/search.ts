@@ -79,7 +79,7 @@ export function repoOf(cwd: string | null | undefined, slug?: string | null): st
 
 /** Ce qu'une session EST, pour sa fiche dans l'index distant : titre, dossier, dépôt, dernier résumé, pull requests,
  *  tags, dernière activité indexée. */
-export interface SessionCard { title: string | null; cwd: string | null; repo: string; recap: string | null; prs: { pr: number; url: string }[]; tags: { axis: string; v: string }[] | null; last: number; purged: boolean }
+export interface SessionCard { title: string | null; cwd: string | null; repo: string; recap: string | null; prs: { pr: number; url: string }[]; tags: { axis: string; v: string }[] | null; last: number; first?: number | null; purged: boolean }
 
 /** Titre d'une session sans titre (lancée par un script, Claude Code ne lui en donne pas) : le rôle que dit le nom de
  *  son worktree (« auto-dev-hd-111111 » → « dev », « auto-analyse » → « analyse »), puis ses tickets. null s'il
@@ -385,7 +385,7 @@ export class Search {
       const title = meta.customTitle ?? meta.title ?? null, tags = this.#tagsOf(id);
       out.set(id, {
         title: title ?? autoTitle(meta.cwd, ticketsOf(tags)), cwd: meta.cwd, repo: repoOf(meta.cwd, meta.cwd ? this.d.repoSlug?.(meta.cwd) ?? null : null),
-        recap: meta.recap ?? null, prs: meta.prs ?? [], tags, last: this.#cache.get(join(this.dir, id + '.norm'))?.at ?? 0,
+        recap: meta.recap ?? null, prs: meta.prs ?? [], tags, last: this.#cache.get(join(this.dir, id + '.norm'))?.at ?? 0, first: meta.createdAt ?? null,
         purged: await this.#isGone(id),
       });
     }
