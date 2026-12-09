@@ -2069,13 +2069,16 @@ the JSON it prints — an object, or the list alone:
   { "name": "br-my-branch", "branch": "feat/my-branch", "slot": "3", "owner": "alex",
     "createdAt": "2026-11-20T13:27:41Z", "updatedAt": "2026-11-21T08:02:00Z", "expiresAt": "2026-11-25T13:52:12Z",
     "links": [ { "label": "app", "url": "https://app-3.example.com" } ],
-    "info": [ { "label": "Database", "value": "clone of 20/11" } ] }
+    "info": [ { "label": "Database", "value": "clone of 20/11" } ],
+    "pr": { "state": "MERGED", "number": 12, "url": "https://example.com/pull/12", "at": "2026-11-21T09:00:00Z" } }
 ] }
 ```
 
 Only `name` is required. `branch` is what ties an environment to a session: it is shown in the sheet of the open
 sessions whose worktree is on that branch (🧪, under the git line), with its expiry in orange under 24 hours and in
-red once passed. Times are ISO dates or epoch seconds; `links` keeps http(s) addresses only; `info` is free pairs.
+red once passed. Times are ISO dates or epoch seconds; `links` keeps http(s) addresses only; `info` is free pairs;
+`pr` is the pull request of the branch if your command knows it (`state`: `OPEN`, `MERGED` or `CLOSED`; the rest
+is optional).
 A command that fails or prints something else leaves the last reading in place, flagged. The server knows nothing
 about where the environments live: the command is yours (a script around your cluster or cloud command line).
 
@@ -2084,8 +2087,10 @@ your hosting offers (`slots`, beside the list), the screen shows one line per sl
 the signals line reads "9/10" — orange when one slot is left, red when none is — and the server notifies once when
 the last slot gets taken (kind `environment`, for the `events` and `push` modules too). Each line names the open
 sessions of this machine that work on the environment's branch or declare it, the state of the pull request of that
-branch when a session carries it, and what suggests the environment could go: expiry passed, pull request merged or
-closed, no open session on it. The server also keeps how many environments each reading counted (14 days): the
+branch (the one a session of this machine carries, else the one the output gives in `pr`), and what suggests the environment could go: expiry passed, pull request merged or
+closed, no open session on it. A taken slot is counted once: an environment with no slot, outside the range, or on
+a slot another one already holds (one being taken down while the next is set up) is listed after the slots and
+never makes the count exceed them. The server also keeps how many slots each reading counted taken (14 days): the
 screen says how long every slot was taken over the last 7 days and the peak, which is what tells you whether you
 need more slots.
 

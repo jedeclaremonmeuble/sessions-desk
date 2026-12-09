@@ -52,10 +52,13 @@ export const DEFAULT_EVERY_MIN = 5;
 
 export interface EnvLink { label: string; url: string }
 export interface EnvInfo { label: string; value: string }
+/** La pull request de la branche d'un environnement, quand le relevé la dit : son état, et si le relevé les donne son
+ *  numéro, son adresse et l'heure de son merge ou de sa fermeture. */
+export interface EnvPr { state: 'OPEN' | 'MERGED' | 'CLOSED'; number: number | null; url: string; at: number | null }
 export interface Environment {
   name: string; branch: string; slot: string; owner: string;
   createdAt: number | null; updatedAt: number | null; expiresAt: number | null;
-  links: EnvLink[]; info: EnvInfo[];
+  links: EnvLink[]; info: EnvInfo[]; pr: EnvPr | null;
 }
 /** Ce qu'une session déclare utiliser : un environnement (par son emplacement ou son nom) et ce qu'elle y teste. */
 export interface EnvUse { session: string; slot: string; environment: string; note: string; at: number }
@@ -119,6 +122,25 @@ export function readSlots(out: string): number | null {
   return typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= MAX_SLOTS ? n : null;
 }
 
+/** Pur : la pull request dite par une entrée du relevé (`pr`) ; null si elle manque ou si son état n'est pas l'un des
+ *  trois attendus (casse libre). */
+export function readPr(v: unknown): EnvPr | null {
+  const p = obj(v); const state = p ? text(p.state, 10).toUpperCase() : '';
+  if (!p || (state !== 'OPEN' && state !== 'MERGED' && state !== 'CLOSED')) return null;
+  const n = p.number, url = text(p.url, 300);
+  return { state, number: typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : null, url: HTTP_URL.test(url) ? url : '', at: when(p.at) };
+}
+/** Pur : combien d'emplacements sont pris — sans nombre d'emplacements connu, le nombre d'environnements ; sinon le
+ *  nombre d'emplacements DISTINCTS de 1 à `slots` que les environnements tiennent. Un environnement sans emplacement,
+ *  hors de la plage ou sur un emplacement déjà compté (un qui se démonte pendant que le suivant se monte) n'en prend
+ *  pas un de plus : le compte ne dépasse jamais `slots`. */
+export function usedSlots(list: Environment[], slots: number | null): number {
+  if (slots === null) return list.length;
+  const held = new Set<number>();
+  for (const e of list) { const n = /^\d+$/.test(e.slot) ? Number(e.slot) : 0; if (n >= 1 && n <= slots) held.add(n); }
+  return held.size;
+}
+
 /** Pur : la trace après un relevé — un point de plus quand le nombre d'environnements ou d'emplacements a changé,
  *  les points de plus de 14 jours retirés sauf le dernier d'entre eux (il dit l'occupation au début de la fenêtre). */
 export function addSample(history: EnvSample[], at: number, used: number, slots: number | null): EnvSample[] {
@@ -143,7 +165,8 @@ export function occupancy(history: EnvSample[], now: number, windowMs = WEEK_MS)
   for (let i = 0; i < history.length; i++) {
     const s = history[i]!, a = Math.max(s.at, start), b = Math.min(i + 1 < history.length ? history[i + 1]!.at : now, now);
     if (b < a) continue;   // hors de la fenêtre ; un point daté de maintenant compte pour le pic
-    since = Math.min(since, a); peak = Math.max(peak, s.used);
+    // Un point d'avant le compte par emplacement a pu dépasser le nombre d'emplacements : le pic s'y arrête.
+    since = Math.min(since, a); peak = Math.max(peak, s.slots !== null ? Math.min(s.used, s.slots) : s.used);
     if (s.slots !== null && s.used >= s.slots) fullMs += b - a;
   }
   return { fullMs, peak, since };
@@ -190,7 +213,7 @@ export function readEnvironments(out: string): Environment[] | null {
       if (label && value && info.length < MAX_INFO) info.push({ label, value });
     }
     envs.push({ name, branch: text(e.branch, 200), slot: text(e.slot, 20), owner: text(e.owner, 60),
-      createdAt: when(e.createdAt), updatedAt: when(e.updatedAt), expiresAt: when(e.expiresAt), links, info });
+      createdAt: when(e.createdAt), updatedAt: when(e.updatedAt), expiresAt: when(e.expiresAt), links, info, pr: readPr(e.pr) });
     if (envs.length >= MAX_ENVS) break;
   }
   return envs;
@@ -323,8 +346,8 @@ export class EnvironmentsProbe {
     const out = await this.#run(this.module.command);
     const list = out === null ? null : readEnvironments(out);
     if (!list) { this.#view = { ...this.#view, error: true }; return; }
-    const slots = readSlots(out!), full = justFull(this.#history, list.length, slots);
-    const history = addSample(this.#history, now, list.length, slots);
+    const slots = readSlots(out!), used = usedSlots(list, slots), full = justFull(this.#history, used, slots);
+    const history = addSample(this.#history, now, used, slots);
     if (history !== this.#history) {
       this.#history = history;
       const file = this.#historyFile;
