@@ -82,13 +82,13 @@ describe('followupDoc', () => {
     expect(section(d, 'questionnaires')!.items[0]!.blocks).toEqual([{ t: 'h', text: 'requirements-analysis — requirements-questions.md' }, { t: 'h', text: 'Q1' }, { t: 'todo', text: 'A', done: true }]);
   });
   test('session sans AI-DLC : son titre, ses points et ses étapes ; pas de section vide', () => {
-    const d = followupDoc(session({ points: [{ id: 'p1', kind: 'note', text: 'non testé sur mobile', wait: '' }, { id: 'p2', text: 'purger le cache', wait: 'fin du ticket', ticket: 'HD-111112' }],
+    const d = followupDoc(session({ points: [{ id: 'p1', kind: 'note', text: 'non testé sur mobile', wait: '' }, { id: 'p2', text: 'purger le cache', wait: 'fin du ticket', ticket: 'HD-222222' }],
       tasks: { items: [{ id: '1', text: 'Lot 1 — lecture', state: 'done', links: { pr: 'https://github.com/acme/shop/pull/40' } }, { id: '2', text: 'Lot 2 — écriture', state: 'cur' }] } }), [], []);
     expect(d.key).toBe(`session:${SID}`);
     expect(d.title).toBe('Rappels');
     expect(d.props).toMatchObject({ phase: '', progress: '', pending: 0, state: 'running' });
     expect(d.sections.map((x) => x.id)).toEqual(['brief', 'points', 'steps']);
-    expect(section(d, 'points')!.items.map((i) => i.blocks[0]!.text)).toEqual(['Réserve : non testé sur mobile', 'purger le cache (attend fin du ticket) — HD-111112']);
+    expect(section(d, 'points')!.items.map((i) => i.blocks[0]!.text)).toEqual(['Réserve : non testé sur mobile', 'purger le cache (attend fin du ticket) — HD-222222']);
     expect(section(d, 'steps')!.items.map((i) => i.blocks)).toEqual([
       [{ t: 'todo', text: 'Lot 1 — lecture', done: true }, { t: 'li', text: 'Pull request : https://github.com/acme/shop/pull/40' }],
       [{ t: 'todo', text: 'Lot 2 — écriture — en cours', done: false }]]);
