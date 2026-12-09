@@ -15,11 +15,17 @@
 // Une passe à la fois, tous automates confondus ; aucune tant qu'une passe du même automate tourne encore (lancée
 // par un serveur redémarré depuis). Serveur principal, en écriture, hors --no-background.
 //
+// REDÉMARRAGE DU SERVEUR. Une passe ne meurt pas avec le serveur qui l'a lancée (chaque déploiement le redémarre) :
+// elle part DÉTACHÉE, son entrée et sa sortie sont des fichiers de son dossier (`.pass-in`, `.pass-out`), et un
+// témoin `.pass.json` (automate, heure, pid, délai) dit qu'elle n'est pas encore rapportée. Au démarrage,
+// `recover` reprend chaque témoin : la passe encore en vie est suivie jusqu'à sa fin (ou son délai), celle qui a
+// fini entre-temps est rapportée aussitôt depuis `.pass-out`. Le témoin part quand la ligne est écrite.
+//
 // Les droits de la session (outils permis, mode de permission, serveurs MCP) sont ceux des `args` du réglage, que
 // `modules.automations` protège (config-edit.ts) : sans eux, `claude -p` refuse tout outil qui demande un accord.
-import { spawn } from 'node:child_process';
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, extname, join } from 'node:path';
+import { execFileSync, spawn } from 'node:child_process';
+import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, extname, join } from 'node:path';
 import type { AutomationDef, AutomationHealth, AutomationRun } from './modules.ts';
 import { T } from './i18n.ts';
 
@@ -29,6 +35,9 @@ const MAX_PROMPT = 64 * 1024;
 const MAX_PREVIOUS = 20000;
 const MAX_OUT = 8 * 1024 * 1024;
 const REPORT = 'report.md';
+/** Fichiers de service d'une passe, dans son dossier : le prompt, la sortie de `claude`, le témoin « pas encore rapportée ». */
+const IN = '.pass-in'; const OUT = '.pass-out'; const MARK = '.pass.json';
+const POLL_MS = 5000;
 /** Fichiers qu'une passe peut laisser dans son dossier et que la page sait ouvrir. */
 const KEPT = new Set(['.md', '.txt', '.json', '.csv', '.png']);
 
@@ -117,13 +126,15 @@ export function readClaudeOut(out: string): { result: string; sessionId: string 
   } catch { return null; }
 }
 
-export interface RunEnd { code: number | null; out: string; timedOut: boolean; error?: string }
+/** `interrupted` : passe reprise après un redémarrage du serveur, disparue sans avoir rien répondu. */
+export interface RunEnd { code: number | null; out: string; timedOut: boolean; error?: string; interrupted?: boolean }
 
 /** La ligne d'historique d'une passe finie, au contrat d'automations.ts. Rend aussi le compte rendu à écrire. Pure. */
 export function passLine(def: Pick<AutomationDef, 'health'>, startedAt: number, endedAt: number, runDir: string, end: RunEnd, files: string[]): { line: Record<string, unknown>; report: string | null } {
-  const o = end.error || end.timedOut ? null : readClaudeOut(end.out);
+  const o = end.error || end.timedOut || end.interrupted ? null : readClaudeOut(end.out);
   const v = o && !o.isError && end.code === 0 ? readVerdict(o.result, def.health) : null;
-  const why = end.error ? T(`lancement impossible : ${end.error}`, `could not start: ${end.error}`)
+  const why = end.interrupted ? T('passe interrompue avant sa réponse', 'pass interrupted before its answer')
+    : end.error ? T(`lancement impossible : ${end.error}`, `could not start: ${end.error}`)
     : end.timedOut ? T('délai dépassé, passe arrêtée', 'timed out, pass stopped')
       : !o ? T(`réponse illisible (code ${end.code ?? '?'})`, `unreadable answer (code ${end.code ?? '?'})`)
         : o.isError || end.code !== 0 ? T(`la session s'est arrêtée en erreur (code ${end.code ?? '?'})`, `the session stopped on an error (code ${end.code ?? '?'})`) + (o.result ? ` : ${o.result.replace(/\s+/g, ' ').slice(0, 200)}` : '')
@@ -136,25 +147,60 @@ export function passLine(def: Pick<AutomationDef, 'health'>, startedAt: number, 
   return { line: { ...(def.health ? { [def.health.field]: v.value } : {}), pass: { ...base, status: nothing ? 'nothing' : 'ok', level: 'ok', summary: v.summary, quiet: nothing } }, report };
 }
 
-export type RunSpawn = (exe: string, args: string[], cwd: string, prompt: string, timeoutMs: number) => Promise<RunEnd>;
+/** `pid` : appelé dès que la commande est partie, avec son pid (le témoin de la passe le garde). */
+export type RunSpawn = (exe: string, args: string[], cwd: string, prompt: string, timeoutMs: number, runDir: string, pid?: (pid: number) => void) => Promise<RunEnd>;
 
-/** `claude -p`, le prompt sur l'entrée standard ; arrêté au délai. Jamais de shell. */
-const defaultSpawn: RunSpawn = (exe, args, cwd, prompt, timeoutMs) => new Promise((ok) => {
+/** Ce que la passe a imprimé dans `.pass-out` ; vide si le fichier n'est pas là. */
+function readOut(runDir: string): string {
+  try { const f = join(runDir, OUT); return statSync(f).size > MAX_OUT ? '' : readFileSync(f, 'utf8'); } catch { return ''; }
+}
+
+/** `claude -p` DÉTACHÉ, entrée et sortie dans des fichiers du dossier de la passe : il survit au serveur qui le
+ *  lance. Arrêté au délai. Jamais de shell. */
+const defaultSpawn: RunSpawn = (exe, args, cwd, prompt, timeoutMs, runDir, pid) => new Promise((ok) => {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const k of ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SSE_PORT']) delete env[k];
-  let child;
-  try { child = spawn(exe, args, { cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env }); }
-  catch (e) { ok({ code: null, out: '', timedOut: false, error: (e as Error).message }); return; }
-  let out = ''; let timedOut = false; let done = false;
+  let child; const fds: number[] = [];
+  try {
+    writeFileSync(join(runDir, IN), prompt, 'utf8');
+    fds.push(openSync(join(runDir, IN), 'r')); fds.push(openSync(join(runDir, OUT), 'w'));
+    child = spawn(exe, args, { cwd, windowsHide: true, detached: true, stdio: [fds[0]!, fds[1]!, 'ignore'], env });
+  } catch (e) { ok({ code: null, out: '', timedOut: false, error: (e as Error).message }); return; }
+  finally { for (const fd of fds) try { closeSync(fd); } catch { /* déjà fermé */ } }
+  let timedOut = false; let done = false;
   const end = (r: RunEnd): void => { if (done) return; done = true; clearTimeout(t); ok(r); };
   const t = setTimeout(() => { timedOut = true; try { child.kill(); } catch { /* déjà finie */ } }, timeoutMs);
-  child.stdout!.setEncoding('utf8');
-  child.stdout!.on('data', (d: string) => { if (out.length < MAX_OUT) out += d; });
-  child.once('error', (e) => end({ code: null, out, timedOut, error: e.message }));
-  child.once('close', (code) => end({ code: code ?? -1, out, timedOut }));
-  child.stdin!.on('error', () => { /* la commande est partie avant de lire */ });
-  child.stdin!.end(prompt, 'utf8');
+  t.unref();
+  child.once('error', (e) => end({ code: null, out: '', timedOut, error: e.message }));
+  child.once('close', (code) => end({ code: code ?? -1, out: readOut(runDir), timedOut }));
+  if (typeof child.pid === 'number') try { pid?.(child.pid); } catch { /* sans témoin : la passe ne sera pas reprise */ }
+  child.unref();
 });
+
+/** Le process `pid` existe-t-il encore ? */
+const defaultAlive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; } };
+
+/** Arrête la passe reprise `pid`, si ce pid est encore un `claude` (ou le `node` qui le porte) : un pid se
+ *  réattribue, et rien d'autre ne doit être arrêté ici. */
+const defaultKill = (pid: number, exe: string): void => {
+  try {
+    const name = (process.platform === 'win32'
+      ? execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true, timeout: 10000 }).split(',')[0] ?? ''
+      : execFileSync('ps', ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8', timeout: 10000 })).replace(/"/g, '').trim().toLowerCase();
+    const want = basename(exe).toLowerCase().replace(/\.(exe|cmd)$/, '');
+    if (name && (name.includes(want) || name.includes('claude') || /^node(\.exe)?$/.test(basename(name)))) process.kill(pid);
+  } catch { /* plus là, ou illisible : on ne tue pas à l'aveugle */ }
+};
+
+/** Le témoin d'une passe pas encore rapportée ; null s'il est illisible. Pure. */
+export function readMark(text: string): { id: string; startedAt: number; pid: number; timeoutMs: number } | null {
+  try {
+    const j = JSON.parse(text) as Record<string, unknown>;
+    const n = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
+    const startedAt = n(j.startedAt); const pid = n(j.pid); const timeoutMs = n(j.timeoutMs);
+    return typeof j.id === 'string' && startedAt && pid && timeoutMs ? { id: j.id, startedAt, pid: Math.floor(pid), timeoutMs } : null;
+  } catch { return null; }
+}
 
 /** Options de `claude -p` pour une passe. Le dossier de la passe y figure (`--add-dir`) : c'est ce qui la fait
  *  reconnaître comme passe en cours (`runningPasses`, automations.ts). Pure. */
@@ -164,14 +210,19 @@ export function runArgs(run: AutomationRun, runDir: string): string[] {
 
 /** Fichiers laissés par la session dans le dossier de sa passe (noms simples, types que la page ouvre). */
 function leftFiles(runDir: string): string[] {
-  try { return readdirSync(runDir, { withFileTypes: true }).filter((f) => f.isFile() && KEPT.has(extname(f.name).toLowerCase())).map((f) => f.name).sort().slice(0, 29); }
+  try { return readdirSync(runDir, { withFileTypes: true }).filter((f) => f.isFile() && !f.name.startsWith('.') && KEPT.has(extname(f.name).toLowerCase())).map((f) => f.name).sort().slice(0, 29); }
   catch { return []; }
 }
+
+export interface RunnerOpts { spawn?: RunSpawn; now?: () => number; alive?: (pid: number) => boolean; kill?: (pid: number) => void; pollMs?: number }
 
 export class PromptRunner {
   readonly #exe: string;
   readonly #spawn: RunSpawn;
   readonly #now: () => number;
+  readonly #alive: (pid: number) => boolean;
+  readonly #kill: (pid: number) => void;
+  readonly #pollMs: number;
   /** Automate dont la passe tourne ici, et depuis quand ; une seule à la fois. */
   #busy: { id: string; at: number } | null = null;
   /** Dernier lancement par automate : un créneau ne se rejoue pas, même si la ligne d'historique n'a pas pu s'écrire. */
@@ -179,10 +230,22 @@ export class PromptRunner {
   /** Appelé à la fin d'une passe (la page doit se rafraîchir). */
   onEnd: (() => void) | null = null;
 
-  constructor(exe: string, opts: { spawn?: RunSpawn; now?: () => number } = {}) { this.#exe = exe; this.#spawn = opts.spawn ?? defaultSpawn; this.#now = opts.now ?? Date.now; }
+  constructor(exe: string, opts: RunnerOpts = {}) {
+    this.#exe = exe; this.#spawn = opts.spawn ?? defaultSpawn; this.#now = opts.now ?? Date.now;
+    this.#alive = opts.alive ?? defaultAlive; this.#kill = opts.kill ?? ((pid) => defaultKill(pid, exe)); this.#pollMs = opts.pollMs ?? POLL_MS;
+  }
 
   get busy(): { id: string; at: number } | null { return this.#busy; }
   lastStart(id: string): number { return this.#started.get(id) ?? 0; }
+
+  /** Fin d'une passe : compte rendu, ligne d'historique, puis retrait des fichiers de service. */
+  #finish(def: AutomationDef, at: number, endedAt: number, runDir: string, end: RunEnd): void {
+    const { line, report } = passLine(def, at, endedAt, runDir, end, leftFiles(runDir));
+    try { if (report) writeFileSync(join(runDir, REPORT), report + '\n', 'utf8'); } catch { /* la ligne dira la passe, sans fichier */ }
+    let written = false;
+    try { appendFileSync(def.history, JSON.stringify(line) + '\n', 'utf8'); written = true; } catch { /* le témoin reste : reprise au prochain démarrage */ }
+    if (written) for (const f of [MARK, IN, OUT]) try { rmSync(join(runDir, f), { force: true }); } catch { /* sans gravité */ }
+  }
 
   /** Lance la passe de `def`. Rend null si elle est partie, sinon pourquoi pas ; `done` se résout à la ligne écrite. */
   start(def: AutomationDef, previous: { at: number; file: string } | null): { error: string | null; done: Promise<void> } {
@@ -201,14 +264,59 @@ export class PromptRunner {
     let prev: { at: number; text: string } | null = null;
     if (previous) try { prev = { at: previous.at, text: readFileSync(previous.file, 'utf8') }; } catch { /* plus là : passe sans comparaison */ }
     this.#busy = { id: def.id, at }; this.#started.set(def.id, at);
-    const done = this.#spawn(this.#exe, runArgs(run, runDir), run.cwd, runPrompt(def, body, prev), run.timeoutMinutes * 60000)
+    const timeoutMs = run.timeoutMinutes * 60000;
+    const mark = (pid: number): void => writeFileSync(join(runDir, MARK), JSON.stringify({ id: def.id, startedAt: at, pid, timeoutMs }), 'utf8');
+    const done = this.#spawn(this.#exe, runArgs(run, runDir), run.cwd, runPrompt(def, body, prev), timeoutMs, runDir, mark)
       .catch((e: unknown): RunEnd => ({ code: null, out: '', timedOut: false, error: (e as Error).message }))
-      .then((end) => {
-        const { line, report } = passLine(def, at, this.#now(), runDir, end, leftFiles(runDir));
-        try { if (report) writeFileSync(join(runDir, REPORT), report + '\n', 'utf8'); } catch { /* la ligne dira la passe, sans fichier */ }
-        try { appendFileSync(def.history, JSON.stringify(line) + '\n', 'utf8'); } catch { /* rien à faire de plus : #started évite la boucle */ }
-      })
+      .then((end) => this.#finish(def, at, this.#now(), runDir, end))
       .finally(() => { this.#busy = null; try { this.onEnd?.(); } catch { /* idem */ } });
     return { error: null, done };
+  }
+
+  /** Au démarrage : reprend les passes qu'un serveur d'avant a lancées et n'a pas rapportées (témoin `.pass.json`).
+   *  Finie entre-temps : rapportée tout de suite. Encore en vie : suivie jusqu'à sa fin ou son délai. Rend les
+   *  promesses de fin (pour les tests). Ne lève rien. */
+  recover(defs: AutomationDef[]): Promise<void>[] {
+    const out: Promise<void>[] = [];
+    for (const def of defs) {
+      if (!def.run || !def.runs) continue;
+      let dirs: string[] = [];
+      try { dirs = readdirSync(def.runs, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort(); } catch { continue; }
+      for (const name of dirs) {
+        const runDir = join(def.runs, name); let m: ReturnType<typeof readMark> = null;
+        try { m = readMark(readFileSync(join(runDir, MARK), 'utf8')); } catch { continue; }
+        if (!m || m.id !== def.id) { try { rmSync(join(runDir, MARK), { force: true }); } catch { /* sans gravité */ } continue; }
+        this.#started.set(def.id, Math.max(this.lastStart(def.id), m.startedAt));
+        out.push(this.#follow(def, m, runDir));
+      }
+    }
+    return out;
+  }
+
+  /** Suit une passe reprise jusqu'à ce que son process ait disparu, ou que son délai soit passé. */
+  #follow(def: AutomationDef, m: { startedAt: number; pid: number; timeoutMs: number }, runDir: string): Promise<void> {
+    const ended = (timedOut: boolean): void => {
+      const text = timedOut ? '' : readOut(runDir); let endedAt = this.#now();
+      if (!timedOut) try { endedAt = Math.max(m.startedAt, statSync(join(runDir, OUT)).mtimeMs); } catch { /* pas de sortie : maintenant */ }
+      // Le code de sortie d'un process qu'on n'a pas lancé est inconnu : la réponse lisible fait foi.
+      const end: RunEnd = timedOut ? { code: null, out: '', timedOut: true }
+        : text.trim() ? { code: readClaudeOut(text) ? 0 : -1, out: text, timedOut: false }
+          : { code: null, out: '', timedOut: false, interrupted: true };
+      this.#finish(def, m.startedAt, endedAt, runDir, end);
+      if (this.#busy?.at === m.startedAt && this.#busy.id === def.id) this.#busy = null;
+      try { this.onEnd?.(); } catch { /* idem */ }
+    };
+    if (!this.#alive(m.pid)) { ended(false); return Promise.resolve(); }
+    this.#busy = { id: def.id, at: m.startedAt };
+    return new Promise((ok) => {
+      const t = setInterval(() => {
+        const late = this.#now() - m.startedAt > m.timeoutMs;
+        if (!late && this.#alive(m.pid)) return;
+        clearInterval(t);
+        if (late && this.#alive(m.pid)) { this.#kill(m.pid); ended(true); } else ended(false);
+        ok();
+      }, this.#pollMs);
+      t.unref();
+    });
   }
 }

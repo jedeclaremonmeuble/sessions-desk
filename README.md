@@ -2156,6 +2156,10 @@ requests, whatever a session can read and report on.
   automation offers.
 - A machine that was off at the time catches the pass up when it is back, for six hours; after that the slot is
   skipped. One pass runs at a time. Only the main server of a machine runs them.
+- A pass outlives the server that started it: when the server restarts — every deployment restarts it — the pass
+  goes on, and the server that comes back writes its report, as soon as it starts if the pass ended meanwhile. Until
+  then the folder of the pass holds three service files (`.pass-in`, `.pass-out`, `.pass.json`), removed with the
+  history line.
 - The session gets your prompt, then the report of the previous pass to compare with, then one rule: its final
   answer is the report, and its last line is `PASS <value> | <one-sentence summary>`, where the value is one of the
   `health` lists (or `ok` / `nothing` without `health`). The server saves the answer as `report.md` in the folder of
