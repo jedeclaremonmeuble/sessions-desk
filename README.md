@@ -238,6 +238,10 @@ longer explanations.
 - **Slash commands** — type `/` in the reply box for the menu of the session’s commands (built-in, your skills and
   commands, the project’s, enabled plugins), with a warning for those that open a menu, cannot be undone or change
   a lasting setting. A mistyped command is refused instead of running its closest match.
+- **Colours as you type** — the reply box and the grouped message colour what Claude Code recognises in a prompt:
+  a command of the session's list (paler while its name is still being typed, red and underlined when it is not in
+  the list), a first line starting with `!` (it goes to the shell), `@file` mentions, addresses, `code` between
+  backticks and the keywords `ultrathink` and `ultracode`.
 - **Plan mode in one gesture** — **📋 Plan** beside "Send" (Alt+Enter) sends the reply behind `/plan`: the session
   enters plan mode whatever its current mode, reads and proposes a plan, and changes nothing before you approve it
   in its dialog. With an empty box it only switches the session to plan mode. The "New session" form has the same
