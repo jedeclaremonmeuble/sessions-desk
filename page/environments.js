@@ -89,7 +89,9 @@ async function refreshEnvs() {
 // Redessiné quand l'état change (les durées : à la minute).
 function renderEnvs(force) {
   const main = $('main'), ev = data && data.environments, now = data ? data.now : Date.now();
-  const sig = JSON.stringify([ev, Math.floor(now / 60000), canWrite, (data ? data.sessions : []).map(s => [s.sessionId, s.kind, s.git && s.git.branch, s.prInfo && s.prInfo.state, s.title])]);
+  // Les sessions telles que la page les tient (allItems) : c'est elle qui dit lesquelles sont ouvertes et leur donne leur clé.
+  const items = allItems();
+  const sig = JSON.stringify([ev, Math.floor(now / 60000), canWrite, items.map(s => [s.sessionId, s.kind, s.git && s.git.branch, s.prInfo && s.prInfo.state, s.title])]);
   if (!force && detailKey === '__envs__' && main.dataset.envsig === sig) return;
   detailKey = '__envs__'; main.dataset.envsig = sig;
   const keepScroll = main.scrollTop; main.replaceChildren();
@@ -97,7 +99,7 @@ function renderEnvs(force) {
   if (canWrite) { const b = el('button', 'envread', '↻ ' + T('Relire', 'Read again')); b.type = 'button'; b.title = T('Relance la commande de lecture du poste sans attendre la prochaine passe', 'Runs the reading command of this machine again without waiting for the next pass'); b.onclick = () => void refreshEnvs(); head.append(' ', b); }
   main.append(head);
   if (!ev || ev.at == null) { main.append(ev && ev.error ? el('div', 'empty', T('La commande du module « environments » a échoué, et aucun relevé n’a encore réussi (modules.environments.command).', 'The command of the "environments" module failed, and no reading has succeeded yet (modules.environments.command).')) : loader(T('premier relevé en cours…', 'first reading in progress…'), true)); return; }
-  const v = envSlots(ev, data.sessions, now);
+  const v = envSlots(ev, items, now);
   if (v.level === 'full') main.append(el('div', 'envfull', '⚠ ' + T('Les ' + v.total + ' emplacements sont pris : aucun autre environnement ne peut être monté tant que l’un d’eux n’est pas libéré.', 'All ' + v.total + ' slots are taken: no other environment can be set up until one of them is released.')
     + (v.freeable ? ' ' + T(v.freeable + ' semble(nt) libérable(s) (échéance passée, ou pull request mergée ou fermée).', v.freeable + ' look(s) releasable (expired, or pull request merged or closed).') : '')));
   const tiles = el('div', 'tiles'), tile = (level, big, text, tip) => { const t = el('div', 'tile ' + level); t.append(el('b', null, big), el('span', null, text)); if (tip) t.title = tip; tiles.append(t); };
