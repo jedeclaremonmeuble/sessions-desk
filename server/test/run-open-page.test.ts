@@ -15,6 +15,7 @@ function cut<T>(name: string, sig: string): T {
 }
 const runOpenStep = cut<(w: object | null, sessions: object[] | null, where: string | null, now: number) => string>('runOpenStep', 'w, sessions, where, now');
 const stickTwo = cut<(need: number, room: number, was: boolean) => boolean>('stickTwo', 'need, room, was');
+const headFoldStep = cut<(folded: boolean, fromEnd: number, held: boolean) => boolean>('headFoldStep', 'folded, fromEnd, held');
 const tagsKept = cut<(widths: number[], gap: number, more: number, room: number) => number>('tagsKept', 'widths, gap, more, room');
 
 const SID = '11111111-1111-1111-1111-111111111111', OTHER = '22222222-2222-2222-2222-222222222222';
@@ -77,5 +78,24 @@ describe('tags de l’en-tête sur une ligne', () => {
   test('pas même un tag : « +N » seul', () => {
     expect(tagsKept([50, 60, 70], 4, 30, 83)).toBe(0);
     expect(tagsKept([50], 4, 30, 10)).toBe(0);
+  });
+});
+
+describe('en-tête replié quand on remonte dans le fil', () => {
+  test('à la fin du fil : déplié', () => {
+    expect(headFoldStep(false, 0, false)).toBe(false);
+    expect(headFoldStep(true, 59, false)).toBe(false);
+    expect(headFoldStep(true, 0, true)).toBe(false);
+  });
+  test('remonté de plus de 240 px : replié', () => {
+    expect(headFoldStep(false, 241, false)).toBe(true);
+    expect(headFoldStep(false, 240, false)).toBe(false);
+  });
+  test('entre les deux seuils : rien ne bouge', () => {
+    expect(headFoldStep(true, 100, false)).toBe(true);
+    expect(headFoldStep(false, 100, false)).toBe(false);
+  });
+  test('réaffiché d’un clic : il reste déplié tant qu’on n’est pas revenu à la fin', () => {
+    expect(headFoldStep(false, 900, true)).toBe(false);
   });
 });

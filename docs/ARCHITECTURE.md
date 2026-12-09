@@ -1103,6 +1103,14 @@ and the path, pid and id. On the phone the row stays in `#head`, which scrolls. 
 "Running" block under the conversation (`#clivebusy`) when it shows, instead of a line of their own above the reply
 box (`#cbusy`).
 
+**The header folds to one line.** Where the conversation fills the room between the header and the reply box, scrolling
+up in it folds the header to one line — name, state, actions (`#dstick.hfold`; `headFoldScroll`, and `headFoldStep`,
+pure, with two thresholds so that it does not flip) — and coming back to the end unfolds it; the list keeps on screen
+what it showed (`headFoldSet` moves its scroll by the height gained or lost). A click on the name unfolds at once and
+holds it until the end is reached again. Reading mode (`z`, the "reading" button of the view tabs, `cc.reading`)
+keeps that fold whatever the scroll and hides the context column (`.rdg`). Neither applies to the phone layout, nor
+the automatic fold when the page itself scrolls.
+
 **An answered card no run followed.** The stage alone would keep saying "your turn — decide what comes next" after
 the user has decided on a card. `decisionTodo` (pure) reads the latest answered card and what followed it
 (`afterDecision`): under an hour with no run, the launcher has not read it yet (`pending` — no "your turn", in the

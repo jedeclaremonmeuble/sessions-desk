@@ -333,6 +333,15 @@ main { --paneh:max(320px, calc(100vh - 250px)); }
   #dstick.hin .sl2 > .sline { flex:0 1 auto; } #dstick.hin .sl2 > .hrow { flex:1 1000 auto; }
 }
 #dstick.hin:is(.more, .wrap2) .sl2 { flex-wrap:wrap; } #dstick.hin:is(.more, .wrap2) .sl2 > .hrow { flex:1 1 100%; }
+/* En-tête replié (.hfold : on remonte dans le fil, ou mode lecture) : UNE ligne — le nom, l'état seul, les actions.
+   La ligne des tags et tout #head sont masqués ; un clic sur le nom les ramène. !important : ces règles défont, d'un
+   bloc, les mises en page à une, deux ou trois lignes ci-dessus, quelle que soit leur précision. Mode lecture (.rdg) :
+   la colonne de contexte est masquée en plus. */
+#dstick.hfold { flex-wrap:nowrap !important; } #dstick.hfold .sl2 { display:contents !important; } #dstick.hfold .hrow { display:none !important; }
+#dstick.hfold .dtitle { flex:1 1 0 !important; min-width:160px; cursor:pointer; } #dstick.hfold .dtitle::after { content:' ▾'; color:var(--mute); font-weight:400; }
+#dstick.hfold .sline { order:0 !important; flex:0 1 auto !important; } #dstick.hfold .sline > :not(.chip, .hpeer) { display:none; } #dstick.hfold #dacts { order:1; }
+#dstick.hfold ~ #head { display:none; }
+#dstick.rdg ~ #body .split > :is(.cprompts, .vrz) { display:none; } #dstick.rdg ~ #body .split > .cterm { margin-right:0; }
 .hpeer { flex:0 0 auto; white-space:nowrap; padding:1px 8px; border:1px solid var(--busy); border-radius:999px; color:var(--busy); font-size:calc(12px * var(--subk, 1)); font-weight:600; text-decoration:none; cursor:help; } a.hpeer { cursor:pointer; } a.hpeer:hover { background:color-mix(in srgb, var(--busy) 14%, transparent); }
 .hcwd { flex:0 0 auto; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--mute); font-size:calc(12px * var(--subk, 1)); }
 .dtitle { font-size:20px; font-weight:600; margin:0 0 4px; overflow-wrap:anywhere; }
@@ -800,6 +809,7 @@ h2.viewtabs { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
 .viewtabs .vtab.on { color:var(--ink); border-color:var(--ink); }
 .viewtabs .ptoggle { margin-left:auto; font:inherit; text-transform:none; letter-spacing:0; padding:2px 10px; color:var(--mute); }
 .viewtabs .ptoggle.shown { color:var(--ink); }
+.viewtabs .rtoggle { font:inherit; text-transform:none; letter-spacing:0; padding:2px 10px; color:var(--mute); white-space:nowrap; } .viewtabs .rtoggle.on { color:var(--ink); border-color:var(--ink); }
 .split.noprompts > .cprompts, .split.noprompts > .vrz { display:none; } .split.noprompts > .cterm { margin-right:0; }
 /* Zone de réponse collée en bas du détail (#compose, enfant direct de main) : elle déborde sur la marge de main,
    comme #dstick en haut, pour que rien ne défile dessous. Une ligne qui grandit avec le texte ; l'aide passe au
@@ -1018,7 +1028,7 @@ body.filewin #app, body.filewin #offline { display:none; }
      cours sur deux lignes au plus, qui défilent. */
   h2.viewtabs { margin:6px 0 6px; }
   .convbar { flex-wrap:nowrap; gap:8px; margin-bottom:4px; } .convbar > label { white-space:nowrap; } #convstat { display:none; } .convbar > button.quick { margin-left:auto; }
-  #compose .cbusy, #clivebusy { display:none; }
+  #compose .cbusy, #clivebusy, .viewtabs .rtoggle { display:none; }
   .convagents, .convagents.cards { max-height:5.6em; padding:4px 8px; }
   /* Onglets de vue sur une ligne. */
   h2.viewtabs { flex-wrap:nowrap; margin:12px 0 8px; text-transform:none; letter-spacing:0; font-size:14px; } .viewtabs .vtab, .viewtabs .ptoggle { white-space:nowrap; padding:2px 12px; }

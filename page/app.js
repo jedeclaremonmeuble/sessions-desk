@@ -10238,6 +10238,7 @@ function tagsKept(widths, gap, more, room) {
 function fitTags() {
   const st = $('dstick'), row = st && st.querySelector('.hrow'), box = row && row.querySelector('.dtags');
   if (!row || !box || st.classList.contains('more')) return;
+  box.querySelectorAll('.tmore').forEach(n => n.remove()); st.classList.remove('wrap2');   // rappelée sans redessin (en-tête déplié)
   const chips = [...box.children]; if (!chips.length) return;
   const more = el('a', 'tmore', '+' + chips.length); more.href = '#';
   more.onclick = e => { e.preventDefault(); localStorage.setItem('cc.headmore', '1'); renderDetail(); };
@@ -10255,6 +10256,44 @@ function fitTags() {
   const sl = st.querySelector('.sline');
   const cut = n => !!n && n.scrollWidth > n.clientWidth + 1;
   if ((cut(sl) || cut(row)) && getComputedStyle(row.parentNode).display === 'flex') { st.classList.add('wrap2'); fold(); }
+}
+// ── En-tête replié et mode lecture ──
+// Zone large, le fil remplit la place entre l'en-tête et la zone de réponse. Dès qu'on remonte dans le fil, l'en-tête
+// se replie sur UNE ligne (nom, état, actions : #dstick.hfold, app.css) ; revenu à la fin du fil, il revient. Un clic
+// sur le nom le réaffiche sans attendre (headHeld : il reste déplié jusqu'au prochain retour à la fin). Le mode
+// lecture ( z , « ⤢ lecture » : cc.reading) garde ce repli quel que soit le défilement et masque la colonne de
+// contexte (.rdg). Rien de tout cela sur téléphone, où l'en-tête défile avec la page.
+// headFoldStep est PURE (testée : server/test/run-open-page.test.ts) : replié ou non, d'après la distance à la fin du
+// fil — on replie au-delà de 240 px, on déplie à moins de 60 : entre les deux, rien ne bouge.
+let headFolded = false, headHeld = false;
+function headFoldStep(folded, fromEnd, held) { return fromEnd < 60 ? false : held ? folded : folded || fromEnd > 240; }
+const readingOn = () => !NARROW.matches && localStorage.getItem('cc.reading') === '1';
+const headCls = () => (NARROW.matches ? '' : readingOn() ? ' hfold rdg' : headFolded ? ' hfold' : '');
+// Applique le repli sans attendre le prochain dessin ; le fil garde à l'écran ce qu'il montrait (sa zone grandit ou
+// rétrécit par le haut).
+function headFoldSet(on, list) {
+  const st = $('dstick'); headFolded = on; if (!st) return;
+  const top = list ? list.getBoundingClientRect().top : 0;
+  st.classList.toggle('hfold', !!headCls()); st.classList.toggle('rdg', readingOn());
+  if (!headCls()) { fitStick(); fitTags(); }   // déplié : une ou deux lignes, tags repliés — mesurés maintenant, pas au prochain tour
+  if (list) { const d = top - list.getBoundingClientRect().top; if (d) list.scrollTop -= d; }
+}
+function headFoldScroll(list) {
+  if (NARROW.matches || readingOn() || !list.clientHeight) return;
+  const fromEnd = list.scrollHeight - list.scrollTop - list.clientHeight; if (fromEnd < 60) headHeld = false;
+  const next = headFoldStep(headFolded, fromEnd, headHeld), m = $('main'); if (next === headFolded) return;
+  if (next && m.scrollHeight > m.clientHeight + 1) return;   // la page défile : l'en-tête part déjà avec elle
+  headFoldSet(next, list);
+}
+function headUnfold() {
+  if (!headCls()) return;
+  if (readingOn()) return toggleReading();
+  headHeld = true; headFoldSet(false, $('convlist'));
+}
+function toggleReading() {
+  if (NARROW.matches) return;
+  const on = !readingOn(); localStorage.setItem('cc.reading', on ? '1' : '0'); headFolded = headHeld = false; renderDetail();
+  say(on ? T('mode lecture : en-tête sur une ligne, colonne de contexte masquée — z pour en sortir', 'reading mode: header on one line, context column hidden — z to leave it') : T('mode lecture quitté', 'reading mode off'));
 }
 function actionBar(holder, it, list) {
   if (!holder) return;
@@ -11304,7 +11343,7 @@ function renderDetail(force) {
   if (it.kind === 'pass') return renderPassDetail(it, force);
   if (detailKey !== it.key || force) {
     if (detailKey !== it.key) mobileToConv(it.key);
-    detailKey = it.key; main.replaceChildren();
+    detailKey = it.key; main.replaceChildren(); headFolded = headHeld = false;
     // Bandeau collant (nom de la session + état « au travail ») : enfant direct de main, qui défile — dans #head,
     // il ne collerait que tant que l'en-tête est à l'écran.
     const stick = el('div'); stick.id = 'dstick';
@@ -11367,6 +11406,8 @@ function renderDetail(force) {
       ptg.onclick = () => { const on = split.classList.contains('noprompts'); localStorage.setItem('cc.prompts', on ? '1' : '0'); showPrompts(on); renderDetail(); };
       // Téléphone : colonne repliée tant qu'on ne l'a pas demandée — l'historique remplit l'écran entre l'en-tête et la zone de réponse.
       { const pv = localStorage.getItem('cc.prompts'); showPrompts(pv === null ? !NARROW.matches : pv !== '0'); } vh.append(ptg);
+      // Mode lecture ( z ) : l'en-tête sur une ligne, la colonne de contexte masquée — tout pour le fil.
+      { const rtg = el('button', 'rtoggle', T('⤢ lecture', '⤢ reading')); rtg.id = 'rtoggle'; rtg.onclick = () => toggleReading(); vh.append(rtg); }
       const cs = el('div', 'ctxsess'); cs.id = 'ctxsess';
       const cw = el('div', 'ctxsess'); cw.id = 'ctxwait';
       const wt = el('span', null, T('En attente', 'Waiting for')), wn = el('span'); wn.id = 'ctxwn'; wt.append(wn);
@@ -11390,10 +11431,11 @@ function renderDetail(force) {
     if (compose) main.append(compose);   // après #body, enfant direct de main : il colle en bas tant que main défile
     applyConvView(it);
   }
-  const stick = $('dstick'); stick.className = it.state + ($('main').scrollTop > 0 ? ' stuck' : '');
+  const stick = $('dstick'); stick.className = it.state + ($('main').scrollTop > 0 ? ' stuck' : '') + headCls();
+  { const r = $('rtoggle'); if (r) { r.classList.toggle('on', readingOn()); r.title = readingOn() ? T('Quitter le mode lecture : l’en-tête et la colonne de contexte reviennent  ( z )', 'Leave reading mode: the header and the context column come back  ( z )') : T('Mode lecture : l’en-tête sur une ligne, la colonne de contexte masquée — toute la place au fil  ( z )', 'Reading mode: the header on one line, the context column hidden — all the room for the conversation  ( z )'); } }
   const sinfo = $('dsinfo'); sinfo.replaceChildren();
   const head = $('head'); head.replaceChildren(); head.className = it.state;
-  { const dt = el('div', 'dtitle', label(it)), d = driftTag(it, 90), mt = mandateTagEl(it, 'tag'); dt.title = label(it); if (mt) dt.prepend(mt); if (d) dt.append(d); sinfo.append(dt); }
+  { const dt = el('div', 'dtitle', label(it)), d = driftTag(it, 90), mt = mandateTagEl(it, 'tag'); dt.title = label(it) + (headCls() ? T('\nClic : réafficher l’en-tête', '\nClick: show the header again') : ''); dt.onclick = headUnfold; if (mt) dt.prepend(mt); if (d) dt.append(d); sinfo.append(dt); }
   // .sl2 : l'état et, zone large, la ligne des tags (.hrow) — une seule ligne quand le bandeau en fait deux (app.css).
   const sline = el('div', 'sline'), sl2 = el('div', 'sl2'); sl2.append(sline); sinfo.append(sl2);
   // Session d'un autre poste : dit en tête de la ligne d'état, avec le lien vers la page de ce poste (ce qui ne se fait que là-bas est dans l'infobulle).
@@ -11959,7 +12001,7 @@ function notifPanel() {
 function keysHelp() {
   const keys = el('div', 'keys');
   for (const [k, d] of [['/', T('rechercher (titre, prompt, numéro de PR, dossier, identifiant) — le début d’un filtre (« ta », « do », « et »…) propose les filtres tag:, domaine:, etat:…, puis leurs valeurs ; Tab complète', 'search (title, prompt, PR number, folder, id) — the start of a filter ("ta", "do", "st"…) suggests the filters tag:, domaine:, state:…, then their values; Tab completes')], ['↑ ↓', T('parcourir les sessions — menu ouvert dans le terminal (pavé de touches affiché) : les flèches, Entrée, Espace et ⌫ vont au menu', 'move through the sessions — menu open in the terminal (key pad shown): the arrows, Enter, Space and ⌫ go to the menu')], [T('Entrée', 'Enter'), T('afficher l\'onglet de la session (ou rouvrir une session fermée)', 'show the session tab (or reopen a closed session)')],
-                        ['n', T('aller à la prochaine session à traiter et afficher son onglet', 'go to the next session to handle and show its tab')], ['r', T('répondre à la session sélectionnée (Entrée envoie)', 'reply to the selected session (Enter sends)')], ['/', T('zone de réponse : menu des commandes de la session — ↑ ↓ choisir, Tab ou Entrée compléter, Échap fermer', 'reply box: the session’s command menu — ↑ ↓ choose, Tab or Enter complete, Esc close')], ['p', T('reprendre la proposition de prompt de Claude Code dans la zone de réponse (Entrée l’envoie) — aussi Tab dans la zone vide', 'take the Claude Code prompt suggestion into the reply box (Enter sends it) — also Tab in the empty box')], [T('Maj+P', 'Shift+P'), T('passer la session sélectionnée en mode plan (/plan) ; déjà en mode plan : en sortir, vers le mode d’avant (session inactive) — dans la zone de réponse : Alt+Entrée envoie le message en mode plan', 'switch the selected session to plan mode (/plan); already in plan mode: leave it, back to the mode before it (idle session) — in the reply box: Alt+Enter sends the message in plan mode')],['f', T('mettre la session en favori, ou la retirer (★ à côté de la recherche : favoris seulement)', 'add the session to favourites, or remove it (★ next to the search: favourites only)')], ['c', T('copier la commande de reprise', 'copy the resume command')], ['1 – 9', T('session bloquée sur un dialogue : choisir l’option correspondante (tapée dans son terminal)', 'session waiting on a dialog: pick the matching option (typed into its terminal)')], ['+', T('lancer une nouvelle session (dossier, premier message, modèle)', 'start a new session (folder, first message, model)')], ['d', T('nouvelle session à partir de la session sélectionnée : elle reprend toute sa conversation (fork), l’originale n’est pas touchée', 'new session from the selected session: it carries over its whole conversation (fork), the original is not touched')],['h', T('basculer entre l’écran du terminal et la conversation complète (tout l’historique, relu dans le transcript)', 'switch between the terminal screen and the full conversation (the whole history, read from the transcript)')], ['b', T('revenir à la session consultée juste avant (liste « Consultées récemment » en tête)', 'go back to the session viewed just before ("Recently viewed" list at the top)')], ['x', T('fermer la session sélectionnée (avec confirmation ; elle reste reprenable) — sur une session déjà fermée : la masquer / ré-afficher', 'close the selected session (with confirmation; it can still be reopened) — on a session already closed: hide / show it again')], [T('Échap', 'Esc'), T('vider la recherche, puis revenir à cette vue', 'clear the search, then come back to this view')],
+                        ['n', T('aller à la prochaine session à traiter et afficher son onglet', 'go to the next session to handle and show its tab')], ['r', T('répondre à la session sélectionnée (Entrée envoie)', 'reply to the selected session (Enter sends)')], ['/', T('zone de réponse : menu des commandes de la session — ↑ ↓ choisir, Tab ou Entrée compléter, Échap fermer', 'reply box: the session’s command menu — ↑ ↓ choose, Tab or Enter complete, Esc close')], ['p', T('reprendre la proposition de prompt de Claude Code dans la zone de réponse (Entrée l’envoie) — aussi Tab dans la zone vide', 'take the Claude Code prompt suggestion into the reply box (Enter sends it) — also Tab in the empty box')], [T('Maj+P', 'Shift+P'), T('passer la session sélectionnée en mode plan (/plan) ; déjà en mode plan : en sortir, vers le mode d’avant (session inactive) — dans la zone de réponse : Alt+Entrée envoie le message en mode plan', 'switch the selected session to plan mode (/plan); already in plan mode: leave it, back to the mode before it (idle session) — in the reply box: Alt+Enter sends the message in plan mode')],['f', T('mettre la session en favori, ou la retirer (★ à côté de la recherche : favoris seulement)', 'add the session to favourites, or remove it (★ next to the search: favourites only)')], ['c', T('copier la commande de reprise', 'copy the resume command')], ['1 – 9', T('session bloquée sur un dialogue : choisir l’option correspondante (tapée dans son terminal)', 'session waiting on a dialog: pick the matching option (typed into its terminal)')], ['+', T('lancer une nouvelle session (dossier, premier message, modèle)', 'start a new session (folder, first message, model)')], ['d', T('nouvelle session à partir de la session sélectionnée : elle reprend toute sa conversation (fork), l’originale n’est pas touchée', 'new session from the selected session: it carries over its whole conversation (fork), the original is not touched')],['h', T('basculer entre l’écran du terminal et la conversation complète (tout l’historique, relu dans le transcript)', 'switch between the terminal screen and the full conversation (the whole history, read from the transcript)')], ['z', T('mode lecture : l’en-tête de la session tient sur une ligne et la colonne de contexte est masquée — de nouveau z, ou un clic sur le nom, pour en sortir', 'reading mode: the session header fits on one line and the context column is hidden — z again, or a click on the name, to leave it')], ['b', T('revenir à la session consultée juste avant (liste « Consultées récemment » en tête)', 'go back to the session viewed just before ("Recently viewed" list at the top)')], ['x', T('fermer la session sélectionnée (avec confirmation ; elle reste reprenable) — sur une session déjà fermée : la masquer / ré-afficher', 'close the selected session (with confirmation; it can still be reopened) — on a session already closed: hide / show it again')], [T('Échap', 'Esc'), T('vider la recherche, puis revenir à cette vue', 'clear the search, then come back to this view')],
                         [T('sélection', 'selection'), T('tout texte sélectionné à la souris est copié dans le presse-papier au relâchement', 'any text selected with the mouse is copied to the clipboard on release')], ['Ctrl+R', T('zone de réponse : chercher dans les prompts déjà tapés — Ctrl+R de nouveau : plus ancien, Entrée : le reprendre', 'reply box: search the prompts already typed — Ctrl+R again: older, Enter: use it')], ['↑ ↓', T('zone de réponse : rappeler les prompts déjà tapés (ceux de la session, puis ceux du même dossier), comme dans le terminal', 'reply box: recall the prompts already typed (the session’s, then those of the same folder), as in the terminal')], ['Échap', T('zone de réponse vide, session au travail : interrompre le tour en cours, comme dans le terminal (sinon : sortir de la zone)', 'empty reply box, session working: interrupt the current turn, as in the terminal (otherwise: leave the box)')], ['Maj+Tab', T('zone de réponse : passer au mode de permission suivant (normal → modifications acceptées → plan…), comme dans le terminal', 'reply box: switch to the next permission mode (normal → edits accepted → plan…), as in the terminal')], ['Ctrl+K Ctrl+U', T('zone de saisie : couper jusqu’à la fin / au début de la ligne', 'text box: cut to the end / start of the line')], ['Ctrl+Y', T('zone de saisie : recoller le dernier texte coupé', 'text box: paste back the last cut text')], ['Ctrl+E', T('zone de saisie : aller en fin de ligne', 'text box: go to the end of the line')], ['Alt+B Alt+F', T('zone de saisie : reculer / avancer d’un mot', 'text box: move back / forward one word')], ['Ctrl+_', T('zone de saisie : annuler (comme Ctrl+Z)', 'text box: undo (like Ctrl+Z)')]]) {
     const kk = el('span'); k.split(' ').forEach((x, i) => { if (i) kk.append(' '); kk.append(el('kbd', null, x)); }); keys.append(kk, el('span', null, d));
   }
@@ -12570,6 +12612,8 @@ function convPane() {
   // Le fil rempli jusqu'à la zone de réponse rétrécit quand elle grandit (proposition, texte sur plusieurs lignes, clavier
   // du téléphone) : lu jusqu'au bout, il reste sur son dernier message au lieu de le laisser passer dessous.
   let pinned = true; list.addEventListener('scroll', () => { pinned = list.scrollHeight - list.scrollTop - list.clientHeight < 60; }, { passive: true });
+  // On remonte dans le fil : l'en-tête se replie sur une ligne ; de retour à la fin, il revient (headFoldScroll).
+  let rf = 0; list.addEventListener('scroll', () => { if (!rf) rf = requestAnimationFrame(() => { rf = 0; headFoldScroll(list); }); }, { passive: true });
   if (typeof ResizeObserver === 'function') new ResizeObserver(() => { if (pinned) list.scrollTop = list.scrollHeight; }).observe(list);
   const ag = el('div', 'convagents'); ag.id = 'convagents'; ag.hidden = true;   // sous-agents au travail (convAgentsDraw)
   const lv = el('div', 'convagents convlive'); lv.id = 'convlive'; lv.hidden = true;   // outils en cours (convLiveDraw)
@@ -12586,6 +12630,7 @@ function applyConvView(it) {
   w.hidden = v !== 'conv';
   document.querySelectorAll('.viewtabs .vtab').forEach(b => b.classList.toggle('on', b.dataset.view === v));
   { const cb = document.querySelector('.viewtabs > .convbar'); if (cb) cb.hidden = v !== 'conv'; }   // ses options ne valent que pour la conversation
+  if (v !== 'conv' && headFolded) headFoldSet(false, null);   // le repli suit le défilement du fil : sans fil, l'en-tête revient
   if (v === 'conv') loadConv(it, 'init');
   renderPromptsOnly(it);   // la colonne suit la vue : sommaire à côté de la conversation, derniers prompts à côté de l'écran
 }
@@ -14342,6 +14387,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'c') { const it = selected && byKey(selected); if (it) copyCmd(it); }
   else if (e.key === 'b') back();
   else if (e.key === 'h') { const it = selected && byKey(selected); if (it && $('screen')) setConvView(convView() === 'conv' ? 'screen' : 'conv'); else if ($('conv')) $('conv').scrollIntoView({ block:'start' }); }
+  else if (e.key === 'z') { if ($('dstick') && $('conv')) { e.preventDefault(); toggleReading(); } }
   else if (e.key === 'x') { const it = selected && byKey(selected); if (it && it.kind !== 'run') it.kind === 'closed' ? setHidden([it], !it.hidden) : closeSession(it); }
   else if (e.key === '+') { e.preventDefault(); newMode ? closeNew() : openNew(); }
   else if (e.key === 'd') { const it = selected && byKey(selected); if (it && !it.headless) { e.preventDefault(); openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags, machine: it.machine || '' }); } }
