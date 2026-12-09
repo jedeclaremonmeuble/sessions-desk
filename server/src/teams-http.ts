@@ -26,6 +26,11 @@ export const TEAMS_PIECES = '/api/teams-pieces';
 /** « Afficher les captures » d'une carte : le veilleur les lit (Graph) et les écrit là où la session les aurait mises.
  *  Hors de la file : il attend Microsoft. */
 export const TEAMS_PIECES_READ = '/api/teams-pieces-read';
+/** Un message à quelqu'un par son adresse de connexion (boîte « Prompt rapide ») : le veilleur ouvre le chat 1:1 — Teams
+ *  rend celui qui existe — et y poste, au nom de l'utilisateur. Hors de la file : il attend Microsoft deux fois. */
+export const TEAMS_DIRECT = '/api/teams-direct';
+/** Le destinataire d'un message direct : une adresse de connexion ou un id Entra (la règle des fils dédiés, ROOM_MEMBER). */
+const DIRECT_TO = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9][a-z0-9.-]{0,180})$/;
 const GRAPH_MAX = 8 * 1024 * 1024;
 /** Une pièce écrite sur le poste, telle que la page la reçoit. */
 export interface Piece { message: string; name: string; path: string; size: number; image: boolean }
@@ -52,7 +57,7 @@ export function listPieces(root: string, sessionId: string, ids: readonly string
   return out;
 }
 /** Les routes du module : refusées par le serveur quand il est éteint (404), servies par `TeamsHttp.handle` sinon. */
-export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-mandates', '/api/teams-reply-queue', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', '/api/teams-room-icon', TEAMS_GRAPH, TEAMS_ROOM, TEAMS_ATTACHMENT, TEAMS_PIECES, TEAMS_PIECES_READ]);
+export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-mandates', '/api/teams-reply-queue', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', '/api/teams-room-icon', TEAMS_GRAPH, TEAMS_ROOM, TEAMS_ATTACHMENT, TEAMS_PIECES, TEAMS_PIECES_READ, TEAMS_DIRECT]);
 
 /** Ce que le serveur donne au module. */
 export interface TeamsHttpDeps {
@@ -88,6 +93,8 @@ export class TeamsHttp {
   readonly #iconSets = new Set<string>();
   /** Pièces en cours de lecture (session et messages) : un second clic pendant ce temps est refusé. */
   readonly #pieceReads = new Set<string>();
+  /** Messages directs en cours d'envoi (destinataire) : un second clic pendant ce temps est refusé, il partirait deux fois. */
+  readonly #directSends = new Set<string>();
   constructor(deps: TeamsHttpDeps) { this.#c = deps; }
   #dir(): string { return this.#c.dir(); }
 
@@ -225,6 +232,21 @@ export class TeamsHttp {
     } finally { this.#pieceReads.delete(key); }
   }
   #temp(): string { return this.#c.temp ? this.#c.temp() : tmpdir(); }
+
+  /** /api/teams-direct `{ to, text }` : le veilleur ouvre le chat 1:1 avec `to` et y poste `text` (commande `direct`,
+   *  sa demande en JSON sur stdin). Rend `{ error }` : null quand le message est parti. */
+  async direct(raw: string): Promise<{ status: number; body: string }> {
+    if (!this.#c.on()) return { status: 404, body: '{}' };
+    let j: unknown; try { j = JSON.parse(raw); } catch { j = null; }
+    if (!isObjBody(j)) return { status: 400, body: '{}' };
+    const to = psString(pget(j, 'to')).trim().toLowerCase(), text = psString(pget(j, 'text'));
+    const say = (error: string | null) => ({ status: 200, body: JSON.stringify({ error }) });
+    if (!DIRECT_TO.test(to) || !text.trim() || text.length > 8000) return say(T('demande invalide', 'invalid request'));
+    if (this.#directSends.has(to)) return say(T('un message à cette personne est déjà en cours d’envoi', 'a message to this person is already being sent'));
+    this.#directSends.add(to);
+    try { return say(await this.#run(['direct'], JSON.stringify({ to, text }))); }
+    finally { this.#directSends.delete(to); this.#c.changed(); }
+  }
 
   /** Une demande au veilleur installé, dont la réponse (JSON sur stdout) est rendue telle quelle ; 502 et son erreur sinon. */
   #ask(args: string[], raw: string): Promise<{ status: number; body: string }> {

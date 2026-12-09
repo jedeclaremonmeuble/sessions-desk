@@ -35,6 +35,7 @@ export const PAGE_MODULES: readonly PageModule[] = [
   { name: 'environments', script: 'environments.js', off: 'environments-off.js', on: (m) => !!m.environments },
   { name: 'automations', script: 'automations.js', off: 'automations-off.js', on: (m) => Array.isArray(m.automations) ? m.automations.length > 0 : !!m.automations },
   { name: 'risk', script: 'risk.js', off: 'risk-off.js', on: (m) => !!m.risk },
+  { name: 'prompts', script: 'prompts.js', off: 'prompts-off.js', on: (m) => !!m.prompts },
 ];
 
 /** Les scripts de la page dans l'ordre où index.html les charge, tous modules allumés. */

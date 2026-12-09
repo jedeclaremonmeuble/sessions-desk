@@ -170,6 +170,11 @@
 //   `"expectAccount": "<compte>"` met la case à l'orange quand c'en est un autre.
 //   `{ "id": "chrome", "probe": "chrome" }` à la place de `check` : un Chrome du poste fait-il tourner l'extension.
 //
+// - prompts : `{}` ou `{ "model": "haiku", "recipes": [{ "id": "reformuler", "label": "Reformuler", "output": "text",
+//   "instruction": "Reformule ce texte…" }] }` — la boîte « ⚡ Prompt rapide » de la page (prompts.ts) : une demande dictée
+//   ou tapée, rédigée par un petit modèle sans ouvrir de session, puis relue ; la recette intégrée écrit un message Teams
+//   1:1 (module « teams »). Rechargé à chaud.
+//
 // Fichier absent, illisible ou module mal décrit ⇒ module éteint : jamais une erreur au démarrage.
 import { readFileSync } from 'node:fs';
 import { PEER_NAME, parsePeers } from './peers.ts';
@@ -193,6 +198,7 @@ import { parsePush, type PushModule } from './push.ts';
 import { parseSearch, type SearchModule } from './search-remote.ts';
 import { parseConnections, type ConnectionDef } from './connections.ts';
 import { parseTickets, type TicketsModule } from './tickets.ts';
+import { parsePrompts, type PromptsModule } from './prompts.ts';
 
 export interface LauncherModule { root: string; cli: string; python: string; cardsApi: string; abandonReasons: string[]; takeoverNote: string }
 /** Motifs d'abandon : textes non vides, sans doublon, 500 caractères et 20 motifs au plus. */
@@ -304,13 +310,15 @@ export interface Modules {
   search: SearchModule | null;
   /** Outils en ligne de commande dont la connexion est vérifiée (connections.ts) ; liste vide : module éteint. */
   connections: ConnectionDef[];
+  /** Demandes courtes rédigées par un modèle, sans session (prompts.ts) ; null : module éteint. */
+  prompts: PromptsModule | null;
 }
-export const NO_MODULES: Modules = { launcher: null, launcherHost: null, teams: false, notion: false, logos: {}, tickets: null, quota: null, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: null, flags: null, risk: null, tracking: null, events: [], push: null, connections: [], search: null };
+export const NO_MODULES: Modules = { launcher: null, launcherHost: null, teams: false, notion: false, logos: {}, tickets: null, quota: null, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: null, flags: null, risk: null, tracking: null, events: [], push: null, connections: [], search: null, prompts: null };
 
 /** Ce que la page reçoit (`/api/state.modules`) : allumé ou non, jamais un chemin. `launcher` : ici, ou sur le poste
  *  que `launcherHost` nomme (l'état le dit à part : `launcherHost`). */
 export const modulesView = (m: Modules): Record<string, boolean> =>
-  ({ launcher: !!m.launcher || !!m.launcherHost, teams: m.teams, notion: m.notion, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, gestures: !!m.gestures, workflows: !!m.workflows, team: !!m.team, environments: !!m.environments, aidlc: !!m.aidlc, flags: !!m.flags, risk: !!m.risk, tracking: !!m.tracking, events: m.events.length > 0, push: !!m.push, connections: m.connections.length > 0, search: !!m.search });
+  ({ launcher: !!m.launcher || !!m.launcherHost, teams: m.teams, notion: m.notion, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, gestures: !!m.gestures, workflows: !!m.workflows, team: !!m.team, environments: !!m.environments, aidlc: !!m.aidlc, flags: !!m.flags, risk: !!m.risk, tracking: !!m.tracking, events: m.events.length > 0, push: !!m.push, connections: m.connections.length > 0, search: !!m.search, prompts: !!m.prompts });
 
 export interface PathEnv { home: string; localAppData: string; temp: string }
 
@@ -432,6 +440,7 @@ export function parseModules(raw: unknown, env: PathEnv): Modules {
   out.push = parsePush(m.push);
   out.connections = parseConnections(m.connections);
   out.search = parseSearch(m.search, absPath(obj(m.search)?.keyFile, env));
+  out.prompts = parsePrompts(m.prompts);
   return out;
 }
 

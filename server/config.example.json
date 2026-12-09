@@ -139,6 +139,19 @@
         ]
       }
     ],
+    "prompts": {
+      "model": "haiku",
+      "recipes": [
+        {
+          "id": "rephrase",
+          "label": "Rephrase",
+          "icon": "✍",
+          "output": "text",
+          "instruction": "Rewrite this text in plain, clear English. Keep every fact; add none.",
+          "hint": "The text to rephrase"
+        }
+      ]
+    },
     "push": {
       "on": [
         "waiting",
