@@ -552,6 +552,7 @@ npm run install-skill   # in server/: copies the skill and the command to ~/.cla
 | `sd wait <session> [<session>…] [--all] [--until idle\|blocked\|any] [--timeout <s>]` | Waits until the session stops working. With several sessions: until one of them is done, or all of them with `--all`; one line per session (id, state, title), and a session closed meanwhile counts as done |
 | `sd ask <session> <message…> [--timeout <s>] [--reopen]` | Sends, waits for the session's turn to end, prints its reply |
 | `sd new <folder> <message…> [--name <title>] [--branch <name>] [--model <model>] [--report] [--delegated] [--plan]` | Starts a new session in a folder, on that first message, titled `--name` (default: the start of the message). With `--report`, its reply comes back to the session that started it (see below); `--delegated`, under that session's delegation mandate (implies `--report`); `--plan`, the session starts in plan mode (the first message is sent behind `/plan`): it proposes a plan and waits in its dialog for your approval |
+| `sd close <session>` | Closes an idle session of this machine, the way the page does; refuses a working or blocked one, and never forces |
 | `sd delegation` | The delegation mandate of the session that runs it: child sessions started and left |
 | `sd caveat <text…> [--default] [--ticket <ref>]` | Declares a caveat of the session that runs it (see [below](#caveats-a-session-declares)); `--drop <id>` removes one, `sd caveats` lists them |
 

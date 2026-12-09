@@ -67,7 +67,7 @@ export interface Sess { pid: number; sessionId: string; title?: string | null; n
 /** Un autre poste, tel que l'état le donne. */
 export interface PeerState { name: string; ok: boolean; error?: string | null; sessions?: Sess[] }
 export type State = 'working' | 'blocked' | 'idle';
-export interface Args { cmd: 'list' | 'read' | 'send' | 'wait' | 'ask' | 'new' | 'caveat' | 'caveats' | 'delegation' | 'help'; /** `caveat` : décision prise par défaut. */ byDefault: boolean; /** `caveat` : ticket concerné. */ ticket: string; /** `caveat` : identifiant du point à retirer. */ drop: string; /** La session visée ; pour `new`, le dossier. */ target: string; /** `wait` : toutes les sessions visées (la première est `target`). */ targets: string[]; /** `wait` : attendre toutes les sessions, pas la première. */ all: boolean; text: string; branch: string; model: string; /** `new` : nom de la session lancée. */ name: string; screen: boolean; json: boolean; reopen: boolean; /** `new` : la réponse de la session lancée est tapée dans celle-ci à la fin de son tour. */ report: boolean; /** `new` : lancée sous le mandat de délégation (implique `report`). */ delegated: boolean; /** `new` : la session lancée démarre en mode plan (`/plan` devant le premier message). */ plan: boolean; until: 'idle' | 'blocked' | 'any'; timeout: number; port: number }
+export interface Args { cmd: 'list' | 'read' | 'send' | 'wait' | 'ask' | 'new' | 'close' | 'caveat' | 'caveats' | 'delegation' | 'help'; /** `caveat` : décision prise par défaut. */ byDefault: boolean; /** `caveat` : ticket concerné. */ ticket: string; /** `caveat` : identifiant du point à retirer. */ drop: string; /** La session visée ; pour `new`, le dossier. */ target: string; /** `wait` : toutes les sessions visées (la première est `target`). */ targets: string[]; /** `wait` : attendre toutes les sessions, pas la première. */ all: boolean; text: string; branch: string; model: string; /** `new` : nom de la session lancée. */ name: string; screen: boolean; json: boolean; reopen: boolean; /** `new` : la réponse de la session lancée est tapée dans celle-ci à la fin de son tour. */ report: boolean; /** `new` : lancée sous le mandat de délégation (implique `report`). */ delegated: boolean; /** `new` : la session lancée démarre en mode plan (`/plan` devant le premier message). */ plan: boolean; until: 'idle' | 'blocked' | 'any'; timeout: number; port: number }
 
 export const USAGE = `sd — work with the other Claude Code sessions of this machine (through Sessions Desk)
 
@@ -77,6 +77,7 @@ export const USAGE = `sd — work with the other Claude Code sessions of this ma
   sd wait <session> [<session>…] [--all] [--until idle|blocked|any] [--timeout <seconds>]
   sd ask  <session> <message…> [--timeout <seconds>] [--reopen]   send, wait for its turn to end, print its reply
   sd new  <folder> <message…> [--name <title>] [--branch <name>] [--model <model>] [--report] [--delegated] [--plan]   start a new session on that first message; --report: its reply is typed into this session when its turn ends; --delegated: started on your own initiative, under this session's delegation mandate (implies --report); --plan: it starts in plan mode, proposes a plan and waits in its dialog for the person's approval
+  sd close <session>                    close an idle session of this machine, the way the page does (never a working or blocked one)
   sd delegation                         this session's delegation mandate: child sessions started and left
   sd caveat <text…> [--default] [--ticket <ref>]   declare a caveat of THIS session; --drop <id> removes one
   sd caveats                            the caveats this session declared
@@ -96,6 +97,20 @@ caveat: one thing the user must have seen before acting on what you delivered �
 keeps it in front of the user until they mark it seen; it is not a message and starts nothing.
 Options: --json (list, read, caveats), --port <n> (default: SD_PORT, else 8765). Default timeout: 600 s.
 Exit codes: 0 done · 1 refused or error · 2 bad command · 3 timed out · 4 the session is blocked.`;
+
+/** `sd close` : ce que dit la commande d'après la session visée et, si la fermeture a été demandée, la réponse de
+ *  /api/close. Seule une session AU REPOS de ce poste se ferme : jamais une session qui travaille ou qui attend la
+ *  personne, jamais en forçant — la page reste le lieu de ces gestes. `r` absent : avant la demande (null : demander).
+ *  Pure. */
+export function closeVerdict(t: Pick<Sess, 'status' | 'machine'>, what: string, closed: boolean, r?: { error?: unknown; forced?: unknown; needForce?: unknown }): { code: number; text: string } | null {
+  if (closed) return { code: 0, text: `${what} is already closed` };
+  if (t.machine) return { code: 1, text: `not closed — ${what} is a session of ${t.machine}: close works on this machine only` };
+  const st = stateOf(t);
+  if (st !== 'idle') return { code: st === 'blocked' ? 4 : 1, text: `not closed — ${what} is ${st}${st === 'blocked' ? ': a dialog waits for the person' : ''}. Only an idle session is closed from here; the user can close it from the page` };
+  if (!r) return null;
+  if (r.error) return { code: 1, text: `not closed — ${String(r.error)}${r.needForce ? '. Closing it anyway is the user\'s decision, from the page' : ''}` };
+  return { code: 0, text: `closed ${what}${r.forced ? ' (/exit could not be typed: its process was stopped)' : ''} — its conversation can still be read (sd read) and reopened` };
+}
 
 /** `sd delegation` : le mandat de la session, tel que l'état le donne ({ max, used }). Pure. */
 export function delegationLine(d: unknown): string {
@@ -134,7 +149,7 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
   }
   const cmd = rest.shift();
   if (cmd === undefined || cmd === 'help') return a;
-  if (cmd !== 'list' && cmd !== 'read' && cmd !== 'send' && cmd !== 'wait' && cmd !== 'ask' && cmd !== 'new' && cmd !== 'caveat' && cmd !== 'caveats' && cmd !== 'delegation') return `unknown command ${cmd}`;
+  if (cmd !== 'list' && cmd !== 'read' && cmd !== 'send' && cmd !== 'wait' && cmd !== 'ask' && cmd !== 'new' && cmd !== 'close' && cmd !== 'caveat' && cmd !== 'caveats' && cmd !== 'delegation') return `unknown command ${cmd}`;
   a.cmd = cmd;
   if (a.reopen && cmd !== 'send' && cmd !== 'ask') return '--reopen: with send or ask only';
   if (a.report && cmd !== 'new') return `${a.delegated ? '--delegated' : '--report'}: with new only`;
@@ -153,7 +168,7 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
   if (cmd === 'wait') { a.targets = [a.target, ...rest]; return a; }
   a.text = rest.join(' ').trim();
   if ((cmd === 'send' || cmd === 'ask' || cmd === 'new') && !a.text) return `${cmd}: a message is expected`;
-  if (cmd === 'read' && a.text) return `${cmd}: unexpected "${a.text}"`;
+  if ((cmd === 'read' || cmd === 'close') && a.text) return `${cmd}: unexpected "${a.text}"`;
   return a;
 }
 
@@ -449,6 +464,12 @@ Folders offered: ${offered.slice(0, 15).join(' · ')}${offered.length > 15 ? ' �
     const o = await waitOpen(fresh, { timeoutMs: 120_000 });
     if (o.end === 'timeout') { err(`sd: ${what} was reopened but is not ready after 120 s (state: ${o.state ?? 'not listed yet'}) — nothing was sent; send again once it is idle (sd list)`); return o.state === 'blocked' ? 4 : 3; }
     t = o.session; closed = false;
+  }
+  if (a.cmd === 'close') {
+    const what = `${t.sessionId.slice(0, 8)} "${titleOf(t)}"`;
+    const v = closeVerdict(t, what, closed) ?? closeVerdict(t, what, false, await api('/api/close?pid=' + t.pid, {}))!;
+    if (v.code) err(`sd: ${v.text}`); else say(v.text);
+    return v.code;
   }
   const transcript = async (): Promise<Item[]> => {
     const j = await api(routeOf(t, '/api/transcript?id=' + t.sessionId));

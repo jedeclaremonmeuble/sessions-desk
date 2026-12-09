@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { allSessions, firstPrompt, lastReply, NO_OPEN, parseArgs, peersPending, pick, pickClosed, routeOf, row, splitRef, SESSION_MARK, stateOf, taskName, waitFor, waitListed, waitMany, waitOpen, wrap, type Sess } from '../src/sd.ts';
+import { closeVerdict, allSessions, firstPrompt, lastReply, NO_OPEN, parseArgs, peersPending, pick, pickClosed, routeOf, row, splitRef, SESSION_MARK, stateOf, taskName, waitFor, waitListed, waitMany, waitOpen, wrap, type Sess } from '../src/sd.ts';
 import { FROM_SESSION_MARK, isFromSession, isRelance } from '../src/quiet.ts';
 import { FILES, installSkill, uninstallSkill } from '../scripts/install-skill.ts';
 
@@ -288,5 +288,26 @@ describe('installation de la skill', () => {
     rmSync(join(dir, 'notes.md')); installSkill(dir);
     uninstallSkill(dir);
     expect(existsSync(dir)).toBe(false);
+  });
+});
+
+describe('sd close', () => {
+  const what = 'aaaaaaaa "Essai"';
+  test('une session, rien d\'autre', () => {
+    expect(parseArgs(['close', 'aaaa'])).toMatchObject({ cmd: 'close', target: 'aaaa' });
+    for (const bad of [['close'], ['close', 'aaaa', 'tout', 'de', 'suite'], ['close', 'aaaa', '--reopen'], ['close', 'aaaa', '--all']]) expect(typeof parseArgs(bad), bad.join(' ')).toBe('string');
+  });
+  test('seule une session au repos de ce poste se ferme : ni au travail, ni bloquée, ni d\'un autre poste', () => {
+    expect(closeVerdict({ status: 'idle' }, what, false)).toBeNull();
+    expect(closeVerdict({ status: 'busy' }, what, false)).toMatchObject({ code: 1 });
+    expect(closeVerdict({ status: 'waiting' }, what, false)).toMatchObject({ code: 4 });
+    expect(closeVerdict({ status: 'idle', machine: 'portable' }, what, false)!.text).toContain('this machine only');
+    expect(closeVerdict({ status: 'idle' }, what, true)).toEqual({ code: 0, text: `${what} is already closed` });
+  });
+  test('la réponse du serveur : fermée, fermée en arrêtant le process, ou refusée sans jamais forcer', () => {
+    expect(closeVerdict({ status: 'idle' }, what, false, { error: null, forced: false })).toMatchObject({ code: 0 });
+    expect(closeVerdict({ status: 'idle' }, what, false, { error: null, forced: true })!.text).toContain('its process was stopped');
+    const no = closeVerdict({ status: 'idle' }, what, false, { error: 'une tâche programmée serait perdue', needForce: true })!;
+    expect(no.code).toBe(1); expect(no.text).toContain('une tâche programmée serait perdue'); expect(no.text).toContain('the user\'s decision');
   });
 });
