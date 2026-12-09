@@ -9431,7 +9431,76 @@ function slashNotes(st, busy, many) {
 }
 const SLASH_SRC = { builtin: '', user: T('perso', 'user'), project: T('projet', 'project'), plugin: 'plugin' };
 let slashSel = 0, slashShut = null;                       // ligne surlignée ; texte pour lequel le menu a été fermé (Échap)
-function slashBox(inp) { let b = inp.parentNode.querySelector('.slashmenu'); if (!b) { b = el('div', 'slashmenu'); b.hidden = true; inp.after(b); } return b; }
+function slashBox(inp) { const h = inp.closest('.pwrap') || inp; let b = h.parentNode.querySelector('.slashmenu'); if (!b) { b = el('div', 'slashmenu'); b.hidden = true; h.after(b); } return b; }
+// ── Coloration de ce qu'on tape dans une zone de saisie (comme l'invite de Claude Code, et un peu plus) ──
+// Calcul PUR (testé) : les passages à colorer, dans l'ordre, sans chevauchement → [{ from, to, kind }…].
+//   cmd   commande « / » de la liste, en tête de la première ligne ;  cmdp  nom encore en cours de frappe (ou liste
+//   pas encore lue) ;  cmdx  nom absent de la liste : l'envoi sera refusé ;  bang  « ! » en tête : la ligne part au
+//   shell, pas au modèle ;  at  mention « @chemin » ;  url  adresse ;  code  passage entre accents graves ;
+//   kw  mot-clé que Claude Code reconnaît dans un prompt.
+function promptMarks(value, commands) {
+  const v = String(value || ''), out = [], nl = v.search(/[\r\n]/), first = nl < 0 ? v : v.slice(0, nl);
+  let from = 0;
+  if (v[0] === '!') { if (first.length > 1) out.push({ from: 0, to: first.length, kind: 'bang' }); from = first.length; }
+  else {
+    const st = slashState(first, commands), lead = first.length - first.replace(/^\s+/, '').length;
+    if (st) {
+      const kind = st.cmd ? 'cmd' : st.token.length < 2 || !commands.length || st.typing && st.items.length ? 'cmdp' : 'cmdx';
+      from = lead + st.token.length; out.push({ from: lead, to: from, kind });
+    }
+  }
+  const rx = /(https?:\/\/[^\s<>"'`]+)|(`[^`\n]+`)|(^|[^\w@.\/\\])(@[\w.~\/\\:-]*[\w\/\\])|\b(ultrathink|ultracode)\b/gi;
+  for (const m of v.slice(from).matchAll(rx)) {
+    const at = from + m.index + (m[3] || '').length;
+    let text = m[1] || m[2] || m[4] || m[5]; if (m[1]) text = text.replace(/[.,;:!?)\]]+$/, '');
+    out.push({ from: at, to: at + text.length, kind: m[1] ? 'url' : m[2] ? 'code' : m[4] ? 'at' : 'kw' });
+  }
+  return out;
+}
+// Calcul PUR (testé) : le texte découpé selon ces passages → [[kind ou '', morceau]…], dont la suite redonne le texte.
+function promptParts(value, marks) {
+  const v = String(value || ''), out = []; let at = 0;
+  for (const m of marks) { if (m.from > at) out.push(['', v.slice(at, m.from)]); out.push([m.kind, v.slice(m.from, m.to)]); at = m.to; }
+  if (at < v.length) out.push(['', v.slice(at)]);
+  return out;
+}
+// La zone reste un textarea (correcteur, annulation, dictée, collage : rien ne change) ; son texte devient transparent
+// et une couche placée derrière elle redessine le même texte, coloré. Les couleurs ne changent ni la graisse ni la
+// largeur des lettres : les deux textes se superposent au pixel. La zone est enveloppée (.pwrap) à son premier dessin
+// une fois dans la page ; `ctx()` est celui du menu des commandes.
+const HL_COPY = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing', 'tabSize', 'paddingTop', 'paddingBottom', 'paddingLeft'];
+const taValue = typeof HTMLTextAreaElement === 'function' ? Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value') : null;
+function hlAttach(ta, ctx) {
+  const back = el('div', 'phl'); back.setAttribute('aria-hidden', 'true'); let wrap = null, shown = null;
+  const fit = () => {
+    const cs = getComputedStyle(ta); for (const k of HL_COPY) back.style[k] = cs[k];
+    // Barre de défilement de la zone : elle prend sur la largeur du texte, la couche fait la même place.
+    const bar = ta.offsetWidth - ta.clientWidth - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth);
+    back.style.paddingRight = (parseFloat(cs.paddingRight) + Math.max(0, bar || 0)) + 'px'; back.scrollTop = ta.scrollTop;
+  };
+  const mount = () => {
+    const foc = document.activeElement === ta, s = ta.selectionStart, e = ta.selectionEnd;
+    wrap = el('div', 'pwrap'); ta.replaceWith(wrap); wrap.append(back, ta);
+    if (foc) { ta.focus(); ta.setSelectionRange(s, e); }
+    if (typeof ResizeObserver === 'function') new ResizeObserver(fit).observe(ta);
+  };
+  const draw = () => {
+    if (!wrap) { if (!ta.isConnected) return; mount(); }
+    const list = knownCommands(ctx().pid), text = taValue.get.call(ta), sig = list.length + '\n' + text;
+    if (sig !== shown) {
+      shown = sig;
+      back.replaceChildren(...promptParts(text, promptMarks(text, list)).map(([k, t]) => k ? el('span', k, t) : document.createTextNode(t)), document.createTextNode('​'));
+    }
+    fit();
+  };
+  // Beaucoup d'endroits écrivent `zone.value = …` sans événement (brouillon repris, proposition, raccourci) : la
+  // couche suit l'écriture elle-même plutôt que de compter sur chacun d'eux.
+  Object.defineProperty(ta, 'value', { configurable: true, get() { return taValue.get.call(ta); }, set(x) { taValue.set.call(ta, x); draw(); } });
+  ta.addEventListener('input', draw); ta.addEventListener('focus', draw);
+  ta.addEventListener('scroll', () => { back.scrollTop = ta.scrollTop; });
+  requestAnimationFrame(draw);
+  return draw;
+}
 function slashComplete(inp, c) {
   inp.value = c.name + (c.args || c.dialog === 'bare' ? ' ' : ''); inp.setSelectionRange(inp.value.length, inp.value.length);
   slashSel = 0; inp.dispatchEvent(new Event('input', { bubbles: true })); inp.focus();
@@ -9464,7 +9533,8 @@ function slashRender(inp, ctx) {
   return box.hidden ? null : { st, items };
 }
 function slashAttach(inp, ctx) {
-  loadCommands(ctx().pid);
+  const draw = hlAttach(inp, ctx);
+  loadCommands(ctx().pid).then(draw);                     // liste lue : une commande tapée avant prend sa couleur
   inp.addEventListener('input', () => { if (slashShut !== inp.value) slashShut = null; slashRender(inp, ctx); });
   inp.addEventListener('blur', () => { const b = slashBox(inp); setTimeout(() => { if (document.activeElement !== inp) b.hidden = true; }, 150); });
   inp.addEventListener('focus', () => slashRender(inp, ctx));

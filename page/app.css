@@ -967,11 +967,11 @@ body.filewin #app, body.filewin #offline { display:none; }
   .wl { display:none; }
   /* Zone de réponse : trombone et saisie sur une ligne, les boutons dessous ; la proposition tient sur une ligne
      (trois au plus). Session bloquée sur un dialogue : rien à y taper, la zone laisse la place au dialogue. */
-  #compose textarea.parea { flex:1 1 calc(100% - 60px); min-width:0; } #compose .attach .bl { display:none; } #compose .attach:has(.achip) { flex-basis:100%; }
+  #compose textarea.parea { flex:1 1 calc(100% - 60px); min-width:0; } #compose .pwrap { flex:1 1 calc(100% - 60px); } #compose .attach .bl { display:none; } #compose .attach:has(.achip) { flex-basis:100%; }
   #compose.dlgwait { display:none; }
   /* Une seule ligne : trombone, saisie, Envoyer, « ⋯ ». Les réponses toutes faites (go, oui, non, continue) se
      déplient avec « ⋯ », comme les raccourcis et le modèle. */
-  #compose textarea.parea { flex:1 1 60px; } #compose .sendbox > button.primary { flex:none; }
+  #compose textarea.parea { flex:1 1 60px; } #compose .pwrap { flex:1 1 60px; } #compose .sendbox > button.primary { flex:none; }
   #compose:not(.more) .sendbox > .quick:not(.moretg) { display:none; }
   #compose.more .sendbox::before { content:''; order:2; flex-basis:100%; }   /* dépliées : sur leur propre ligne */
   #compose .sendbox > .quick:not(.moretg) { order:3; } #compose .cextra { order:4; }
@@ -1262,6 +1262,18 @@ body.ro .crow .cb button { display:none; }
 .slashmenu .sn { font-family:ui-monospace, Consolas, monospace; white-space:nowrap; } .slashmenu .sa { color:var(--mute); font-family:ui-monospace, Consolas, monospace; font-size:calc(12px * var(--subk, 1)); white-space:nowrap; }
 .slashmenu .sd { flex:1; min-width:0; color:var(--mute); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .slashmenu .st { color:var(--mute); font-size:calc(11px * var(--subk, 1)); white-space:nowrap; }
 .slashmenu .snote { padding:3px 8px; color:var(--mute); font-size:calc(12px * var(--subk, 1)); } .slashmenu .quick { margin:3px 8px; font-size:calc(12px * var(--subk, 1)); padding:3px 10px; font-family:ui-monospace, Consolas, monospace; }
+/* Coloration de la saisie (hlAttach) : la zone, texte transparent, par-dessus une couche qui redessine le même texte
+   en couleur. Aucune règle ici ne change la largeur d'une lettre (ni gras, ni marge) : les deux textes se superposent. */
+.pwrap { position:relative; display:block; min-width:0; } .sendbox .pwrap { flex:1 1 100%; } #compose .pwrap { flex:1 1 320px; }
+#compose .pwrap > textarea.parea, #bcform .pwrap > textarea.parea, .pwrap > textarea.parea { position:relative; width:100%; background:transparent; color:transparent; caret-color:var(--ink); }
+.pwrap > textarea.parea::selection { color:transparent; background:color-mix(in srgb, var(--shell) 32%, transparent); }
+.pwrap > textarea.parea::placeholder { color:var(--mute); opacity:1; }
+.phl { position:absolute; inset:0; border:1px solid transparent; border-radius:6px; background:var(--card); color:var(--ink); white-space:pre-wrap; overflow-wrap:break-word; overflow:hidden; pointer-events:none; }
+.pwrap:has(> textarea:disabled) > .phl { opacity:.5; }
+.phl .cmd, .phl .cmdp, .phl .url { color:var(--shell); } .phl .cmdp { opacity:.7; } .phl .url { text-decoration:underline; text-decoration-color:color-mix(in srgb, var(--shell) 45%, transparent); }
+.phl .cmdx { color:var(--waiting); text-decoration:underline wavy; text-decoration-thickness:1px; text-underline-offset:3px; }
+.phl .bang { color:var(--ask); } .phl .at { color:var(--done); } .phl .code { background:var(--line); border-radius:3px; }
+.phl .kw { background:linear-gradient(90deg, var(--waiting), var(--ask), var(--fav), var(--busy), var(--shell), var(--done)); -webkit-background-clip:text; background-clip:text; color:transparent; }
 /* Suggestions de la recherche : par-dessus la liste, sous le champ (top posé par qBox). */
 .slashmenu.qmenu { position:absolute; left:0; right:0; z-index:40; max-height:320px; box-shadow:0 6px 18px rgba(0,0,0,.18); }
 .nf-starters { display:flex; gap:8px; flex-wrap:wrap; }
