@@ -1,6 +1,7 @@
 // CONVERSATION COMPLÈTE (/api/transcript?id=<sessionId>[&agent=<agentId>][&before=<octet>|&after=<octet>]) — portage
-// de Front.Transcript et Front.TranscriptLine. Tranches d'1 Mo depuis la fin ; jamais la réflexion, ni les entrées
-// techniques, ni les sous-agents — sauf avec `agent` : le transcript de CE sous-agent (lecteur de sous-agent de la page).
+// de Front.Transcript et Front.TranscriptLine. Tranches d'1 Mo depuis la fin, élargies jusqu'au dernier message reçu
+// (PROMPT_READ) ; jamais la réflexion, ni les entrées techniques, ni les sous-agents — sauf avec `agent` : le transcript
+// de CE sous-agent (lecteur de sous-agent de la page).
 // Lecture à l'octet près : start/end sont des positions d'octets du fichier, comme dans la façade C#.
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { join } from 'node:path';
@@ -172,38 +173,52 @@ function blocks(content: J[], out: Item[], type: string, at: string | null, orig
 /** long.TryParse */
 function tryLong(s: string | null): number | null { return s !== null && /^\s*[+-]?\d+\s*$/.test(s) ? Number(s.trim()) : null; }
 
+/** Lecture en arrière qui ne rapporte aucun message reçu (prompt, consigne d'un lancement, message relayé) : la tranche
+ *  double, jusqu'à PROMPT_READ, pour remonter au message auquel répondent les dernières réponses — sans quoi la page
+ *  s'ouvrait sur des outils et une réponse, la demande cachée derrière « charger plus ancien ». */
+export const PROMPT_READ = 16 * CHUNK;
+/** Un message reçu par la session : « user » écrit, hors fin de tâche de fond ; ou le résumé d'une compaction. Pure. */
+export const isPrompt = (m: Item): boolean => (m.r === 'user' && m.o !== 'task') || m.r === 'summary';
+
 export function readTranscript(file: string, beforeQ: string | null, afterQ: string | null, sidechain = false): Record<string, unknown> {
   const afterN = tryLong(afterQ); const forward = afterN !== null; const before = tryLong(beforeQ) ?? 0; const after = afterN ?? 0;
   const fd = openSync(file, 'r');
-  let buf: Buffer; let from: number; let to: number; let size: number;
+  let size: number; let to: number; let span: number;
+  const items: Item[] = []; let start = 0; let end = 0;
   try {
     size = fstatSync(fd).size;
     if (forward) {
       if (after > size || size - after > 4 * CHUNK) return { reset: true, size };
-      from = after; to = size;
+      to = size; span = size - after;
     } else {
-      to = before > 0 && before <= size ? before : size; from = Math.max(0, to - CHUNK);
+      to = before > 0 && before <= size ? before : size; span = CHUNK;
     }
     for (;;) {
-      buf = Buffer.alloc(to - from);
-      let got = 0;
-      while (got < buf.length) { const n = readSync(fd, buf, got, buf.length - got, from + got); if (n <= 0) break; got += n; }
-      if (got < buf.length) buf = buf.subarray(0, got);
-      if (forward || from === 0 || to - from >= MAX_READ) break;
-      const nl = buf.indexOf(10), last = buf.lastIndexOf(10);
-      if (nl >= 0 && nl < last) break;
-      from = Math.max(0, to - Math.min(MAX_READ, (to - from) * 4));
+      let from = Math.max(0, to - span), buf: Buffer;
+      for (;;) {
+        buf = Buffer.alloc(to - from);
+        let got = 0;
+        while (got < buf.length) { const n = readSync(fd, buf, got, buf.length - got, from + got); if (n <= 0) break; got += n; }
+        if (got < buf.length) buf = buf.subarray(0, got);
+        if (forward || from === 0 || to - from >= MAX_READ) break;
+        const nl = buf.indexOf(10), last = buf.lastIndexOf(10);
+        if (nl >= 0 && nl < last) break;
+        from = Math.max(0, to - Math.min(MAX_READ, (to - from) * 4));
+      }
+      let s0 = 0;
+      if (!forward && from > 0) { const nl = buf.indexOf(10); s0 = nl < 0 ? buf.length : nl + 1; }
+      const lastNl = buf.lastIndexOf(10); const e0 = lastNl < s0 ? s0 : lastNl + 1;
+      items.length = 0;
+      let i = s0;
+      while (i < e0) {
+        let j = buf.indexOf(10, i); if (j < 0 || j > e0) j = e0;
+        if (j > i) transcriptLine(buf.toString('utf8', i, j), items, sidechain);
+        i = j + 1;
+      }
+      start = from + s0; end = from + e0;
+      if (forward || from === 0 || to - from >= PROMPT_READ || items.some(isPrompt)) break;
+      span = Math.min(PROMPT_READ, Math.max(span, to - from) * 2);
     }
   } finally { closeSync(fd); }
-  let s0 = 0;
-  if (!forward && from > 0) { const nl = buf.indexOf(10); s0 = nl < 0 ? buf.length : nl + 1; }
-  const lastNl = buf.lastIndexOf(10); const e0 = lastNl < s0 ? s0 : lastNl + 1;
-  const items: Item[] = [];
-  let i = s0;
-  while (i < e0) {
-    let j = buf.indexOf(10, i); if (j < 0 || j > e0) j = e0;
-    if (j > i) transcriptLine(buf.toString('utf8', i, j), items, sidechain);
-    i = j + 1;
-  }
-  return { items, start: from + s0, end: from + e0, size };
+  return { items, start, end, size };
 }

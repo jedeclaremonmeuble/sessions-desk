@@ -168,7 +168,10 @@ longer explanations.
   more question (the next one, the recap to confirm). A message queued for a working session, a
   key of the key pad and a ticked checkbox do not chain. Remembered by
   the browser, in all its windows; a sort changed in the mosaic of another window applies at once.
-- **Read** — the live terminal screen of a session, or its full conversation rendered from the transcript. Under each reply of
+- **Read** — the live terminal screen of a session, or its full conversation rendered from the transcript. The
+  conversation opens on the last megabyte of the transcript, widened (up to 16 MB) until it holds the last message the
+  session received, so a request whose tool calls weigh more than a megabyte still shows above its answer; "↑ load
+  older" reads further back the same way. Under each reply of
   Claude, the conversation shows the prompt Claude Code suggested at the end of that turn (💡) — or, when it showed
   none, the likely reply the page offered instead (💭) — marked "✓ followed" or
   "not followed" once a message was sent, with Copy and Reuse (back into the reply box, not sent). Only suggestions
