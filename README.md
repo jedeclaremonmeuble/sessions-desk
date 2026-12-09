@@ -2545,6 +2545,16 @@ go-ahead. It is sent when the session is idle; a busy session gets it at a later
 record you handed over to the session yourself is not sent a second time. The sheet of the session says whether the
 record was handed to it.
 
+**After that, the watcher keeps the session and its record in step**, by comparing dates only (it never reads what
+a record says):
+
+- a record edited while the session was idle was edited by someone else — another session of the ticket, a person:
+  the session is told, once, and asked to read it again. An edit made while the session was working is taken as
+  its own, since sessions write under your name;
+- when the session's task list changed more than ten minutes ago and the record was not edited since, the session
+  is reminded to carry the change over to the record, once per change, when it is idle. The sheet of the session
+  shows "behind the task list" in the meantime.
+
 The watcher never writes to a record: sessions read and update it through their own Notion connector, under your
 name.
 

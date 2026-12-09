@@ -194,6 +194,15 @@ function notionOtherHolders(f, sessionId) {
 function notionOwnHolder(f, sessionId) {
   return (f && Array.isArray(f.holders) ? f.holders : []).find(h => h && h.sessionId === sessionId) || null;
 }
+// La fiche est-elle en retard sur la liste de tâches de la session ? `late` : une tâche a changé après la dernière
+// modification de la fiche ; `ok` : la fiche a été modifiée depuis ; null : la session ne tient pas de liste. Le
+// veilleur ne lit pas le contenu : ce sont deux dates comparées. Pure.
+function notionFeatureSync(f, it) {
+  const items = it && it.tasks && Array.isArray(it.tasks.items) ? it.tasks.items : [];
+  const at = items.reduce((m, t) => Math.max(m, t && typeof t.at === 'number' ? t.at : 0), 0);
+  if (!at || !f || !f.editedAt) return null;
+  return at > f.editedAt ? 'late' : 'ok';
+}
 // Combien de fiches sont tenues par plus d'une session : la mesure du besoin d'un fil rouge. Pure.
 function notionSharedCount(features) {
   return (features || []).filter(f => f && Array.isArray(f.holders) && f.holders.length > 1).length;
@@ -322,6 +331,13 @@ function notionFeatureLine(it) {
     const t = el('span', 'tx', ' · ' + (own.toldAt ? T('remise à la session' + (now ? ' il y a ' + ago(Math.max(0, now - own.toldAt)) : ''), 'handed to the session' + (now ? ' ' + ago(Math.max(0, now - own.toldAt)) + ' ago' : '')) : T('pas encore remise à la session', 'not handed to the session yet')));
     t.title = T('Le veilleur remet la fiche à la session une fois, en une ligne, quand elle est au repos : elle la lit par son connecteur Notion', 'The watcher hands the record to the session once, in one line, when it is idle: it reads it through its Notion connector');
     l.append(t);
+  }
+  const sync = notionFeatureSync(f, it);
+  if (sync) {
+    const y = el('span', 'tx', ' · ' + (sync === 'late' ? '⚠ ' + T('en retard sur la liste de tâches', 'behind the task list') : T('à jour avec la liste de tâches', 'up to date with the task list')));
+    y.title = sync === 'late' ? T('Une tâche de la session a changé après la dernière modification de la fiche : le veilleur le lui rappelle au bout de dix minutes, quand elle est au repos', 'A task of the session changed after the record was last edited: the watcher reminds it after ten minutes, when it is idle')
+      : T('La fiche a été modifiée après le dernier changement de la liste de tâches de la session', 'The record was edited after the last change of the session’s task list');
+    l.append(y);
   }
   const others = notionOtherHolders(f, it.sessionId);
   if (others.length) {
