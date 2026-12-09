@@ -1,8 +1,9 @@
 // DEMO PROFILE: starts the server on a fake profile with a handful of made-up sessions, to look around, take
 // screenshots or record the README animation. Nothing of your real ~/.claude is read or written: USERPROFILE and
 // LOCALAPPDATA point to a temporary folder, and every "session" is the driver in --fake-console mode (a copy named
-// claude.exe, the name the server looks for). Ctrl+C stops everything and removes the folder; the fake consoles stop
-// with this process, however it ends.
+// claude.exe, the name the server looks for). Ctrl+C stops everything and removes the folder. Killed without
+// notice, the same happens a moment later: the fake consoles watch this process, and so does demo-watch.ts, which
+// stops the server and removes the folder.
 //
 //   npm run build:driver   (once)
 //   npm run demo [-- --port 8851] [--root C:\src]   (--root: an EMPTY folder, so the paths shown look like real ones)
@@ -226,4 +227,8 @@ const env = { ...process.env, USERPROFILE: home, LOCALAPPDATA: lad };
 const server = spawn(process.execPath, [join(REPO, 'server', 'src', 'main.ts'), '--port', String(PORT), '--no-background', '--allow-write',
   '--driver', DRIVER_EXE, '--config', join(root, 'config.json'), '--tailscale', ''], { env, stdio: 'inherit', windowsHide: true });
 server.on('exit', (code) => { stop(); process.exit(code ?? 0); });
+// Killed without notice, none of the above runs: a detached watcher then stops the server and removes the folder.
+// Started from the temporary folder, so that it holds no folder of the repository.
+spawn(process.execPath, [join(REPO, 'server', 'scripts', 'demo-watch.ts'), String(process.pid), String(server.pid ?? 0), root],
+  { cwd: tmpdir(), detached: true, stdio: 'ignore', windowsHide: true }).unref();
 console.log(`Demo profile in ${root}\nOpen http://localhost:${PORT}/ — Ctrl+C to stop.`);

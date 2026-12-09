@@ -2928,7 +2928,7 @@ against a tmux server of its own.
 ```powershell
 cd server
 npm run build:driver   # once
-npm run demo           # http://localhost:8851/ — Ctrl+C stops it and removes the demo folder
+npm run demo           # http://localhost:8851/ — Ctrl+C stops it and removes the demo folder (so does killing it)
 ```
 
 The demo runs the server on a throw-away profile with five made-up sessions (one waiting on a permission dialog,
