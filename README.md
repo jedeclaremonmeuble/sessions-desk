@@ -2528,6 +2528,12 @@ A session with an AI-DLC work gets its page by itself when `auto` is on, and sev
 page, written by the most recent. Any other session gets one from the "Create" button of the "Follow-up page" line
 in its details; "Stop following" ends the updates and erases nothing in Notion.
 
+**Comments come back to the session.** A comment someone else leaves on the follow-up page is handed to the session
+that writes it, at the next pass when it is idle, as a comment on a page it holds is: quoted, presented as data
+written by other people, and nothing is answered in Notion without your go-ahead. This holds even with `comments`
+off; the integration needs the "read comments" capability. Your own comments are not handed over. After a context
+handoff the fresh session takes the page over: same page, same comments.
+
 ```json
 "notion": {
   "enabled": true,
