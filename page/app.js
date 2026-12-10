@@ -3372,6 +3372,10 @@ function outsDraw(it) {
     pl.append(a);
   }
   if (pl.childElementCount) box.append(pl);
+  // Dans l'en-tête, seuls les fichiers défilent (app.css : .outsl) : le titre et les pastilles des PR restent visibles
+  // au-dessus d'une longue liste, au lieu de sortir du cadre par le haut.
+  const lst = col ? box : el('div', 'outsl');
+  if (!col) box.append(lst);
   withFiles(it, '', () => {
     for (const x of files) {
       const l = el('div', 'tw outf'), note = [outNote(x), x.at ? convWhen(x.at) : null].filter(Boolean).join(' · ');
@@ -3386,11 +3390,11 @@ function outsDraw(it) {
       }
       l.append(fileCode(x.name, outName(x.path, it.cwd)));
       if (note) l.append(el('span', 'tx', ' · ' + note));
-      box.append(l);
+      lst.append(l);
     }
   });
-  if (ind.filesHidden) box.append(el('div', 'tx', T(ind.filesHidden + ' plus anciens non listés', ind.filesHidden + ' older ones not listed')));
-  if (!col) { if (outsScroll.key !== key) outsScroll = { key, top: 0 }; box.scrollTop = outsScroll.top; box.onscroll = () => { outsScroll.top = box.scrollTop; }; }
+  if (ind.filesHidden) lst.append(el('div', 'tx', T(ind.filesHidden + ' plus anciens non listés', ind.filesHidden + ' older ones not listed')));
+  if (!col) { if (outsScroll.key !== key) outsScroll = { key, top: 0 }; lst.scrollTop = outsScroll.top; lst.onscroll = () => { outsScroll.top = lst.scrollTop; }; }
 }
 
 // ── Résumé d'une session (mêmes indicateurs : /api/indicators → recaps) ──
@@ -11614,8 +11618,10 @@ function renderDetail(force) {
   { const rh = roomHead(it); if (rh) hrow.append(rh); }
   { const nh = notionHead(it); if (nh) hrow.append(nh); }   // page Notion de la session : même place que son fil Teams
    // fil Teams de la session : ici, il se voit quel que soit l'onglet de la colonne
-  // Écran étroit : « détails » replie aussi la fiche (indicateurs, MCP, git, résumé, fichiers — voir app.css), d'où son nom.
-  const dt = el('a', 'hmore', more ? T('▾ moins', '▾ less') : (NARROW.matches ? T('▸ fiche et détails', '▸ sheet and details') : T('▸ détails', '▸ details')) + (prN ? ' · +' + prN + ' PR' : '')); dt.href = '#';
+  // Fiche dans l'en-tête (colonne de contexte repliée ou sous l'historique, téléphone) : « détails » la replie aussi
+  // (indicateurs, MCP, git, résumé, fichiers — voir app.css), d'où son nom ; la conversation garde la place.
+  const inHead = !($('ctxsess') && $('ctxwait') && ctxSide()); head.classList.toggle('sheet', inHead);
+  const dt = el('a', 'hmore', more ? T('▾ moins', '▾ less') : (inHead ? T('▸ fiche et détails', '▸ sheet and details') : T('▸ détails', '▸ details')) + (prN ? ' · +' + prN + ' PR' : '')); dt.href = '#';
   dt.title = more ? T('Replier les tags sur une ligne, les autres pull requests, l’origine de la session, le chemin, le pid, l’identifiant et le dernier commit', 'Fold the tags on one line, the other pull requests, where the session comes from, the path, pid, id and last commit') : T('Tous les tags, les autres pull requests, l’origine de la session, chemin, pid, identifiant de session, version, dernier commit', 'Every tag, the other pull requests, where the session comes from, path, pid, session id, version, last commit');
   dt.onclick = e => { e.preventDefault(); localStorage.setItem('cc.headmore', more ? '0' : '1'); renderDetail(); };
   hrow.append(dt);
