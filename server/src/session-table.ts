@@ -24,6 +24,8 @@ export interface TableQuery {
   /** Dernière activité dans les N derniers jours ; 0 : sans limite. */
   days: number;
   repo: string; machine: string; tag: string; model: string;
+  /** Durée active : 'lt5' (moins de 5 min), ou au moins N minutes ('5', '30', '120', '480') ; '' : toutes. */
+  active: string;
   page: number;
   /** Les sessions ouvertes, ici et sur les autres postes (identifiants). */
   open: string[];
@@ -32,6 +34,7 @@ export interface TableQuery {
 export const PER_PAGE = 50;
 const SESSION_ID = /^[0-9a-z][0-9a-z-]{7,63}$/i;
 const VALUE = /^[^`\u0000-\u001f]{1,100}$/;
+export const ACTIVE_FILTERS = ['lt5', '5', '30', '120', '480'] as const;
 
 /** Les paramètres de l'adresse → une requête bornée. Ce qui ne se lit pas prend la valeur par défaut. PURE. */
 export function tableQuery(p: URLSearchParams): TableQuery {
@@ -48,6 +51,7 @@ export function tableQuery(p: URLSearchParams): TableQuery {
     q, sort, dir: p.get('dir') === 'asc' ? 'asc' : 'desc', state,
     days: Number.isFinite(days) && days > 0 ? Math.min(days, 3650) : 0,
     repo: one('repo'), machine: one('machine'), tag: one('tag'), model: one('model'),
+    active: (ACTIVE_FILTERS as readonly string[]).includes(p.get('active') ?? '') ? p.get('active')! : '',
     page: Number.isFinite(page) && page > 1 ? Math.min(page, 1000) : 1,
     open,
   };
@@ -65,6 +69,7 @@ export function tableSearch(t: TableQuery, now: number): Record<string, unknown>
   if (t.machine) parts.push(`machine:=${fv(t.machine)}`);
   if (t.tag) parts.push(`tags:=${fv(t.tag)}`);
   if (t.model) parts.push(`model:=${fv(t.model)}`);
+  if (t.active) parts.push(t.active === 'lt5' ? 'worked:<300000' : `worked:>=${Number(t.active) * 60000}`);
   if (t.days) parts.push(`last:>=${Math.round(now - t.days * 86400000)}`);
   if (t.state !== 'all' && t.open.length) parts.push(`session:${t.state === 'open' ? '=' : '!='}[${t.open.map(fv).join(',')}]`);
   return {
@@ -143,7 +148,7 @@ export function readTable(body: unknown, self: string): TableResult {
 /** La même recherche sans ce qui porte sur le relevé (tri, filtre et facette de modèle) : une collection créée avant
  *  ces champs refuse la recherche (404) jusqu'à ce qu'une passe d'envoi les lui ajoute. null : rien à retirer. PURE. */
 export function withoutStats(search: Record<string, unknown>, t: TableQuery): Record<string, unknown> | null {
-  if (t.model) return null;   // filtrer sur un modèle sans le champ ne rendrait rien de juste : la réponse dit l'échec
+  if (t.model || t.active) return null;   // filtrer sur un modèle ou une durée sans le champ ne rendrait rien de juste : la réponse dit l'échec
   const out: Record<string, unknown> = { ...search, facet_by: 'repo,machine,tags', include_fields: 'session,machine,repo,title,cwd,prs,tags,last,first,purged' };
   if (STAT_SORTS.includes(t.sort)) out.sort_by = `last:${t.dir}`;
   return out;

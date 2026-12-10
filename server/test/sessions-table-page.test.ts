@@ -25,7 +25,7 @@ const f = new Function('T', `${src}; return { histOpenIds, histParams, histRepo,
   histSpan: (ms: number) => string;
   histShare: (worked: number, span: number) => string;
 };
-const H = { q: '', sort: 'last', dir: 'desc', state: 'all', days: 0, repo: '', machine: '', tag: '', model: '', page: 1 };
+const H = { q: '', sort: 'last', dir: 'desc', state: 'all', days: 0, repo: '', machine: '', tag: '', model: '', active: '', page: 1 };
 const DAY = 86400000, now = 100 * DAY;
 
 describe('requête au serveur', () => {
@@ -117,5 +117,11 @@ describe('relevé de la session', () => {
   test('le filtre de modèle part au serveur ; sans Typesense, il ne garde aucune ligne', () => {
     expect(f.histParams({ ...H, model: 'claude-opus-4-5', sort: 'tokens' }, [])).toBe('sort=tokens&model=claude-opus-4-5');
     expect(f.histLocal([{ kind: 'open', sessionId: 'o1', title: 'x', cwd: 'C:\\code\\depot', tags: [], createdAt: 1, statusSince: 2 }], { ...H, model: 'claude-opus-4-5' }, now).rows).toEqual([]);
+  });
+  test('le filtre de durée active part au serveur ; sans Typesense, il ne garde aucune ligne', () => {
+    expect(f.histParams({ ...H, active: '30', sort: 'worked' }, [])).toBe('sort=worked&active=30');
+    const one = [{ kind: 'open', sessionId: 'o1', title: 'x', cwd: 'C:\\code\\depot', tags: [], createdAt: 1, statusSince: 2 }];
+    expect(f.histLocal(one, H, now).rows.length).toBe(1);
+    expect(f.histLocal(one, { ...H, active: 'lt5' }, now).rows).toEqual([]);
   });
 });

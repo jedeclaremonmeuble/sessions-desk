@@ -6733,7 +6733,7 @@ function renderWorktrees() {
 // ouvertes, ici et sur les autres postes, et les fermées récentes (« Fermées »). Filtres et tri retenus dans ce
 // navigateur (sd.hist).
 let histMode = false, histRes = null, histSeq = 0, histTimer = null, histTop = false;
-const HIST_DEFAULT = { q: '', sort: 'last', dir: 'desc', state: 'all', days: 0, repo: '', machine: '', tag: '', model: '', page: 1 };
+const HIST_DEFAULT = { q: '', sort: 'last', dir: 'desc', state: 'all', days: 0, repo: '', machine: '', tag: '', model: '', active: '', page: 1 };
 let histQ = (() => { try { return { ...HIST_DEFAULT, ...JSON.parse(localStorage.getItem('sd.hist') || '{}'), page: 1 }; } catch { return { ...HIST_DEFAULT }; } })();
 const HIST_PER_PAGE = 50;
 // Les sessions ouvertes que la page connaît (ici et sur les autres postes) : le serveur s'en sert pour le filtre
@@ -6749,7 +6749,7 @@ function histParams(h, open) {
   if (h.dir !== 'desc') p.set('dir', h.dir);
   if (h.state !== 'all') p.set('state', h.state);
   if (h.days) p.set('days', String(h.days));
-  for (const k of ['repo', 'machine', 'tag', 'model']) if (h[k]) p.set(k, h[k]);
+  for (const k of ['repo', 'machine', 'tag', 'model', 'active']) if (h[k]) p.set(k, h[k]);
   if (h.page > 1) p.set('page', String(h.page));
   if (h.state !== 'all' && open.length) p.set('open', open.join(','));
   return p.toString();
@@ -6777,7 +6777,7 @@ function histLocal(items, h, now) {
   const base = rows.filter(r => (h.state === 'all' || (h.state === 'open') === r.open) && (!since || r.last >= since)
     && (!words.length || words.every(w => norm([r.title, r.cwd, r.tags.join(' '), r.prs.map(p => '#' + p.n).join(' ')].join(' ')).includes(w))));
   // Sans Typesense, aucune ligne n'a de relevé (modèle, tokens) : un filtre de modèle n'en garde aucune.
-  const keep = (r, skip) => (skip === 'repo' || !h.repo || r.repo === h.repo) && (skip === 'machine' || !h.machine || r.machine === h.machine) && (skip === 'tags' || !h.tag || r.tags.includes(h.tag)) && (!h.model || (r.stats && r.stats.model) === h.model);
+  const keep = (r, skip) => (skip === 'repo' || !h.repo || r.repo === h.repo) && (skip === 'machine' || !h.machine || r.machine === h.machine) && (skip === 'tags' || !h.tag || r.tags.includes(h.tag)) && (!h.model || (r.stats && r.stats.model) === h.model) && (!h.active || !!r.stats);
   const count = (k, of) => { const m = new Map(); for (const r of base) if (keep(r, k)) for (const v of of(r)) if (v) m.set(v, (m.get(v) || 0) + 1); return [...m].map(([v, n]) => ({ v, n })).sort((a, b) => b.n - a.n || (a.v < b.v ? -1 : 1)); };
   const facets = { repo: count('repo', r => [r.repo]), machine: count('machine', r => [r.machine]), tags: count('tags', r => r.tags), model: [] };
   const key = h.sort === 'first' ? 'first' : 'last', sign = h.dir === 'asc' ? 1 : -1;
@@ -6899,6 +6899,8 @@ function renderHist() {
   if ((fc.machine || []).length > 1 || h.machine) bar.append(facet(T('Poste', 'Machine'), T('Tous les postes', 'Every machine'), 'machine', fc.machine, v => !v || v === self ? T('ce poste', 'this machine') : v));
   bar.append(facet('Tag', T('Tous les tags', 'Every tag'), 'tag', fc.tags, histTagLabel));
   if ((fc.model || []).length || h.model) bar.append(facet(T('Modèle', 'Model'), T('Tous les modèles', 'Every model'), 'model', fc.model, histModel));
+  // Durée active (somme des écarts de moins de 5 min entre deux lignes) : servie par Typesense, comme le relevé.
+  bar.append(sel(T('Durée active', 'Active time'), h.active, [['', T('Toute durée active', 'Any active time')], ['lt5', T('Moins de 5 min', 'Under 5 min')], ['5', T('5 min ou plus', '5 min or more')], ['30', T('30 min ou plus', '30 min or more')], ['120', T('2 h ou plus', '2 h or more')], ['480', T('8 h ou plus', '8 h or more')]], v => histSet({ active: v })));
   if (JSON.stringify({ ...h, page: 1, sort: 'last', dir: 'desc' }) !== JSON.stringify({ ...HIST_DEFAULT, sort: 'last', dir: 'desc' })) {
     const b = el('button', null, T('Effacer les filtres', 'Clear filters')); b.type = 'button'; b.onclick = () => { histQ = { ...HIST_DEFAULT, sort: histQ.sort === 'match' ? 'last' : histQ.sort, dir: histQ.dir }; histSave(); loadHist(); };
     bar.append(b);
