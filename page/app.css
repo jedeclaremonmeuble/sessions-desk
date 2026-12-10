@@ -306,6 +306,11 @@ main { --paneh:max(320px, calc(100vh - 250px)); }
    (.handoff .hl.in) ne s'affiche qu'avec « détails ». */
 .hrow .horig { max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:0 8px; border:1px solid var(--line); border-radius:999px; color:var(--mute); text-decoration:none; } .hrow .horig:hover { color:var(--ink); border-color:var(--mute); }
 #head:not(.more) .handoff .hl.in, #head:not(.more) .handoff.onlyin { display:none; }
+/* Fiche de la session dans l'en-tête (colonne de contexte repliée ou passée sous l'historique, téléphone) : indicateurs,
+   MCP, « pourquoi ce statut », git, environnements, résumé, fichiers repliés avec « fiche et détails », pour que la
+   conversation garde la place dès l'ouverture. Ce qui est attendu (messages en file, réveils, Teams, validations) reste
+   visible. Dans la colonne, la fiche a sa place à elle et reste affichée. */
+#head.sheet:not(.more) :is(#indic, #mcpbox, #whybox, .gitbox, .envbox, #recap, #outs, #aidlc) { display:none; }
 #head:not(.more) .dmeta, #head:not(.more) .gitbox .gl2, #head:not(.more) .envbox .gl2 { display:none; } #head .gitbox, #head .envbox { margin-top:4px; }
 /* Une seule ligne quand la zone est large. Plus étroite : le nom et les actions sur la première ligne, l'état sur
    toute la deuxième, plutôt que de tronquer le nom et de perdre les tokens ; le nom reste complet au survol. */
@@ -1022,10 +1027,6 @@ body.filewin #app, body.filewin #offline { display:none; }
   #compose.more .sendbox::before { content:''; order:2; flex-basis:100%; }   /* dépliées : sur leur propre ligne */
   #compose .sendbox > .quick:not(.moretg) { order:3; } #compose .cextra { order:4; }
 
-  /* Fiche de la session (indicateurs, MCP, « pourquoi ce statut », git, environnements, résumé, fichiers) : repliée
-     avec « détails », pour que la réponse de la session soit à l'écran dès l'ouverture. Ce qui est attendu (messages
-     en file, réveils, Teams, validations) reste visible. */
-  #head:not(.more) :is(#indic, #mcpbox, #whybox, .gitbox, .envbox, #recap, #outs, #aidlc) { display:none; }
   #head .hmore { padding:8px 6px; font-size:14px; } .twaits.indic > summary.vh { padding:6px 0; }
   /* Même pli pour la ligne d'état : dossier, modèle et contexte ne s'affichent qu'avec « fiche et détails » ; le bandeau
      ne garde que l'état et les actions. Le lien d'un sous-agent d'arrière-plan perd son avertissement, qui revient déplié. */
@@ -1528,7 +1529,8 @@ textarea.dflash { animation:sd-dictflash 1s ease-out; } @keyframes sd-dictflash 
 .outf.two .ol2 { color:var(--mute); } .outf.two .od { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; direction:rtl; text-align:left; font-family:ui-monospace, Consolas, monospace; font-size:.92em; } .outf.two .ol2 .tx { flex:none; white-space:nowrap; }
 .twaits.outs .outprs { display:flex; flex-wrap:wrap; gap:4px 6px; margin-bottom:2px; }
 .twaits.outs .outpr { padding:0 7px; border:1px solid var(--line); border-radius:10px; color:var(--ink); text-decoration:none; white-space:nowrap; } .twaits.outs .outpr:hover { border-color:var(--mute); }
-.twaits.indic.outs[open] { max-height:30vh; overflow-y:auto; }
+/* Dans l'en-tête, seule la liste des fichiers défile : le titre et les pastilles des PR restent au-dessus. */
+.twaits.indic.outs > .outsl { max-height:30vh; overflow-y:auto; display:flex; flex-direction:column; gap:2px; }
 .twaits.indic.why .tw { color:var(--ink); white-space:normal; overflow-wrap:anywhere; } .twaits.indic.why .tw b { font-weight:600; color:var(--mute); }
 
 /* ── Relecture du diff (?view=review) : liste des fichiers à gauche, diff à droite ; une colonne sur téléphone ── */
