@@ -103,6 +103,7 @@ export const SESSIONS_SCHEMA = {
     { name: 'apims', type: 'int64', optional: true },
     { name: 'worked', type: 'int64', optional: true },
     { name: 'turns', type: 'int32', optional: true },
+    { name: 'span', type: 'int64', optional: true },
   ],
   default_sorting_field: 'last',
   token_separators: [...SEPARATORS],
@@ -112,7 +113,7 @@ const RETIRED = ['sd_messages_v1'];
 export interface Doc { id: string; session: string; machine: string; role: string; repo: string; at: number; n: number; text: string }
 export interface SessionDoc { id: string; session: string; machine: string; repo: string; title: string; recap: string; cwd: string; prs: string[]; tags: string[]; last: number; first?: number; purged?: boolean;
   tokens?: number; tin?: number; tcw?: number; tcr?: number; tout?: number; model?: string; msgs?: number; tools?: number; compacts?: number;
-  usd?: number; added?: number; removed?: number; apims?: number; worked?: number; turns?: number }
+  usd?: number; added?: number; removed?: number; apims?: number; worked?: number; turns?: number; span?: number }
 
 /** Formes courantes de jetons et de clés, remplacées avant l'envoi. Ce filtre réduit le risque, il ne le supprime pas. */
 const SECRETS: RegExp[] = [
@@ -169,6 +170,8 @@ export function sessionDoc(machine: string, session: string, c: SessionCard, rep
     ...(c.first && c.first > 0 ? { first: Math.round(c.first) } : {}),
     ...(c.purged ? { purged: true } : {}),
     ...statsFields(c.stats),
+    // Durée totale : de la création à la dernière ligne datée du transcript.
+    ...(c.stats && c.stats.lt > 0 && c.first && c.first > 0 && c.stats.lt > c.first ? { span: Math.round(c.stats.lt - c.first) } : {}),
   };
 }
 
