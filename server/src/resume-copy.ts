@@ -16,7 +16,8 @@
 // session qui a déjà travaillé, ne sont pas relevés : l'ancienne conversation garde ce qui lui tient.
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { newContext, scanContext } from './session-context.ts';
-import { ieq, psString } from './util.ts';
+import { T } from './i18n.ts';
+import { GUID, ieq, psString } from './util.ts';
 
 /** Le transcript de la copie est attendu ce temps-là ; au-delà, le changement de session est oublié. */
 export const CONFIRM_MS = 2 * 60_000;
@@ -50,6 +51,17 @@ export function derivedFrom(path: string): Map<string, string> {
     }
   } catch { /* transcript absent ou en cours d'écriture : relu plus tard */ } finally { if (fd !== null) try { closeSync(fd); } catch { /* idem */ } }
   return acc.from;
+}
+
+/** Rattachement demandé à la main (POST /api/copy-follow) pour une copie faite avant que le serveur ne sache la relever,
+ *  ou pendant qu'il était arrêté : pourquoi le refuser, ou null. Mêmes preuves que le relevé — le transcript de `to`
+ *  nomme `from` comme origine d'une copie, et `from` n'est pas ouverte. `open` : les sessions ouvertes. PURE. */
+export function copyFollowRefused(from: string, to: string, open: ReadonlySet<string>, derived: ReadonlyMap<string, string>): string | null {
+  if (!GUID.test(from.toLowerCase()) || !GUID.test(to.toLowerCase()) || from.toLowerCase() === to.toLowerCase()) return T('identifiant de session invalide', 'invalid session id');
+  if ([...open].some((id) => id.toLowerCase() === from.toLowerCase())) return T('la session d’origine est ouverte : elle garde ce qui lui tient', 'the original session is open: it keeps what it holds');
+  const via = derived.get(from.toLowerCase());
+  if (via === undefined || !COPY_VIA.has(via)) return T('cette session n’est pas une copie de l’autre, d’après son transcript', 'this session is not a copy of the other one, according to its transcript');
+  return null;
 }
 
 /** Le relevé, tenu par le serveur principal : `tick` à chaque passe de veille rend les copies constatées, une fois chacune. */
