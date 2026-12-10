@@ -129,3 +129,13 @@ describe('passSectionTitle', () => {
     expect(passSectionTitle({ title: 'Erreurs', items: [] })).toBe('Erreurs · aucun');
   });
 });
+
+describe('proposalLines', () => {
+  const T = (fr: string) => fr;
+  const proposalLines = new Function('T', `${/\nfunction proposalLines\(g\) \{[\s\S]*?\n\}\n/.exec(js)![0]}; return proposalLines;`)(T) as (g: unknown) => { title: string; sub: string };
+  test('titre, puis raison et gain quand la passe les donne', () => {
+    expect(proposalLines({ title: 'Baisser le volume', why: 'au-dessus du forfait', gain: '~40 €/mois' })).toEqual({ title: 'Baisser le volume', sub: 'au-dessus du forfait · gain : ~40 €/mois' });
+    expect(proposalLines({ title: 'Geste seul', why: '', gain: '' })).toEqual({ title: 'Geste seul', sub: '' });
+    expect(proposalLines(null)).toEqual({ title: '', sub: '' });
+  });
+});

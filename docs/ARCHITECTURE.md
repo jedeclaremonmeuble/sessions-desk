@@ -795,7 +795,11 @@ signature.**
   without a shell (`runArgs`, pure: `--add-dir <folder>` is what makes `runningPasses` see it), detached from the
   loop. At the end `passLine` (pure) turns the output (`readClaudeOut`, `readVerdict`: the last `PASS <value> |
   <summary>` line) into the history line of the contract above, the answer is written as `report.md`, the line is
-  appended; no verdict, an error or the timeout is a `failed` pass. The order `run` of such an automation
+  appended; no verdict, an error or the timeout is a `failed` pass. A ```` ```pass-json ```` block of the answer
+  (`readPassJson`, pure) is taken out of the report and written as `result.json`; its `details` and `proposals`
+  (`proposalsOf`, pure, `automations.ts`) go into the line. `GET /api/automations/details` gives the proposals
+  without their prompt; `POST /api/automations/propose {id, run, n}` (`Automations.propose`) opens a session in
+  `run.cwd` on the prompt of proposal `n` (page: `passProposalsBox`, `proposalLines` pure). The order `run` of such an automation
   (`automationView` adds it, `Automations.order`) starts a pass on request. `healthAlerts` (pure) adds to `alerts()`
   the passes whose watched state is `error`, or a new `warn` — for these automations only: a script's own health
   never notifies. **A pass outlives the server**: `claude` is spawned detached, its input and output are files of the

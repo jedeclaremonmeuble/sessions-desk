@@ -106,6 +106,27 @@ describe('ligne d\'historique', () => {
     expect(r.line.pass).toMatchObject({ status: 'nothing', quiet: true, files: [] });
     expect(r.report).toBe('');
   });
+  test('bloc pass-json : sections et gestes dans la ligne, retiré du compte rendu, gardé pour result.json', () => {
+    const bloc = '```pass-json\n' + JSON.stringify({ details: [{ title: 'Forfait', items: ['Volume A : 80 %'], open: true }], proposals: [{ title: 'Geste A', why: 'trop haut', gain: '~10 €', prompt: 'Fais A' }] }) + '\n```';
+    const r = passLine(def(), 0, 60000, 'C:\\r\\x', end({ out: out('# Rapport\n\nTexte.\n\n' + bloc + '\n\nPASS drift | ça monte') }), []);
+    expect(r.report).toBe('# Rapport\n\nTexte.');
+    expect(JSON.parse(r.result!)).toMatchObject({ proposals: [{ title: 'Geste A' }] });
+    expect(r.line.pass).toMatchObject({ status: 'ok', files: ['report.md', 'result.json'], details: [{ title: 'Forfait', items: ['Volume A : 80 %'], open: true }], proposals: [{ title: 'Geste A', why: 'trop haut', gain: '~10 €', prompt: 'Fais A' }] });
+    expect(passOf(r.line, health)).toMatchObject({ proposals: [{ title: 'Geste A', prompt: 'Fais A' }], details: [{ title: 'Forfait' }] });
+  });
+  test('bloc pass-json illisible : la passe reste bonne, une section le dit, le texte est gardé', () => {
+    const r = passLine(def(), 0, 60000, 'd', end({ out: out('Rapport\n```pass-json\n{ pas du json\n```\nPASS stable | rien') }), []);
+    expect(r.report).toBe('Rapport');
+    expect(r.result).toBe('{ pas du json');
+    expect(r.line.pass).toMatchObject({ status: 'ok', details: [{ title: 'Bloc pass-json illisible' }] });
+    expect(r.line.pass).not.toHaveProperty('proposals');
+  });
+  test('sans bloc pass-json : ni result.json, ni sections, ni gestes', () => {
+    const r = passLine(def(), 0, 60000, 'd', end({ out: out('Rapport\n```json\n{"a":1}\n```\nPASS stable | rien') }), []);
+    expect(r.result).toBeNull();
+    expect(r.report).toBe('Rapport\n```json\n{"a":1}\n```');
+    expect(r.line.pass).not.toHaveProperty('details');
+  });
   test('échecs : sans verdict, en erreur, hors délai, pas lancée — la réponse est gardée quand il y en a une', () => {
     const noVerdict = passLine(def(), 0, 1, 'd', end({ out: out('un rapport sans fin') }), []);
     expect(noVerdict.line.pass).toMatchObject({ status: 'failed', level: 'error', files: ['report.md'] });
@@ -119,7 +140,7 @@ describe('ligne d\'historique', () => {
 });
 
 describe('notifications de l\'état surveillé', () => {
-  const P = (at: number, label: string | null, dryRun = false): Pass => ({ run: String(at), at, level: 'ok', status: 'ok', summary: '', minutes: null, costUsd: null, sessionId: null, files: [], quiet: false, dryRun, details: [], runDir: null,
+  const P = (at: number, label: string | null, dryRun = false): Pass => ({ run: String(at), at, level: 'ok', status: 'ok', summary: '', minutes: null, costUsd: null, sessionId: null, files: [], quiet: false, dryRun, details: [], proposals: [], runDir: null,
     health: label ? { label, level: label === 'alert' ? 'error' : label === 'drift' ? 'warn' : 'ok' } : null });
   test('toute passe en erreur ; un avertissement quand il est nouveau', () => {
     const passes = [P(1, 'stable'), P(2, 'drift'), P(3, 'drift'), P(4, null), P(5, 'alert'), P(6, 'alert'), P(7, 'stable'), P(8, 'drift'), P(9, 'alert', true)];
