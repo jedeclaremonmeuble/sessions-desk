@@ -23,7 +23,7 @@ const INVALID = { error: 'demande invalide' };
 
 describe('TeamsHttp : les routes du module teams', () => {
   test('les routes du module, et elles seules', () => {
-    expect([...TEAMS_ROUTES].sort()).toEqual(['/api/teams-attachment', '/api/teams-conversations', '/api/teams-digest', '/api/teams-direct', '/api/teams-graph', '/api/teams-link', '/api/teams-mandate', '/api/teams-mandates', '/api/teams-pieces', '/api/teams-pieces-read', '/api/teams-reply', '/api/teams-reply-queue', '/api/teams-room', '/api/teams-room-icon', '/api/teams-seen', '/api/teams-share', '/api/teams-thread', '/api/teams-validation-ticket', '/api/teams-wait']);
+    expect([...TEAMS_ROUTES].sort()).toEqual(['/api/teams-attachment', '/api/teams-conversations', '/api/teams-digest', '/api/teams-direct', '/api/teams-graph', '/api/teams-link', '/api/teams-mandate', '/api/teams-mandates', '/api/teams-people', '/api/teams-pieces', '/api/teams-pieces-read', '/api/teams-reply', '/api/teams-reply-queue', '/api/teams-room', '/api/teams-room-icon', '/api/teams-seen', '/api/teams-share', '/api/teams-thread', '/api/teams-validation-ticket', '/api/teams-wait']);
   });
 
   test('lectures sur un dossier d\'état vide : liste absente, fil inconnu', async () => {
@@ -218,6 +218,28 @@ describe('TeamsHttp : captures et pièces d\'un message, sur sa carte', () => {
     expect(await make(false, async () => null, undefined, temp).t.readPieces('{}')).toEqual({ status: 404, body: '{}' });
   });
 
+  test('annuaire (boîte « Prompt rapide ») : éteint sans rien lancer ; gardé et récent rendu tel quel ; ancien ou absent relu par le veilleur', async () => {
+    const runs: string[][] = [], NOW = Date.now();
+    const person = { id: '22222222-2222-2222-2222-000000000001', name: 'Camille Martin', upn: 'camille.martin@example.com' };
+    let fail: string | null = null;
+    const { t, dir } = make(true, async (args) => { runs.push(args); if (!fail) writeFileSync(join(dir, '_directory.json'), JSON.stringify({ v: 1, at: Date.now(), people: [person] })); return fail; });
+    expect(JSON.parse((await t.people()).body)).toEqual({ off: true, at: 0, people: [], error: null });
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ modules: { teams: { directory: true } } }));
+    // Absent : lu une fois, même pour deux boîtes ouvertes ensemble.
+    const both = await Promise.all([t.people(), t.people()]);
+    expect(runs).toEqual([['people']]);
+    for (const r of both) expect(JSON.parse(r.body)).toMatchObject({ people: [person], error: null });
+    // Récent : rien n'est relancé.
+    expect(JSON.parse((await t.people()).body).people).toEqual([person]);
+    expect(runs).toHaveLength(1);
+    // Trop ancien, et le veilleur échoue : l'ancien est rendu avec l'erreur, sans nouvel essai tout de suite.
+    writeFileSync(join(dir, '_directory.json'), JSON.stringify({ v: 1, at: NOW - 13 * 3_600_000, people: [person, { id: 5 }, null], more: true }));
+    fail = 'jeton refusé : invalid_grant — relancer « login » pour accorder User.ReadBasic.All';
+    expect(JSON.parse((await t.people()).body)).toMatchObject({ people: [person], more: true, error: fail });
+    expect(JSON.parse((await t.people()).body).error).toBe(fail);
+    expect(runs).toHaveLength(2);
+    expect(await make(false, async () => null).t.people()).toEqual({ status: 404, body: '{}' });
+  });
   test('message direct (boîte « Prompt rapide ») : la commande direct du veilleur, sa demande sur stdin, son erreur rendue', async () => {
     const runs: [string[], string][] = [];
     let answer: string | null = null;

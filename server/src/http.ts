@@ -80,7 +80,7 @@ import { LoopWatch } from './loop-watch.ts';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { TEAMS_ATTACHMENT, TEAMS_DIRECT, TEAMS_GRAPH, TEAMS_PIECES_READ, TEAMS_ROOM, TEAMS_ROUTES, TeamsHttp } from './teams-http.ts';
+import { TEAMS_ATTACHMENT, TEAMS_DIRECT, TEAMS_GRAPH, TEAMS_PEOPLE, TEAMS_PIECES_READ, TEAMS_ROOM, TEAMS_ROUTES, TeamsHttp } from './teams-http.ts';
 import { Prompts } from './prompts.ts';
 import { claudeAskAsync } from './asks-judge.ts';
 import { TeamsWaits } from './teams-waits.ts';
@@ -671,11 +671,11 @@ export class Server {
     if (method === 'POST' && path !== '/api/upload' && Number(header(req, 'content-length') ?? 0) > MAX_BODY) { tooBig(req, res); return; }
     const peer = peerRoute(path);
     if (peer) { await this.#peer(req, res, peer, method, origin, remote, url); return; }
-    if (path === TEAMS_GRAPH || path === TEAMS_ROOM || path === TEAMS_ATTACHMENT || path === TEAMS_PIECES_READ || path === TEAMS_DIRECT) {   // lectures Teams, fil dédié ou pièces d'un message (demandés par un autre poste, ou par la carte d'un message) : hors de la file, ils attendent Microsoft
+    if (path === TEAMS_GRAPH || path === TEAMS_ROOM || path === TEAMS_ATTACHMENT || path === TEAMS_PIECES_READ || path === TEAMS_DIRECT || path === TEAMS_PEOPLE) {   // lectures Teams, fil dédié ou pièces d'un message (demandés par un autre poste, ou par la carte d'un message) : hors de la file, ils attendent Microsoft
       const fromPage = origin !== undefined && (origin === this.cfg.origin || (remote && this.remoteOrigin !== null && origin === this.remoteOrigin));
       if (method !== 'POST' || !fromPage || !this.cfg.allowWrite) { req.resume(); json(res, 403, '{}'); return; }
       const raw = await readBody(req); if (raw === null) { tooBig(req, res); return; }
-      const r = path === TEAMS_DIRECT ? await this.teams.direct(raw) : path === TEAMS_ROOM ? await this.teams.room(raw) : path === TEAMS_ATTACHMENT ? await this.teams.attachment(raw) : path === TEAMS_PIECES_READ ? await this.teams.readPieces(raw) : await this.teams.graph(raw); reply(res, r.status, JSON_TYPE, r.body); return;
+      const r = path === TEAMS_PEOPLE ? await this.teams.people() : path === TEAMS_DIRECT ? await this.teams.direct(raw) : path === TEAMS_ROOM ? await this.teams.room(raw) : path === TEAMS_ATTACHMENT ? await this.teams.attachment(raw) : path === TEAMS_PIECES_READ ? await this.teams.readPieces(raw) : await this.teams.graph(raw); reply(res, r.status, JSON_TYPE, r.body); return;
     }
     if (path === PROMPTS_DRAFT) {   // rédaction d'un prompt rapide (prompts.ts) : hors de la file, elle attend le modèle
       const fromPage = origin !== undefined && (origin === this.cfg.origin || (remote && this.remoteOrigin !== null && origin === this.remoteOrigin));

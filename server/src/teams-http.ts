@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { T } from './i18n.ts';
 import { DeliveryKick, linkedPending, type KickSession, type KickSummary } from './teams-kick.ts';
-import { ROOM_ICONS, applyAction, attDir, conversationThread, conversationsView, dismissDigest, linkConversation, mandateJournal, markConversationSeen, moveSession, nameTicket, sessionChats, setMandate, setOwnMandate, holdReply, type SessionChat, readDigests, sessionRooms, shareWaits, unlinkConversation } from './teams-watcher.ts';
+import { DIRECTORY_FRESH_MS, ROOM_ICONS, applyAction, directoryFile, type DirectoryList, attDir, conversationThread, conversationsView, dismissDigest, linkConversation, mandateJournal, markConversationSeen, moveSession, nameTicket, sessionChats, setMandate, setOwnMandate, holdReply, type SessionChat, readDigests, sessionRooms, shareWaits, unlinkConversation } from './teams-watcher.ts';
 import { exists, isObjBody, nowMs, pget, psArray as arr, psString, psTruthy, readJson } from './util.ts';
 
 /** Lectures Graph qu'un autre poste demande au poste veilleur : servie hors de la file (elle attend Microsoft). */
@@ -31,6 +31,12 @@ export const TEAMS_PIECES_READ = '/api/teams-pieces-read';
 export const TEAMS_DIRECT = '/api/teams-direct';
 /** Le destinataire d'un message direct : une adresse de connexion ou un id Entra (la règle des fils dédiés, ROOM_MEMBER). */
 const DIRECT_TO = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9][a-z0-9.-]{0,180})$/;
+/** L'annuaire de l'organisation, pour la boîte « Prompt rapide » : le veilleur le lit (réglage `directory`) et le garde
+ *  sur le poste ; la route rend ce qui est gardé, relu chez Microsoft quand il a plus de DIRECTORY_FRESH_MS. Hors de la
+ *  file : cette relecture attend Microsoft. */
+export const TEAMS_PEOPLE = '/api/teams-people';
+/** Après un échec de lecture de l'annuaire (droit non accordé, jeton refusé), pas de nouvel essai avant ce délai. */
+export const PEOPLE_RETRY_MS = 5 * 60_000;
 const GRAPH_MAX = 8 * 1024 * 1024;
 /** Une pièce écrite sur le poste, telle que la page la reçoit. */
 export interface Piece { message: string; name: string; path: string; size: number; image: boolean }
@@ -57,7 +63,7 @@ export function listPieces(root: string, sessionId: string, ids: readonly string
   return out;
 }
 /** Les routes du module : refusées par le serveur quand il est éteint (404), servies par `TeamsHttp.handle` sinon. */
-export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-mandates', '/api/teams-reply-queue', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', '/api/teams-room-icon', TEAMS_GRAPH, TEAMS_ROOM, TEAMS_ATTACHMENT, TEAMS_PIECES, TEAMS_PIECES_READ, TEAMS_DIRECT]);
+export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-mandates', '/api/teams-reply-queue', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', '/api/teams-room-icon', TEAMS_GRAPH, TEAMS_ROOM, TEAMS_ATTACHMENT, TEAMS_PIECES, TEAMS_PIECES_READ, TEAMS_DIRECT, TEAMS_PEOPLE]);
 
 /** Ce que le serveur donne au module. */
 export interface TeamsHttpDeps {
@@ -95,6 +101,9 @@ export class TeamsHttp {
   readonly #pieceReads = new Set<string>();
   /** Messages directs en cours d'envoi (destinataire) : un second clic pendant ce temps est refusé, il partirait deux fois. */
   readonly #directSends = new Set<string>();
+  /** Lecture de l'annuaire en cours (une à la fois), et son dernier échec. */
+  #peopleRead: Promise<string | null> | null = null;
+  #peopleFail: { at: number; error: string } | null = null;
   constructor(deps: TeamsHttpDeps) { this.#c = deps; }
   #dir(): string { return this.#c.dir(); }
 
@@ -246,6 +255,27 @@ export class TeamsHttp {
     this.#directSends.add(to);
     try { return say(await this.#run(['direct'], JSON.stringify({ to, text }))); }
     finally { this.#directSends.delete(to); this.#c.changed(); }
+  }
+
+  /** /api/teams-people : l'annuaire de l'organisation gardé par le veilleur (`_directory.json`). `off` : réglage
+   *  `directory` éteint, rien n'est lancé. Trop ancien ou absent : le veilleur le relit (commande `people`, une lecture
+   *  à la fois) ; s'il échoue, l'ancien est rendu avec l'erreur, et rien n'est retenté avant PEOPLE_RETRY_MS. */
+  async people(): Promise<{ status: number; body: string }> {
+    if (!this.#c.on()) return { status: 404, body: '{}' };
+    const conf = readJson(this.#c.configFile) as { modules?: { teams?: { directory?: unknown } } } | undefined;
+    if (conf?.modules?.teams?.directory !== true) return { status: 200, body: JSON.stringify({ off: true, at: 0, people: [], error: null }) };
+    const read = (): DirectoryList | null => { const l = readJson(directoryFile(this.#dir())) as DirectoryList | undefined; return l && l.v === 1 && Array.isArray(l.people) ? l : null; };
+    let list = read(), error: string | null = null;
+    if (!list || nowMs() - list.at > DIRECTORY_FRESH_MS) {
+      if (this.#peopleFail && nowMs() - this.#peopleFail.at < PEOPLE_RETRY_MS) error = this.#peopleFail.error;
+      else {
+        error = await (this.#peopleRead ??= this.#run(['people'], '', T('délai dépassé (45 s)', 'timed out (45 s)')).finally(() => { this.#peopleRead = null; }));
+        this.#peopleFail = error ? { at: nowMs(), error } : null;
+        list = read() ?? list;
+      }
+    }
+    const people = (list?.people ?? []).filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string').map((p) => ({ id: p.id, name: p.name, upn: typeof p.upn === 'string' ? p.upn : '' }));
+    return { status: 200, body: JSON.stringify({ at: list?.at ?? 0, people, ...(list?.more ? { more: true } : {}), error }) };
   }
 
   /** Une demande au veilleur installé, dont la réponse (JSON sur stdout) est rendue telle quelle ; 502 et son erreur sinon. */

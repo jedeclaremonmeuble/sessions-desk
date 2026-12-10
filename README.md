@@ -1914,7 +1914,8 @@ Opening a session for that is slow and heavy; the `prompts` module adds a ⚡ bu
 the Ctrl+K palette) that opens a box instead:
 
 1. pick a recipe (with one recipe, there is nothing to pick);
-2. for a Teams message, name the recipient: a name among your 1:1 chats completes itself, or type a full sign-in
+2. for a Teams message, name the recipient: a name among your 1:1 chats completes itself — and, with the
+   organization's directory turned on (below), the name of anyone in the organization —, or type a full sign-in
    address (`first.last@example.com`) for someone you never wrote to;
 3. dictate (with the 🎤 of Display → Dictation) or type what you mean, then **Draft** (Ctrl+Enter);
 4. read the drafted text, correct it in place, draft again if needed, then **Send** (Ctrl+Enter in the text).
@@ -1935,6 +1936,19 @@ from the Conversations screen; one to an address has its 1:1 chat opened first (
 are posted in your name by the machine that reads Teams, so they need the same settings there:
 `modules.teams.conversations.reply`, and `modules.teams.rooms.enabled` for an address (it grants `Chat.Create`).
 Without the `teams` module, the drafted message is copied instead of sent.
+
+**Anyone in the organization, by name.** By default the box only completes the people you already have a 1:1 chat
+with. `"directory": true` in `modules.teams`, then `login` once — it asks `User.ReadBasic.All`, the right to read
+the name and the sign-in address of the organization's accounts, nothing else — adds everyone else: the machine that
+reads Teams reads the directory (5,000 accounts at most, guests left out), keeps it in its state folder and reads it
+again when it is more than 12 hours old. `node teams-watcher.ts people --print` shows what it read. Two accounts with
+the same name are told apart by their address; the 1:1 chat with someone you never wrote to is opened on sending, so
+`rooms.enabled` is needed as for an address. `directory` is a protected setting: the settings page does not change
+it.
+
+**The answer comes back like any Teams message**: the box waits for nothing. The chat shows in the Conversations
+screen (💬) with its counter, and what the `teams` module does with a colleague's message applies unchanged
+(`inbound`, a thread handed to a session).
 
 **Your own prompts** are entries of `recipes`, shown after the built-in one — no code:
 
