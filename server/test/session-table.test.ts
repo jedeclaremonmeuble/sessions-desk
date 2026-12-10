@@ -16,11 +16,11 @@ const q = (s: string): ReturnType<typeof tableQuery> => tableQuery(new URLSearch
 
 describe('la requête du tableau', () => {
   it('par défaut : toutes les sessions, la plus récemment active d\'abord, première page', () => {
-    expect(q('')).toEqual({ q: '', sort: 'last', dir: 'desc', state: 'all', days: 0, repo: '', machine: '', tag: '', model: '', page: 1, open: [] });
+    expect(q('')).toEqual({ q: '', sort: 'last', dir: 'desc', state: 'all', days: 0, repo: '', machine: '', tag: '', model: '', active: '', page: 1, open: [] });
   });
   it('les valeurs lues sont bornées ; ce qui ne se lit pas prend la valeur par défaut', () => {
     const t = q(`q=${encodeURIComponent('  export   factures ')}&sort=first&dir=asc&state=open&days=30&repo=depot&machine=poste-2&tag=hd:hd-111111&page=3&open=${A},pas un id,${A},${B}`);
-    expect(t).toEqual({ q: 'export factures', sort: 'first', dir: 'asc', state: 'open', days: 30, repo: 'depot', machine: 'poste-2', tag: 'hd:hd-111111', model: '', page: 3, open: [A, B] });
+    expect(t).toEqual({ q: 'export factures', sort: 'first', dir: 'asc', state: 'open', days: 30, repo: 'depot', machine: 'poste-2', tag: 'hd:hd-111111', model: '', active: '', page: 3, open: [A, B] });
     expect(q('sort=nimporte&dir=x&state=y&days=-4&page=0')).toMatchObject({ sort: 'last', dir: 'desc', state: 'all', days: 0, page: 1 });
     expect(q('days=99999&page=99999')).toMatchObject({ days: 3650, page: 1000 });
     expect(q('repo=' + encodeURIComponent('a`b')).repo).toBe('');
@@ -53,6 +53,10 @@ describe('la recherche demandée à Typesense', () => {
     expect(tableSearch(q('sort=worked&dir=asc'), now)!.sort_by).toBe('worked:asc,last:desc');
     expect(q('sort=title').sort).toBe('last');
     expect(tableSearch(q('model=claude-opus-4-5'), now)!.filter_by).toBe('model:=`claude-opus-4-5`');
+    // Durée active : moins de 5 min, ou au moins N minutes ; une valeur inconnue n'est pas un filtre.
+    expect(tableSearch(q('active=lt5'), now)!.filter_by).toBe('worked:<300000');
+    expect(tableSearch(q('active=120&repo=depot'), now)!.filter_by).toBe('repo:=`depot` && worked:>=7200000');
+    expect([q('active=7').active, q('active=lt5').active, q('active=480').active]).toEqual(['', 'lt5', '480']);
   });
   it('ouvertes ou fermées : par la liste des ouvertes que la page envoie', () => {
     expect(tableSearch(q(`state=open&open=${A},${B}`), now)!.filter_by).toBe(`session:=[\`${A}\`,\`${B}\`]`);
