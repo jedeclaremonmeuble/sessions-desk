@@ -13,9 +13,9 @@
 import type { SearchModule, RemoteSearch } from './search-remote.ts';
 import { plain, SESSIONS } from './search-remote.ts';
 
-export type TableSort = 'last' | 'first' | 'match' | 'tokens' | 'usd' | 'msgs';
+export type TableSort = 'last' | 'first' | 'match' | 'tokens' | 'usd' | 'msgs' | 'worked';
 /** Tris sur un champ du relevé de la session (session-stats.ts). */
-const STAT_SORTS: readonly TableSort[] = ['tokens', 'usd', 'msgs'];
+const STAT_SORTS: readonly TableSort[] = ['tokens', 'usd', 'msgs', 'worked'];
 export interface TableQuery {
   /** Mots cherchés dans le titre, le résumé, les PR, les tags et le dossier. '' : toutes. */
   q: string;
@@ -77,7 +77,7 @@ export function tableSearch(t: TableQuery, now: number): Record<string, unknown>
     sort_by: t.sort === 'match' ? '_text_match(buckets: 10):desc,last:desc' : t.sort === 'first' || STAT_SORTS.includes(t.sort) ? `${t.sort}:${t.dir},last:desc` : `last:${t.dir}`,
     facet_by: 'repo,machine,tags,model', max_facet_values: 60,
     per_page: PER_PAGE, page: t.page,
-    include_fields: 'session,machine,repo,title,cwd,prs,tags,last,first,purged,tokens,tin,tcw,tcr,tout,model,msgs,tools,compacts,usd,added,removed,apims',
+    include_fields: 'session,machine,repo,title,cwd,prs,tags,last,first,purged,tokens,tin,tcw,tcr,tout,model,msgs,tools,compacts,usd,added,removed,apims,worked,turns',
     highlight_fields: 'none',
   };
 }
@@ -100,6 +100,8 @@ export interface RowStats {
   msgs: number; tools: number; compacts: number;
   /** Coût noté par Claude Code (USD) ; null : la session n'en a pas noté. */
   usd: number | null; added: number; removed: number; apims: number;
+  /** Durée active (ms, somme des tours terminés) et nombre de tours. */
+  worked: number; turns: number;
 }
 export interface Facet { v: string; n: number }
 export interface TableResult { rows: TableRow[]; found: number; pages: number; facets: { repo: Facet[]; machine: Facet[]; tags: Facet[]; model: Facet[] } }
@@ -123,6 +125,7 @@ export function readTable(body: unknown, self: string): TableResult {
         tokens: num(d.tokens), tin: num(d.tin), tcw: num(d.tcw), tcr: num(d.tcr), tout: num(d.tout), model: str(d.model),
         msgs: num(d.msgs), tools: num(d.tools), compacts: num(d.compacts),
         usd: typeof d.usd === 'number' && Number.isFinite(d.usd) && d.usd >= 0 ? d.usd : null, added: num(d.added), removed: num(d.removed), apims: num(d.apims),
+        worked: num(d.worked), turns: num(d.turns),
       } : null,
     });
   }

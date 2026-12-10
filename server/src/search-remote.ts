@@ -101,6 +101,8 @@ export const SESSIONS_SCHEMA = {
     { name: 'added', type: 'int32', optional: true },
     { name: 'removed', type: 'int32', optional: true },
     { name: 'apims', type: 'int64', optional: true },
+    { name: 'worked', type: 'int64', optional: true },
+    { name: 'turns', type: 'int32', optional: true },
   ],
   default_sorting_field: 'last',
   token_separators: [...SEPARATORS],
@@ -110,7 +112,7 @@ const RETIRED = ['sd_messages_v1'];
 export interface Doc { id: string; session: string; machine: string; role: string; repo: string; at: number; n: number; text: string }
 export interface SessionDoc { id: string; session: string; machine: string; repo: string; title: string; recap: string; cwd: string; prs: string[]; tags: string[]; last: number; first?: number; purged?: boolean;
   tokens?: number; tin?: number; tcw?: number; tcr?: number; tout?: number; model?: string; msgs?: number; tools?: number; compacts?: number;
-  usd?: number; added?: number; removed?: number; apims?: number }
+  usd?: number; added?: number; removed?: number; apims?: number; worked?: number; turns?: number }
 
 /** Formes courantes de jetons et de clés, remplacées avant l'envoi. Ce filtre réduit le risque, il ne le supprime pas. */
 const SECRETS: RegExp[] = [
@@ -179,7 +181,7 @@ function statsFields(s: SessionCard['stats']): Partial<SessionDoc> {
   return {
     tokens: Math.round(s.ti + s.tw + s.tr + s.to), tin: Math.round(s.ti), tcw: Math.round(s.tw), tcr: Math.round(s.tr), tout: Math.round(s.to),
     ...(model ? { model: model.slice(0, 80) } : {}),
-    msgs: i32(s.u), tools: i32(s.tools), compacts: i32(s.c),
+    msgs: i32(s.u), tools: i32(s.tools), compacts: i32(s.c), worked: Math.round(s.w), turns: i32(s.turns),
     ...(s.usd >= 0 ? { usd: Math.round(s.usd * 100) / 100, added: i32(s.add), removed: i32(s.del), apims: Math.round(s.api) } : {}),
   };
 }

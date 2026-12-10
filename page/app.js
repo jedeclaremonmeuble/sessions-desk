@@ -6810,12 +6810,12 @@ function histEngine(r) {
     ' · without Typesense (' + why + '): open sessions and those closed in the last ' + ((closedData && closedData.days) || '?') + ' days');
 }
 function histDate(ms) { return ms ? new Date(ms).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' }) : ''; }
-// Les cellules du relevé d'une ligne : modèle, messages (et outils, compactions), tokens (et sortie), coût (et lignes
-// écrites). Le détail complet au survol. Pas encore relevé : des cellules vides, qui le disent au survol.
+// Les cellules du relevé d'une ligne : modèle, messages (et outils, compactions), durée active (et tours), tokens (et
+// sortie), coût (et lignes écrites). Le détail complet au survol. Pas encore relevé : des cellules vides, qui le disent au survol.
 function histStatCells(s) {
   const sep = T(',', '.'), cell = (main, sub) => { const td = el('td', 'hnum'); td.append(el('div', null, main)); if (sub) td.append(el('div', 'hc', sub)); return td; };
   if (!s) {
-    const out = [cell(''), cell(''), cell(''), cell('')];
+    const out = [cell(''), cell(''), cell(''), cell(''), cell('')];
     for (const td of out) td.title = T('pas encore relevé : la passe d’indexation de son poste ne l’a pas encore lu', 'not counted yet: the indexing pass of its machine has not read it yet');
     return out;
   }
@@ -6827,11 +6827,13 @@ function histStatCells(s) {
     plural(s.msgs, T('message', 'message'), T('messages', 'messages')) + T(' de la personne · ', ' from the person · ') + plural(s.tools, T('appel d’outil', 'tool call'), T('appels d’outil', 'tool calls')) + ' · ' + plural(s.compacts, 'compaction', 'compactions'),
     s.usd === null ? T('Aucun coût noté par Claude Code', 'No cost noted by Claude Code')
       : T('Coût noté par Claude Code (tarif de l’API) : ', 'Cost noted by Claude Code (API prices): ') + money + T(' · temps dans l’API ', ' · time in the API ') + ago(s.apims) + T(' · lignes ', ' · lines ') + '+' + full(s.added) + ' −' + full(s.removed),
+    s.turns ? T('Durée active : ', 'Active time: ') + indicDur(s.worked) + T(' sur ', ' over ') + plural(s.turns, T('tour terminé', 'finished turn'), T('tours terminés', 'finished turns')) + T(' (le temps où Claude travaillait, pas l’attente de la personne)', ' (the time Claude was working, not the wait for the person)') : '',
     T('Session elle-même, sans ses sous-agents.', 'The session itself, without its subagents.'),
   ].filter(Boolean).join('\n');
   const out = [
     cell(histModel(s.model)),
     cell(full(s.msgs), plural(s.tools, T('outil', 'tool'), T('outils', 'tools')) + (s.compacts ? ' · ' + s.compacts + ' ⟲' : '')),
+    cell(s.turns ? indicDur(s.worked) : '', s.turns ? plural(s.turns, T('tour', 'turn'), T('tours', 'turns')) : ''),
     cell(histNum(s.tokens, sep), T('sortie ', 'out ') + histNum(s.tout, sep)),
     cell(money, s.usd === null || !(s.added || s.removed) ? '' : '+' + histNum(s.added, sep) + ' −' + histNum(s.removed, sep)),
   ];
@@ -6890,8 +6892,8 @@ function renderHist() {
     head.append(col('', null, 'hdot'), col(T('Session', 'Session') + (h.q ? T(' · pertinence', ' · relevance') : ''), h.q ? 'match' : null), col(T('Dépôt', 'Repository')), col(T('Tickets et tags', 'Tickets and tags')), col('PR'));
     // Le relevé de la session (tokens, échanges, coût) : servi par Typesense, une fois que la passe d'indexation de
     // son poste l'a fait (server/src/session-stats.ts).
-    const stats = r.rows.some(x => x.stats) || ['tokens', 'usd', 'msgs'].includes(h.sort);
-    if (stats) head.append(col(T('Modèle', 'Model'), null, 'hnum'), col(T('Messages', 'Messages'), 'msgs', 'hnum'), col('Tokens', 'tokens', 'hnum'), col(T('Coût', 'Cost'), 'usd', 'hnum'));
+    const stats = r.rows.some(x => x.stats) || ['tokens', 'usd', 'msgs', 'worked'].includes(h.sort);
+    if (stats) head.append(col(T('Modèle', 'Model'), null, 'hnum'), col(T('Messages', 'Messages'), 'msgs', 'hnum'), col(T('Durée active', 'Active time'), 'worked', 'hnum'), col('Tokens', 'tokens', 'hnum'), col(T('Coût', 'Cost'), 'usd', 'hnum'));
     const machines = r.rows.some(x => x.machine);
     if (machines) head.append(col(T('Poste', 'Machine')));
     head.append(col(T('Créée', 'Created'), 'first'), col(T('Dernière activité', 'Last activity'), 'last'));

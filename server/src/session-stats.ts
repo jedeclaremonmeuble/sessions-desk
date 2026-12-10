@@ -1,4 +1,5 @@
-// RELEVÉ D'UNE SESSION pour l'écran « Toutes les sessions » : tokens, modèle, échanges, outils, compactions, coût.
+// RELEVÉ D'UNE SESSION pour l'écran « Toutes les sessions » : tokens, modèle, échanges, outils, compactions, coût,
+// durée active.
 //
 // Tenu par la passe d'indexation (search.ts, `index`), qui lit déjà chaque transcript depuis l'octet où elle s'était
 // arrêtée : le relevé s'additionne au même rythme et se garde dans le manifeste de l'index, à côté de l'octet lu. Il
@@ -8,7 +9,9 @@
 // Ce qui est compté : la session elle-même, sans ses sous-agents (leurs transcripts sont à part) ni ses copies de
 // requête. Une réponse du modèle s'écrit en plusieurs lignes (une par bloc, même identifiant, même `usage`) : elle
 // n'est comptée qu'une fois. Le coût est celui que Claude Code note dans sa dernière ligne `cost-state` (tarif de
-// l'API, cumul de la session) ; absent si la session n'en a pas écrit.
+// l'API, cumul de la session) ; absent si la session n'en a pas écrit. La durée active est la somme des lignes
+// `turn_duration` (une par tour terminé), comme le « temps de travail » du détail d'une session (indicators.ts) : le
+// temps où Claude travaillait, pas celui où la session attendait la personne.
 
 /** Le relevé replié d'un transcript. Noms courts : il est gardé, par transcript, dans le manifeste de l'index. */
 export interface SessionStats {
@@ -18,12 +21,14 @@ export interface SessionStats {
   m: Record<string, number>;
   /** Messages de la personne, appels d'outil, compactions. */
   u: number; tools: number; c: number;
+  /** Durée active (ms) : somme des tours terminés, et leur nombre. */
+  w: number; turns: number;
   /** Dernier relevé de coût : coût (USD), lignes ajoutées et retirées, temps passé dans l'API (ms) ; usd < 0 : aucun. */
   usd: number; add: number; del: number; api: number;
   /** Identifiants des dernières réponses comptées (une réponse s'écrit en plusieurs lignes). */
   ids: string[];
 }
-export const newStats = (): SessionStats => ({ ti: 0, tw: 0, tr: 0, to: 0, m: {}, u: 0, tools: 0, c: 0, usd: -1, add: 0, del: 0, api: 0, ids: [] });
+export const newStats = (): SessionStats => ({ ti: 0, tw: 0, tr: 0, to: 0, m: {}, u: 0, tools: 0, c: 0, w: 0, turns: 0, usd: -1, add: 0, del: 0, api: 0, ids: [] });
 
 const MAX_IDS = 8, MAX_MODELS = 6;
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
@@ -49,6 +54,15 @@ export function applyAssistant(s: SessionStats, message: unknown): void {
   }
 }
 
+const MAX_TURN_MS = 30 * 24 * 3600 * 1000;
+/** Un tour terminé (ligne `turn_duration`) : sa durée s'ajoute. Une durée illisible ou absurde est ignorée. PURE
+ *  (modifie `s`). */
+export function applyTurn(s: SessionStats, line: string): void {
+  const m = /"subtype":"turn_duration","durationMs":(\d+)/.exec(line);
+  const n = m ? Number(m[1]) : NaN;
+  if (Number.isFinite(n) && n < MAX_TURN_MS) { s.w += n; s.turns++; }
+}
+
 /** Le dernier relevé de coût de la session (session-totals.ts, `costOf`). PURE (modifie `s`). */
 export function applyCost(s: SessionStats, c: { usd: number; apiMs: number; added: number; removed: number }): void {
   s.usd = c.usd; s.api = c.apiMs; s.add = c.added; s.del = c.removed;
@@ -62,7 +76,7 @@ export function readStats(v: unknown): SessionStats | null {
   if (o.m && typeof o.m === 'object' && !Array.isArray(o.m)) for (const [k, n] of Object.entries(o.m as Record<string, unknown>)) if (k && k.length <= 80) m[k] = num(n);
   return {
     ti: num(o.ti), tw: num(o.tw), tr: num(o.tr), to: num(o.to), m,
-    u: num(o.u), tools: num(o.tools), c: num(o.c),
+    u: num(o.u), tools: num(o.tools), c: num(o.c), w: num(o.w), turns: num(o.turns),
     usd: typeof o.usd === 'number' && Number.isFinite(o.usd) && o.usd >= 0 ? o.usd : -1, add: num(o.add), del: num(o.del), api: num(o.api),
     ids: Array.isArray(o.ids) ? o.ids.filter((x): x is string => typeof x === 'string').slice(-MAX_IDS) : [],
   };
@@ -75,6 +89,7 @@ export function mergeStats(a: SessionStats, b: SessionStats): SessionStats {
   for (const [k, n] of Object.entries(b.m)) m[k] = (m[k] ?? 0) + n;
   const hi = b.usd > a.usd ? b : a;
   return { ti: a.ti + b.ti, tw: a.tw + b.tw, tr: a.tr + b.tr, to: a.to + b.to, m, u: a.u + b.u, tools: a.tools + b.tools, c: a.c + b.c,
+    w: a.w + b.w, turns: a.turns + b.turns,
     usd: hi.usd, add: hi.add, del: hi.del, api: hi.api, ids: [] };
 }
 
