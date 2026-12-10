@@ -33,7 +33,7 @@ import { Actions } from './actions.ts';
 import { RelaunchLater } from './relaunch-later.ts';
 import { HAND_HEADER, RebootPlan, byHandOf, rebootGate } from './reboot-planned.ts';
 import { AccountCopy } from './account-copy.ts';
-import { ResumeCopies, derivedFrom, type ResumeCopy } from './resume-copy.ts';
+import { ResumeCopies, copyFollowRefused, derivedFrom, type ResumeCopy } from './resume-copy.ts';
 import { Reports } from './report-back.ts';
 import { DELEGATION_MAX, delegationNotice, delegationRefusal } from './delegation.ts';
 import { Snoozes, snoozeUntil } from './snooze.ts';
@@ -144,7 +144,7 @@ export function peerRelayed(method: string, op: string): boolean {
   if (method === 'GET') return REMOTE_OK.has(path);
   return method === 'POST' && !REMOTE_NEVER.has(path);
 }
-export const ACTIONS = new Set(['/api/environments/release', '/api/environments/refresh', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/relaunch', '/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/reboot-planned', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/notion-seen', '/api/notion-link', '/api/notion-followup', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
+export const ACTIONS = new Set(['/api/environments/release', '/api/environments/refresh', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/copy-follow', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/relaunch', '/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/reboot-planned', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/notion-seen', '/api/notion-link', '/api/notion-followup', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/detach', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/delivery-diff', '/api/launcher/answer', '/api/test-launcher-alerts']);
@@ -444,7 +444,7 @@ export class Server {
   /** Conversation copiée à sa reprise (resume-copy.ts) : la copie prend la suite de l'ancienne, restée fermée — mêmes
    *  reports que pour une passation, tags compris. Sans cela, une réponse Teams attendue par l'ancienne la rouvrait
    *  (une copie de plus) au lieu d'être remise à la copie déjà ouverte. */
-  #copyFollow(c: ResumeCopy, sessions: readonly { sessionId: string; title?: string | null; name?: string | null }[]): void {
+  #copyFollow(c: ResumeCopy, sessions: readonly { sessionId: string; title?: unknown; name?: unknown }[]): void {
     try { for (const t of this.d.sessionTags(c.from) ?? []) this.d.setTag(c.to, t.axis, t.v, true); } catch (e) { this.logError(`copie à la reprise, tags : ${(e as Error).message}`); }
     this.#handoffFollow(c.from, c.to);
     this.actions.reopening.delete(c.from);
@@ -1460,6 +1460,17 @@ export class Server {
           break;
         }
         case '/api/hide': { const j = await payload(); if (!isObjBody(j)) { status = 400; body = '{}'; } else body = JSON.stringify({ changed: this.d.setHidden(arr(pget(j, 'ids')), psTruthy(pget(j, 'on'))) }); break; }
+        case '/api/copy-follow': {                       // copie faite avant le relevé (resume-copy.ts) : ce qui tenait à `from` suit `to`
+          const j = await payload();
+          const from = isObjBody(j) ? psString(pget(j, 'from')).trim() : '', to = isObjBody(j) ? psString(pget(j, 'to')).trim() : '';
+          const open = await this.d.openSessions(), path = GUID.test(to.toLowerCase()) ? this.d.meta(to.toLowerCase()).path : null;
+          const why = !this.cfg.primary ? T('serveur principal seulement', 'main server only')
+            : copyFollowRefused(from, to, new Set(open.map((s) => s.sessionId)), path ? derivedFrom(path) : new Map<string, string>());
+          if (why) { status = 400; body = JSON.stringify({ error: why }); break; }
+          this.#copyFollow({ from: from.toLowerCase(), to: to.toLowerCase(), pid: 0 }, open);
+          body = '{"error":null}';
+          break;
+        }
         case '/api/reopen': body = JSON.stringify({ error: await this.actions.reopen(q.get('id') ?? '') }); break;
         case '/api/reopen-many': { const j = await payload(); if (!isObjBody(j)) { status = 400; body = '{}'; } else { this.d.rebootView.at = 0; body = JSON.stringify(await this.actions.reopenMany(arr(pget(j, 'ids')))); } break; }
         case '/api/reboot-dismiss': this.d.clearReboot(); body = '{"ok":true}'; break;

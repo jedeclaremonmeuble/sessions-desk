@@ -55,6 +55,7 @@ describe('module teams sur plusieurs postes', () => {
 describe('points d’une session (points.ts)', () => {
   test('cocher, abandonner, marquer vu ou déclarer un point : une action, donc une écriture réservée au propriétaire', () => {
     expect(ACTIONS.has('/api/point')).toBe(true);
+    expect(ACTIONS.has('/api/copy-follow')).toBe(true); expect(REMOTE_OK.has('/api/copy-follow')).toBe(false);   // déplace ce qui tient à une session : une action
     expect(REMOTE_OK.has('/api/point')).toBe(false);
     // Remettre une session à plus tard : même règle.
     expect(ACTIONS.has('/api/snooze')).toBe(true);

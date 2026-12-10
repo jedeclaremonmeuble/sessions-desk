@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { CONFIRM_EVERY_MS, CONFIRM_MS, derivedFrom, ResumeCopies, type CopySeen } from '../src/resume-copy.ts';
+import { CONFIRM_EVERY_MS, CONFIRM_MS, copyFollowRefused, derivedFrom, ResumeCopies, type CopySeen } from '../src/resume-copy.ts';
 
 const OLD = 'aaaaaaaa-1111-4222-8333-444444444444', COPY = 'bbbbbbbb-1111-4222-8333-444444444444', OTHER = 'cccccccc-1111-4222-8333-444444444444';
 const T0 = Date.UTC(2026, 10, 20, 10, 0);
@@ -103,5 +103,21 @@ describe('derivedFrom', () => {
 
   test('transcript absent : rien', () => {
     expect(derivedFrom(join(root, 'absent.jsonl')).size).toBe(0);
+  });
+});
+
+describe('copyFollowRefused', () => {
+  const copy = new Map([[OLD, 'fork']]);
+  test('une copie dont l’origine est fermée : admis', () => {
+    expect(copyFollowRefused(OLD, COPY, new Set([COPY]), copy)).toBeNull();
+    expect(copyFollowRefused(OLD.toUpperCase(), COPY, new Set(), copy)).toBeNull();
+  });
+  test('origine ouverte, transcript muet ou simple compaction, identifiants invalides : refusé', () => {
+    expect(copyFollowRefused(OLD, COPY, new Set([OLD.toUpperCase()]), copy)).toMatch(/ouverte/);
+    expect(copyFollowRefused(OLD, COPY, new Set(), new Map())).toMatch(/copie/);
+    expect(copyFollowRefused(OLD, COPY, new Set(), new Map([[OLD, 'compact']]))).toMatch(/copie/);
+    expect(copyFollowRefused(OTHER, COPY, new Set(), copy)).toMatch(/copie/);
+    expect(copyFollowRefused(OLD, OLD, new Set(), copy)).toMatch(/invalide/);
+    expect(copyFollowRefused('x', COPY, new Set(), copy)).toMatch(/invalide/);
   });
 });
