@@ -50,6 +50,7 @@ describe('la recherche demandée à Typesense', () => {
     expect(tableSearch(q('sort=tokens'), now)!.sort_by).toBe('tokens:desc,last:desc');
     expect(tableSearch(q('sort=usd&dir=asc'), now)!.sort_by).toBe('usd:asc,last:desc');
     expect(tableSearch(q('sort=msgs'), now)!.sort_by).toBe('msgs:desc,last:desc');
+    expect(tableSearch(q('sort=worked&dir=asc'), now)!.sort_by).toBe('worked:asc,last:desc');
     expect(q('sort=title').sort).toBe('last');
     expect(tableSearch(q('model=claude-opus-4-5'), now)!.filter_by).toBe('model:=`claude-opus-4-5`');
   });
@@ -68,7 +69,7 @@ describe('la réponse lue', () => {
       found: 120,
       hits: [
         { document: { session: A, machine: 'ici', repo: 'depot', title: 'Export', cwd: 'C:/code/depot', prs: ['#12 https://github.com/exemple/depot/pull/12', 'illisible'], tags: ['hd:hd-111111'], last: 2000, first: 1000 } },
-        { document: { session: B, machine: 'poste-2', title: 'Autre', last: 3000, purged: true, tokens: 1500, tin: 10, tcw: 100, tcr: 1300, tout: 90, model: 'claude-opus-4-5', msgs: 4, tools: 12, compacts: 1, usd: 0.42, added: 7, removed: 2, apims: 30000 } },
+        { document: { session: B, machine: 'poste-2', title: 'Autre', last: 3000, purged: true, tokens: 1500, tin: 10, tcw: 100, tcr: 1300, tout: 90, model: 'claude-opus-4-5', msgs: 4, tools: 12, compacts: 1, usd: 0.42, added: 7, removed: 2, apims: 30000, worked: 120000, turns: 3 } },
         { document: { title: 'sans identifiant' } },
       ],
       facet_counts: [{ field_name: 'repo', counts: [{ value: 'depot', count: 3 }, { value: '', count: 1 }] }, { field_name: 'tags', counts: [{ value: 'hd:hd-111111', count: 2 }] }, { field_name: 'autre', counts: [] }],
@@ -76,7 +77,7 @@ describe('la réponse lue', () => {
     expect(r.rows).toEqual([
       { sessionId: A, machine: '', title: 'Export', cwd: 'C:/code/depot', repo: 'depot', prs: [{ n: 12, url: 'https://github.com/exemple/depot/pull/12' }], tags: ['hd:hd-111111'], last: 2000, first: 1000, purged: false, stats: null },
       { sessionId: B, machine: 'poste-2', title: 'Autre', cwd: '', repo: '', prs: [], tags: [], last: 3000, first: 0, purged: true,
-        stats: { tokens: 1500, tin: 10, tcw: 100, tcr: 1300, tout: 90, model: 'claude-opus-4-5', msgs: 4, tools: 12, compacts: 1, usd: 0.42, added: 7, removed: 2, apims: 30000 } },
+        stats: { tokens: 1500, tin: 10, tcw: 100, tcr: 1300, tout: 90, model: 'claude-opus-4-5', msgs: 4, tools: 12, compacts: 1, usd: 0.42, added: 7, removed: 2, apims: 30000, worked: 120000, turns: 3 } },
     ]);
     expect(r.found).toBe(120);
     expect(r.pages).toBe(3);
