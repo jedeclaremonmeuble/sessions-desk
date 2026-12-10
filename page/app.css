@@ -183,6 +183,9 @@ label.nf-mandate, label.nf-plan { display:flex; align-items:center; gap:6px; cur
 .twaits.points .ptrow.pt-ack .ptx { color:var(--mute); }
 /* À l'étroit (colonne de contexte du détail, téléphone) : les gestes passent sous le texte, toujours visibles. */
 .twaits.points { container-type:inline-size; }
+/* Dans l'en-tête, les points et les étapes défilent sous leur titre, dans un tiers de l'écran au plus : la conversation
+   garde la place (headScroll). */
+#head .hscroll { max-height:30vh; overflow-y:auto; display:flex; flex-direction:column; gap:2px; }
 @container (max-width: 560px) { .twaits.points .ptrow { grid-template-columns:10px minmax(0, 1fr) auto; } .twaits .ptrow .ptacts { grid-column:2 / -1; justify-content:flex-start; margin-top:3px; } .ptrow:not(:hover):not(:focus-within) .ptacts button.ic { opacity:1; } }
 /* Ce qu'une carte ou le bloc garde replié (pointsMore). */
 .twaits.points details.ptmore { border-top:1px solid color-mix(in srgb, var(--mute) 22%, transparent); } .twaits.points details.ptmore > summary { cursor:pointer; color:var(--mute); padding:4px 0 4px 20px; font-size:calc(12px * var(--subk, 1)); }
