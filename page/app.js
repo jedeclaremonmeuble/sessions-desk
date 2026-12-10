@@ -4290,6 +4290,17 @@ function pointsBlock(it) {
   rows.filter(r => !r.open).forEach(caveat);
   return box;
 }
+// Dans l'en-tête, un bloc long (points, étapes) défile sous son titre au lieu de repousser la conversation hors de
+// l'écran : tout ce qui suit son <summary> passe dans un cadre borné (app.css : .hscroll), qui garde sa position d'un
+// dessin à l'autre (`key`). Dans la colonne de contexte, les blocs gardent leur hauteur : la colonne défile.
+const headScrollTop = new Map();
+function headScroll(box, key) {
+  const sm = box.querySelector(':scope > summary'), body = el('div', 'hscroll');
+  body.append(...[...box.children].filter(c => c !== sm)); box.append(body);
+  const top = headScrollTop.get(key) || 0, put = () => { body.scrollTop = top; };
+  put(); if (top) requestAnimationFrame(put);
+  body.onscroll = () => headScrollTop.set(key, body.scrollTop);
+}
 // Ce qu'une carte ou le bloc garde replié (les points en attente, ou hors de l'onglet) : déplié, il le reste le temps
 // de la page (`ptOpen`).
 const ptOpen = new Set();
@@ -11715,7 +11726,7 @@ function renderDetail(force) {
   const down = ownMandateOf(it), ownRow = !!(hostOf(it, data).teams && it.sessionId && (down || (it.kind === 'open' && !it.machine && canWrite)));
   if (dmand.length || ownRow) { const box = el('div', 'twaits mdts'); box.append(...mandateRows(dmand, !!it.machine, it)); if (ownRow) box.append(ownMandateRow(down, !!it.machine, it)); wait.append(box); }
   // Les points de la session après les réponses de collègues et les validations : plus longs, moins urgents.
-  { const pb = pointsBlock(it); if (pb) wait.append(pb); }
+  { const pb = pointsBlock(it); if (pb) { wait.append(pb); if (wait === head) headScroll(pb, 'p|' + it.key); } }
   { const n = $('ctxwn'), k = side ? waitCount({ queued: dq, sched: dsch, inbound: dinb, waits: dtws, vals: dvals, pts: pointsOf(it), att: attentionOf(it) }) : 0; ctxTab.todo = k; if (n) n.textContent = k ? ' · ' + k : ''; }
   { const hb = it.headless ? null : handoffBlock(it); if (hb) head.append(hb); }
   { const tb = it.headless || !data.team ? null : teamBlock(it); if (tb) head.append(tb); }
@@ -11940,6 +11951,7 @@ function stepsDraw(it) {
     b.title = T('Fait défiler la conversation jusqu’au message où Claude a écrit cette liste', 'Scrolls the conversation to the message where Claude wrote this list');
     b.onclick = () => outlineGo(ci); slot.append(b);
   }
+  if (!col) headScroll(box, 's|' + it.key);
 }
 // Combien de choses sont attendues, pour le titre de la section « En attente » : messages en file, réveils programmés,
 // demande Teams entrante, réponses de collègues pas encore arrivées, validations attendues, points restés ouverts et
