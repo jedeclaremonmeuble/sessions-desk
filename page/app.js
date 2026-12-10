@@ -6831,13 +6831,13 @@ function histStatCells(s) {
     plural(s.msgs, T('message', 'message'), T('messages', 'messages')) + T(' de la personne · ', ' from the person · ') + plural(s.tools, T('appel d’outil', 'tool call'), T('appels d’outil', 'tool calls')) + ' · ' + plural(s.compacts, 'compaction', 'compactions'),
     s.usd === null ? T('Aucun coût noté par Claude Code', 'No cost noted by Claude Code')
       : T('Coût noté par Claude Code (tarif de l’API) : ', 'Cost noted by Claude Code (API prices): ') + money + T(' · temps dans l’API ', ' · time in the API ') + ago(s.apims) + T(' · lignes ', ' · lines ') + '+' + full(s.added) + ' −' + full(s.removed),
-    s.turns ? T('Durée active : ', 'Active time: ') + indicDur(s.worked) + T(' sur ', ' over ') + plural(s.turns, T('tour terminé', 'finished turn'), T('tours terminés', 'finished turns')) + T(' (le temps où Claude travaillait, pas l’attente de la personne)', ' (the time Claude was working, not the wait for the person)') : '',
+    s.worked ? T('Durée active : ', 'Active time: ') + indicDur(s.worked) + (s.turns ? T(' sur ', ' over ') + plural(s.turns, T('tour terminé', 'finished turn'), T('tours terminés', 'finished turns')) : '') + T(' (écarts de moins de 5 min entre deux lignes du transcript ; un silence plus long ne compte pas)', ' (gaps under 5 min between two lines of the transcript; a longer silence does not count)') : '',
     T('Session elle-même, sans ses sous-agents.', 'The session itself, without its subagents.'),
   ].filter(Boolean).join('\n');
   const out = [
     cell(histModel(s.model)),
     cell(full(s.msgs), plural(s.tools, T('outil', 'tool'), T('outils', 'tools')) + (s.compacts ? ' · ' + s.compacts + ' ⟲' : '')),
-    cell(s.turns ? indicDur(s.worked) : '', s.turns ? plural(s.turns, T('tour', 'turn'), T('tours', 'turns')) : ''),
+    cell(s.worked ? indicDur(s.worked) : '', s.turns ? plural(s.turns, T('tour', 'turn'), T('tours', 'turns')) : ''),
     cell(histNum(s.tokens, sep), T('sortie ', 'out ') + histNum(s.tout, sep)),
     cell(money, s.usd === null || !(s.added || s.removed) ? '' : '+' + histNum(s.added, sep) + ' −' + histNum(s.removed, sep)),
   ];
