@@ -46,6 +46,7 @@
       "ownerName": "Alex",
       "mail": false,
       "files": false,
+      "directory": false,
       "markRead": false,
       "digest": {
         "enabled": false,

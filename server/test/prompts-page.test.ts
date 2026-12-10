@@ -1,4 +1,4 @@
-// Page : fonctions PURES de la boîte « Prompt rapide » (promptPeople, promptTarget, promptToHint), extraites de
+// Page : fonctions PURES de la boîte « Prompt rapide » (promptPeople, promptDirectory, promptTarget, promptToHint), extraites de
 // page/prompts.js et exécutées seules.
 import { describe, expect, test } from 'vitest';
 import { pageSource } from './page-source.ts';
@@ -11,7 +11,8 @@ function extract(name: string, sig: string): (...a: unknown[]) => any {
 }
 const promptPeople = extract('promptPeople', 'rows');
 const promptTarget = extract('promptTarget', 'typed, people');
-const promptToHint = extract('promptToHint', 'typed, target, fr');
+const promptToHint = extract('promptToHint', 'typed, target, fr, dir');
+const promptDirectory = extract('promptDirectory', 'people, users');
 
 const row = (chatId: string, label: string | null, lastAt: number, type = 'oneOnOne') => ({ chatId, label, lastAt, type });
 const PEOPLE = [{ chatId: 'c1', label: 'Camille Martin' }, { chatId: 'c2', label: 'Élodie Durand' }, { chatId: 'c3', label: 'Camille Bernard' }];
@@ -24,6 +25,30 @@ describe('promptPeople', () => {
   test('deux chats au même nom (casse, accents) : le plus récent seul ; pas de liste : personne', () => {
     expect(promptPeople([row('vieux', 'elodie durand', 100), row('neuf', 'Élodie Durand', 200)])).toEqual([{ chatId: 'neuf', label: 'Élodie Durand' }]);
     for (const v of [null, undefined, 'x', {}]) expect(promptPeople(v)).toEqual([]);
+  });
+});
+
+describe('promptDirectory', () => {
+  const USERS = [{ id: 'u1', name: 'Alex Petit', upn: 'alex.petit@example.com' }, { id: 'u2', name: 'élodie durand', upn: 'elodie.durand@example.com' },
+    { id: 'u3', name: 'Dominique Roux', upn: 'dominique.roux@example.com' }, { id: 'u4', name: 'Dominique Roux', upn: 'd.roux@example.com' }, { id: 'u5', name: 'Sans Adresse', upn: '' }];
+  test('les chats 1:1 d’abord, puis l’annuaire sans ceux qui y sont déjà par leur nom ; homonymes distingués par leur adresse', () => {
+    expect(promptDirectory(PEOPLE, USERS)).toEqual([...PEOPLE,
+      { to: 'u1', label: 'Alex Petit', upn: 'alex.petit@example.com' },
+      { to: 'u3', label: 'Dominique Roux (dominique.roux@example.com)', upn: 'dominique.roux@example.com' },
+      { to: 'u4', label: 'Dominique Roux (d.roux@example.com)', upn: 'd.roux@example.com' },
+      { to: 'u5', label: 'Sans Adresse', upn: '' }]);
+  });
+  test('sans annuaire : les chats seuls ; entrées illisibles ignorées', () => {
+    for (const v of [null, undefined, 'x', {}, []]) expect(promptDirectory(PEOPLE, v)).toEqual(PEOPLE);
+    expect(promptDirectory(null, [null, { id: '', name: 'X' }, { id: 'u9', name: '  ' }, { name: 'Y' }, { id: 'u1', name: 'Alex Petit' }])).toEqual([{ to: 'u1', label: 'Alex Petit', upn: '' }]);
+  });
+  test('quelqu’un de l’annuaire se trouve comme un chat : nom exact ou seul morceau, son chat sera ouvert à l’envoi', () => {
+    const all = promptDirectory(PEOPLE, USERS);
+    expect(promptTarget('alex petit', all)).toEqual({ to: 'u1', label: 'Alex Petit', upn: 'alex.petit@example.com' });
+    expect(promptTarget('sans adr', all)).toEqual({ to: 'u5', label: 'Sans Adresse', upn: '' });
+    expect(promptTarget('dominique', all)).toEqual({ ambiguous: 2 });
+    expect(promptTarget('Dominique Roux (d.roux@example.com)', all)).toEqual({ to: 'u4', label: 'Dominique Roux (d.roux@example.com)', upn: 'd.roux@example.com' });
+    expect(promptTarget('durand', all)).toEqual({ chatId: 'c2', label: 'Élodie Durand' });
   });
 });
 
@@ -58,5 +83,14 @@ describe('promptToHint', () => {
     expect(promptToHint('a@example.com', { to: 'a@example.com', label: 'A' }, true)).toMatch(/^→ a@example\.com · le chat 1:1 sera ouvert/);
     expect(promptToHint('durand', { chatId: 'c2', label: 'Élodie Durand' }, false)).toBe('→ Élodie Durand · existing 1:1 chat');
     expect(promptToHint('', null, false)).toMatch(/A name among your Teams chats/);
+  });
+  test('annuaire lu : il est annoncé, et quelqu’un de l’annuaire est nommé avec son adresse', () => {
+    expect(promptToHint('', null, true, 42)).toMatch(/annuaire de l’organisation \(42 personnes\)/);
+    expect(promptToHint('', null, false, 42)).toMatch(/directory \(42 people\)/);
+    expect(promptToHint('', null, true, 0)).toMatch(/^Un nom parmi tes chats Teams, ou/);
+    expect(promptToHint('zoé', null, true, 42)).toMatch(/ni dans l’annuaire/);
+    expect(promptToHint('alex', { to: 'u1', label: 'Alex Petit', upn: 'alex.petit@example.com' }, true, 42)).toBe('→ Alex Petit (alex.petit@example.com) · le chat 1:1 sera ouvert (ou retrouvé) à l’envoi');
+    expect(promptToHint('dom', { to: 'u4', label: 'Dominique Roux (d.roux@example.com)', upn: 'd.roux@example.com' }, true, 42)).toMatch(/^→ Dominique Roux \(d\.roux@example\.com\) · /);
+    expect(promptToHint('sans', { to: 'u5', label: 'Sans Adresse', upn: '' }, false, 42)).toMatch(/^→ Sans Adresse · the 1:1 chat will be opened/);
   });
 });

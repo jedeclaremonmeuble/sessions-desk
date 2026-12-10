@@ -38,4 +38,9 @@ describe('module « prompts » allumé', () => {
     expect((await post(s, '/api/teams-direct', { to: 'Camille Martin', text: 'Bonjour' })).json()).toEqual({ error: 'demande invalide' });
     expect((await post(s, '/api/teams-direct', { to: 'camille.martin@example.com', text: ' ' })).json()).toEqual({ error: 'demande invalide' });
   });
+  test('annuaire : un POST de la page seulement ; réglage éteint, il le dit sans lancer le veilleur', async () => {
+    expect((await call(s, '/api/teams-people')).code).toBe(403);
+    expect((await call(s, '/api/teams-people', { method: 'POST', origin: null, body: '{}' })).code).toBe(403);
+    expect((await post(s, '/api/teams-people', {})).json()).toEqual({ off: true, at: 0, people: [], error: null });
+  });
 });

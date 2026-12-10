@@ -243,6 +243,10 @@
               "type": "boolean",
               "description": "Let the attachment command read the files attached to a Teams message, in OneDrive and SharePoint (asks Files.Read.All)."
             },
+            "directory": {
+              "type": "boolean",
+              "description": "Read the organization's directory (name and sign-in address of its accounts) so that the \"Quick prompt\" box completes anyone's name, not only the people you have a 1:1 chat with (asks User.ReadBasic.All)."
+            },
             "markRead": {
               "type": "boolean",
               "description": "Mark a thread read in Teams once a session has read it, or once you marked it \"Seen\" in the conversations view (asks Chat.ReadWrite)."
@@ -310,6 +314,10 @@
               "maxLength": 400
             },
             "fileScope": {
+              "type": "string",
+              "maxLength": 400
+            },
+            "directoryScope": {
               "type": "string",
               "maxLength": 400
             },

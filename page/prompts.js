@@ -1,9 +1,10 @@
 // ── PROMPT RAPIDE (module « prompts », prompts.ts) ───────────────────────────────────────────────────────────────────
 // Une boîte ouverte par ⚡ (ou « q ») : tu choisis une recette, tu dictes ou tapes ce que tu veux, le serveur te rend un
 // texte rédigé par un petit modèle — sans ouvrir de session —, tu le relis, tu le corriges, puis il part sur ton clic.
-// La recette intégrée écrit un message Teams 1:1 : à quelqu'un avec qui tu as déjà un chat (son nom se complète), ou à
-// une adresse de connexion tapée en entier (le chat 1:1 est ouvert à l'envoi). L'envoi passe par le poste qui lit Teams
-// (teamsApi). Une recette « texte » se copie. Rien n'est gardé d'une demande à l'autre, rien ne part sans le clic.
+// La recette intégrée écrit un message Teams 1:1 : à quelqu'un avec qui tu as déjà un chat (son nom se complète), à
+// quelqu'un de l'annuaire de l'organisation quand le poste qui lit Teams le lit (réglage « directory » du module teams),
+// ou à une adresse de connexion tapée en entier (le chat 1:1 est ouvert à l'envoi). L'envoi passe par le poste qui lit
+// Teams (teamsApi). Une recette « texte » se copie. Rien n'est gardé d'une demande à l'autre, rien ne part sans le clic.
 const promptsOff = () => !(data && data.modules && data.modules.prompts);
 let promptsOpen = false;
 
@@ -19,30 +20,53 @@ function promptPeople(rows) {
   return out;
 }
 
+// promptDirectory est PURE (testée par server/test/prompts-page.test.ts) : les personnes des chats 1:1, puis celles de
+// l'annuaire de l'organisation (`users` : { id, name, upn }) qui n'y sont pas déjà par leur nom — { to: id Entra, label,
+// upn }, leur chat sera ouvert à l'envoi. Deux comptes de l'annuaire au même nom portent leur adresse dans le libellé.
+function promptDirectory(people, users) {
+  const key = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim();
+  const out = (Array.isArray(people) ? people : []).slice(), known = new Set(out.map(p => key(p.label)));
+  const list = (Array.isArray(users) ? users : []).filter(u => u && typeof u.id === 'string' && u.id && key(u.name) && !known.has(key(u.name)));
+  const count = new Map(); for (const u of list) count.set(key(u.name), (count.get(key(u.name)) || 0) + 1);
+  for (const u of list) {
+    const name = String(u.name).trim(), upn = typeof u.upn === 'string' ? u.upn : '';
+    out.push({ to: u.id, label: count.get(key(name)) > 1 && upn ? name + ' (' + upn + ')' : name, upn });
+  }
+  return out;
+}
+
 // promptTarget est PURE (testée par server/test/prompts-page.test.ts) : à qui part le message, d'après ce qui est tapé.
-// { chatId, label } : un chat 1:1 connu (nom exact, sinon le seul nom qui contient ce qui est tapé) ; { to, label } :
-// une adresse de connexion, son chat sera ouvert à l'envoi ; { ambiguous } : plusieurs noms possibles ; null : personne.
+// { chatId, label } : un chat 1:1 connu (nom exact, sinon le seul nom qui contient ce qui est tapé) ; { to, label, upn } :
+// quelqu'un de l'annuaire, trouvé de la même façon ; { to, label } : une adresse de connexion tapée en entier — dans les
+// deux cas son chat sera ouvert à l'envoi ; { ambiguous } : plusieurs noms possibles ; null : personne.
 function promptTarget(typed, people) {
   const key = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim();
   const raw = String(typed || '').trim(), t = key(raw); if (!t) return null;
   const list = Array.isArray(people) ? people : [];
-  const exact = list.find(p => key(p.label) === t); if (exact) return { chatId: exact.chatId, label: exact.label };
+  const pick = p => (p.chatId ? { chatId: p.chatId, label: p.label } : { to: p.to, label: p.label, upn: p.upn || '' });
+  const exact = list.find(p => key(p.label) === t); if (exact) return pick(exact);
   if (/^[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9][a-z0-9.-]{0,180}$/.test(raw.toLowerCase())) {
     const name = raw.split('@')[0].split(/[._-]+/).filter(Boolean).map(w => w[0].toUpperCase() + w.slice(1).toLowerCase()).join(' ');
     return { to: raw.toLowerCase(), label: name || raw };
   }
   if (t.length < 2) return null;
   const near = list.filter(p => key(p.label).includes(t));
-  return near.length === 1 ? { chatId: near[0].chatId, label: near[0].label } : near.length ? { ambiguous: near.length } : null;
+  return near.length === 1 ? pick(near[0]) : near.length ? { ambiguous: near.length } : null;
 }
 
 // promptToHint est PURE (testée par server/test/prompts-page.test.ts) : ce que la boîte dit du destinataire tapé.
-function promptToHint(typed, target, fr) {
-  if (!String(typed || '').trim()) return fr ? 'Un nom parmi tes chats Teams, ou une adresse de connexion (prenom.nom@…).' : 'A name among your Teams chats, or a sign-in address (first.last@…).';
+// `dir` : le nombre de personnes lues dans l'annuaire de l'organisation (0 : annuaire non lu).
+function promptToHint(typed, target, fr, dir) {
+  if (!String(typed || '').trim()) {
+    if (dir > 0) return fr ? 'Un nom parmi tes chats Teams ou l’annuaire de l’organisation (' + dir + ' personnes), ou une adresse de connexion.' : 'A name among your Teams chats or the organization’s directory (' + dir + ' people), or a sign-in address.';
+    return fr ? 'Un nom parmi tes chats Teams, ou une adresse de connexion (prenom.nom@…).' : 'A name among your Teams chats, or a sign-in address (first.last@…).';
+  }
+  if (!target && dir > 0) return fr ? 'Personne de ce nom dans tes chats 1:1 ni dans l’annuaire : tape son adresse de connexion en entier.' : 'Nobody by that name in your 1:1 chats or in the directory: type their full sign-in address.';
   if (!target) return fr ? 'Personne de ce nom parmi tes chats 1:1 : tape son adresse de connexion en entier.' : 'Nobody by that name among your 1:1 chats: type their full sign-in address.';
   if (target.ambiguous) return fr ? target.ambiguous + ' noms possibles : précise.' : target.ambiguous + ' possible names: be more specific.';
   if (target.chatId) return (fr ? '→ ' + target.label + ' · chat 1:1 existant' : '→ ' + target.label + ' · existing 1:1 chat');
-  return fr ? '→ ' + target.to + ' · le chat 1:1 sera ouvert (ou retrouvé) à l’envoi' : '→ ' + target.to + ' · the 1:1 chat will be opened (or found) on sending';
+  const who = target.upn !== undefined ? target.label + (target.upn && !target.label.includes(target.upn) ? ' (' + target.upn + ')' : '') : target.to;
+  return fr ? '→ ' + who + ' · le chat 1:1 sera ouvert (ou retrouvé) à l’envoi' : '→ ' + who + ' · the 1:1 chat will be opened (or found) on sending';
 }
 
 async function openPrompts() {
@@ -55,7 +79,7 @@ async function openPrompts() {
     if (!recipes.length) return say(T('aucune recette de prompt (modules.prompts de config.json)', 'no prompt recipe (modules.prompts of config.json)'));
     const teamsOn = !!(data && data.modules && data.modules.teams);
     await formDialog('teamdlg promptdlg', (d, end) => {
-      let cur = recipes[0], people = [], busy = '', drafted = false;
+      let cur = recipes[0], chats = [], users = [], people = [], dirNote = '', busy = '', drafted = false;
       const fr = T('fr', 'en') === 'fr';
       d.append(el('div', 'askq', '⚡ ' + T('Prompt rapide', 'Quick prompt')));
       const tabs = el('div', 'promptrecs');
@@ -75,7 +99,7 @@ async function openPrompts() {
       const paint = () => {
         const t = target();
         toBox.hidden = cur.output !== 'teams';
-        toHint.textContent = cur.output !== 'teams' ? '' : teamsOn ? promptToHint(to.value, t, fr) : T('Module « teams » éteint sur ce poste : le message rédigé se copie, il ne part pas d’ici.', 'The "teams" module is off on this machine: the drafted message is copied, it is not sent from here.');
+        toHint.textContent = cur.output !== 'teams' ? '' : teamsOn ? promptToHint(to.value, t, fr, users.length) + (dirNote && !to.value.trim() ? ' ' + dirNote : '') : T('Module « teams » éteint sur ce poste : le message rédigé se copie, il ne part pas d’ici.', 'The "teams" module is off on this machine: the drafted message is copied, it is not sent from here.');
         input.placeholder = cur.hint || '';
         for (const b of tabs.children) { const on = b.dataset.id === cur.id; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); }
         draftB.textContent = busy === 'draft' ? T('Rédaction…', 'Drafting…') : drafted ? T('Rédiger à nouveau', 'Draft again') : T('Rédiger', 'Draft');
@@ -127,11 +151,18 @@ async function openPrompts() {
       setTimeout(() => (cur.output === 'teams' ? to : input).focus(), 0);
       // Les chats 1:1 connus, lus par le poste qui lit Teams : la boîte s'ouvre sans les attendre.
       if (teamsOn && recipes.some(r => r.output === 'teams')) {
-        fetch(teamsApi('/api/teams-conversations'), { cache:'no-store' }).then(r => (r.ok ? r.json() : null)).then(v => {
-          people = promptPeople(v && v.rows);
+        const list = () => {
+          people = promptDirectory(chats, users);
           dl.replaceChildren(...people.map(p => { const o = el('option'); o.value = p.label; return o; }));
           paint();
-        }).catch(() => { /* sans la liste : une adresse tapée suffit */ });
+        };
+        fetch(teamsApi('/api/teams-conversations'), { cache:'no-store' }).then(r => (r.ok ? r.json() : null)).then(v => { chats = promptPeople(v && v.rows); list(); }).catch(() => { /* sans la liste : une adresse tapée suffit */ });
+        // L'annuaire de l'organisation, gardé par le poste qui lit Teams (réglage « directory » ; éteint : rien de plus).
+        postJson(teamsApi('/api/teams-people'), {}).then(v => {
+          users = v && Array.isArray(v.people) ? v.people : [];
+          dirNote = v && v.error && !v.off ? T('Annuaire de l’organisation non relu : ', 'Organization directory not refreshed: ') + v.error : '';
+          list();
+        }).catch(() => { /* poste d'une version antérieure, ou injoignable : les chats 1:1 suffisent */ });
       }
     });
   } finally { promptsOpen = false; dictStop(); }

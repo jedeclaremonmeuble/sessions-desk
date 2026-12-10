@@ -3808,6 +3808,8 @@ export interface WatcherConfig {
   mail: boolean; mailScope: string;
   /** fichiers joints à un message Teams (OneDrive, SharePoint), lus par la commande « attachment ». Éteint par défaut ; allumé, il demande Files.Read.All au « login ». */
   files: boolean; fileScope: string;
+  /** annuaire de l'organisation (nom et adresse de connexion de ses comptes), lu pour la boîte « Prompt rapide » de la page. Éteint par défaut ; allumé, il demande User.ReadBasic.All au « login ». */
+  directory: boolean; directoryScope: string;
   /** recopie des validations métier sur le ticket de la session. Éteint (null) par défaut. */
   export: ExportConfig | null;
   /** réponses en NOTE sur un ticket. Éteint (null) par défaut. */
@@ -3842,6 +3844,7 @@ export const defaultConfig: WatcherConfig = {
   reminders: false, calendar: defaultCalendar, inbound: defaultInbound, outbound: defaultOutbound,
   mail: false, mailScope: 'Mail.Read User.Read offline_access',
   files: false, fileScope: 'Files.Read.All User.Read offline_access',
+  directory: false, directoryScope: 'User.ReadBasic.All User.Read offline_access',
   export: null, ticketWatch: null,
   markRead: false, readScope: 'Chat.ReadWrite User.Read offline_access',
   conversations: defaultConversations, sendScope: 'ChatMessage.Send User.Read offline_access',
@@ -3849,8 +3852,8 @@ export const defaultConfig: WatcherConfig = {
   digest: defaultDigest, rooms: { enabled: false }, roomScope: 'Chat.Create User.Read offline_access', hub: null, peers: [],
 };
 /** Portée demandée au « login » : celles des emails et des fils lus en plus quand ils sont allumés (le jeton de rafraîchissement les couvre alors toutes). */
-export const loginScope = (cfg: Pick<WatcherConfig, 'scope' | 'mail' | 'mailScope'> & Partial<Pick<WatcherConfig, 'markRead' | 'readScope' | 'conversations' | 'sendScope' | 'digest' | 'rooms' | 'roomScope' | 'channels' | 'channelScope' | 'channelSendScope' | 'channelOpenScope' | 'files' | 'fileScope'>>): string =>
-  [...new Set([cfg.scope, cfg.mail ? cfg.mailScope : '', cfg.files ? cfg.fileScope ?? '' : '', cfg.markRead ? cfg.readScope ?? '' : '', cfg.conversations?.reply || cfg.digest?.enabled ? cfg.sendScope ?? '' : '', cfg.rooms?.enabled ? cfg.roomScope ?? '' : '', cfg.rooms?.enabled && (cfg.rooms.reuse || cfg.rooms.hide) ? cfg.readScope ?? '' : '', cfg.channels?.enabled ? cfg.channelScope ?? '' : '', cfg.channels?.enabled && cfg.channels.reply ? cfg.channelSendScope ?? '' : '', cfg.channels?.enabled && cfg.channels.open?.length ? cfg.channelOpenScope ?? '' : ''].join(' ').split(/\s+/).filter(Boolean))].join(' ');
+export const loginScope = (cfg: Pick<WatcherConfig, 'scope' | 'mail' | 'mailScope'> & Partial<Pick<WatcherConfig, 'markRead' | 'readScope' | 'conversations' | 'sendScope' | 'digest' | 'rooms' | 'roomScope' | 'channels' | 'channelScope' | 'channelSendScope' | 'channelOpenScope' | 'files' | 'fileScope' | 'directory' | 'directoryScope'>>): string =>
+  [...new Set([cfg.scope, cfg.mail ? cfg.mailScope : '', cfg.files ? cfg.fileScope ?? '' : '', cfg.directory ? cfg.directoryScope ?? '' : '', cfg.markRead ? cfg.readScope ?? '' : '', cfg.conversations?.reply || cfg.digest?.enabled ? cfg.sendScope ?? '' : '', cfg.rooms?.enabled ? cfg.roomScope ?? '' : '', cfg.rooms?.enabled && (cfg.rooms.reuse || cfg.rooms.hide) ? cfg.readScope ?? '' : '', cfg.channels?.enabled ? cfg.channelScope ?? '' : '', cfg.channels?.enabled && cfg.channels.reply ? cfg.channelSendScope ?? '' : '', cfg.channels?.enabled && cfg.channels.open?.length ? cfg.channelOpenScope ?? '' : ''].join(' ').split(/\s+/).filter(Boolean))].join(' ');
 const pwsh = () => (process.platform === 'win32' ? 'pwsh.exe' : 'pwsh');
 function protect(secret: string): string {
   return execFileSync(pwsh(), ['-NoProfile', '-NonInteractive', '-Command', 'ConvertTo-SecureString $env:SD_SECRET -AsPlainText -Force | ConvertFrom-SecureString'],
@@ -4520,6 +4523,43 @@ export async function sendDirect(dir: string, cfg: Pick<WatcherConfig, 'conversa
   catch (e) { return `envoi refusé : ${String((e as Error).message)}`; }
   noteOwnMessage(dir, chat.id, sent, body, now);
   return null;
+}
+// ─────────────── annuaire de l'organisation (boîte « Prompt rapide ») ───────────────
+
+/** Une personne de l'annuaire : son id Entra (c'est lui qui ouvre le chat 1:1), son nom, son adresse de connexion. */
+export interface DirectoryPerson { id: string; name: string; upn: string }
+/** L'annuaire gardé sur le poste (`_directory.json`), relu par la page au plus une fois par DIRECTORY_FRESH_MS. */
+export interface DirectoryList { v: 1; at: number; people: DirectoryPerson[]; /** Annuaire plus long que ce qui est gardé. */ more?: boolean }
+export const DIRECTORY_MAX = 5000, DIRECTORY_PAGES = 10, DIRECTORY_FRESH_MS = 12 * 3_600_000;
+export const directoryFile = (dir: string): string => join(dir, '_directory.json');
+const DIRECTORY_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** Les comptes à qui l'on peut écrire, parmi ceux que Graph rend : nommés, de l'organisation (un invité porte « #EXT# »
+ *  dans son adresse), et pas l'utilisateur lui-même. Un par id, par ordre de nom. Pur. */
+export function directoryPeople(users: unknown, meId: string | null): DirectoryPerson[] {
+  const seen = new Set<string>(meId ? [meId.toLowerCase()] : []), out: DirectoryPerson[] = [];
+  for (const u of Array.isArray(users) ? users as { id?: unknown; displayName?: unknown; userPrincipalName?: unknown }[] : []) {
+    const id = typeof u?.id === 'string' ? u.id.toLowerCase() : '', name = typeof u?.displayName === 'string' ? clip(u.displayName.replace(/\s+/g, ' ').trim(), 80) : '';
+    const upn = typeof u?.userPrincipalName === 'string' ? u.userPrincipalName.trim().toLowerCase().slice(0, 250) : '';
+    if (!DIRECTORY_ID.test(id) || !name || seen.has(id) || upn.includes('#ext#')) continue;
+    seen.add(id); out.push({ id, name, upn });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name, 'fr', { numeric: true }) || a.upn.localeCompare(b.upn));
+}
+/** Lit l'annuaire page après page (User.ReadBasic.All : id, nom et adresse de connexion, rien d'autre). Au plus
+ *  DIRECTORY_PAGES pages et DIRECTORY_MAX personnes ; au-delà, `more`. Un échec est levé. */
+export async function directoryCatalog(graphGet: <T>(path: string) => Promise<T>, meId: string | null, now: number): Promise<DirectoryList> {
+  const users: unknown[] = []; let more = false;
+  let path: string | null = '/users?$select=id,displayName,userPrincipalName&$top=999';
+  for (let i = 0; path; i++) {
+    if (i >= DIRECTORY_PAGES) { more = true; break; }
+    const r: { value?: unknown[]; '@odata.nextLink'?: string } = await graphGet(path);
+    users.push(...(Array.isArray(r.value) ? r.value : []));
+    const next: string = typeof r['@odata.nextLink'] === 'string' ? r['@odata.nextLink'] : '', at = next.indexOf('/v1.0/');
+    path = at >= 0 ? next.slice(at + 5) : null;
+  }
+  const people = directoryPeople(users, meId);
+  if (people.length > DIRECTORY_MAX) more = true;
+  return { v: 1, at: now, people: people.slice(0, DIRECTORY_MAX), ...(more ? { more: true } : {}) };
 }
 /** Un 1:1 rendu à une session lui est gardé ce temps-là : le temps qu'elle y écrive (son attente le tient ensuite). */
 export const ROOM_HOLD_MS = 10 * 60_000;
@@ -5797,6 +5837,20 @@ async function main(argv: string[]): Promise<number> {
       readJson<{ id?: string }>(join(dir, '_me.json'))?.id ?? null, roomGraph(cfg, dir, []).post, post);
     if (err) { console.error(err); return 1; }
     console.log('envoyé'); return 0;
+  }
+  if (cmd === 'people') {
+    // node teams-watcher.ts people — l'annuaire de l'organisation écrit dans _directory.json (boîte « Prompt rapide » de la page) ; --print : le montre aussi.
+    if (cfg.hub) { console.error(`« ${cfg.hub} » lit Teams pour ce poste : l'annuaire se lit là-bas`); return 1; }
+    if (!cfg.directory) { console.error('annuaire éteint ({ "directory": true } dans modules.teams (config.json), puis « login » : User.ReadBasic.All)'); return 1; }
+    if (!existsSync(join(dir, '_token.dpapi'))) { console.error('le veilleur n\'est pas connecté (login)'); return 1; }
+    let list: DirectoryList;
+    try {
+      const token = await accessToken(cfg, dir, cfg.directoryScope).catch((e: Error) => { throw new Error(`${e.message} — relancer « login » pour accorder User.ReadBasic.All`); });
+      list = await directoryCatalog((path) => graph(token, path), readJson<{ id?: string }>(join(dir, '_me.json'))?.id ?? null, Date.now());
+    } catch (e) { console.error(String((e as Error).message)); return 1; }
+    mkdirSync(dir, { recursive: true }); writeAtomic(directoryFile(dir), JSON.stringify(list));
+    if (argv.includes('--print')) for (const p of list.people) console.log(`${p.name}${p.upn ? ` — ${p.upn}` : ''}`);
+    console.log(`${list.people.length} personne(s) écrite(s)${list.more ? ' (annuaire plus long : le reste n\'est pas gardé)' : ''}`); return 0;
   }
   if (cmd === 'reply') {
     // node teams-watcher.ts reply send --chat <chatId> --level constate|lu|deduit --evidence "…" --file <fichier> | --text "…" — la session remet sa réponse.
