@@ -4506,7 +4506,7 @@ export function directBody(meId: string, other: string): { chatType: 'oneOnOne';
  *  l'utilisateur, sur son clic. `open` demande le chat 1:1 à Graph (Chat.Create : il rend celui qui existe), `post` y
  *  écrit (ChatMessage.Send) ; la vue par conversation est tenue à jour si elle connaît déjà ce chat. Demande les deux
  *  réglages qui accordent ces droits : la réponse depuis la page et les fils dédiés. Retourne l'erreur, ou null. */
-export async function sendDirect(dir: string, cfg: Pick<WatcherConfig, 'conversations' | 'rooms'>, a: { to: string; text: string }, now: number, me: string | null, open: GraphSend, post: GraphSend): Promise<string | null> {
+export async function sendDirect(dir: string, cfg: Pick<WatcherConfig, 'conversations' | 'rooms'>, a: { to: string; text: string; /** Nom du destinataire : la réponse sera annoncée (followReply). */ follow?: string | undefined }, now: number, me: string | null, open: GraphSend, post: GraphSend): Promise<string | null> {
   if (!cfg.conversations.enabled || !cfg.conversations.reply) return 'réponse depuis la page éteinte ({ "conversations": { "reply": true } } dans modules.teams (config.json))';
   if (!cfg.rooms.enabled) return 'ouverture d\'un chat éteinte ({ "rooms": { "enabled": true } } dans modules.teams (config.json), puis « login » : Chat.Create)';
   const to = a.to.trim().toLowerCase(), body = a.text.trim();
@@ -4522,8 +4522,45 @@ export async function sendDirect(dir: string, cfg: Pick<WatcherConfig, 'conversa
   try { sent = await postMentioned(post, chat.id, replyHtml(body), []); }
   catch (e) { return `envoi refusé : ${String((e as Error).message)}`; }
   noteOwnMessage(dir, chat.id, sent, body, now);
+  if (typeof a.follow === 'string') followReply(dir, chat.id, a.follow || to, Date.parse(sent.createdDateTime ?? '') || now);
   return null;
 }
+// ─────────────── réponse attendue à un prompt rapide ───────────────
+
+/** Les chats où un message de la boîte « Prompt rapide » vient de partir (`_prompt-follow.json`) : la réponse du
+ *  collègue y sera annoncée par un toast, une fois. `at` : l'heure du message parti ; `label` : le destinataire. */
+export interface ReplyFollow { v: 1; chats: Record<string, { at: number; label: string }> }
+export const REPLY_FOLLOW_MS = 7 * 86_400_000, REPLY_FOLLOW_MAX = 50;
+export const replyFollowFile = (dir: string): string => join(dir, '_prompt-follow.json');
+const readFollow = (dir: string): ReplyFollow => { const f = readJson<ReplyFollow>(replyFollowFile(dir)); return f && f.v === 1 && f.chats && typeof f.chats === 'object' ? f : { v: 1, chats: {} }; };
+/** Écrit ce qui reste suivi ; plus rien : le fichier disparaît. */
+export function saveReplyFollow(dir: string, st: ReplyFollow): void {
+  if (Object.keys(st.chats).length) { mkdirSync(dir, { recursive: true }); writeAtomic(replyFollowFile(dir), JSON.stringify(st)); }
+  else rmSync(replyFollowFile(dir), { force: true });
+}
+/** Un message de la boîte vient de partir dans ce chat : sa réponse sera annoncée. Les REPLY_FOLLOW_MAX plus récents sont gardés. */
+export function followReply(dir: string, chatId: string, label: string, at: number): void {
+  if (!TEAMS_CHAT.test(chatId)) return;
+  const st = readFollow(dir);
+  st.chats[chatId] = { at, label: clip(label.replace(/\s+/g, ' ').trim(), 80) };
+  const kept = Object.entries(st.chats).sort((a, b) => b[1].at - a[1].at).slice(0, REPLY_FOLLOW_MAX);
+  saveReplyFollow(dir, { v: 1, chats: Object.fromEntries(kept) });
+}
+export interface ReplyDue { chatId: string; label: string; from: string; excerpt: string }
+/** Les réponses à annoncer : un chat suivi dont le dernier message est d'un autre membre, écrit après le message parti.
+ *  Annoncé une fois (il quitte `keep`) ; un suivi de plus de REPLY_FOLLOW_MS est abandonné. Le dernier mot à
+ *  l'utilisateur ou à une application : toujours attendu. `changed` : `keep` diffère de ce qui est lu. Pur. */
+export function repliesDue(follow: ReplyFollow | null | undefined, conv: Pick<ConvState, 'chats'> | null | undefined, now: number): { due: ReplyDue[]; keep: ReplyFollow; changed: boolean } {
+  const due: ReplyDue[] = [], keep: ReplyFollow = { v: 1, chats: {} }; let changed = false;
+  for (const [chatId, f] of Object.entries(follow?.chats ?? {})) {
+    if (!f || typeof f.at !== 'number' || now - f.at > REPLY_FOLLOW_MS) { changed = true; continue; }
+    const c = conv?.chats?.[chatId], label = typeof f.label === 'string' ? f.label : '';
+    if (c && c.who === 'other' && c.lastAt > f.at) { changed = true; due.push({ chatId, label, from: c.lastFrom || c.label || label, excerpt: c.excerpt ?? '' }); continue; }
+    keep.chats[chatId] = { at: f.at, label };
+  }
+  return { due, keep, changed };
+}
+
 // ─────────────── annuaire de l'organisation (boîte « Prompt rapide ») ───────────────
 
 /** Une personne de l'annuaire : son id Entra (c'est lui qui ouvre le chat 1:1), son nom, son adresse de connexion. */
@@ -5829,11 +5866,11 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === 'direct') {
     // node teams-watcher.ts direct — sa demande `{ "to": "<adresse de connexion>", "text": "…" }` sur stdin (boîte « Prompt rapide » de la page).
     if (cfg.hub) { console.error(`« ${cfg.hub} » lit Teams pour ce poste : le message part de là-bas`); return 1; }
-    let req: { to?: unknown; text?: unknown } | null;
-    try { req = JSON.parse(readFileSync(0, 'utf8')) as { to?: unknown; text?: unknown } | null; } catch { console.error('demande illisible'); return 1; }
+    let req: { to?: unknown; text?: unknown; follow?: unknown } | null;
+    try { req = JSON.parse(readFileSync(0, 'utf8')) as { to?: unknown; text?: unknown; follow?: unknown } | null; } catch { console.error('demande illisible'); return 1; }
     let st = '';
     const post: GraphSend = async (path, body) => graphPostJson(st ||= await accessToken(cfg, dir, cfg.sendScope).catch((e: Error) => { throw new Error(`${e.message} — relancer « login » pour accorder ChatMessage.Send`); }), path, body);
-    const err = await sendDirect(dir, cfg, { to: typeof req?.to === 'string' ? req.to : '', text: typeof req?.text === 'string' ? req.text : '' }, Date.now(),
+    const err = await sendDirect(dir, cfg, { to: typeof req?.to === 'string' ? req.to : '', text: typeof req?.text === 'string' ? req.text : '', follow: typeof req?.follow === 'string' ? req.follow : undefined }, Date.now(),
       readJson<{ id?: string }>(join(dir, '_me.json'))?.id ?? null, roomGraph(cfg, dir, []).post, post);
     if (err) { console.error(err); return 1; }
     console.log('envoyé'); return 0;

@@ -339,7 +339,7 @@ export class Server {
     const teamsWaits = new TeamsWaits(() => d.sf('teams-waits'), () => this.cfg.modules.teams);
     this.teams = new TeamsHttp({ dir: () => d.sf('teams-waits'), on: () => this.cfg.modules.teams, primary: this.cfg.primary, claude: this.cfg.claude, configFile: this.cfg.configFile,
       folders: () => d.newFolders(), changed: () => teamsWaits.forget(),
-      notify: (title, text) => this.watch.notify('waiting', { sessionId: null, pid: 0 }, title, text) });
+      notify: (title, text, kind) => this.watch.notify(kind ?? 'waiting', { sessionId: null, pid: 0 }, title, text) });
     this.notion = new NotionHttp({ dir: () => d.sf('notion-tasks'), on: () => this.cfg.modules.notion, claude: this.cfg.claude, configFile: this.cfg.configFile, folders: () => d.newFolders() });
     d.moduleState.notion = () => this.notion.summary();
     d.waits = joinWaits(teamsWaits, [this.notion]);   // une session qui attend une réponse en commentaire Notion est retenue elle aussi
@@ -1206,6 +1206,7 @@ export class Server {
             if (this.cfg.primary && !this.rebootPlan.active) try { await this.handoffs.tick((st as { sessions: never[] }).sessions); } catch (e) { this.logError(`passation : ${(e as Error).message}`); }
             if (this.cfg.primary && this.cfg.modules.team) try { for (const run of this.transfers.tick((st as { sessions: never[] }).sessions)) void run.then(() => { this.#dirty = true; this.#wake?.(); }); } catch (e) { this.logError(`transfert : ${(e as Error).message}`); }
             try { this.teams.kick(st as { sessions?: unknown; teams?: unknown }, now); } catch { /* idem */ }
+            try { this.teams.replies(now); } catch { /* idem */ }   // réponse à un prompt rapide : un toast
             if (this.cfg.primary) { this.search.maybeIndex(); const rs = this.cfg.modules.search; if (rs && !this.search.indexing) this.remoteSearch.maybePush(rs); }
             this.usageProbe?.maybeRun(now, this.usageProbe ? activeAccountUuid(this.cfg) : null);
             this.vitals?.maybeRun(now);
