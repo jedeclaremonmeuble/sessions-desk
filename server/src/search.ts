@@ -10,7 +10,7 @@ import { setPhase } from './stall.ts';
 import { applyManual, cleanTags, ntfsSort } from './state.ts';
 import { absorbedOf, maybeAbsorbed } from './queued.ts';
 import { imatch, isRequestCopy, leaf, netTrim, nowMs, parent, readJson, setContent, stripBom } from './util.ts';
-import { applyAssistant, applyCost, applyTurn, mergeStats, newStats, readStats, type SessionStats } from './session-stats.ts';
+import { applyAssistant, applyCost, applyLine, mergeStats, newStats, readStats, type SessionStats } from './session-stats.ts';
 import { compactionOf, costOf } from './session-totals.ts';
 
 /** ConvertTo-SearchNorm */
@@ -100,7 +100,7 @@ const ticketsOf = (tags: { axis: string; v: string }[] | null): string[] => (tag
 /** Format de l'index, noté par transcript dans le manifeste. À augmenter quand l'indexeur retient autre chose d'une
  *  même ligne (2 : les messages pris en cours de tour ; 3 : les commandes lancées et les fichiers écrits ; 4 : le
  *  relevé de la session, session-stats.ts) : chaque poste relit alors ses transcripts, une fois. */
-export const INDEX_FORMAT = 5;
+export const INDEX_FORMAT = 6;
 
 /** Outils dont l'appel dit ce que la session a FAIT : une commande lancée, un fichier écrit. Le résultat d'un outil
  *  n'est jamais indexé — c'est là que se trouvent les données lues, et le volume. */
@@ -451,10 +451,11 @@ export class Search {
       const st = off > 0 && e?.st ? e.st : newStats();
       for (const l of buf.toString('utf8', 0, last + 1).split('\n')) {
         if (l.length < 20 || isRequestCopy(l) || l.includes('"isSidechain":true')) continue;
-        // Relevé : le coût noté par Claude Code, les compactions et les tours terminés, lignes qui ne sont ni « user » ni « assistant ».
+        applyLine(st, l);   // durée active et tours, sur toute ligne datée
+        // Relevé : le coût noté par Claude Code et les compactions, lignes qui ne sont ni « user » ni « assistant ».
         if (l.startsWith('{"type":"cost-state"')) { const c = costOf(l); if (c) applyCost(st, c); continue; }
         if (l.includes('"subtype":"compact_boundary"') && compactionOf(l)) { st.c++; continue; }
-        if (l.includes('"subtype":"turn_duration"')) { applyTurn(st, l); continue; }
+        if (l.includes('"subtype":"turn_duration"')) continue;
         if (l.includes('"isMeta":true')) continue;
         const taken = maybeAbsorbed(l);   // message pris en cours de tour : pas de ligne « user », une pièce
         if (!taken && !(l.includes('"type":"user"') || l.includes('"type":"assistant"'))) continue;

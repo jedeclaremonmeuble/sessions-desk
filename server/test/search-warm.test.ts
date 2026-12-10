@@ -210,15 +210,17 @@ describe('indexation des transcripts', () => {
     // La suite s'ajoute au relevé déjà fait ; le dernier coût noté l'emporte.
     appendFileSync(file, JSON.stringify({ parentUuid: 'p', isSidechain: false, type: 'system', subtype: 'compact_boundary', timestamp: '2026-11-18T08:00:00.000Z', compactMetadata: { trigger: 'auto', preTokens: 160000 } }) + '\n'
       + said('ensuite') + says('m2', [{ type: 'text', text: 'Fait.' }])
-      + JSON.stringify({ parentUuid: 'p', isSidechain: false, type: 'system', subtype: 'turn_duration', durationMs: 42000, messageCount: 6, timestamp: '2026-11-18T08:01:00.000Z' }) + '\n'
+      + JSON.stringify({ parentUuid: 'p', isSidechain: false, type: 'attachment', uuid: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', timestamp: '2026-11-18T08:01:00.000Z' }) + '\n'
+      + JSON.stringify({ parentUuid: 'p', isSidechain: false, type: 'attachment', uuid: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', timestamp: '2026-11-18T08:03:00.000Z' }) + '\n'
+      + JSON.stringify({ parentUuid: 'p', isSidechain: false, type: 'system', subtype: 'turn_duration', durationMs: 42000000, messageCount: 6, timestamp: '2026-11-18T08:30:00.000Z', uuid: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' }) + '\n'
       + JSON.stringify({ type: 'cost-state', totalCostUSD: 1.5, totalAPIDuration: 60000, totalToolDuration: 0, totalLinesAdded: 12, totalLinesRemoved: 3, modelUsage: {} }) + '\n'
       + JSON.stringify({ type: 'cost-state', totalCostUSD: 2.25, totalAPIDuration: 90000, totalToolDuration: 0, totalLinesAdded: 20, totalLinesRemoved: 4, modelUsage: {} }) + '\n', 'utf8');
     await s.index();
-    expect(manifest()[file]!.st).toMatchObject({ ti: 20, tw: 200, tr: 2000, to: 10, u: 2, tools: 1, c: 1, w: 42000, turns: 1, usd: 2.25, add: 20, del: 4, api: 90000 });
+    expect(manifest()[file]!.st).toMatchObject({ ti: 20, tw: 200, tr: 2000, to: 10, u: 2, tools: 1, c: 1, w: 120000, turns: 1, usd: 2.25, add: 20, del: 4, api: 90000 });
     // La fiche reprend le relevé du manifeste (un tableau de bord réduit à ce que `cards` lit).
     const d = { sf: (n: string) => join(dir, n === 'session-tags' ? 'tags' : 'index'), projectsDir: projects, reloadTagsManual: () => undefined, tagsManual: new Map(), meta: () => ({ len: 0, title: null, cwd: null }) };
     const card = (await new Search(d as unknown as Dashboard).cards(['abc'])).get('abc')!;
-    expect(card.stats).toMatchObject({ ti: 20, to: 10, u: 2, c: 1, w: 42000, turns: 1, usd: 2.25 });
+    expect(card.stats).toMatchObject({ ti: 20, to: 10, u: 2, c: 1, w: 120000, turns: 1, usd: 2.25 });
   });
   it('ce que l\'indexeur vient d\'écrire se trouve à la recherche suivante, dans le même serveur', async () => {
     const projects = join(dir, 'projects'), index = join(dir, 'index'), file = join(projects, 'p', 'abc.jsonl');
