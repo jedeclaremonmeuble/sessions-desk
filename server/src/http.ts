@@ -144,11 +144,11 @@ export function peerRelayed(method: string, op: string): boolean {
   if (method === 'GET') return REMOTE_OK.has(path);
   return method === 'POST' && !REMOTE_NEVER.has(path);
 }
-export const ACTIONS = new Set(['/api/environments/release', '/api/environments/refresh', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/copy-follow', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/relaunch', '/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/reboot-planned', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/notion-seen', '/api/notion-link', '/api/notion-followup', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
+export const ACTIONS = new Set(['/api/environments/release', '/api/environments/refresh', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/focus', '/api/reopen', '/api/copy-follow', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/relaunch', '/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/reboot-planned', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/notion-seen', '/api/notion-link', '/api/notion-followup', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/automations/propose', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/detach', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/delivery-diff', '/api/launcher/answer', '/api/test-launcher-alerts']);
-const AUTOMATION_ROUTES = new Set(['/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/automations/order']);
+const AUTOMATION_ROUTES = new Set(['/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/automations/order', '/api/automations/propose']);
 const DEPLOYMENT_ROUTES = new Set(['/api/deployments']);
 const GESTURE_ROUTES = new Set(['/api/gestures']);
 export const CONNECTION_ROUTES = new Set(['/api/connections/login']);
@@ -1541,6 +1541,14 @@ export class Server {
           const j = await payload();
           if (!isObjBody(j)) { status = 400; body = '{}'; break; }
           const r = await this.automations.order(psString(pget(j, 'id')), psString(pget(j, 'order')));
+          status = r.status; body = JSON.stringify(r.body);
+          break;
+        }
+        case '/api/automations/propose': {               // « Ouvrir une session » sur un geste proposé par une passe
+          const j = await payload();
+          if (!isObjBody(j)) { status = 400; body = '{}'; break; }
+          const n = pget(j, 'n');
+          const r = await this.automations.propose(psString(pget(j, 'id')), psString(pget(j, 'run')), typeof n === 'number' ? n : -1);
           status = r.status; body = JSON.stringify(r.body);
           break;
         }

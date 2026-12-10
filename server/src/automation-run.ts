@@ -28,6 +28,7 @@ import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSy
 import { basename, dirname, extname, join } from 'node:path';
 import type { AutomationDef, AutomationHealth, AutomationRun } from './modules.ts';
 import { T } from './i18n.ts';
+import { detailsOf, proposalsOf } from './automations.ts';
 
 /** Retard au plus pour rattraper un créneau manqué (poste éteint, serveur arrêté). */
 export const CATCHUP_MS = 6 * 3600e3;
@@ -35,6 +36,8 @@ const MAX_PROMPT = 64 * 1024;
 const MAX_PREVIOUS = 20000;
 const MAX_OUT = 8 * 1024 * 1024;
 const REPORT = 'report.md';
+/** Le bloc ```pass-json de la réponse, tel qu'écrit (`readPassJson`). */
+const RESULT = 'result.json';
 /** Fichiers de service d'une passe, dans son dossier : le prompt, la sortie de `claude`, le témoin « pas encore rapportée ». */
 const IN = '.pass-in'; const OUT = '.pass-out'; const MARK = '.pass.json';
 const POLL_MS = 5000;
@@ -98,7 +101,25 @@ export function runPrompt(def: Pick<AutomationDef, 'label' | 'health'>, body: st
       'Your final answer is the report, in Markdown: it is saved as it is and read later by someone who did not follow the pass.'),
     T(`Termine-la par une dernière ligne, seule, de cette forme exacte : \`PASS <valeur> | <résumé en une phrase>\`, où <valeur> est l'une de : ${values.join(', ')}.`,
       `End it with a last line, alone, of this exact form: \`PASS <value> | <one-sentence summary>\`, where <value> is one of: ${values.join(', ')}.`),
+    T('Facultatif, juste avant cette ligne : un seul bloc de code ```pass-json contenant un objet JSON `{"details": [{"title": "…", "items": ["…"], "open": true}], "proposals": [{"title": "…", "why": "…", "gain": "…", "prompt": "…"}]}`. `details` : le compte rendu en sections courtes ; `proposals` : les gestes que tu proposes, chacun avec le prompt complet d\'une session qui le fera (elle ne s\'ouvrira que sur un clic de la personne). Ce bloc est retiré du compte rendu et lu à part.',
+      'Optional, just before that line: one ```pass-json code block holding a JSON object `{"details": [{"title": "…", "items": ["…"], "open": true}], "proposals": [{"title": "…", "why": "…", "gain": "…", "prompt": "…"}]}`. `details`: the report in short sections; `proposals`: the actions you propose, each with the full prompt of a session that will carry it out (opened only when the person clicks). This block is removed from the report and read on its own.'),
   ].join('\n');
+}
+
+/** Le bloc ```pass-json d'un compte rendu (le dernier, s'il y en a plusieurs) : `json` l'objet lu, `raw` son texte,
+ *  `error` vrai s'il est illisible ; `report` le compte rendu sans lui. Pas de bloc : tout à null. Pure. */
+export function readPassJson(report: string): { json: Record<string, unknown> | null; raw: string | null; error: boolean; report: string } {
+  const re = /(^|\n)[ \t]*```pass-json[ \t]*\n([\s\S]*?)\n[ \t]*```[ \t]*(?=\n|$)/g;
+  let m: RegExpExecArray | null; let last: RegExpExecArray | null = null;
+  while ((m = re.exec(report))) last = m;
+  if (!last) return { json: null, raw: null, error: false, report };
+  const raw = last[2]!.trim();
+  const rest = (report.slice(0, last.index) + last[1] + report.slice(last.index + last[0].length)).replace(/\n{3,}/g, '\n\n').trim();
+  try {
+    const j = JSON.parse(raw) as unknown;
+    if (!j || typeof j !== 'object' || Array.isArray(j)) return { json: null, raw, error: true, report: rest };
+    return { json: j as Record<string, unknown>, raw, error: false, report: rest };
+  } catch { return { json: null, raw, error: true, report: rest }; }
 }
 
 /** Le verdict d'une réponse : sa DERNIÈRE ligne `PASS <valeur> | <résumé>`, valeur connue de l'automate ; sinon null.
@@ -130,9 +151,16 @@ export function readClaudeOut(out: string): { result: string; sessionId: string 
 export interface RunEnd { code: number | null; out: string; timedOut: boolean; error?: string; interrupted?: boolean }
 
 /** La ligne d'historique d'une passe finie, au contrat d'automations.ts. Rend aussi le compte rendu à écrire. Pure. */
-export function passLine(def: Pick<AutomationDef, 'health'>, startedAt: number, endedAt: number, runDir: string, end: RunEnd, files: string[]): { line: Record<string, unknown>; report: string | null } {
+export function passLine(def: Pick<AutomationDef, 'health'>, startedAt: number, endedAt: number, runDir: string, end: RunEnd, files: string[]): { line: Record<string, unknown>; report: string | null; result: string | null } {
   const o = end.error || end.timedOut || end.interrupted ? null : readClaudeOut(end.out);
-  const v = o && !o.isError && end.code === 0 ? readVerdict(o.result, def.health) : null;
+  const v0 = o && !o.isError && end.code === 0 ? readVerdict(o.result, def.health) : null;
+  // Bloc ```pass-json : retiré du compte rendu, gardé à part (`result.json`), ses sections et gestes vont dans la ligne.
+  const pj = v0 ? readPassJson(v0.report) : null;
+  const v = v0 && pj ? { ...v0, report: pj.report } : v0;
+  const result = pj?.raw ?? null;
+  const details = pj?.json ? detailsOf(pj.json.details) : [];
+  if (pj?.error) details.push({ title: T('Bloc pass-json illisible', 'Unreadable pass-json block'), items: [T('Le bloc structuré de la réponse n’est pas un objet JSON valide : il est gardé tel quel dans result.json.', 'The structured block of the answer is not a valid JSON object: it is kept as is in result.json.')], open: true });
+  const proposals = pj?.json ? proposalsOf(pj.json.proposals) : [];
   const why = end.interrupted ? T('passe interrompue avant sa réponse', 'pass interrupted before its answer')
     : end.error ? T(`lancement impossible : ${end.error}`, `could not start: ${end.error}`)
     : end.timedOut ? T('délai dépassé, passe arrêtée', 'timed out, pass stopped')
@@ -141,10 +169,11 @@ export function passLine(def: Pick<AutomationDef, 'health'>, startedAt: number, 
           : T('compte rendu sans ligne de verdict « PASS … »', 'report without a "PASS …" verdict line');
   const report = v ? v.report : o?.result?.trim() ? o.result.trim() : null;
   const base = { v: 1, startedAt: new Date(startedAt).toISOString(), minutes: Math.round((endedAt - startedAt) / 6000) / 10, runDir, sessionId: o?.sessionId ?? null, costUsd: o?.costUsd ?? null,
-    files: [...(report ? [REPORT] : []), ...files.filter((f) => f !== REPORT)].slice(0, 30), dryRun: false };
-  if (!v) return { line: { pass: { ...base, status: 'failed', level: 'error', summary: why.slice(0, 300), quiet: false } }, report };
+    files: [...(report ? [REPORT] : []), ...(result ? [RESULT] : []), ...files.filter((f) => f !== REPORT && f !== RESULT)].slice(0, 30), dryRun: false };
+  if (!v) return { line: { pass: { ...base, status: 'failed', level: 'error', summary: why.slice(0, 300), quiet: false } }, report, result: null };
   const nothing = !def.health && v.value === 'nothing';
-  return { line: { ...(def.health ? { [def.health.field]: v.value } : {}), pass: { ...base, status: nothing ? 'nothing' : 'ok', level: 'ok', summary: v.summary, quiet: nothing } }, report };
+  return { line: { ...(def.health ? { [def.health.field]: v.value } : {}), pass: { ...base, status: nothing ? 'nothing' : 'ok', level: 'ok', summary: v.summary, quiet: nothing,
+    ...(details.length ? { details } : {}), ...(proposals.length ? { proposals } : {}) } }, report, result };
 }
 
 /** `pid` : appelé dès que la commande est partie, avec son pid (le témoin de la passe le garde). */
@@ -240,8 +269,9 @@ export class PromptRunner {
 
   /** Fin d'une passe : compte rendu, ligne d'historique, puis retrait des fichiers de service. */
   #finish(def: AutomationDef, at: number, endedAt: number, runDir: string, end: RunEnd): void {
-    const { line, report } = passLine(def, at, endedAt, runDir, end, leftFiles(runDir));
+    const { line, report, result } = passLine(def, at, endedAt, runDir, end, leftFiles(runDir));
     try { if (report) writeFileSync(join(runDir, REPORT), report + '\n', 'utf8'); } catch { /* la ligne dira la passe, sans fichier */ }
+    try { if (result) writeFileSync(join(runDir, RESULT), result + '\n', 'utf8'); } catch { /* la ligne garde sections et gestes */ }
     let written = false;
     try { appendFileSync(def.history, JSON.stringify(line) + '\n', 'utf8'); written = true; } catch { /* le témoin reste : reprise au prochain démarrage */ }
     if (written) for (const f of [MARK, IN, OUT]) try { rmSync(join(runDir, f), { force: true }); } catch { /* sans gravité */ }

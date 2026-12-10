@@ -183,7 +183,7 @@ describe('historique par pages', () => {
 });
 
 describe('prochaine passe', () => {
-  const P = (at: number): Pass => ({ run: String(at), at, level: 'ok', status: 'ok', summary: '', minutes: null, costUsd: null, sessionId: null, files: [], quiet: false, dryRun: false, health: null, details: [], runDir: null });
+  const P = (at: number): Pass => ({ run: String(at), at, level: 'ok', status: 'ok', summary: '', minutes: null, costUsd: null, sessionId: null, files: [], quiet: false, dryRun: false, health: null, details: [], proposals: [], runDir: null });
   test('à l\'heure habituelle de la tâche, même après une passe lancée à la main', () => {
     const hourly = [0, 1, 2, 3].map((h) => P(MIDNIGHT + h * H + 15000)).concat(P(MIDNIGHT + 3 * H + 36 * 60000));
     expect(nextPass(hourly, 60, MIDNIGHT + 3 * H + 40 * 60000)).toBe(MIDNIGHT + 4 * H);
@@ -214,7 +214,7 @@ describe('passe en cours', () => {
 });
 
 describe('notifications : échecs seulement', () => {
-  const P = (at: number, level: string): Pass => ({ run: String(at), at, level, status: 'ok', summary: '', minutes: null, costUsd: null, sessionId: null, files: [], quiet: false, dryRun: false, health: null, details: [], runDir: null });
+  const P = (at: number, level: string): Pass => ({ run: String(at), at, level, status: 'ok', summary: '', minutes: null, costUsd: null, sessionId: null, files: [], quiet: false, dryRun: false, health: null, details: [], proposals: [], runDir: null });
   test('toute passe en erreur ; la 2e alerte d\'affilée une seule fois ; rien avant le point de départ', () => {
     const ps = [P(1, 'error'), P(2, 'warn'), P(3, 'warn'), P(4, 'warn'), P(5, 'ok'), P(6, 'warn'), P(7, 'error'), P(8, 'warn')];
     expect(passAlerts(ps, 0).map((p) => p.at)).toEqual([1, 3, 7]);
@@ -282,9 +282,27 @@ describe('fichiers et ordres (module complet)', () => {
     const h2 = join(root, 'details.jsonl'); const t = now - 10 * 60000;
     writeFileSync(h2, line(t, { details: [{ title: 'Supprimés', items: ['C:/wt/a'], open: true }] }) + '\n');
     const m = fake([def({ id: 'purge', history: h2, runs: '' })]);
-    expect(m.details('purge', iso(t))).toEqual({ status: 200, body: { sections: [{ title: 'Supprimés', items: ['C:/wt/a'], open: true }] } });
+    expect(m.details('purge', iso(t))).toEqual({ status: 200, body: { sections: [{ title: 'Supprimés', items: ['C:/wt/a'], open: true }], proposals: [] } });
     expect(m.details('purge', iso(t - 60000)).status).toBe(404);
     expect(m.details('autre', iso(t)).status).toBe(404);
+  });
+
+  test('geste proposé : ouvre une session dans le dossier de l\'automate, sur son prompt ; sinon 404', async () => {
+    const h3 = join(root, 'gestes.jsonl'); const t = now - 5 * 60000;
+    writeFileSync(h3, line(t, { proposals: [{ title: 'Baisser le volume', why: 'au-dessus du forfait', gain: '~40 €/mois', prompt: 'Fais le geste A' }, { title: 'sans prompt' }] }) + '\n');
+    const r = { promptFile: 'p.md', cwd: 'C:\\depot', at: [], days: [], model: '', args: [], timeoutMinutes: 30 };
+    const m = fake([def({ id: 'g', label: 'Coûts', history: h3, runs: '', run: r })]);
+    expect(m.details('g', iso(t)).body).toMatchObject({ proposals: [{ title: 'Baisser le volume', why: 'au-dessus du forfait', gain: '~40 €/mois' }] });
+    expect(JSON.stringify(m.details('g', iso(t)).body)).not.toContain('Fais le geste A');
+    expect(await m.propose('g', iso(t), 0)).toEqual({ status: 500, body: { error: 'ouverture de session indisponible' } });
+    const seen: string[][] = [];
+    m.openSession = async (cwd, prompt, name) => { seen.push([cwd, prompt, name]); return null; };
+    expect(await m.propose('g', iso(t), 0)).toEqual({ status: 200, body: { session: true } });
+    expect(seen).toEqual([['C:\\depot', 'Fais le geste A', 'Coûts — Baisser le volume']]);
+    expect((await m.propose('g', iso(t), 1)).status).toBe(404);              // le geste sans prompt a été écarté
+    expect((await m.propose('g', iso(t - 60000), 0)).status).toBe(404);
+    expect((await m.propose('autre', iso(t), 0)).status).toBe(404);
+    expect((await fake([def({ id: 'g', history: h3, runs: '' })]).propose('g', iso(t), 0)).status).toBe(404);   // automate sans `run`
   });
 
   test('ordre « session » : ouvre une session interactive, sans lancer la commande ; refus relayé', async () => {

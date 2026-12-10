@@ -195,6 +195,10 @@ describe('routes des automates (automations.ts)', () => {
     expect(ACTIONS.has('/api/automations/order')).toBe(true);
     expect(REMOTE_OK.has('/api/automations/order')).toBe(false);
   });
+  test('ouvrir une session sur un geste proposé est une action, jamais à distance', () => {
+    expect(ACTIONS.has('/api/automations/propose')).toBe(true);
+    expect(REMOTE_OK.has('/api/automations/propose')).toBe(false);
+  });
 });
 
 describe('routes des worktrees (worktrees.ts)', () => {

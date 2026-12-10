@@ -2270,6 +2270,21 @@ requests, whatever a session can read and report on.
   `health` lists (or `ok` / `nothing` without `health`). The server saves the answer as `report.md` in the folder of
   the pass and writes the history line: outcome, duration, cost, the session to read, the value. An answer without
   that line, an error or a pass longer than `timeoutMinutes` is a failed pass.
+- **A structured block, optional.** Just before the `PASS` line, the answer may hold one fenced code block whose
+  info string is `pass-json`, holding one JSON object:
+
+  ```json
+  { "details": [{ "title": "Budget", "items": ["Volume A: 80 % of the plan"], "open": true }],
+    "proposals": [{ "title": "Lower volume A", "why": "projected above the plan", "gain": "about 40 € a month",
+                   "prompt": "The full request for the session that will do it" }] }
+  ```
+
+  The block is taken out of `report.md` and saved as it is in `result.json`. `details` are the report's sections,
+  shown in the detail of the pass (same limits as above). `proposals` (up to 10; a title of 120 characters, `why`
+  and `gain` of 300, a prompt of 8 KB; one without a title or a prompt is dropped) are listed under "Proposed
+  actions", each with an "Open a session" button: it opens an interactive session in the automation's `cwd` with
+  that prompt (`POST /api/automations/propose`, write allowed, never remotely). Nothing runs before that click.
+  A block that is not a JSON object leaves the pass as it is and adds a section saying so.
 - You are notified of a failed pass, of every pass whose value is in `error`, and of a pass whose value is in `warn`
   when the previous one said something else. The signals line carries the latest value.
 - **What the session may do is in `args`**, passed as they are to `claude -p`. Nobody is there to approve anything,

@@ -292,14 +292,15 @@ async function openPassFile(it, name) {
   let t; try { const r = await fetch(passFileUrl(it, name), { cache:'no-store' }); t = r.ok ? await r.text() : T('(illisible : ' + r.status + ')', '(unreadable: ' + r.status + ')'); } catch { t = T('(illisible)', '(unreadable)'); }
   if (passFile === key) { passFileText = t; renderDetail(true); }
 }
-// Compte rendu d'une passe (`details`), demandé à l'ouverture de son détail : { key, sections | null (en route) | 'err' }.
+// Compte rendu d'une passe (`details`) et ses gestes proposés, demandés à l'ouverture de son détail :
+// { key, sections | null (en route) | 'err', proposals }.
 let passDetails = null;
 const passOpen = new Set();                    // sections dépliées ou repliées à la main : '<clé>/<titre>'
 async function loadPassDetails(it) {
   const key = it.key; passDetails = { key, sections: null };
-  let v = 'err';
-  try { const r = await fetch('/api/automations/details?id=' + encodeURIComponent(it.auto.id) + '&run=' + encodeURIComponent(it.pass.run), { cache:'no-store' }); if (r.ok) v = (await r.json()).sections || []; } catch { /* v = 'err' */ }
-  if (passDetails && passDetails.key === key) { passDetails.sections = v; if (detailKey === key) renderDetail(true); }
+  let v = 'err', g = [];
+  try { const r = await fetch('/api/automations/details?id=' + encodeURIComponent(it.auto.id) + '&run=' + encodeURIComponent(it.pass.run), { cache:'no-store' }); if (r.ok) { const j = await r.json(); v = j.sections || []; g = j.proposals || []; } } catch { /* v = 'err' */ }
+  if (passDetails && passDetails.key === key) { passDetails.sections = v; passDetails.proposals = g; if (detailKey === key) renderDetail(true); }
 }
 // Titre d'une section du compte rendu : son nombre de lignes s'il y en a plusieurs. PURE (server/test/automations-page.test.ts).
 function passSectionTitle(s) {
@@ -321,6 +322,27 @@ function passDetailsBox(it) {
   }
   return box;
 }
+// Lignes d'un geste proposé : titre, puis raison et gain quand la passe les donne. PURE (server/test/automations-page.test.ts).
+function proposalLines(g) {
+  return { title: (g && g.title) || '', sub: [g && g.why, g && g.gain ? T('gain : ', 'gain: ') + g.gain : ''].filter(Boolean).join(' · ') };
+}
+function passProposalsBox(it) {
+  const box = el('div', 'pdetails');
+  const st = passDetails && passDetails.key === it.key ? passDetails : null;
+  if (!st || st.sections === null) { box.append(loader(T('gestes proposés…', 'proposals…'))); return box; }
+  (st.proposals || []).forEach((g, n) => {
+    const l = proposalLines(g), row = el('div', 'psec');
+    row.append(el('div', 'rtitle', l.title));
+    if (l.sub) row.append(el('div', 'meta', l.sub));
+    if (canWrite) { const b = el('button', 'quick', T('Ouvrir une session', 'Open a session')); b.onclick = () => openProposal(it, n, l.title); row.append(b); }
+    box.append(row);
+  });
+  return box;
+}
+async function openProposal(it, n, title) {
+  if (!await ask(T('Ouvrir une session sur ce geste proposé par la passe ?\n\n' + title + '\n\nRien n’est fait avant que tu le lui demandes dans la session.', 'Open a session on this action proposed by the pass?\n\n' + title + '\n\nNothing is done before you ask for it in the session.'), T('Ouvrir', 'Open'))) return;
+  try { const x = await postJson('/api/automations/propose', { id: it.auto.id, run: it.pass.run, n }); say(x.error ? T('refusé : ', 'refused: ') + x.error : T('session ouverte — elle apparaît dans quelques secondes', 'session opened — it shows up in a few seconds')); } catch { say(T('échec de la demande', 'request failed')); }
+}
 const passFileUrl = (it, name) => '/api/automations/file?id=' + encodeURIComponent(it.auto.id) + '&run=' + encodeURIComponent(it.pass.run) + '&name=' + encodeURIComponent(name);
 // Détail d'une passe : en-tête (automate, issue, durée, coût), résumé, fichiers, conversation (en direct pendant la passe).
 function renderPassDetail(it, force) {
@@ -333,9 +355,10 @@ function renderPassDetail(it, force) {
     const head = el('div'); head.id = 'head'; const body = el('div'); body.id = 'body'; main.append(head, body);
     if (p) { const card = el('div', 'rcard ' + it.look); card.append(el('div', 'rtitle', p.summary)); body.append(card); }
     body.append(el('h2', null, T('Historique des passes', 'Pass history')), passHistoryBox(it, null));
-    if (p && p.details) {
+    if (p && (p.details || p.proposals)) {
       if (!passDetails || passDetails.key !== it.key) loadPassDetails(it);
-      body.append(el('h2', null, T('Compte rendu', 'Report')), passDetailsBox(it));
+      if (p.proposals) body.append(el('h2', null, T('Gestes proposés', 'Proposed actions')), passProposalsBox(it));
+      if (p.details) body.append(el('h2', null, T('Compte rendu', 'Report')), passDetailsBox(it));
     }
     if (p && p.files && p.files.length && a.files) {
       body.append(el('h2', null, T('Fichiers de la passe', 'Pass files')));

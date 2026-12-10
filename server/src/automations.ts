@@ -13,6 +13,8 @@
 // - files  : noms de fichiers présents dans runDir, les seuls que GET /api/automations/file accepte de servir ;
 // - details: compte rendu de la passe en sections (titre, lignes, ouverte ou repliée), facultatif : le détail de la
 //            passe le montre, pour un script qui n'a ni conversation ni fichier. Lu par GET /api/automations/details.
+// - proposals: gestes que la passe propose (titre, raison, gain, prompt), facultatif : le détail de la passe montre
+//            chacun avec un bouton qui ouvre une session sur son prompt (POST /api/automations/propose).
 // Le reste de la ligne appartient à l'automate et n'est pas lu. Une ligne sans `pass` compte comme une passe
 // silencieuse « issue inconnue ».
 //
@@ -61,10 +63,13 @@ export interface Pass {
   files: string[]; quiet: boolean; dryRun: boolean;
   health: PassHealth | null;    // ce que la passe dit de ce qu'elle surveille (automate déclaré avec `health`)
   details: PassSection[];       // compte rendu en sections ; la page ne reçoit que leur nombre et le demande à part
+  proposals: PassProposal[];    // gestes proposés ; la page ne reçoit que leur nombre, puis titre, raison et gain à part
   runDir: string | null;        // gardé côté serveur (fichiers) ; jamais envoyé à la page
 }
 /** Une section du compte rendu d'une passe : un titre, des lignes, ouverte d'emblée ou repliée. */
 export interface PassSection { title: string; items: string[]; open: boolean }
+/** Un geste proposé par une passe : ce qu'il fait, pourquoi, ce qu'il rapporte, et le prompt de la session qui le fera. */
+export interface PassProposal { title: string; why: string; gain: string; prompt: string }
 export interface PassHealth { level: 'ok' | 'warn' | 'error' | 'unknown'; label: string }
 export interface RunningPass { run: string; runDir: string; sessionId: string; pid: number; at: number }
 
@@ -97,6 +102,23 @@ export function detailsOf(v: unknown): PassSection[] {
   return out;
 }
 
+/** `pass.proposals` → gestes lisibles : 10 au plus, titre de 120 caractères, raison et gain de 300, prompt de 8 Ko ;
+ *  un geste sans titre ou sans prompt est ignoré. Pure. */
+export function proposalsOf(v: unknown): PassProposal[] {
+  if (!Array.isArray(v)) return [];
+  const out: PassProposal[] = [];
+  const text = (x: unknown, n: number): string => (typeof x === 'string' ? x.trim().slice(0, n) : '');
+  for (const x of v) {
+    if (out.length >= 10) break;
+    if (!x || typeof x !== 'object' || Array.isArray(x)) continue;
+    const s = x as Record<string, unknown>;
+    const title = text(s.title, 120); const prompt = text(s.prompt, 8192);
+    if (!title || !prompt) continue;
+    out.push({ title, why: text(s.why, 300), gain: text(s.gain, 300), prompt });
+  }
+  return out;
+}
+
 /** Une ligne d'historique → passe ; null si elle n'est pas datée (illisible ou sans heure de début). Pure. */
 export function passOf(line: unknown, healthDef: AutomationHealth | null = null): Pass | null {
   if (!line || typeof line !== 'object' || Array.isArray(line)) return null;
@@ -106,7 +128,7 @@ export function passOf(line: unknown, healthDef: AutomationHealth | null = null)
   const at = started ? Date.parse(started) : NaN;
   if (!Number.isFinite(at)) return null;
   const health = healthOf(l, healthDef);
-  if (!p) return { run: started!, at, status: 'unknown', level: 'ok', summary: 'issue inconnue (ligne sans clé « pass »)', minutes: null, costUsd: null, sessionId: null, files: [], quiet: true, dryRun: false, health, details: [], runDir: null };
+  if (!p) return { run: started!, at, status: 'unknown', level: 'ok', summary: 'issue inconnue (ligne sans clé « pass »)', minutes: null, costUsd: null, sessionId: null, files: [], quiet: true, dryRun: false, health, details: [], proposals: [], runDir: null };
   const runDir = str(p.runDir);
   const status = typeof p.status === 'string' && STATUSES.has(p.status) ? p.status : 'unknown';
   const level = typeof p.level === 'string' && LEVELS.has(p.level) ? p.level : status === 'failed' || status === 'rejected' ? 'error' : 'ok';
@@ -116,7 +138,7 @@ export function passOf(line: unknown, healthDef: AutomationHealth | null = null)
     run: runDir ? basename(runDir) : started!, at, status, level,
     summary: typeof p.summary === 'string' && p.summary.trim() ? p.summary.trim().slice(0, 300) : status === 'unknown' ? 'issue inconnue' : status,
     minutes: num(p.minutes), costUsd: num(p.costUsd), sessionId: sessionId && SID.test(sessionId) ? sessionId.toLowerCase() : null,
-    files, quiet: p.quiet === true, dryRun: p.dryRun === true, health, details: detailsOf(p.details), runDir,
+    files, quiet: p.quiet === true, dryRun: p.dryRun === true, health, details: detailsOf(p.details), proposals: proposalsOf(p.proposals), runDir,
   };
 }
 /** Un nom de fichier seul : ni séparateur, ni « . » / « .. », ni lecteur. */
@@ -256,8 +278,8 @@ export function healthAlerts(passes: Pass[], after: number): Pass[] {
 
 /** Ce que la page reçoit d'une passe : jamais le chemin de son dossier ; de son compte rendu, le nombre de sections
  *  (la page le demande à l'ouverture de la passe : la liste est relue toutes les quelques secondes). */
-export const passView = (p: Pass): Omit<Pass, 'runDir' | 'details'> & { hasDir: boolean; details: number } => {
-  const { runDir: dir, details, ...v } = p; return { ...v, hasDir: !!dir, details: details.length };
+export const passView = (p: Pass): Omit<Pass, 'runDir' | 'details' | 'proposals'> & { hasDir: boolean; details: number; proposals: number } => {
+  const { runDir: dir, details, proposals, ...v } = p; return { ...v, hasDir: !!dir, details: details.length, proposals: proposals.length };
 };
 
 /**
@@ -376,10 +398,23 @@ export class Automations {
   }
 
   /** Compte rendu d'une passe (`details`), pour son détail dans la page. */
-  details(id: string, run: string): { status: number; body: { sections: PassSection[] } | Record<string, never> } {
+  /** Les gestes proposés y sont, sans leur prompt (titre, raison, gain) : la page ne le montre pas. */
+  details(id: string, run: string): { status: number; body: { sections: PassSection[]; proposals: Omit<PassProposal, 'prompt'>[] } | Record<string, never> } {
     if (!this.defs.some((x) => x.id === id)) return { status: 404, body: {} };
     const p = this.#tail(id).passes.find((x) => x.run === run);
-    return p ? { status: 200, body: { sections: p.details } } : { status: 404, body: {} };
+    return p ? { status: 200, body: { sections: p.details, proposals: p.proposals.map(({ title, why, gain }) => ({ title, why, gain })) } } : { status: 404, body: {} };
+  }
+
+  /** « Ouvrir une session » sur le geste n° `n` proposé par une passe gardée en mémoire : une session interactive dans
+   *  le dossier de l'automate « prompt », sur le prompt du geste. 404 si l'automate, la passe ou le geste manque. */
+  async propose(id: string, run: string, n: number): Promise<{ status: number; body: Record<string, unknown> }> {
+    const a = this.defs.find((x) => x.id === id);
+    const p = a?.run ? this.#tail(id).passes.find((x) => x.run === run) : undefined;
+    const g = p && Number.isInteger(n) && n >= 0 ? p.proposals[n] : undefined;
+    if (!a?.run || !g) return { status: 404, body: { error: T('geste introuvable (passe trop ancienne ?)', 'proposal not found (pass too old?)') } };
+    if (!this.openSession) return { status: 500, body: { error: T('ouverture de session indisponible', 'cannot open a session') } };
+    const err = await this.openSession(a.run.cwd, g.prompt, `${a.label} — ${g.title}`);
+    return err ? { status: 409, body: { error: err } } : { status: 200, body: { session: true } };
   }
 
   /** Historique d'un automate (`historyPage`), pour le détail d'une passe dans la page. */
