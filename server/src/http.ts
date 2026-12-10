@@ -33,6 +33,7 @@ import { Actions } from './actions.ts';
 import { RelaunchLater } from './relaunch-later.ts';
 import { HAND_HEADER, RebootPlan, byHandOf, rebootGate } from './reboot-planned.ts';
 import { AccountCopy } from './account-copy.ts';
+import { ResumeCopies, derivedFrom, type ResumeCopy } from './resume-copy.ts';
 import { Reports } from './report-back.ts';
 import { DELEGATION_MAX, delegationNotice, delegationRefusal } from './delegation.ts';
 import { Snoozes, snoozeUntil } from './snooze.ts';
@@ -320,6 +321,8 @@ export class Server {
   readonly later: RelaunchLater;
   /** Dialogue de reprise sous un autre compte, validé par le serveur (account-copy.ts, réglage autoAccountCopy). */
   readonly accountCopy: AccountCopy;
+  /** Conversations copiées à leur reprise sous un autre compte : ce qui leur tenait suit la copie (resume-copy.ts). */
+  readonly resumeCopies: ResumeCopies;
   readonly reports: Reports;
   /** Sessions remises à plus tard (snooze.ts). */
   readonly snoozes: Snoozes;
@@ -353,6 +356,7 @@ export class Server {
       press: async (pid, key) => { try { return (await d.driver.call('sendKeys', { pid, items: ['\u0001' + key] })) === 0; } catch { return false; } },
       log: (o) => { try { addContent(this.actions.sentLog, JSON.stringify({ at: nowMs(), ...o })); } catch { /* journal seulement */ } },
     });
+    this.resumeCopies = new ResumeCopies((to) => { const path = d.meta(to).path; return path ? derivedFrom(path) : new Map<string, string>(); });
     this.snoozes = new Snoozes(d.sf('sessions-dashboard-snooze.json')); this.watch.snoozes = this.snoozes;
     this.push = new Push(d.sf('sessions-dashboard-push.json'), (label, why) => this.watch.note('event', T(`Notification poussée vers « ${label} » en échec`, `Push notification to “${label}” failed`), why));
     this.watch.later = this.later; this.watch.relaunch = (pid) => this.actions.relaunchMany([pid]); this.watch.closeQuota = (pid) => this.actions.closeQuotaDialog(pid);
@@ -436,6 +440,18 @@ export class Server {
     });
     step('Teams', () => { const err = this.teams.follow(from, to, nowMs()); if (err) throw new Error(err); });
     step('Notion', () => { const err = this.notion.follow(from, to, nowMs()); if (err) throw new Error(err); });
+  }
+  /** Conversation copiée à sa reprise (resume-copy.ts) : la copie prend la suite de l'ancienne, restée fermée — mêmes
+   *  reports que pour une passation, tags compris. Sans cela, une réponse Teams attendue par l'ancienne la rouvrait
+   *  (une copie de plus) au lieu d'être remise à la copie déjà ouverte. */
+  #copyFollow(c: ResumeCopy, sessions: readonly { sessionId: string; title?: string | null; name?: string | null }[]): void {
+    try { for (const t of this.d.sessionTags(c.from) ?? []) this.d.setTag(c.to, t.axis, t.v, true); } catch (e) { this.logError(`copie à la reprise, tags : ${(e as Error).message}`); }
+    this.#handoffFollow(c.from, c.to);
+    this.actions.reopening.delete(c.from);
+    const s = sessions.find((x) => x.sessionId === c.to), label = psString(s?.title ?? s?.name) || c.to.slice(0, 8);
+    this.watch.note('event', T(`${label} : conversation copiée à sa reprise`, `${label}: conversation copied when resumed`),
+      T('reprise sous un autre compte — ses attentes, ses fils et ses points suivent la copie', 'resumed under another account — its waits, threads and points follow the copy'));
+    this.#dirty = true;
   }
   #handoffNotify(j: Job): void {
     const label = j.title ?? j.from.slice(0, 8);
@@ -1183,6 +1199,8 @@ export class Server {
             if (this.automations.runner && !this.rebootPlan.active) try { await this.automations.runTick(now); } catch { /* idem */ }
             // Réglage `autoAccountCopy` : le dialogue de reprise sous un autre compte, validé seul (account-copy.ts).
             if (this.cfg.primary && this.cfg.allowWrite && this.cfg.autoAccountCopy) try { await this.accountCopy.tick((st as { sessions: never[] }).sessions, now); } catch (e) { this.logError(`reprise sous un autre compte : ${(e as Error).message}`); }
+            // Copie à la reprise sous un autre compte, validée par le serveur ou à la main : la copie hérite (resume-copy.ts).
+            if (this.cfg.primary && this.cfg.allowWrite) try { for (const c of this.resumeCopies.tick((st as { sessions: never[] }).sessions, now)) this.#copyFollow(c, (st as { sessions: { sessionId: string; title?: string | null; name?: string | null }[] }).sessions); } catch (e) { this.logError(`copie à la reprise : ${(e as Error).message}`); }
             if (this.cfg.primary) try { this.worktrees.tick((st as { sessions: never[] }).sessions); } catch { /* idem */ }   // passe détachée (worktrees.ts), principal seulement
             lw.step('passation');
             if (this.cfg.primary && !this.rebootPlan.active) try { await this.handoffs.tick((st as { sessions: never[] }).sessions); } catch (e) { this.logError(`passation : ${(e as Error).message}`); }
