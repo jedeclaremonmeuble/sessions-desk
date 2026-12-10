@@ -6797,6 +6797,17 @@ function histNum(n, sep) {
   const s = x < 1000 ? String(x) : x < 1e6 ? (x / 1e3).toFixed(x < 1e4 ? 1 : 0) + ' k' : x < 1e9 ? (x / 1e6).toFixed(x < 1e7 ? 2 : 1) + ' M' : (x / 1e9).toFixed(2) + ' G';
   return s.replace('.', sep || '.');
 }
+// Une durée totale, courte : comme la durée active jusqu'à deux jours (« 47 h 12 »), puis en jours et heures
+// (« 7 j 22 h »). PURE.
+function histSpan(ms) {
+  const h = Math.floor(Math.max(0, Number(ms) || 0) / 3600000);
+  return h < 48 ? indicDur(ms) : Math.floor(h / 24) + T(' j ', ' d ') + (h % 24) + ' h';
+}
+// La part active d'une durée totale, en pourcentage : « 11 % », « < 1 % ». PURE.
+function histShare(worked, span) {
+  const p = span > 0 ? worked / span * 100 : 0;
+  return p > 0 && p < 1 ? '< 1 %' : Math.min(100, Math.round(p)) + ' %';
+}
 // Le nom d'un modèle, court : sans « claude- » ni la date de version (« claude-opus-4-5-20251101 » → « opus-4-5 »). PURE.
 function histModel(m) {
   return String(m || '').replace(/^claude-/i, '').replace(/-\d{8}$/, '');
@@ -6825,12 +6836,12 @@ function histEngine(r) {
     ' · without Typesense (' + why + '): open sessions and those closed in the last ' + ((closedData && closedData.days) || '?') + ' days');
 }
 function histDate(ms) { return ms ? new Date(ms).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' }) : ''; }
-// Les cellules du relevé d'une ligne : modèle, messages (et outils, compactions), durée active (et tours), tokens (et
-// sortie), coût (et lignes écrites). Le détail complet au survol. Pas encore relevé : des cellules vides, qui le disent au survol.
+// Les cellules du relevé d'une ligne : modèle, messages (et outils, compactions), durée active (et tours), durée
+// totale (et part active), tokens (et sortie), coût (et lignes écrites). Le détail complet au survol. Pas encore relevé : des cellules vides, qui le disent au survol.
 function histStatCells(s) {
   const sep = T(',', '.'), cell = (main, sub) => { const td = el('td', 'hnum'); td.append(el('div', null, main)); if (sub) td.append(el('div', 'hc', sub)); return td; };
   if (!s) {
-    const out = [cell(''), cell(''), cell(''), cell(''), cell('')];
+    const out = [cell(''), cell(''), cell(''), cell(''), cell(''), cell('')];
     for (const td of out) td.title = T('pas encore relevé : la passe d’indexation de son poste ne l’a pas encore lu', 'not counted yet: the indexing pass of its machine has not read it yet');
     return out;
   }
@@ -6843,12 +6854,14 @@ function histStatCells(s) {
     s.usd === null ? T('Aucun coût noté par Claude Code', 'No cost noted by Claude Code')
       : T('Coût noté par Claude Code (tarif de l’API) : ', 'Cost noted by Claude Code (API prices): ') + money + T(' · temps dans l’API ', ' · time in the API ') + ago(s.apims) + T(' · lignes ', ' · lines ') + '+' + full(s.added) + ' −' + full(s.removed),
     s.worked ? T('Durée active : ', 'Active time: ') + indicDur(s.worked) + (s.turns ? T(' sur ', ' over ') + plural(s.turns, T('tour terminé', 'finished turn'), T('tours terminés', 'finished turns')) : '') + T(' (écarts de moins de 5 min entre deux lignes du transcript ; un silence plus long ne compte pas)', ' (gaps under 5 min between two lines of the transcript; a longer silence does not count)') : '',
+    s.span ? T('Durée totale : ', 'Total time: ') + histSpan(s.span) + T(' (de la création à la dernière ligne du transcript)', ' (from its creation to the last line of the transcript)') : '',
     T('Session elle-même, sans ses sous-agents.', 'The session itself, without its subagents.'),
   ].filter(Boolean).join('\n');
   const out = [
     cell(histModel(s.model)),
     cell(full(s.msgs), plural(s.tools, T('outil', 'tool'), T('outils', 'tools')) + (s.compacts ? ' · ' + s.compacts + ' ⟲' : '')),
     cell(s.worked ? indicDur(s.worked) : '', s.turns ? plural(s.turns, T('tour', 'turn'), T('tours', 'turns')) : ''),
+    cell(s.span ? histSpan(s.span) : '', s.span && s.worked ? histShare(s.worked, s.span) + T(' active', ' active') : ''),
     cell(histNum(s.tokens, sep), T('sortie ', 'out ') + histNum(s.tout, sep)),
     cell(money, s.usd === null || !(s.added || s.removed) ? '' : '+' + histNum(s.added, sep) + ' −' + histNum(s.removed, sep)),
   ];
@@ -6907,8 +6920,8 @@ function renderHist() {
     head.append(col('', null, 'hdot'), col(T('Session', 'Session') + (h.q ? T(' · pertinence', ' · relevance') : ''), h.q ? 'match' : null), col(T('Dépôt', 'Repository')), col(T('Tickets et tags', 'Tickets and tags')), col('PR'));
     // Le relevé de la session (tokens, échanges, coût) : servi par Typesense, une fois que la passe d'indexation de
     // son poste l'a fait (server/src/session-stats.ts).
-    const stats = r.rows.some(x => x.stats) || ['tokens', 'usd', 'msgs', 'worked'].includes(h.sort);
-    if (stats) head.append(col(T('Modèle', 'Model'), null, 'hnum'), col(T('Messages', 'Messages'), 'msgs', 'hnum'), col(T('Durée active', 'Active time'), 'worked', 'hnum'), col('Tokens', 'tokens', 'hnum'), col(T('Coût', 'Cost'), 'usd', 'hnum'));
+    const stats = r.rows.some(x => x.stats) || ['tokens', 'usd', 'msgs', 'worked', 'span'].includes(h.sort);
+    if (stats) head.append(col(T('Modèle', 'Model'), null, 'hnum'), col(T('Messages', 'Messages'), 'msgs', 'hnum'), col(T('Durée active', 'Active time'), 'worked', 'hnum'), col(T('Durée totale', 'Total time'), 'span', 'hnum'), col('Tokens', 'tokens', 'hnum'), col(T('Coût', 'Cost'), 'usd', 'hnum'));
     const machines = r.rows.some(x => x.machine);
     if (machines) head.append(col(T('Poste', 'Machine')));
     head.append(col(T('Créée', 'Created'), 'first'), col(T('Dernière activité', 'Last activity'), 'last'));

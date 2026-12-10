@@ -64,8 +64,10 @@ describe('ce qui part vers l\'index', () => {
   });
   it('sessionDoc : le relevé de la session en champs de sa fiche ; sans coût noté, ni coût ni lignes', () => {
     const base = { title: 'x', cwd: null, repo: '', recap: null, prs: [], tags: null, last: 1, purged: false };
-    const stats = { ti: 10, tw: 100, tr: 1000, to: 5.4, m: { 'claude-opus-4-5': 5, 'claude-haiku-4-5': 1 }, u: 3, tools: 7, c: 1, w: 90000.4, lt: 0, turns: 2, usd: 1.234, add: 12, del: 3, api: 60000, ids: ['m1'] };
+    const stats = { ti: 10, tw: 100, tr: 1000, to: 5.4, m: { 'claude-opus-4-5': 5, 'claude-haiku-4-5': 1 }, u: 3, tools: 7, c: 1, w: 90000.4, lt: 7200000, turns: 2, usd: 1.234, add: 12, del: 3, api: 60000, ids: ['m1'] };
     expect(sessionDoc('poste', 'abc', { ...base, stats }, '')).toMatchObject({ tokens: 1115, tin: 10, tcw: 100, tcr: 1000, tout: 5, model: 'claude-opus-4-5', msgs: 3, tools: 7, compacts: 1, worked: 90000, turns: 2, usd: 1.23, added: 12, removed: 3, apims: 60000 });
+    expect(sessionDoc('poste', 'abc', { ...base, first: 3600000, stats }, '').span).toBe(3600000);   // durée totale : de la création à la dernière ligne
+    expect(sessionDoc('poste', 'abc', { ...base, stats }, '')).not.toHaveProperty('span');   // création inconnue
     const none = sessionDoc('poste', 'abc', { ...base, stats: { ...stats, usd: -1, m: {} } }, '');
     expect(none).toMatchObject({ tokens: 1115, msgs: 3 });
     for (const k of ['usd', 'added', 'removed', 'apims', 'model']) expect(none).not.toHaveProperty(k);

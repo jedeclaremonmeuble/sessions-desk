@@ -388,11 +388,14 @@ export class Search {
         }
         meta ??= { len: -1, title: null, cwd: null } as NonNullable<typeof meta>;
       }
-      const title = meta.customTitle ?? meta.title ?? null, tags = this.#tagsOf(id);
+      const title = meta.customTitle ?? meta.title ?? null, tags = this.#tagsOf(id), stats = this.#stats[id] ?? null;
+      // Dernière activité : l'heure de la dernière ligne datée du transcript, tenue par le relevé. À défaut (transcript
+      // pas encore relu au format courant), l'heure d'écriture de son index, que toute relecture remet à l'heure.
+      const last = stats && stats.lt > 0 ? stats.lt : this.#cache.get(join(this.dir, id + '.norm'))?.at ?? 0;
       out.set(id, {
         title: title ?? autoTitle(meta.cwd, ticketsOf(tags)), cwd: meta.cwd, repo: repoOf(meta.cwd, meta.cwd ? this.d.repoSlug?.(meta.cwd) ?? null : null),
-        recap: meta.recap ?? null, prs: meta.prs ?? [], tags, last: this.#cache.get(join(this.dir, id + '.norm'))?.at ?? 0, first: meta.createdAt ?? null,
-        purged: await this.#isGone(id), stats: this.#stats[id] ?? null,
+        recap: meta.recap ?? null, prs: meta.prs ?? [], tags, last, first: meta.createdAt ?? null,
+        purged: await this.#isGone(id), stats,
       });
     }
     return out;

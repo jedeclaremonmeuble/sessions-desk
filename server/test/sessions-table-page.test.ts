@@ -11,10 +11,10 @@ const cut = (sig: string): string => {
 };
 const line = (re: RegExp): string => { const m = re.exec(js); if (!m) throw new Error(`${re} introuvable dans la page`); return m[0] + '\n'; };
 const src = line(/\nconst norm = [^\n]*/) + line(/\nconst tagSlug = [^\n]*/) + line(/\nconst HIST_PER_PAGE = [^\n]*/)
-  + ['histOpenIds(items)', 'histParams(h, open)', 'histRepo(cwd)', 'histLocal(items, h, now)', 'histTagLabel(t)', 'histNum(n, sep)', 'histModel(m)'].map(cut).join('');
+  + ['histOpenIds(items)', 'histParams(h, open)', 'histRepo(cwd)', 'histLocal(items, h, now)', 'histTagLabel(t)', 'histNum(n, sep)', 'histModel(m)', 'indicDur(ms)', 'histSpan(ms)', 'histShare(worked, span)'].map(cut).join('');
 type Row = { sessionId: string; machine: string; repo: string; tags: string[]; first: number; last: number; open: boolean; prs: { n: number; url: string }[] };
 type Res = { rows: Row[]; found: number; pages: number; facets: Record<string, { v: string; n: number }[]> };
-const f = new Function(`${src}; return { histOpenIds, histParams, histRepo, histLocal, histTagLabel, histNum, histModel };`)() as {
+const f = new Function('T', `${src}; return { histOpenIds, histParams, histRepo, histLocal, histTagLabel, histNum, histModel, histSpan, histShare };`)((fr: string) => fr) as {
   histOpenIds: (items: unknown[]) => string[];
   histParams: (h: Record<string, unknown>, open: string[]) => string;
   histRepo: (cwd: string) => string;
@@ -22,6 +22,8 @@ const f = new Function(`${src}; return { histOpenIds, histParams, histRepo, hist
   histTagLabel: (t: string) => string;
   histNum: (n: number, sep: string) => string;
   histModel: (m: string) => string;
+  histSpan: (ms: number) => string;
+  histShare: (worked: number, span: number) => string;
 };
 const H = { q: '', sort: 'last', dir: 'desc', state: 'all', days: 0, repo: '', machine: '', tag: '', model: '', page: 1 };
 const DAY = 86400000, now = 100 * DAY;
@@ -103,6 +105,11 @@ describe('relevé de la session', () => {
     expect([0, 950, 1234, 12345, 999999, 4_560_000, 12_345_678, 2_500_000_000].map((n) => f.histNum(n, ','))).toEqual(['0', '950', '1,2 k', '12 k', '1000 k', '4,56 M', '12,3 M', '2,50 G']);
     expect(f.histNum(1234, '.')).toBe('1.2 k');
     expect(f.histNum(Number.NaN, ',')).toBe('0');
+  });
+  test('durée totale : heures et minutes jusqu’à deux jours, puis jours et heures ; part active en pourcentage', () => {
+    const H1 = 3600000;
+    expect([f.histSpan(45000), f.histSpan(25 * 60000), f.histSpan(47 * H1 + 12 * 60000), f.histSpan(190.5 * H1), f.histSpan(Number.NaN)]).toEqual(['45 s', '25 min', '47 h 12', '7 j 22 h', '0 s']);
+    expect([f.histShare(20.3 * H1, 190.5 * H1), f.histShare(1, 1e6), f.histShare(5, 4), f.histShare(0, 10)]).toEqual(['11 %', '< 1 %', '100 %', '0 %']);
   });
   test('modèle : sans « claude- » ni date de version', () => {
     expect([f.histModel('claude-opus-4-5-20251101'), f.histModel('claude-sonnet-4-5'), f.histModel(''), f.histModel('autre')]).toEqual(['opus-4-5', 'sonnet-4-5', '', 'autre']);

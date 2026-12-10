@@ -221,6 +221,7 @@ describe('indexation des transcripts', () => {
     const d = { sf: (n: string) => join(dir, n === 'session-tags' ? 'tags' : 'index'), projectsDir: projects, reloadTagsManual: () => undefined, tagsManual: new Map(), meta: () => ({ len: 0, title: null, cwd: null }) };
     const card = (await new Search(d as unknown as Dashboard).cards(['abc'])).get('abc')!;
     expect(card.stats).toMatchObject({ ti: 20, to: 10, u: 2, c: 1, w: 120000, turns: 1, usd: 2.25 });
+    expect(card.last).toBe(Date.parse('2026-11-18T08:30:00.000Z'));   // dernière activité : la dernière ligne datée, pas l'écriture de l'index
   });
   it('ce que l\'indexeur vient d\'écrire se trouve à la recherche suivante, dans le même serveur', async () => {
     const projects = join(dir, 'projects'), index = join(dir, 'index'), file = join(projects, 'p', 'abc.jsonl');
