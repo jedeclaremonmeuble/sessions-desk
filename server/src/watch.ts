@@ -420,6 +420,7 @@ export function toastLaunch(url: string, kind: string, session: { sessionId: str
   if (hd) return `${url}?run=${hd}`;
   if (kind === 'launcher') return `${url}?view=launcher`;
   if (kind === 'point') return `${url}?view=points`;
+  if (kind === 'reply') return `${url}?view=chats`;   // un collègue a répondu à un prompt rapide : l'écran des conversations
   if (kind === 'environment') return `${url}?view=envs`;   // emplacements tous pris, libération en échec : l'écran des environnements   // un point peut être repris : l'écran des points, où il est marqué
   if (kind === 'launch' || kind === 'handoff' || kind === 'connection') return url;
   const sid = session.sessionId && /^[0-9a-f-]{36}$/i.test(session.sessionId) ? session.sessionId : null;

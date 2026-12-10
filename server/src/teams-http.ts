@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { T } from './i18n.ts';
 import { DeliveryKick, linkedPending, type KickSession, type KickSummary } from './teams-kick.ts';
-import { DIRECTORY_FRESH_MS, ROOM_ICONS, applyAction, directoryFile, type DirectoryList, attDir, conversationThread, conversationsView, dismissDigest, linkConversation, mandateJournal, markConversationSeen, moveSession, nameTicket, sessionChats, setMandate, setOwnMandate, holdReply, type SessionChat, readDigests, sessionRooms, shareWaits, unlinkConversation } from './teams-watcher.ts';
+import { DIRECTORY_FRESH_MS, ROOM_ICONS, applyAction, directoryFile, type DirectoryList, followReply, repliesDue, replyFollowFile, saveReplyFollow, type ConvState, type ReplyFollow, attDir, conversationThread, conversationsView, dismissDigest, linkConversation, mandateJournal, markConversationSeen, moveSession, nameTicket, sessionChats, setMandate, setOwnMandate, holdReply, type SessionChat, readDigests, sessionRooms, shareWaits, unlinkConversation } from './teams-watcher.ts';
 import { exists, isObjBody, nowMs, pget, psArray as arr, psString, psTruthy, readJson } from './util.ts';
 
 /** Lectures Graph qu'un autre poste demande au poste veilleur : servie hors de la file (elle attend Microsoft). */
@@ -80,7 +80,7 @@ export interface TeamsHttpDeps {
   /** Une action vient de changer les attentes : le résumé gardé est à relire. */
   changed: () => void;
   /** Toast et ligne des notifications de la page : un envoi fait en arrière-plan qui a échoué. */
-  notify: (title: string, text: string) => void;
+  notify: (title: string, text: string, kind?: 'reply') => void;
   /** Tests : remplace le lancement du veilleur (args, demande sur stdin → erreur ou null). */
   run?: (args: string[], text: string) => Promise<string | null>;
   /** Tests : remplace une demande au veilleur qui rend sa réponse (args, demande sur stdin → statut et corps). */
@@ -135,6 +135,22 @@ export class TeamsHttp {
     if (!this.#kick.check(st.sessions as KickSession[], (st.teams ?? null) as KickSummary | null, linked, now)) return;
     this.#pass();
   }
+
+  /** Réponses aux messages de la boîte « Prompt rapide » : quand le veilleur a relu les conversations, un chat suivi
+   *  (`_prompt-follow.json`) dont le dernier mot est au collègue est annoncé par un toast, une fois. Serveur principal
+   *  seul. Sans suivi en cours : un `stat`, rien d'autre ; les fichiers ne sont relus que lorsqu'ils ont changé. */
+  replies(now: number): void {
+    if (!this.#c.primary || !this.#c.on()) return;
+    const dir = this.#dir(), file = replyFollowFile(dir), conv = join(dir, '_conversations.json');
+    const mtime = (p: string): number => { try { return statSync(p).mtimeMs; } catch { return 0; } };
+    const a = mtime(file); if (!a) { this.#followSig = ''; return; }
+    const sig = `${a}|${mtime(conv)}`; if (sig === this.#followSig) return;
+    this.#followSig = sig;
+    const r = repliesDue(readJson(file) as ReplyFollow | undefined, readJson(conv) as ConvState | undefined, now);
+    if (r.changed) saveReplyFollow(dir, r.keep);
+    for (const d of r.due) try { this.#c.notify(T(`💬 ${d.from || d.label} a répondu`, `💬 ${d.from || d.label} replied`), d.excerpt, 'reply'); } catch { /* notification seulement */ }
+  }
+  #followSig = '';
 
   /** Une passe du veilleur tout de suite, détachée (si une passe tourne déjà, son verrou la fait renoncer). */
   #pass(script: string = this.#script()): void {
@@ -249,11 +265,13 @@ export class TeamsHttp {
     let j: unknown; try { j = JSON.parse(raw); } catch { j = null; }
     if (!isObjBody(j)) return { status: 400, body: '{}' };
     const to = psString(pget(j, 'to')).trim().toLowerCase(), text = psString(pget(j, 'text'));
+    // `follow` : le nom du destinataire, quand la boîte demande que sa réponse soit annoncée.
+    const follow = typeof pget(j, 'follow') === 'string' ? psString(pget(j, 'follow')).replace(/\s+/g, ' ').trim().slice(0, 80) : null;
     const say = (error: string | null) => ({ status: 200, body: JSON.stringify({ error }) });
     if (!DIRECT_TO.test(to) || !text.trim() || text.length > 8000) return say(T('demande invalide', 'invalid request'));
     if (this.#directSends.has(to)) return say(T('un message à cette personne est déjà en cours d’envoi', 'a message to this person is already being sent'));
     this.#directSends.add(to);
-    try { return say(await this.#run(['direct'], JSON.stringify({ to, text }))); }
+    try { return say(await this.#run(['direct'], JSON.stringify({ to, text, ...(follow !== null ? { follow } : {}) }))); }
     finally { this.#directSends.delete(to); this.#c.changed(); }
   }
 
@@ -369,6 +387,8 @@ export class TeamsHttp {
       const chatId = psString(pget(j, 'chatId')), text = psString(pget(j, 'text'));
       const err = chatId.length <= 240 && /^[\w:@.-]+$/.test(chatId) && text.trim() && text.length <= 8000
         ? await this.#send(chatId, text) : T('demande invalide', 'invalid request');
+      // Boîte « Prompt rapide » (`follow` : le nom du destinataire) : la réponse du collègue sera annoncée par un toast.
+      if (!err && typeof pget(j, 'follow') === 'string') try { followReply(this.#dir(), chatId, psString(pget(j, 'follow')), nowMs()); } catch { /* le message est parti : le suivi seul manque */ }
       this.#c.changed();
       body = JSON.stringify({ error: err });
       break;

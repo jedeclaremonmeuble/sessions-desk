@@ -129,7 +129,7 @@ async function openPrompts() {
         const t = target(); if (!t || t.ambiguous) return;
         busy = 'send'; err.textContent = ''; paint();
         try {
-          const r = t.chatId ? await postJson(teamsApi('/api/teams-reply'), { chatId: t.chatId, text }) : await postJson(teamsApi('/api/teams-direct'), { to: t.to, text });
+          const r = t.chatId ? await postJson(teamsApi('/api/teams-reply'), { chatId: t.chatId, text, follow: t.label }) : await postJson(teamsApi('/api/teams-direct'), { to: t.to, text, follow: t.label });
           if (r.error) err.textContent = r.error; else { say(T('message envoyé à ', 'message sent to ') + t.label); end(true); return; }
         } catch { err.textContent = T('échec de la demande : vérifie dans Teams avant de renvoyer', 'request failed: check in Teams before sending again'); }
         busy = ''; paint();

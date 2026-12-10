@@ -1607,6 +1607,7 @@ notification and with the same delays (`delays.notifyAfterSeconds`, `delays.noti
 | `environment` | Every slot of the test environments just got taken, or a release failed (`environments` module) |
 | `point` | The ticket a point left open was waiting for is finished (`modules.tickets.done`), or the pull request it was waiting for is merged, or in production when that is what it waited for: the point can be resumed |
 | `aidlc` | The plan of a session moved on (`aidlc` module): its work started, a phase is finished, the plan is finished — see [Milestones of a plan](#milestones-of-a-plan). No desktop notification: a line in the page's notifications only |
+| `reply` | A colleague answered a Teams message sent from the [Quick prompt](#quick-prompts) box; the click opens the Conversations screen |
 
 Without `on`, the command runs for all of them. It is run without a shell, once per event, 30 s at most, four at a
 time at most (the rest of a burst is dropped). It gets the event as JSON on its standard input:
@@ -1946,9 +1947,12 @@ the same name are told apart by their address; the 1:1 chat with someone you nev
 `rooms.enabled` is needed as for an address. `directory` is a protected setting: the settings page does not change
 it.
 
-**The answer comes back like any Teams message**: the box waits for nothing. The chat shows in the Conversations
-screen (💬) with its counter, and what the `teams` module does with a colleague's message applies unchanged
-(`inbound`, a thread handed to a session).
+**When they answer, a desktop notification says so** ("💬 Alex Martin replied", with the start of the message), once
+per message sent from the box; its click opens the Conversations screen (💬). The answer is seen when the watcher
+next reads the conversations, so up to two minutes after it was written, and a chat is watched for seven days. It
+is a notification of kind `reply`, for the `events` and `push` modules too. Nothing else changes: the chat shows in
+the Conversations screen with its counter, and what the `teams` module does with a colleague's message applies as
+before (`inbound`, a thread handed to a session). A reply written from the Conversations screen is not watched.
 
 **Your own prompts** are entries of `recipes`, shown after the built-in one — no code:
 
