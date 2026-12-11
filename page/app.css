@@ -249,7 +249,7 @@ body.ro .twaits .twb { display:none; }
 .awaiting .spin::before { content:'✻'; animation:sd-spin 1.2s linear infinite; }
 .awaiting .awt { font-size:16px; font-weight:600; }
 @media (prefers-reduced-motion: reduce) { .busy .dot::before, .spinv, .awaiting .spin::before { animation:none; } .spinv { -webkit-text-fill-color:currentColor; background:none; } }
-.idle { --c:var(--idle); } .busy { --c:var(--busy); } .waiting { --c:var(--waiting); } .ask { --c:var(--ask); } .done { --c:var(--done); } .shell { --c:var(--shell); } .teams { --c:var(--idle); } .blocked { --c:var(--waiting); } .sched { --c:var(--idle); } .later { --c:var(--idle); } .draft { --c:var(--ask); } .closed { --c:var(--closed); }
+.idle { --c:var(--idle); } .busy { --c:var(--busy); } .waiting { --c:var(--waiting); } .ask { --c:var(--ask); } .done { --c:var(--done); } .shell { --c:var(--shell); } .teams { --c:var(--idle); } .leaving { --c:var(--idle); } .blocked { --c:var(--waiting); } .sched { --c:var(--idle); } .later { --c:var(--idle); } .draft { --c:var(--ask); } .closed { --c:var(--closed); }
 .waiting .t, .ask .t, .done .t { font-weight:600; }
 .row-s.run.done .t { font-weight:400; }   /* run du lanceur réussi : rien à relire en urgence (échec et PR à valider restent en gras) */
 /* « À toi » (runTodo) : ce que la demande du lanceur attend de l'utilisateur — pastille en tête de sa 2e ligne et dans l'en-tête du détail. */
@@ -1511,7 +1511,7 @@ textarea.dflash { animation:sd-dictflash 1s ease-out; } @keyframes sd-dictflash 
 /* Écran « Postes » : une ligne par poste, sur le gabarit des lignes de worktree. */
 .hosts { margin-top:12px; } .hostrow .hlast summary { cursor:pointer; } .hostrow .hlrow { margin:2px 0 0 14px; overflow-wrap:anywhere; } .hostrow .hlrow .hst { color:var(--c); } .hostrow.up { --c:var(--busy); } .hostrow .hl { margin-top:3px; } .hostrow.old .hl { opacity:.7; } .hostnone { margin:10px 0 0; }
 .hostrow .hsess { display:flex; flex-wrap:wrap; gap:2px 14px; } .hostrow .hst b { color:var(--c); font-variant-numeric:tabular-nums; }
-.hostrow .hst.auto, .hostrow .hst.idle, .hostrow .hst.teams, .hostrow .hst.sched, .hostrow .hst.later { --c:var(--ink); }
+.hostrow .hst.auto, .hostrow .hst.idle, .hostrow .hst.teams, .hostrow .hst.leaving, .hostrow .hst.sched, .hostrow .hst.later { --c:var(--ink); }
 .hostrow .hvit { display:flex; flex-wrap:wrap; gap:2px 14px; } .hostrow .hvit.stale { opacity:.6; } .hostrow .vcell b { color:var(--ink); font-variant-numeric:tabular-nums; }
 .hostrow .vcell.ask b { color:var(--ask); } .hostrow .vcell.waiting b { color:var(--waiting); } .hostrow .gitbox { margin-top:3px; font-size:inherit; } .hostrow .gitbox .gl { margin-top:0; }
 .hostrow .gitbox .gl > .tag:first-child { margin-left:0; }
