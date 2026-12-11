@@ -388,10 +388,55 @@ describe('reloadPlan', () => {
 });
 
 // ───── Attentes Teams ─────
-const teams = load(grab('teamsWaitLine') + grab('teamsHeld') + grab('draftOwed') + grab('schedHeld') + grab('laterHeld') + grab('laterUntil') + grab('waitSeenLine'), ['teamsWaitLine', 'teamsHeld', 'draftOwed', 'schedHeld', 'laterHeld', 'laterUntil', 'waitSeenLine']);
+const teams = load(grab('teamsWaitLine') + grab('teamsHeld') + grab('draftOwed') + grab('schedHeld') + grab('laterHeld') + grab('laterUntil') + grab('waitSeenLine') + grab('replyHandled') + grab('lastPromptAt') + grab('inboundAnswered'), ['teamsWaitLine', 'teamsHeld', 'draftOwed', 'schedHeld', 'laterHeld', 'laterUntil', 'waitSeenLine', 'replyHandled', 'lastPromptAt', 'inboundAnswered']);
+const replyHandled = teams.replyHandled!, lastPromptAt = teams.lastPromptAt!, inboundAnswered = teams.inboundAnswered!;
 const laterHeld = teams.laterHeld!, laterUntil = teams.laterUntil!;
 const schedHeld = teams.schedHeld!;
 const teamsWaitLine = teams.teamsWaitLine!, teamsHeld = teams.teamsHeld!, draftOwed = teams.draftOwed!, waitSeenLine = teams.waitSeenLine!;
+
+describe('replyHandled', () => {
+  const sent = { at: 2000, state: 'sent', chatId: 'c1' }, pending = { at: 2000, state: 'pending', chatId: 'c1' };
+  test('tour fini sur une réponse partie seule : plus rien à relire', () => {
+    expect(replyHandled('done', [sent], [], 1000)).toBe('idle');
+  });
+  test('réponse encore en attente de son heure : « part seule », hors de « À traiter »', () => {
+    expect(replyHandled('done', [sent, pending], [], 1000)).toBe('leaving');
+  });
+  test('retenue ou refusée : reste à relire', () => {
+    expect(replyHandled('done', [sent, { at: 2000, state: 'held' }], [], 1000)).toBeNull();
+    expect(replyHandled('done', [{ at: 2000, state: 'failed' }], [], 1000)).toBeNull();
+  });
+  test('réponse d’un tour plus ancien que le dernier prompt : ne compte pas', () => {
+    expect(replyHandled('done', [sent], [], 3000)).toBeNull();
+  });
+  test('ni réponse, ni état « à relire », ou une attente Teams en cours : rien ne change', () => {
+    expect(replyHandled('done', [], [], 0)).toBeNull();
+    for (const s of ['ask', 'waiting', 'busy', 'idle', 'closed']) expect(replyHandled(s, [sent], [], 0)).toBeNull();
+    expect(replyHandled('done', [sent], [{ status: 'open' }], 0)).toBeNull();
+    expect(replyHandled('done', [sent], [{ status: 'replied' }], 0)).toBeNull();
+    expect(replyHandled('done', [sent], [{ status: 'closed' }], 0)).toBe('idle');
+  });
+});
+
+describe('lastPromptAt', () => {
+  test('le plus récent, en ms ou en date ISO ; 0 sans date', () => {
+    expect(lastPromptAt([{ at: 5 }, { at: 9 }, { at: null }])).toBe(9);
+    expect(lastPromptAt([{ at: '2026-01-02T00:00:00Z' }])).toBe(Date.parse('2026-01-02T00:00:00Z'));
+    expect(lastPromptAt(undefined)).toBe(0);
+    expect(lastPromptAt([{ at: 'n/a' }])).toBe(0);
+  });
+});
+
+describe('inboundAnswered', () => {
+  test('une réponse en attente ou partie dans le chat de la demande retire le bouton d’envoi', () => {
+    const inb = { chatId: 'c1' };
+    expect(inboundAnswered(inb, [{ chatId: 'c1', state: 'sent' }])).toBe(true);
+    expect(inboundAnswered(inb, [{ chatId: 'c1', state: 'pending' }])).toBe(true);
+    expect(inboundAnswered(inb, [{ chatId: 'c1', state: 'held' }])).toBe(false);
+    expect(inboundAnswered(inb, [{ chatId: 'c2', state: 'sent' }])).toBe(false);
+    expect(inboundAnswered(null, [{ chatId: 'c1', state: 'sent' }])).toBe(false);
+  });
+});
 
 describe('waitSeenLine', () => {
   const seen = (...n: [string, number][]) => n.map(([name, at]) => ({ name, at }));

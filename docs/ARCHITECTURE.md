@@ -367,6 +367,13 @@ the search index. A new reader of transcripts does the same.
    and its line reads "draft to send" (`teamsWaitLine`). The reminder times of the summary follow the machine's
    calendar: the watcher's pass writes it into `_summary.json` (`calendar`) and the writes that do not read the
    configuration — the page's buttons, the hook — keep it (`keptCalendar`).
+   **A reply that leaves by itself** (module `teams`, page only) — a session done-to-review whose last turn handed a
+   reply to the watcher (`reply send` / `say send`, `replies` of the summary) has nothing left to review: sending was
+   the expected act. While a reply waits for its time it is listed under "Leaving by themselves" (state `leaving`,
+   the reply can still be held); once everything left, it is `idle`. Only replies handed over since the last prompt
+   count; a held or refused reply, an open wait or a colleague's reply keep the session where it is
+   (`replyHandled`, pure). The "Send the proposed reply" button of an inbound request disappears once a reply to
+   that chat is pending or sent (`inboundAnswered`, pure): it would post it a second time.
    **Will resume by itself** (core, page only) — an open session at rest (done or idle) that carries `scheduled`
    entries of the state (a wake-up, a scheduled task, a background subagent still working) is listed under "Will
    resume by themselves" (`schedHeld`, pure), its state shown as `sched`. Not when its last message still awaits a

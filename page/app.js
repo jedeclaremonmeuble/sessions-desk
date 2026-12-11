@@ -332,7 +332,7 @@ function soundTick() {
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && !box.hidden) { e.stopImmediatePropagation(); show(false); btn.focus(); } });
   } }
 
-const LABEL = { waiting:T('bloquée sur une question', 'waiting on a question'), ask:T('attend ta décision', 'waiting for your decision'), done:T('terminé, à relire', 'done, to review'), busy:T('travaille', 'working'), shell:T('attend sa commande en arrière-plan', 'waiting on a background command'), idle:T('inactive', 'idle'), auto:T('automate sans terminal (claude -p)', 'automation without a terminal (claude -p)'), teams:T('attend un retour Teams', 'waiting for a Teams reply'), blocked:T('empêchée', 'blocked'), sched:T('reprendra seule', 'will resume by itself'), later:T('remise à plus tard', 'put off until later'), draft:T('brouillon à envoyer', 'draft to send'), closed:T('fermée', 'closed') };
+const LABEL = { waiting:T('bloquée sur une question', 'waiting on a question'), ask:T('attend ta décision', 'waiting for your decision'), done:T('terminé, à relire', 'done, to review'), busy:T('travaille', 'working'), shell:T('attend sa commande en arrière-plan', 'waiting on a background command'), idle:T('inactive', 'idle'), auto:T('automate sans terminal (claude -p)', 'automation without a terminal (claude -p)'), teams:T('attend un retour Teams', 'waiting for a Teams reply'), blocked:T('empêchée', 'blocked'), sched:T('reprendra seule', 'will resume by itself'), later:T('remise à plus tard', 'put off until later'), draft:T('brouillon à envoyer', 'draft to send'), leaving:T('sa réponse part seule', 'its reply leaves by itself'), closed:T('fermée', 'closed') };
 const GROUPS = [
   { key:'todo',   title:T('À traiter', 'To handle'),  states:['waiting','ask','done'], asc:true },
   // Sessions au repos (ou fermées) dont un email préparé attend dans les brouillons : personne n'a rien reçu, c'est à
@@ -345,6 +345,9 @@ const GROUPS = [
   // Sessions dont le tour est fini (ou fermées) et qui attendent la réponse d'un collègue sur Teams : rien à faire tant
   // qu'il n'a pas répondu (le veilleur injecte la réponse et la session repart seule). Voir teamsHeld.
   { key:'teams',  title:T('⏳ Attente Teams', '⏳ Waiting on Teams'), states:['teams'] },
+  // Sessions dont le tour est fini sur une réponse remise au veilleur, qui part seule dans quelques minutes : rien à
+  // faire, sauf la retenir. Une fois partie, la session passe en « Inactives ». Voir replyHandled.
+  { key:'leaving', title:T('✉️ Partent seules', '✉️ Leaving by themselves'), states:['leaving'] },
   // Sessions dont le tour est fini et qui se sont programmé une suite (réveil, tâche programmée) ou attendent un
   // sous-agent d'arrière-plan : rien à faire, elles reprendront seules. Voir schedHeld.
   { key:'sched',  title:T('⏰ Reprendront seules', '⏰ Will resume by themselves'), states:['sched'] },
@@ -2211,7 +2214,7 @@ function renderMem() {
 // states: [état de chaque session], last: { at, n } | null, version }], maintenant) → { rows, total }. Une ligne :
 // { name, self, level, status, tip, n, counts: [{ state, n }], old (date du dernier relevé montré, 0 : en direct),
 // oldText, version, differs (autre version que ce poste), claude (version de Claude Code installée là-bas, '' : pas lue) } ; `total` ne compte que ce qui est lu en direct.
-const HOST_STATES = ['waiting', 'ask', 'done', 'draft', 'blocked', 'teams', 'sched', 'later', 'busy', 'shell', 'idle', 'auto'];
+const HOST_STATES = ['waiting', 'ask', 'done', 'draft', 'blocked', 'teams', 'leaving', 'sched', 'later', 'busy', 'shell', 'idle', 'auto'];
 // Sessions d'un poste qui ne répond plus, telles qu'à son dernier relevé (serveur : lastSessions) : son titre et l'état
 // qu'elle avait — « à relire » pour un tour fini pas encore lu. Celles qui attendaient quelque chose d'abord. PURE (testée).
 function lastRows(sessions) {
@@ -2245,7 +2248,7 @@ function hostsView(ms, now) {
   rows.sort((a, b) => Number(b.self) - Number(a.self));
   const counts = tally(all), sum = list => counts.filter(c => list.includes(c.state)).reduce((n, c) => n + c.n, 0);
   return { rows, total: { machines: rows.length, up: rows.filter(r => r.level === 'busy').length, n: all.length, counts,
-    todo: sum(['waiting', 'ask', 'done', 'draft', 'blocked']), work: sum(['busy', 'shell']), idle: sum(['idle', 'teams', 'sched', 'later']) } };
+    todo: sum(['waiting', 'ask', 'done', 'draft', 'blocked']), work: sum(['busy', 'shell']), idle: sum(['idle', 'teams', 'leaving', 'sched', 'later']) } };
 }
 const hostsOpen = new Set();   // postes dont la liste « au dernier relevé » est dépliée (l'écran est redessiné à chaque changement)
 let hostsMode = false, pointsMode = false, cfgMode = false, cfgTab = 'file';   // cfgMode : écran « Configuration du poste », cfgTab son onglet
@@ -2354,7 +2357,7 @@ function allItems() {
   const ids = new Set(data.sessions.map(s => s.sessionId));
   const runIds = new Set(rg.items.flatMap(it => it.runs || [it]).concat(ag.items).map(it => it.sessionId).filter(Boolean));     // un run « ↻ repris » n'est pas aussi une fermée
   const closed = closedData.closed.filter(c => !ids.has(c.sessionId) && !runIds.has(c.sessionId)).map(c => ({ ...c, kind:'closed', key:c.sessionId, since:c.lastActivity }));
-  return folderCanon(open.concat(peerItems(data.peers, ids), closed, rg.items, ag.items).map(it => ({ ...it, state: draftOwed(stateOf(it), teamsWaitsOf(it)) ? 'draft' : teamsHeld(stateOf(it), teamsWaitsOf(it)) ? 'teams' : stateOf(it), fav: favs.has(it.key), folder: folderOf(it), hidden: it.kind === 'closed' && hiddenSet.has(it.key),
+  return folderCanon(open.concat(peerItems(data.peers, ids), closed, rg.items, ag.items).map(it => ({ ...it, state: draftOwed(stateOf(it), teamsWaitsOf(it)) ? 'draft' : teamsHeld(stateOf(it), teamsWaitsOf(it)) ? 'teams' : replyHandled(stateOf(it), teamsRepliesOf(it), teamsWaitsOf(it), lastPromptAt(it.prompts)) || stateOf(it), fav: favs.has(it.key), folder: folderOf(it), hidden: it.kind === 'closed' && hiddenSet.has(it.key),
     hay: norm([it.title, it.name, it.pr ? '#' + it.pr + ' pr ' + it.pr : '', it.sessionId, it.cwd, it.reply, it.suggestion, it.outcome, it.run ? (it.runs || [it]).map(x => x.run.phase + ' ' + (x.run.detail || '')).join(' ') : '', it.kind === 'pass' ? it.auto.label + ' ' + (it.pass ? it.pass.summary + ' ' + (PASS_FR[it.pass.status] || '') : T('en cours', 'running')) : '', (it.prompts || []).map(p => p.text).join(' '), tagHay(it), it.machine ? it.machine + ' poste:' + it.machine + ' machine:' + it.machine : ''].join(' ')) }))
     .map(it => owedIdle(it, isLive(it) && asksOf(it)) ? (owedOffHas(off, it.key, it.reply) ? { ...it, owedOff: true } : { ...it, owed: true }) : it)
     .map(it => laterHeld(it.state, snoozeOf(it), data.now) ? { ...it, state: 'later', owed: false } : it)
@@ -3898,6 +3901,30 @@ function schedHeld(state, sched, owed) {
 function draftOwed(state, waits) {
   return ['done', 'idle', 'closed'].includes(state) && (waits || []).some(w => w.status === 'open' && !!w.pendingSend);
 }
+// Session terminée-à-relire dont le dernier tour s'achève sur une réponse remise au veilleur (« reply send » / « say
+// send ») : l'envoi était le geste attendu, il n'y a plus rien à relire. Rend 'leaving' tant qu'une réponse attend son
+// heure (on peut encore la retenir), 'idle' une fois tout parti, null sinon : la session reste « à relire ». Ne
+// comptent que les réponses remises depuis le dernier prompt (`since`, ms) — une réponse d'un tour plus ancien ne dit
+// rien du tour qu'on vient de finir. Une réponse retenue ou refusée, une attente encore ouverte ou une réponse de
+// collègue arrivée gardent la session où elle est. Pure (même test).
+function replyHandled(state, replies, waits, since) {
+  if (state !== 'done' || (waits || []).some(w => w.status === 'open' || w.status === 'replied')) return null;
+  const own = (replies || []).filter(r => r && typeof r.at === 'number' && r.at >= (since || 0));
+  if (!own.length || own.some(r => r.state !== 'pending' && r.state !== 'sent')) return null;
+  return own.some(r => r.state === 'pending') ? 'leaving' : 'idle';
+}
+// Heure du dernier prompt d'une session (ms), 0 si aucun n'est daté. `prompts[].at` : horodatage de l'historique
+// (nombre en ms, ou date ISO). Pure (même test).
+function lastPromptAt(prompts) {
+  let t = 0;
+  for (const p of prompts || []) { const v = p && (typeof p.at === 'number' ? p.at : typeof p.at === 'string' ? Date.parse(p.at) : NaN); if (v > t) t = v; }
+  return t;
+}
+// Une réponse au chat de la demande entrante est-elle déjà remise au veilleur (en attente ou partie) ? Le bouton
+// « Envoyer la réponse proposée » la ferait partir une seconde fois. Pure (même test).
+function inboundAnswered(inb, replies) {
+  return !!inb && (replies || []).some(r => r && r.chatId === inb.chatId && (r.state === 'pending' || r.state === 'sent'));
+}
 const teamsWaitsOf = it => { const t = hostOf(it, data).teams; return (t && t.sessions && it.sessionId && t.sessions[it.sessionId]) || []; };
 // Chacune des attentes ouvertes de la session est une note posée sur un ticket (`channel: 'ticket'`) : personne n'a
 // rien reçu dans Teams, l'état ne doit pas dire « attend un retour Teams ». Pure (testée : server/test/page-pure.test.ts).
@@ -4970,14 +4997,14 @@ async function closeMany(list, rule) {
 function restartPlan(items) {
   const go = [], skip = [];
   for (const it of items) {
-    if (it.kind !== 'open' || it.headless || !['waiting', 'ask', 'done', 'draft', 'blocked', 'teams', 'sched', 'later', 'idle'].includes(it.state)) continue;
+    if (it.kind !== 'open' || it.headless || !['waiting', 'ask', 'done', 'draft', 'blocked', 'teams', 'leaving', 'sched', 'later', 'idle'].includes(it.state)) continue;
     if (it.status === 'idle') go.push(it);
     else skip.push({ it, why: it.status === 'waiting' ? T('bloquée sur une question', 'waiting on a question') : it.status === 'shell' ? T('commande en arrière-plan en cours', 'background command running') + ((t => t ? ' : ' + String(t.description || t.command || '').slice(0, 80) : '')((it.bgTasks || []).find(x => x && x.type !== 'agent')))
       + T(' — sans limite de temps dans un terminal ; une relance à la main l’arrête', ' — no time limit in a terminal; restarting by hand stops it') : T('statut ', 'status ') + it.status });
   }
   return { go, skip };
 }
-const RESTART_GROUPS = [[T('À traiter', 'To handle'), ['waiting', 'ask', 'done']], [T('✉️ Brouillons à envoyer', '✉️ Drafts to send'), ['draft']], [T('⛔ Empêchées', '⛔ Blocked'), ['blocked']], [T('⏳ Attente Teams', '⏳ Waiting on Teams'), ['teams']], [T('⏰ Reprendront seules', '⏰ Will resume by themselves'), ['sched']], [T('💤 Remises à plus tard', '💤 Put off until later'), ['later']], [T('Inactives', 'Idle'), ['idle']]];
+const RESTART_GROUPS = [[T('À traiter', 'To handle'), ['waiting', 'ask', 'done']], [T('✉️ Brouillons à envoyer', '✉️ Drafts to send'), ['draft']], [T('⛔ Empêchées', '⛔ Blocked'), ['blocked']], [T('⏳ Attente Teams', '⏳ Waiting on Teams'), ['teams']], [T('✉️ Partent seules', '✉️ Leaving by themselves'), ['leaving']], [T('⏰ Reprendront seules', '⏰ Will resume by themselves'), ['sched']], [T('💤 Remises à plus tard', '💤 Put off until later'), ['later']], [T('Inactives', 'Idle'), ['idle']]];
 const restartCounts = list => RESTART_GROUPS.map(([t, st]) => [t, list.filter(it => st.includes(it.state)).length]).filter(x => x[1]).map(x => x[0] + ' ' + x[1]).join(' · ');
 // À relancer PLUS TARD, à la fin de leur tour (serveur : relaunch-later.ts) : les sessions d'ici, avec terminal, qui ne
 // sont pas inactives — au travail, commande en arrière-plan, bloquées sur une question — et pas déjà demandées
@@ -11679,7 +11706,7 @@ function renderDetail(force) {
   if (dinb) {
     const box = el('div', 'twaits');
     const l = el('div', 'tw inb', T('📥 Demande Teams de ', '📥 Teams request from ') + (dinb.chatLabel || dinb.from)); l.append(el('span', 'tx', dreps.length ? T(' — session ouverte automatiquement.', ' — session opened automatically.') : T(' — session ouverte automatiquement ; rien n’est envoyé sans ton accord.', ' — session opened automatically; nothing is sent without your approval.')));
-    if (it.kind === 'open' && it.status === 'idle') {
+    if (it.kind === 'open' && it.status === 'idle' && !inboundAnswered(dinb, dreps)) {
       const bs = el('span', 'twb'); const x = el('button', null, inboundIsArmed(it) ? T('Confirmer l’envoi à ' + (dinb.chatLabel || dinb.from), 'Confirm sending to ' + (dinb.chatLabel || dinb.from)) : T('Envoyer la réponse proposée', 'Send the proposed reply'));
       x.title = T('Demande à la session de poster sa réponse proposée dans le chat Teams (deux clics). Pour la corriger d’abord, réponds à la session.', 'Asks the session to post its proposed reply in the Teams chat (two clicks). To correct it first, reply to the session.');
       x.onclick = () => teamsInboundSend(it, dinb); bs.append(x); l.append(bs);
@@ -14578,7 +14605,7 @@ function palRank(entries, query, max) {
   out.sort((a, b) => b.score - a.score || (order[a.e.type] ?? 9) - (order[b.e.type] ?? 9) || a.i - b.i);
   return out.slice(0, max).map(x => x.e);
 }
-const PAL_MAX = 40, PAL_STATES = ['waiting', 'ask', 'done', 'draft', 'blocked', 'teams', 'sched', 'later', 'busy', 'shell', 'idle'];
+const PAL_MAX = 40, PAL_STATES = ['waiting', 'ask', 'done', 'draft', 'blocked', 'teams', 'leaving', 'sched', 'later', 'busy', 'shell', 'idle'];
 let palOpen = false, palIdx = 0, palShown = [], palWt = null, palWtAt = 0;
 function palEntries() {
   const E = [], sub = (...a) => a.filter(Boolean).join(' · ');
