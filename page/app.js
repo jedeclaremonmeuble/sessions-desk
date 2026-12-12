@@ -5557,23 +5557,38 @@ function mosaicTiles(items, chats, now) {
   for (const r of chats || []) if (r && r.ball === 'reply') out.push({ kind:'chat', key:'chat:' + r.chatId, state:'ask', since: r.lastAt || now, pill: '', text: String(r.excerpt || '').trim(), row: r });
   return out.sort((a, b) => rank[a.kind] - rank[b.kind] || a.since - b.since || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }
+// ── MESSAGES EN PARTANCE (sorte « say ») : une réponse ou un message remis au veilleur (« reply send », « say send »),
+// qui part TOUT SEUL à son heure (`dueAt`) si personne ne le retient. Le seul cas où attendre a un effet : il passe en
+// tête de la file (queueRank -1), avec « Retenir » et « Envoyer maintenant », les gestes du détail. Sessions de CE poste
+// seulement : le geste agit sur la file de son veilleur. sayTiles est PURE (testée par server/test/mosaic-page.test.ts) :
+// éléments de la liste + réponses du veilleur par session (data.teams.replies) → tuiles, la plus proche du départ d'abord.
+function sayTiles(items, replies, now) {
+  const out = [], map = replies && typeof replies === 'object' ? replies : {}, seen = new Set();
+  for (const it of items || []) {
+    if (!it || it.machine || !it.sessionId || it.kind === 'run' || seen.has(it.sessionId)) continue;
+    seen.add(it.sessionId);
+    for (const r of map[it.sessionId] || []) if (r && r.state === 'pending' && r.id) out.push({ kind:'say', key:'say:' + r.id, state:'waiting', since: r.at || now, due: r.dueAt || now, pill:'', text: String(r.text || '').trim(), it, r });
+  }
+  return out.sort((a, b) => a.due - b.due || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+}
 // ── Filtre par sorte et tri, dans la barre du haut (#mflt, qui ne défile pas). Retenus dans ce navigateur.
 // mosaicArrange et mosaicKindsToggle sont PURES (testées par server/test/mosaic-page.test.ts).
 // Tuiles de mosaicTiles → celles à afficher. `kinds` : sortes gardées (vide = toutes ; une sorte inconnue ne filtre
 // rien). `sort` : 'kind' (l'ordre de mosaicTiles), 'old' (la plus ancienne attente d'abord, sortes mêlées), 'new' (la
 // plus récente d'abord), 'urgent' (par urgence, voir queueRank).
 function mosaicArrange(tiles, kinds, sort) {
-  const all = tiles || [], keep = (kinds || []).filter(k => ['session', 'sug', 'run', 'chat'].includes(k));
+  const all = tiles || [], keep = (kinds || []).filter(k => ['say', 'session', 'sug', 'run', 'chat'].includes(k));
   const out = keep.length ? all.filter(t => keep.includes(t.kind)) : all.slice();
   if (sort === 'old' || sort === 'new' || sort === 'urgent') out.sort(tileCmp(sort));
   return out;
 }
 // ── URGENCE d'une tuile (tri « par urgence », celui de la file) : ce qui coûte le plus d'attendre passe d'abord.
-// 0 une session bloquée sur une question : elle ne fait rien tant qu'on n'a pas répondu ; 1 une décision attendue (session
+// -1 un message en partance (il part tout seul si on ne le retient pas) ; 0 une session bloquée sur une question : elle ne fait rien tant qu'on n'a pas répondu ; 1 une décision attendue (session
 // ou demande du lanceur) ; 2 une conversation Teams où c'est à toi de répondre ; 3 ce qui est à relire (tour fini, aparté
 // /btw ouvert sur une session au travail) ; 4 une proposition 💡. queueRank est PURE (testée par server/test/mosaic-page.test.ts).
 function queueRank(t) {
   if (!t) return 9;
+  if (t.kind === 'say') return -1;
   if (t.kind === 'session') return t.state === 'waiting' ? 0 : t.state === 'ask' ? 1 : 3;
   return t.kind === 'run' ? 1 : t.kind === 'chat' ? 2 : t.kind === 'sug' ? 4 : 9;
 }
@@ -5619,7 +5634,7 @@ function queueStep(keys, cur, d) {
 }
 // La ligne d'une tâche repliée : la FIN de son texte (c'est là qu'est la question), sans les signes du Markdown. PURE (testée aussi).
 function queueLine(t) {
-  const s = String((t && (t.text || t.pill)) || '').replace(/[*_`#>|]/g, '').replace(/\s+/g, ' ').trim();
+  const s = String((t && (t.text || t.pill)) || '').replace(/[*`#>|]/g, '').replace(/(^|\s)_+|_+(?=\s|$)/g, '$1').replace(/\s+/g, ' ').trim();
   return s.length > 180 ? '…' + s.slice(-179) : s;
 }
 function queueKey(e) {
@@ -5842,7 +5857,7 @@ function mosaicBar(force) {
   const box = $('mflt');
   if (force || !box.firstChild) {
     box.replaceChildren();
-    for (const k of ['session', 'sug', 'run', 'chat']) { const b = el('button', 'mfk'); b.dataset.kind = k; b.onclick = () => mosaicViewSet({ kinds: mosaicKindsToggle(mosaicView.kinds, k, mosaicKinds()) }); box.append(b); }
+    for (const k of ['say', 'session', 'sug', 'run', 'chat']) { const b = el('button', 'mfk'); b.dataset.kind = k; b.onclick = () => mosaicViewSet({ kinds: mosaicKindsToggle(mosaicView.kinds, k, mosaicKinds()) }); box.append(b); }
     // Libellés courts : la liste fermée affiche l'option choisie, et elle doit tenir dans la barre d'un téléphone.
     const sel = el('select', 'mfsort'); sel.title = T('Ordre des tuiles. Par sorte : sessions, puis propositions, puis demandes du lanceur, puis conversations ; dans chacune, la plus ancienne attente d’abord', 'Order of the tiles. By kind: sessions, then suggestions, then launcher requests, then conversations; in each, the longest wait first');
     for (const [v, fr, en] of [['kind', 'Tri : par sorte', 'Sort: by kind'], ['old', 'Tri : plus ancienne d’abord', 'Sort: longest wait first'], ['new', 'Tri : plus récente d’abord', 'Sort: most recent first'], ['urgent', 'Tri : par urgence', 'Sort: by urgency']]) { const o = el('option', null, T(fr, en)); o.value = v; sel.append(o); }
@@ -5863,7 +5878,8 @@ function mosaicBar(force) {
   return box;
 }
 // Les sortes que cette page peut afficher : les sessions, les propositions si elle peut écrire, et celles des modules actifs.
-const mosaicKinds = () => ['session'].concat(canWrite ? ['sug'] : [], launcherOff() ? [] : ['run'], chatsOff() ? [] : ['chat']);
+// Messages en partance : seulement là où le veilleur tient une file (module Teams allumé sur ce poste).
+const mosaicKinds = () => (data && data.teams && data.teams.enabled ? ['say'] : []).concat(['session'], canWrite ? ['sug'] : [], launcherOff() ? [] : ['run'], chatsOff() ? [] : ['chat']);
 let mosaicBack = false, mosaicChatsAt = null, mosaicChatsTry = 0;
 const mosaicNodes = new Map();   // clé → { sig, node } : une tuile inchangée garde son nœud (et son défilement)
 function openMosaic(layout) { if (layout) queueMode = layout === 'queue'; findMode = false; newMode = false; bcMode = false; boardMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); mosaicBack = false; mosaicMode = true; setPane(true); renderList(); renderDetail(true); if (winChan) winChan.postMessage({ t:'hello' }); }
@@ -5954,6 +5970,7 @@ async function mosaicReadFull(t) {
 // durée du tour et ses tokens comme sous le verbe du détail. PURE (testée par server/test/mosaic-page.test.ts).
 function mosaicWhen(t, now) {
   const d = now - t.since;
+  if (t.kind === 'say') { const m = Math.ceil((t.due - now) / 60000); return m > 0 ? T('part dans ' + m + ' min', 'leaves in ' + m + ' min') : T('part maintenant', 'leaving now'); }
   if (t.state === 'busy' && t.it) return '(' + spinDur(d) + (t.it.spin && t.it.spin.tokens ? ' · ' + t.it.spin.tokens + ' tokens' : '') + ')';
   return T('depuis ' + ago(d), 'for ' + ago(d));
 }
@@ -5972,6 +5989,19 @@ function mosaicTile(t) {
     node.append(head, body, more);
     requestAnimationFrame(() => { more.hidden = !(fu || body.scrollHeight > body.clientHeight + 1); });   // rien de caché : pas de bouton
     node.title = T('Clic : ouvrir les conversations Teams', 'Click: open the Teams conversations');
+  } else if (t.kind === 'say') {
+    const r = t.r, it = t.it;
+    title.append((r.kind === 'out' ? T('✉ Message pour ', '✉ Message for ') : T('✉ Réponse à ', '✉ Reply to ')) + r.to);
+    sub.append(el('span', 'mwhen'), T(' sauf si tu le retiens · ', ' unless you hold it · ') + label(it));
+    node.append(head, el('div', 'mbody plain', t.text || '—'));
+    if (canWrite) {
+      const h = el('button', null, T('Retenir', 'Hold')), s = el('button', null, T('Envoyer maintenant', 'Send now'));
+      h.title = T('Le message ne part pas : il reste un brouillon, à reprendre avec la session', 'The message does not leave: it stays a draft, to take up with the session');
+      s.title = T('Envoyer le message tout de suite, sans attendre son heure', 'Send the message right away, without waiting for its time');
+      for (const [b, a] of [[h, 'hold'], [s, 'now']]) b.onclick = e => { e.stopPropagation(); h.disabled = s.disabled = true; void replyQueueAct(r, a); };
+      bs.append(h, s);
+    }
+    node.title = T('Clic : ouvrir la session qui l’a écrit', 'Click: open the session that wrote it');
   } else if (t.kind === 'run') {
     mosaicRunTile(t, node, head, title, sub, bs);   // module « launcher » (launcher.js)
   } else {
@@ -6563,7 +6593,7 @@ function mosaicSuggestBox(it, sug) {
 function mosaicBrokenInfo(t, err) {
   const o = t && typeof t === 'object' ? t : {}, it = o.it && typeof o.it === 'object' ? o.it : {}, row = o.row && typeof o.row === 'object' ? o.row : {};
   const title = [it.title, it.name, row.label, it.sessionId, o.key].find(v => typeof v === 'string' && v.trim()) || '?';
-  const kind = ['session', 'sug', 'run', 'chat'].includes(o.kind) ? o.kind : 'session';
+  const kind = ['say', 'session', 'sug', 'run', 'chat'].includes(o.kind) ? o.kind : 'session';
   const state = ['waiting', 'ask', 'done'].includes(o.state) ? o.state : 'ask';
   let why = ''; try { why = String(err && err.message ? err.message : err).slice(0, 200); } catch { why = '?'; }
   return { key: typeof o.key === 'string' ? o.key : '', kind, state, title: title.slice(0, 200), why };
@@ -6589,7 +6619,7 @@ function renderMosaic(force) {
   const chats = chatsOff() ? [] : chatsData && chatsData.rows;
   for (const [k, l] of [...mosaicLeaving]) { const d = mosaicDlg.get(k); if (!mosaicLeftAsks(l, d && d.dlg && !d.sent ? d.dlg.sig : '')) { mosaicLeaving.delete(k); mosaicNodes.delete(k); } }
   const offered = mosaicKinds(), kinds = mosaicView.kinds.filter(k => offered.includes(k));
-  const all = mosaicTiles(mosaicUnseen(allItems(), runSeenRead()).filter(it => !closingOf(it)), chats, data.now).filter(t => offered.includes(t.kind)), every = mosaicLeft(all, mosaicLeaving, Date.now()), busy = allItems().filter(it => it.state === 'busy' || it.state === 'shell').length;
+  const all = sayTiles(allItems(), data.teams && data.teams.replies, data.now).concat(mosaicTiles(mosaicUnseen(allItems(), runSeenRead()).filter(it => !closingOf(it)), chats, data.now)).filter(t => offered.includes(t.kind)), every = mosaicLeft(all, mosaicLeaving, Date.now()), busy = allItems().filter(it => it.state === 'busy' || it.state === 'shell').length;
   const tiles = mosaicArrange(every, kinds, mosaicSort());
   const was = queueCur; queueKeys = tiles.map(t => t.key); queueCur = queueCurOf(queueKeys, queueCur);
   mosaicRunReads(tiles);
@@ -6600,7 +6630,7 @@ function renderMosaic(force) {
   }
   const n = k => every.filter(t => t.kind === k).length;
   // [début, fin] : la fin (.wl) est masquée sur écran étroit, où la barre tient sur une ligne.
-  const names = { session: [plural(n('session'), 'session', 'sessions'), ''], sug: [T(plural(n('sug'), 'proposition', 'propositions'), plural(n('sug'), 'suggestion', 'suggestions')), ''], run: [T(plural(n('run'), 'demande', 'demandes'), plural(n('run'), 'request', 'requests')), T(' du lanceur', ' (launcher)')], chat: [plural(n('chat'), 'conversation', 'conversations'), ''] };
+  const names = { say: [T(plural(n('say'), 'message en partance', 'messages en partance'), plural(n('say'), 'message about to leave', 'messages about to leave')), ''], session: [plural(n('session'), 'session', 'sessions'), ''], sug: [T(plural(n('sug'), 'proposition', 'propositions'), plural(n('sug'), 'suggestion', 'suggestions')), ''], run: [T(plural(n('run'), 'demande', 'demandes'), plural(n('run'), 'request', 'requests')), T(' du lanceur', ' (launcher)')], chat: [plural(n('chat'), 'conversation', 'conversations'), ''] };
   const bar = mosaicBar(force || fresh);
   for (const b of bar.querySelectorAll('.mfk')) {
     const k = b.dataset.kind, on = kinds.includes(k);

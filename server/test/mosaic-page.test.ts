@@ -40,6 +40,7 @@ const queueRank = extract('queueRank', 't');
 const queueCurOf = extract('queueCurOf', 'keys, cur');
 const queueStep = extract('queueStep', 'keys, cur, d');
 const queueLine = extract('queueLine', 't');
+const sayTiles = extract('sayTiles', 'items, replies, now');
 
 const NOW = 100_000;
 const ses = (key: string, state: string, since: number, o: Record<string, unknown> = {}) => ({ kind: 'open', key, sessionId: key, state, since, reply: 'réponse de ' + key, ...o });
@@ -772,6 +773,7 @@ describe('la file : par urgence, une tâche dépliée', () => {
   });
   test('queueLine : la fin du texte, sans Markdown, sur une ligne ; à défaut la pastille', () => {
     expect(queueLine({ text: '**Gras** et `code`\n\n> cité' })).toBe('Gras et code cité');
+    expect(queueLine({ text: '_penché_ et category_id' })).toBe('penché et category_id');
     expect(queueLine({ text: '', pill: '▶ Feu vert attendu' })).toBe('▶ Feu vert attendu');
     const long = queueLine({ text: 'x'.repeat(100) + ' Faut-il continuer ?'.padStart(150, 'y') });
     expect(long.length).toBe(180); expect(long.startsWith('…')).toBe(true); expect(long.endsWith('Faut-il continuer ?')).toBe(true);
@@ -793,4 +795,36 @@ describe('mosaicWhen : ce qui suit l’état dans l’en-tête de la tuile', () 
     expect(when({ state: 'busy', since: 0, it: { spin: null } }, 17_000)).toBe('(17s)');
   });
   test('autres états : depuis quand', () => { expect(when({ state: 'waiting', since: 0, it: {} }, 180_000)).toBe('depuis 3 min'); });
+  test('message en partance : dans combien de temps il part', () => {
+    expect(when({ kind: 'say', state: 'waiting', since: 0, due: 300_000 }, 61_000)).toBe('part dans 4 min');
+    expect(when({ kind: 'say', state: 'waiting', since: 0, due: 300_000 }, 300_000)).toBe('part maintenant');
+  });
+});
+
+describe('messages en partance (sayTiles) : en tête de la file', () => {
+  const rp = (id: string, dueAt: number, o: Record<string, unknown> = {}) => ({ id, chatId: '19:x', to: 'Camille Exemple', text: 'Texte ' + id, at: dueAt - 600_000, dueAt, state: 'pending', ...o });
+  test('une tuile par réponse en attente d’envoi, la plus proche du départ d’abord ; ni retenue, ni partie, ni refusée', () => {
+    const t = sayTiles([ses('a', 'done', 1), ses('b', 'idle', 2)], {
+      a: [rp('r1', 900_000), rp('r2', 500_000), rp('r3', 400_000, { state: 'held' }), rp('r4', 400_000, { state: 'sent' }), rp('r5', 400_000, { state: 'failed' })],
+      b: [rp('r6', 700_000, { kind: 'out' })],
+    }, NOW);
+    expect(t.map((x: any) => [x.key, x.it.key, x.state, x.due, x.text])).toEqual([
+      ['say:r2', 'a', 'waiting', 500_000, 'Texte r2'], ['say:r6', 'b', 'waiting', 700_000, 'Texte r6'], ['say:r1', 'a', 'waiting', 900_000, 'Texte r1']]);
+    expect(t[1].r.kind).toBe('out');
+  });
+  test('ni session d’un autre poste, ni demande du lanceur, ni session sans identifiant ; une session listée deux fois ne compte qu’une fois', () => {
+    const t = sayTiles([ses('loin', 'done', 1, { kind: 'peer', machine: 'poste-b' }), run('run:1', null, { sessionId: 'x' }), { kind: 'open', key: 'k' }, ses('a', 'done', 1), { kind: 'closed', key: 'c:a', sessionId: 'a' }],
+      { loin: [rp('r1', 1)], x: [rp('r2', 1)], a: [rp('r3', 1)] }, NOW);
+    expect(keys(t)).toEqual(['say:r3']);
+    expect(sayTiles(null, null, NOW)).toEqual([]);
+    expect(sayTiles([ses('a', 'done', 1)], undefined, NOW)).toEqual([]);
+  });
+  test('passent avant tout le reste dans la file ; se filtrent comme une sorte', () => {
+    const say = sayTiles([ses('a', 'done', 1)], { a: [rp('r1', 900_000)] }, NOW);
+    expect(queueRank(say[0])).toBe(-1);
+    const all = say.concat(mosaicTiles([ses('w', 'waiting', 1), ses('a', 'done', 1)], [], NOW));
+    expect(keys(mosaicArrange(all, [], 'urgent'))).toEqual(['say:r1', 'w', 'a']);
+    expect(keys(mosaicArrange(all, ['say'], 'kind'))).toEqual(['say:r1']);
+    expect(mosaicBrokenInfo({ kind: 'say', key: 'say:r1', state: 'waiting' }, 'x').kind).toBe('say');
+  });
 });
