@@ -198,6 +198,100 @@ describe('hostsLine', () => {
   });
 });
 
+describe('conseil de modèle', () => {
+  const { quotaRoom, roomZone, accountRooms, hostRooms, modelLadder, modelAdvice, adviceHost, adviceText, roomChips } = load(
+    'const LOCALE = "fr-FR";\n' + grabConst('WEEK') + grabConst('ROOM_DAY') + grabConst('ZONE_FR') + grabConst('roomTimes')
+    + ['quotaRoom', 'roomZone', 'accountRooms', 'hostRooms', 'modelLadder', 'modelAdvice', 'adviceHost', 'adviceText', 'roomChips'].map(grab).join(''),
+    ['quotaRoom', 'roomZone', 'accountRooms', 'hostRooms', 'modelLadder', 'modelAdvice', 'adviceHost', 'adviceText', 'roomChips']);
+  const acc = (week: number, fable: number | null, inDays: number, o: Record<string, unknown> = {}) =>
+    ({ alias: 'a@example.com', active: true, status: 'ok', weeklyPct: week, weeklyResetsAt: NOW + inDays * DAY, limits: fable === null ? [] : [{ model: 'Fable', pct: fable, resetsAt: NOW + inDays * DAY }], ...o });
+  const LADDER = modelLadder!([{ match: 'opus', label: 'Opus', cost: 1 }, { match: 'sonnet', label: 'Sonnet', cost: 0.5 }, { match: 'haiku', label: 'Haiku', cost: 0.025 },
+    { match: 'fable', label: 'Fable', cost: 2 }, { match: 'mythos', label: 'Mythos', cost: 2, offer: false }]);
+  // Trois comptes : un entamé trop vite sur Fable, un presque intact à 4 jours de sa remise, un bridé par sa semaine.
+  const here = accountRooms!(acc(18, 33, 6), NOW), wide = accountRooms!(acc(6, 6, 4), NOW), mid = accountRooms!(acc(25, 8, 4), NOW);
+  const pick = (cls: string, rooms: unknown) => { const a = modelAdvice!(cls, rooms, LADDER); return a && [a.match, a.why]; };
+
+  test('marge : ce qui reste par jour jusqu’à la remise, rapporté au rythme régulier', () => {
+    expect(quotaRoom!(0, NOW + 7 * DAY, NOW)).toBeCloseTo(1, 6);
+    expect(quotaRoom!(50, NOW + 3.5 * DAY, NOW)).toBeCloseTo(1, 6);
+    expect(quotaRoom!(6, NOW + 4 * DAY, NOW)).toBeCloseTo(1.645, 3);
+    expect(quotaRoom!(100, NOW + DAY, NOW)).toBe(0);
+    expect(quotaRoom!(90, NOW + HOUR, NOW)).toBeCloseTo(1.4, 6);          // moins d'une demi-journée : comptée pour une demi-journée
+    for (const [pct, reset] of [[null, NOW + DAY], [50, null], [50, NOW - 1], ['50', NOW + DAY]]) expect(quotaRoom!(pct, reset, NOW)).toBeNull();
+  });
+  test('zones : large, normale, tendue, fermée — fermée aussi au seuil d’alerte', () => {
+    expect([1.5, 1.49, 0.8, 0.79, 0.4, 0.39].map((r) => roomZone!(r, 10))).toEqual(['wide', 'normal', 'normal', 'tight', 'tight', 'closed']);
+    expect(roomZone!(2, 90)).toBe('closed');
+    expect(roomZone!(2, 85, 80)).toBe('closed');                          // seuil du poste (ui.quota.alert)
+    expect(roomZone!(null, 10)).toBe('');
+  });
+  test('marges d’un compte : la semaine borne chaque limite de modèle', () => {
+    expect(here).toMatchObject({ week: { name: '', zone: 'normal' }, models: [{ name: 'Fable', zone: 'tight' }], five: false });
+    expect(wide!.models[0]).toMatchObject({ zone: 'wide' });
+    expect(mid!.models[0]!.r).toBeCloseTo(mid!.week.r, 6);                // Fable à 8 %, mais la semaine à 25 % : normale
+    expect(mid!.models[0]!.zone).toBe('normal');
+    expect(accountRooms!(acc(95, 10, 3), NOW)!.models[0]!.zone).toBe('closed');
+    expect(accountRooms!(acc(10, null, 3, { fiveHourPct: 95, fiveHourResetsAt: NOW + HOUR }), NOW)!.five).toBe(true);
+    expect(accountRooms!(acc(10, null, 3, { fiveHourPct: 95, fiveHourResetsAt: NOW - 1 }), NOW)!.five).toBe(false);
+    for (const q of [null, 'x', {}, acc(10, 5, -1), { weeklyPct: null, weeklyResetsAt: NOW + DAY }]) expect(accountRooms!(q, NOW)).toBeNull();
+  });
+  test('marges du poste : le compte connecté, le plus contraint s’il y en a plusieurs', () => {
+    expect(hostRooms!([acc(80, null, 3, { active: false }), acc(10, null, 3)], NOW).week.pct).toBe(10);
+    expect(hostRooms!([acc(10, null, 3), acc(60, null, 3)], NOW).week.pct).toBe(60);
+    for (const qs of [null, [], [null], [acc(10, null, -1)]]) expect(hostRooms!(qs, NOW)).toBeNull();
+  });
+  test('échelle : les modèles proposés, du moins cher au plus cher', () => {
+    expect(LADDER.map((e: { match: string }) => e.match)).toEqual(['haiku', 'sonnet', 'opus', 'fable']);
+    expect(modelLadder!(null)).toEqual([]);
+  });
+  test('normale : le modèle souhaité de chaque classe', () => {
+    expect(['hard', 'usual', 'light'].map((c) => pick(c, mid))).toEqual([['fable', 'want'], ['opus', 'want'], ['sonnet', 'want']]);
+  });
+  test('large : un cran au-dessus, sauf en haut de l’échelle', () => {
+    expect(['hard', 'usual', 'light'].map((c) => pick(c, wide))).toEqual([['fable', 'want'], ['fable', 'wide'], ['opus', 'wide']]);
+  });
+  test('tendue sur le modèle le plus cher : gardé pour la tâche difficile, les autres ne bougent pas', () => {
+    expect(['hard', 'usual', 'light'].map((c) => pick(c, here))).toEqual([['fable', 'kept'], ['opus', 'want'], ['sonnet', 'want']]);
+  });
+  test('semaine tendue : le plancher, sauf la tâche difficile', () => {
+    const tight = accountRooms!(acc(70, null, 3.5), NOW);
+    expect(tight!.week.zone).toBe('tight');
+    expect(['hard', 'usual', 'light'].map((c) => pick(c, tight))).toEqual([['fable', 'kept'], ['sonnet', 'tight'], ['haiku', 'tight']]);
+  });
+  test('fermée : le premier modèle du dessous encore ouvert, ou aucun', () => {
+    expect(pick('hard', accountRooms!(acc(20, 92, 5), NOW))).toEqual(['opus', 'closed']);
+    expect(modelAdvice!('hard', accountRooms!(acc(95, 10, 3), NOW), LADDER)).toMatchObject({ match: null, why: 'none', zone: 'closed' });
+  });
+  test('fenêtre de 5 heures au seuil : un cran en dessous', () => {
+    expect(pick('usual', accountRooms!(acc(25, 8, 4, { fiveHourPct: 93 }), NOW))).toEqual(['sonnet', 'five']);
+    expect(pick('light', accountRooms!(acc(70, null, 3.5, { fiveHourPct: 93 }), NOW))).toEqual(['haiku', 'tight']);   // déjà en bas
+  });
+  test('échelle courte ou relevé absent', () => {
+    const three = modelLadder!([{ match: 'opus', label: 'Opus', cost: 1 }, { match: 'sonnet', label: 'Sonnet', cost: 0.5 }, { match: 'haiku', label: 'Haiku', cost: 0.025 }]);
+    expect(['hard', 'usual', 'light'].map((c) => modelAdvice!(c, mid, three).match)).toEqual(['opus', 'sonnet', 'haiku']);
+    expect(modelAdvice!('hard', null, LADDER)).toBeNull();
+    expect(modelAdvice!('hard', mid, [])).toBeNull();
+  });
+  test('poste conseillé : la plus grande marge sur le modèle souhaité ; jamais un poste sans relevé', () => {
+    const rows = [{ host: '', rooms: here }, { host: 'portable', rooms: wide }, { host: 'maison', rooms: mid }, { host: 'muet', rooms: null }];
+    expect(adviceHost!('hard', rows, LADDER)).toMatchObject({ host: 'portable', advice: { match: 'fable' } });
+    expect(adviceHost!('usual', rows, LADDER)).toMatchObject({ host: 'portable', advice: { match: 'fable', why: 'wide' } });
+    expect(adviceHost!('hard', [{ host: '', rooms: mid }, { host: 'maison', rooms: mid }], LADDER)!.host).toBe('');   // égalité : ce poste-ci
+    expect(adviceHost!('hard', [{ host: '', rooms: accountRooms!(acc(95, 10, 3), NOW) }, { host: 'maison', rooms: here }], LADDER)!.host).toBe('maison');
+    for (const r of [null, [], [null], [{ host: 'muet', rooms: null }]]) expect(adviceHost!('hard', r, LADDER)).toBeNull();
+  });
+  test('la phrase du conseil et les pastilles', () => {
+    expect(adviceText!(modelAdvice!('hard', here, LADDER))).toBe('Fable — marge Fable tendue (×0,8 le rythme régulier) : gardé pour une tâche difficile, à réserver à celles-là');
+    expect(adviceText!(modelAdvice!('usual', wide, LADDER))).toBe('Fable — marge de la semaine large (×1,6 le rythme régulier) : un cran au-dessus : ce qui reste serait perdu à la remise');
+    expect(adviceText!(modelAdvice!('hard', accountRooms!(acc(95, 10, 3), NOW), LADDER))).toMatch(/^marge Fable fermée .* : aucun modèle ouvert sur ce compte/);
+    expect(roomChips!(here).map((c: { text: string; level: string }) => [c.text, c.level])).toEqual([['marge Fable tendue', 'pending']]);
+    expect(roomChips!(wide)[0]).toMatchObject({ text: 'marge Fable large', level: 'ok' });
+    expect(roomChips!(accountRooms!(acc(25, null, 4), NOW))).toMatchObject([{ text: 'marge normale', level: '' }]);
+    expect(roomChips!(accountRooms!(acc(95, null, 3), NOW))[0]).toMatchObject({ text: 'marge fermée', level: 'ko' });
+    expect(roomChips!(null)).toEqual([]);
+  });
+});
+
 describe('quotaPlan', () => {
   const { quotaPlan } = load(grabConst('WEEK') + grab('quotaPlan'), ['quotaPlan']);
   const acc = (alias: string, pct: number, inDays: number, o: Record<string, unknown> = {}) =>
