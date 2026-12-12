@@ -982,7 +982,9 @@ page does, and a click opens the session there.
   top of the offered models (`ui.models`, by cost); wide goes one step up, tight goes to the floor except for a hard
   task, closed goes to the next model still open, a 5-hour window at the threshold goes one step down. The machine is
   the one with the most room on the wanted model. Nothing is remembered; you can change the model and the machine
-  afterwards.
+  afterwards. **✨ Guess** has a small model read the first message and choose the class (a few seconds and a little
+  quota, on a click only; Haiku by default, `SD_CLASS_MODEL` or `SD_ASK_MODEL` to change it). It answers one word, runs
+  with no tool on this machine whatever machine the session will start on, and nothing of the message is kept.
 - The "New session" form has a **Machine** list while another machine answers, each machine with the share of the
   weekly quota already used by the account signed in there, and an **Auto** entry that names the machine where that
   share is lowest (a machine whose quota is not read is never picked; choosing Auto is remembered in this browser):

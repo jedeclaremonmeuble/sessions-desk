@@ -82,6 +82,7 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { TEAMS_ATTACHMENT, TEAMS_DIRECT, TEAMS_GRAPH, TEAMS_PEOPLE, TEAMS_PIECES_READ, TEAMS_ROOM, TEAMS_ROUTES, TeamsHttp } from './teams-http.ts';
 import { Prompts } from './prompts.ts';
+import { TaskClassGuess } from './task-class.ts';
 import { claudeAskAsync } from './asks-judge.ts';
 import { TeamsWaits } from './teams-waits.ts';
 import { joinWaits } from './waits.ts';
@@ -158,6 +159,9 @@ export const ENVIRONMENT_ROUTES = new Set(['/api/environments/release', '/api/en
  *  modèle — celle-ci hors de la file des actions (elle attend `claude -p`, plusieurs secondes). */
 export const PROMPTS_DRAFT = '/api/prompts-draft';
 export const PROMPT_ROUTES = new Set(['/api/prompts', PROMPTS_DRAFT]);
+/** Classe d'une tâche devinée par un petit modèle (task-class.ts), pour le formulaire « Nouvelle session » : hors de
+ *  la file des actions, comme la rédaction d'un prompt rapide (elle attend `claude -p`). */
+export const TASK_CLASS = '/api/task-class';
 /** Module « push » (push.ts) : la clé publique du serveur, l'abonnement d'un navigateur, son retrait, un essai. */
 export const PUSH_ROUTES = new Set(['/api/push', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test']);
 /** Module « team » (team.ts). Le dépôt d'un collègue, `/api/team/offer`, est traité à part, avant la règle du propriétaire. */
@@ -331,6 +335,8 @@ export class Server {
   readonly push: Push;
   /** Module « prompts » : lu à chaud dans la configuration ; `SD_CLAUDE_EXE` comme pour le juge des questions. */
   readonly prompts: Prompts;
+  /** Classe d'une tâche (task-class.ts) : le modèle du juge des questions, ou `SD_CLASS_MODEL`. */
+  readonly taskClass = new TaskClassGuess(claudeAskAsync(process.env.SD_CLAUDE_EXE ?? 'claude', process.env.SD_CLASS_MODEL ?? process.env.SD_ASK_MODEL ?? 'claude-haiku-5-5'));
 
   constructor(d: Dashboard) {
     this.d = d; this.cfg = d.cfg;
@@ -682,6 +688,12 @@ export class Server {
       if (method !== 'POST' || !fromPage || !this.cfg.allowWrite) { req.resume(); json(res, 403, '{}'); return; }
       const raw = await readBody(req); if (raw === null) { tooBig(req, res); return; }
       const r = await this.prompts.draft(parseBody(raw)); json(res, r.status, r.body); return;
+    }
+    if (path === TASK_CLASS) {   // classe d'une tâche devinée par le petit modèle (task-class.ts) : hors de la file, elle attend le modèle
+      const fromPage = origin !== undefined && (origin === this.cfg.origin || (remote && this.remoteOrigin !== null && origin === this.remoteOrigin));
+      if (method !== 'POST' || !fromPage || !this.cfg.allowWrite) { req.resume(); json(res, 403, '{}'); return; }
+      const raw = await readBody(req); if (raw === null) { tooBig(req, res); return; }
+      const r = await this.taskClass.guess(parseBody(raw)); json(res, r.status, r.body); return;
     }
     if (path === '/api/hook') {
       if (method === 'POST' && origin === undefined) { await this.#hook(req, res); } else { req.resume(); json(res, 403, '{}'); }
