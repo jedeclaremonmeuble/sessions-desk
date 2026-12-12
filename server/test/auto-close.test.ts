@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, test } from 'vitest';
 import { Actions } from '../src/actions.ts';
-import { autoCloseKey, autoClosePlan, closedBecause, idleOutsideWorktree, parseAutoClose } from '../src/auto-close.ts';
+import { autoCloseKey, autoClosePlan, closedBecause, idleOutsideWorktree, parseAutoClose, workLeft } from '../src/auto-close.ts';
 import { teamsHolding } from '../src/teams-waits.ts';
 import type { Session } from '../src/state.ts';
 import { Watch } from '../src/watch.ts';
@@ -79,6 +79,19 @@ describe('autoClosePlan', () => {
       expect(plan([sess(o)])).toEqual([]);
     }
   });
+  test('PR mergée mais travail qui reste : ne peut pas se fermer (lot mergé, lot suivant en cours)', () => {
+    const tasks = (state: string) => ({ items: [{ id: '1', text: 'Lot 1', state: 'done' }, { id: '2', text: 'Lot 2', state }] });
+    for (const o of [{ tasks: tasks('cur') }, { tasks: tasks('') }, { points: [{ id: 'a', text: 'Vérifier en production', wait: '', since: 1 }] },
+      { prs: [{ pr: 7, url: 'https://github.com/o/r/pull/7', state: 'MERGED' }, { pr: 8, url: 'https://github.com/o/r/pull/8', state: 'OPEN' }] },
+      { git: { worktree: false, nFiles: 0, at: NOW - MIN }, tasks: tasks('cur') }]) {
+      expect(Actions.closable(sess(o)), JSON.stringify(o)).toBe(false);
+      expect(plan([sess(o)])).toEqual([]);
+    }
+    // Tout est fait : étapes terminées, autres PR mergées ou fermées, points vus.
+    expect(Actions.closable(sess({ tasks: tasks('done'), prs: [{ pr: 7, url: 'u7', state: 'MERGED' }, { pr: 9, url: 'u9', state: 'CLOSED' }, { pr: 10, url: 'u10' }],
+      points: [{ id: 'a', kind: 'note', state: 'seen' }] }))).toBe(true);
+    expect(Actions.closable(sess({ tasks: null, points: [], prs: [] }))).toBe(true);
+  });
   test('branche intégrée sans PR, et PR mergée hors worktree : à fermer aussi', () => {
     expect(plan([sess({ prInfo: null, git: { worktree: true, nFiles: 0, upstream: 'origin/feat/a', ahead: 0, merged: true, at: NOW - MIN } })])[0]!.due).toBe(true);
     expect(plan([sess({ git: { worktree: false, nFiles: 3, at: NOW - MIN } })])[0]!.due).toBe(true);
@@ -86,10 +99,10 @@ describe('autoClosePlan', () => {
   test('dernier message non lu qui pose une question, ou verdict pas encore rendu : laissée ouverte', () => {
     expect(plan([sess({ done: true, askVerdict: { v: true } })])).toEqual([{ id: SID, at: null, why: 'question non lue', due: false }]);
     expect(plan([sess({ done: true, askVerdict: null })])[0]!.why).toBe('question non lue');
-    // Des points à traiter (points.ts) — remis à plus tard, ou déclarés et pas encore vus : la fermer les ferait oublier.
-    expect(plan([sess({ points: [{ id: 'a', text: 'Re-vérifier la fiche 111111111', wait: '', since: 1 }] })])).toEqual([{ id: SID, at: null, why: 'un point à traiter', due: false }]);
-    expect(plan([sess({ points: [{ id: 'a' }, { id: 'b', kind: 'note' }] })])[0]!.why).toBe('2 points à traiter');
-    expect(plan([sess({ points: [{ id: 'a', kind: 'default', text: 'option A' }] })])[0]!.why).toBe('un point à traiter');
+    // Des points à traiter (points.ts) — remis à plus tard, ou déclarés et pas encore vus : elle ne « peut » même pas se
+    // fermer (workLeft) ; hors worktree, le réglage la garde ouverte en disant pourquoi (test plus bas).
+    expect(plan([sess({ points: [{ id: 'a', text: 'Re-vérifier la fiche 111111111', wait: '', since: 1 }] })])).toEqual([]);
+    expect(plan([sess({ points: [{ id: 'a', kind: 'default', text: 'option A' }] })])).toEqual([]);
     // Un point déclaré déjà vu ou confirmé reste affiché quelques jours, mais ne retient plus la session.
     expect(plan([sess({ points: [{ id: 'a', kind: 'note', state: 'seen' }, { id: 'b', kind: 'default', state: 'confirmed' }] })])[0]!.due).toBe(true);
     expect(plan([sess({ points: [] })])[0]!.due).toBe(true);
@@ -151,6 +164,15 @@ describe('hors worktree (outsideWorktreeAfterMinutes)', () => {
       expect(idleOutsideWorktree(out(o))).toBe(false);
     }
     expect(idleOutsideWorktree(out({ prInfo: { state: 'CLOSED' } }))).toBe(true);
+  });
+  test('travail qui reste (étape pas terminée, autre PR ouverte) : jamais fermée ; points à traiter : laissée ouverte, la page dit pourquoi', () => {
+    const tasks = { items: [{ id: '1', text: 'Lot 1', state: 'done' }, { id: '2', text: 'Lot 2', state: 'cur' }] };
+    for (const o of [{ tasks }, { tasks: { items: [{ id: '3', text: 'Lot 3', state: '' }] } }, { prs: [{ pr: 2, url: 'https://github.com/o/r/pull/2', state: 'OPEN' }] }]) {
+      expect(planOut([out(o)])).toEqual([]);
+      expect(idleOutsideWorktree(out(o))).toBe(false);
+    }
+    expect(idleOutsideWorktree(out({ tasks: { items: [{ id: '1', text: 'Lot 1', state: 'done' }] }, prs: [{ pr: 2, url: 'u', state: 'MERGED' }] }))).toBe(true);
+    expect(planOut([out({ points: [{ id: 'a' }, { id: 'b', kind: 'note' }] })])[0]).toMatchObject({ why: '2 points à traiter', due: false, outside: true });
   });
   test('mêmes raisons de la laisser ouverte : Teams, question non lue, lecture récente', () => {
     expect(planOut([out()], new Map([[SID, 'open']]))[0]).toMatchObject({ why: 'attend une réponse Teams', due: false });
@@ -241,6 +263,18 @@ describe('page : « ✓ peut se fermer » et la fermeture automatique', () => {
   const closableLabel = new Function(cut(/\nconst ago = [^\n]*\n/) + cut(/\nfunction closableLabel\(plan, now\) \{[\s\S]*?\n\}\n/) + '\nreturn closableLabel;')() as (plan: unknown, now: number) => string;
 
   const outsideCloseLabel = new Function(cut(/\nconst ago = [^\n]*\n/) + cut(/\nfunction outsideCloseLabel\(plan, now\) \{[\s\S]*?\n\}\n/) + '\nreturn outsideCloseLabel;')() as (plan: unknown, now: number) => string;
+  const pageWorkLeft = new Function(cut(/\nconst workLeft = it => \{[\s\S]*?\n\};\n/) + '\nreturn workLeft;')() as (it: unknown) => boolean;
+  test('travail qui reste : même règle que le serveur (workLeft)', () => {
+    const cases: Record<string, unknown>[] = [{}, { tasks: null, points: [], prs: [] },
+      { tasks: { items: [{ state: 'done' }, { state: 'cur' }] } }, { tasks: { items: [{ state: '' }] } }, { tasks: { items: [{ state: 'done' }] } },
+      { points: [{ id: 'a' }] }, { points: [{ id: 'a', kind: 'note', state: 'seen' }] },
+      { prs: [{ pr: 1, state: 'OPEN' }] }, { prs: [{ pr: 1, state: 'MERGED' }, { pr: 2 }] }];
+    for (const o of cases) {
+      const l = workLeft(sess(o));
+      expect(pageWorkLeft(o), JSON.stringify(o)).toBe(!!(l.tasks || l.points || l.prs));
+    }
+    expect(js).toMatch(/\nconst closable = it => \{\n  const g = it\.git; if \([^\n]*\|\| workLeft\(it\)\) return false;/);
+  });
   test('hors worktree : rien sans plan, sinon l’heure prévue ou la raison', () => {
     expect(outsideCloseLabel(null, NOW)).toBe('');
     expect(outsideCloseLabel({ at: NOW + 12 * MIN }, NOW)).toBe('⏲ au repos hors worktree · fermeture auto dans 12 min');

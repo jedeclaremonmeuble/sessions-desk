@@ -4534,8 +4534,14 @@ function schedPrompt(it, j) {
 }
 const SCHED_WARN = T('Lié à cette session : la fermer ou la relancer annule la tâche, interrompt le sous-agent.', 'Tied to this session: closing or relaunching it cancels the task, interrupts the subagent.');
 const prMerged = it => !!(it.prInfo && it.prInfo.state === 'MERGED');
+// Le travail que la session dit lui rester (workLeft, auto-close.ts) : étape de sa liste pas terminée, point à traiter,
+// autre PR ouverte. Une PR mergée ne dit pas que le chantier est fini (lot 1 mergé, lot 2 en cours). Pure.
+const workLeft = it => {
+  const list = v => (Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []);
+  return list(it.tasks && it.tasks.items).some(t => t.state !== 'done') || list(it.points).some(p => !p.state) || list(it.prs).some(p => String(p.state || '').toUpperCase() === 'OPEN');
+};
 const closable = it => {
-  const g = it.git; if (it.kind !== 'open' || it.headless || it.status !== 'idle' || !g || schedFragile(it).length) return false;
+  const g = it.git; if (it.kind !== 'open' || it.headless || it.status !== 'idle' || !g || schedFragile(it).length || workLeft(it)) return false;
   if (!g.worktree) return prMerged(it);
   if (g.nFiles || (g.upstream && g.ahead)) return false;
   return prMerged(it) || !!(g.upstream && g.merged);

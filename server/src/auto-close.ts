@@ -3,7 +3,8 @@
 //   "autoClose": { "afterMinutes": 30 }
 //
 // Une session « ✓ peut se fermer » (Actions.closable : au repos, rien à commiter ni à pousser, PR mergée ou branche
-// intégrée, aucune tâche programmée ni sous-agent d'arrière-plan au travail) garde son process, et sa mémoire, tant que personne ne la ferme. Avec ce réglage
+// intégrée, aucune tâche programmée ni sous-agent d'arrière-plan au travail, et aucun travail qu'elle dit lui rester —
+// workLeft : étape de sa liste pas terminée, point à traiter, autre PR ouverte) garde son process, et sa mémoire, tant que personne ne la ferme. Avec ce réglage
 // le serveur principal la ferme seul, comme le bouton de la page (/exit ; la conversation reste reprenable depuis
 // « Fermées »), une fois au repos depuis `afterMinutes`. Le délai repart de la dernière LECTURE (marque « vu » : clic
 // sur la session ou sa tuile, « Vu », son onglet au premier plan) : sans cela, ouvrir une question restée non lue plus
@@ -46,13 +47,25 @@ export function parseAutoClose(raw: unknown): AutoClose {
   return { enabled: o.enabled !== false, afterMinutes: minutes(o.afterMinutes) ?? NO_AUTO_CLOSE.afterMinutes, outsideWorktreeAfterMinutes: minutes(o.outsideWorktreeAfterMinutes) };
 }
 
+/** Le travail que la session dit lui rester, quoi que dise git : étapes de sa liste de tâches pas terminées (tasks.ts),
+ *  points à traiter (points.ts : ceux sans `state`), autres pull requests encore ouvertes (`prs`). Une PR mergée ne dit
+ *  pas que le chantier est fini : une session découpée en lots merge le lot 1 et travaille au lot 2. Pure. */
+export function workLeft(s: Session): { tasks: number; points: number; prs: number } {
+  const r = s as unknown as Record<string, unknown>, list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
+  const tasks = list((r.tasks as { items?: unknown } | null | undefined)?.items).filter((t) => t.state !== 'done').length;
+  const points = list(r.points).filter((p) => !p.state).length;
+  const prs = list(r.prs).filter((p) => ieq(psString(p.state), 'OPEN')).length;
+  return { tasks, points, prs };
+}
+
 /** Au repos hors de tout worktree de travail (l'état git suit le worktree où elle travaille : `git.worktree` faux
- *  veut dire qu'elle n'en a aucun), sans PR ouverte ni tâche programmée : ce que `outsideWorktreeAfterMinutes`
- *  ferme. Pure. */
+ *  veut dire qu'elle n'en a aucun), sans PR ouverte, tâche programmée ni étape de sa liste pas terminée : ce que
+ *  `outsideWorktreeAfterMinutes` ferme. Ses points à traiter la retiennent aussi, mais la page dit pourquoi (autoClosePlan). Pure. */
 export function idleOutsideWorktree(s: Session): boolean {
   const g = s.git;
   if (s.headless || !ieq(s.status, 'idle') || !g || g.worktree) return false;
   if ((Array.isArray(s.scheduled) ? s.scheduled as Scheduled[] : []).some((j) => !j.durable)) return false;
+  const left = workLeft(s); if (left.tasks || left.prs) return false;
   return !ieq(psString(s.prInfo?.state), 'OPEN');
 }
 
