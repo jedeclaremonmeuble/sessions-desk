@@ -25,6 +25,7 @@ longer explanations.
 | **One list** | Every open session with its status (working, waiting for an answer, done and unread), title, folder, branch, pull request, model and its relative cost, context size |
 | **Status line** | The usage of the signed-in account, the machine's vitals and the signals (deployments, CI runs, sign-in of command-line tools, the installed Claude Code version with the sessions still running an older one) folded into one line that turns to colour past a threshold |
 | **Mosaic** (`g`) | Everything that waits for you as tiles, made for a second screen; a dialog is answered and a reply typed from the tile |
+| **Queue** (`u`) | The same tasks in one column, most urgent first: the top one unfolded, the others on one line |
 | **Board** (`t`) | One card per pull request (or ticket, or session), in the most advanced column: to scope → in progress → in review → to merge → shipped |
 | **All sessions** (`a`) | Every session, open or closed, of every machine, in one table: model, messages, active time (gaps under 5 minutes between two lines of its transcript), total time (from its creation to the last line of its transcript), tokens and cost of each, sorted by creation, last activity, tokens, cost, messages, active time or total time, filtered by words, state, period, repository, machine, tag, model and active time — through [Typesense](#search-through-typesense) when it runs |
 | **Memories** (`e`) | What Claude Code remembered, project by project, on this machine and on your other ones: every memory file in one table, most recently changed first, read in place |
@@ -159,6 +160,14 @@ longer explanations.
   nothing as read: "Seen" on the tile or opening the session does. "Seen", "Launch", a reply sent from a tile
   and a dialog option take it out of the mosaic at the click, while the request is made; if it is refused, the tile
   comes back and the bar says why, and it comes back with the next question when the dialog has one.
+- **Queue** — the mosaic as a to-do queue (`☰`, key `u`, address `?view=queue`): one column, sorted by urgency —
+  sessions blocked on a question, then decisions (sessions and launcher requests), then Teams conversations to
+  answer, then what is to review, then suggestions; same rank, longest wait first. The top task is unfolded, with
+  the same gestures as a tile (dialog, Reply, Seen); the others are folded on their header and the end of their
+  text, and a click unfolds one. Answering or "Seen" takes the task out and the next one unfolds in place. `j` / `k`
+  (or ↓ / ↑) move between tasks, `Enter` opens the detail, `v` is "Seen". The bar counts the tasks and says how long
+  the oldest has been waiting. Chaining from a detail opened from the queue follows the queue's order. "By urgency"
+  is also a sort of the mosaic.
 - **Chain through what waits** — `⏭` beside "Send" in a session's reply box turns chaining on: a reply (or a
   launched suggestion) sent from the detail to a session that was waiting for you opens the next waiting session,
   in the sort order chosen in the mosaic (by kind counts as longest wait first), and starts again from the top at
@@ -2912,7 +2921,7 @@ transcript keeps what was known of it, until the read ends in the background (`l
 
 `Ctrl+K` go to a session, a pull request, a worktree or a screen by name · `/` search · `n` next session that needs you · `r` reply · `p` take the suggested prompt · `Shift+P` switch the selected session to plan mode, or leave it · `h` screen /
 conversation · `z` reading mode (header on one line, context column hidden) · `d` fork the selected session · `f` favourite · `x` close the session (or hide a closed one) ·
-`c` copy the command that resumes it · `s` seen, next (chaining on) · `b` back · `t` board · `g` mosaic · `l` launcher view · `y` deployments view · `q` quick prompt · `w` worktrees · `a` all sessions · `e` memories · `o` machines ·
+`c` copy the command that resumes it · `s` seen, next (chaining on) · `b` back · `t` board · `g` mosaic · `u` queue (`j` / `k` move, `Enter` opens, `v` seen) · `l` launcher view · `y` deployments view · `q` quick prompt · `w` worktrees · `a` all sessions · `e` memories · `o` machines ·
 `v` review the diff of the selected session.
 
 ## Phone access

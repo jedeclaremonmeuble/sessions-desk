@@ -7,10 +7,15 @@ import { PAGE_DIR } from './helpers.ts';
 import { pageSource } from './page-source.ts';
 
 const js = pageSource().replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
-function extract(name: string, sig: string): (...a: unknown[]) => any {
+function source(name: string, sig: string): string {
   const m = new RegExp(`\\nfunction ${name}\\(${sig}\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js);
   if (!m) throw new Error(`${name} introuvable dans la page`);
-  return new Function(`${m[0]}; return ${name};`)() as (...a: unknown[]) => any;
+  return m[0];
+}
+// Les tris (mosaicArrange, chainNext, chainView) appellent tileCmp, qui appelle queueRank : les deux dans chaque portée.
+const SORTS = source('queueRank', 't') + source('tileCmp', 'sort');
+function extract(name: string, sig: string): (...a: unknown[]) => any {
+  return new Function(`${SORTS}${source(name, sig)}; return ${name};`)() as (...a: unknown[]) => any;
 }
 const mosaicTiles = extract('mosaicTiles', 'items, chats, now');
 const mosaicPick = extract('mosaicPick', 'offers');
@@ -31,6 +36,10 @@ const chainNext = extract('chainNext', 'tiles, cur, sort');
 const chainDialogStep = extract('chainDialogStep', 'd, was, none');
 const chainView = extract('chainView', 'tiles, cur, sort, key');
 const mosbtnAction = extract('mosbtnAction', 'open, shift, inMosaicWin, narrow');
+const queueRank = extract('queueRank', 't');
+const queueCurOf = extract('queueCurOf', 'keys, cur');
+const queueStep = extract('queueStep', 'keys, cur, d');
+const queueLine = extract('queueLine', 't');
 
 const NOW = 100_000;
 const ses = (key: string, state: string, since: number, o: Record<string, unknown> = {}) => ({ kind: 'open', key, sessionId: key, state, since, reply: 'réponse de ' + key, ...o });
@@ -718,8 +727,59 @@ describe('enchaîner sur la session suivante qui attend (chainNext, mosaicViewOf
   test('mosaicViewOf : ce que le navigateur a retenu, ou les valeurs par défaut', () => {
     expect(mosaicViewOf('{"kinds":["run",3],"sort":"new"}')).toEqual({ kinds: ['run'], sort: 'new' });
     expect(mosaicViewOf('{"sort":"autre"}')).toEqual({ kinds: [], sort: 'kind' });
+    expect(mosaicViewOf('{"sort":"urgent"}')).toEqual({ kinds: [], sort: 'urgent' });
     expect(mosaicViewOf('pas du json')).toEqual({ kinds: [], sort: 'kind' });
     expect(mosaicViewOf(null)).toEqual({ kinds: [], sort: 'kind' });
+  });
+});
+
+describe('la file : par urgence, une tâche dépliée', () => {
+  test('queueRank : bloquée, puis décision et lanceur, puis Teams, puis à relire, puis propositions', () => {
+    const t = mosaicTiles([ses('d', 'done', 1), ses('a', 'ask', 2), ses('w', 'waiting', 3), ses('b', 'busy', 4, { btw: true }),
+      ses('p', 'idle', 5, { status: 'idle', suggestion: 'go' }), run('run:1', { kind: 'go', text: 'go' }, { since: 6 }), run('run:2', { kind: 'refused', text: 'refusée' }, { since: 7 })],
+      [chat('x', 'reply', 8)], NOW);
+    expect(Object.fromEntries(t.map((x: any) => [x.key, queueRank(x)]))).toEqual({ w: 0, a: 1, 'run:1': 1, 'run:2': 1, 'chat:x': 2, d: 3, b: 3, p: 4 });
+    expect(queueRank(null)).toBe(9);
+    expect(queueRank({ kind: 'autre' })).toBe(9);
+  });
+  test('mosaicArrange « urgent » : par rang, puis la plus ancienne attente, puis la clé ; le filtre s’applique', () => {
+    const t = mosaicTiles([ses('d', 'done', 1), ses('a2', 'ask', 30), ses('w', 'waiting', 50), ses('a1', 'ask', 20), run('run:1', { kind: 'go', text: 'go' }, { since: 25 }), ses('a3', 'ask', 20)],
+      [chat('x', 'reply', 2)], NOW);
+    expect(keys(mosaicArrange(t, [], 'urgent'))).toEqual(['w', 'a1', 'a3', 'run:1', 'a2', 'chat:x', 'd']);
+    expect(keys(mosaicArrange(t, ['session'], 'urgent'))).toEqual(['w', 'a1', 'a3', 'a2', 'd']);
+  });
+  test('l’enchaînement suit l’ordre de la file', () => {
+    const tl = (key: string, state: string, since: number) => ({ kind: 'session', key, state, since, text: '' });
+    const tiles = [tl('d', 'done', 1), tl('a', 'ask', 2), tl('w', 'waiting', 3)];
+    expect(chainNext(tiles, tl('w', 'waiting', 3), 'urgent')).toBe('a');
+    expect(chainNext(tiles, tl('a', 'ask', 2), 'urgent')).toBe('d');
+    expect(chainView(tiles, null, 'urgent', 'x')).toEqual({ waits: false, next: 'w', count: 3 });
+  });
+  test('queueCurOf : la tâche choisie si elle est encore là, sinon la première', () => {
+    expect(queueCurOf(['a', 'b'], 'b')).toBe('b');
+    expect(queueCurOf(['a', 'b'], 'z')).toBe('a');
+    expect(queueCurOf(['a', 'b'], null)).toBe('a');
+    expect(queueCurOf([], 'a')).toBeNull();
+    expect(queueCurOf(null, 'a')).toBeNull();
+  });
+  test('queueStep : j / k sans sortir de la file', () => {
+    expect(queueStep(['a', 'b', 'c'], 'a', 1)).toBe('b');
+    expect(queueStep(['a', 'b', 'c'], 'c', 1)).toBe('c');
+    expect(queueStep(['a', 'b', 'c'], 'a', -1)).toBe('a');
+    expect(queueStep(['a', 'b', 'c'], 'c', -1)).toBe('b');
+    expect(queueStep(['a', 'b'], 'z', 1)).toBe('a');
+    expect(queueStep([], 'a', 1)).toBeNull();
+  });
+  test('queueLine : la fin du texte, sans Markdown, sur une ligne ; à défaut la pastille', () => {
+    expect(queueLine({ text: '**Gras** et `code`\n\n> cité' })).toBe('Gras et code cité');
+    expect(queueLine({ text: '', pill: '▶ Feu vert attendu' })).toBe('▶ Feu vert attendu');
+    const long = queueLine({ text: 'x'.repeat(100) + ' Faut-il continuer ?'.padStart(150, 'y') });
+    expect(long.length).toBe(180); expect(long.startsWith('…')).toBe(true); expect(long.endsWith('Faut-il continuer ?')).toBe(true);
+    expect(queueLine(null)).toBe('');
+  });
+  test('?view=queue : aller-retour sans perte', () => {
+    expect(routeUrl({ view: 'queue', q: '' })).toBe('?view=queue');
+    expect(routeParse('?view=queue')).toEqual({ view: 'queue' });
   });
 });
 

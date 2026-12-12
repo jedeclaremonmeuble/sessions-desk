@@ -68,6 +68,7 @@ function applyStaticText() {
   set('deploybtn', 'title', 'Déploiements : ce que la production porte, ce qui attend d’y partir, ce qui vient d’y arriver  ( y )', 'Deployments: what production runs, what awaits deployment, what just arrived  ( y )');
   set('launchbtn', 'title', 'Demandes du lanceur : ce qui t’attend, ce qu’il travaille, ce que tu as répondu ; puis son état et ses runs  ( l )', 'Launcher requests: what waits for you, what it works on, what you answered; then its status and runs  ( l )');
   set('mosbtn', 'title', 'Mosaïque : tout ce qui t’attend, en tuiles, dans sa propre fenêtre à poser sur un autre écran — Maj+clic ou g : dans cette fenêtre', 'Mosaic: everything waiting for you, as tiles, in its own window to put on another screen — Shift+click or g: in this window');
+  set('queuebtn', 'title', 'File : ce qui t’attend, une tâche à la fois, la plus urgente en haut  ( u )', 'Queue: what waits for you, one task at a time, the most urgent on top  ( u )');
   set('boardbtn', 'title', 'Tableau par projet : à cadrer → en cours → en recette → à merger → livré  ( t )', 'Board by project: to scope → in progress → in review → to merge → shipped  ( t )');
   set('bcbtn', 'title', 'Écrire le même message à plusieurs sessions', 'Send the same message to several sessions');
   set('newbtn', 'title', 'Lancer une nouvelle session  ( + )', 'Start a new session  ( + )');
@@ -5560,14 +5561,29 @@ function mosaicTiles(items, chats, now) {
 // mosaicArrange et mosaicKindsToggle sont PURES (testées par server/test/mosaic-page.test.ts).
 // Tuiles de mosaicTiles → celles à afficher. `kinds` : sortes gardées (vide = toutes ; une sorte inconnue ne filtre
 // rien). `sort` : 'kind' (l'ordre de mosaicTiles), 'old' (la plus ancienne attente d'abord, sortes mêlées), 'new' (la
-// plus récente d'abord).
+// plus récente d'abord), 'urgent' (par urgence, voir queueRank).
 function mosaicArrange(tiles, kinds, sort) {
   const all = tiles || [], keep = (kinds || []).filter(k => ['session', 'sug', 'run', 'chat'].includes(k));
   const out = keep.length ? all.filter(t => keep.includes(t.kind)) : all.slice();
-  const tie = (a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
-  if (sort === 'old') out.sort((a, b) => a.since - b.since || tie(a, b));
-  else if (sort === 'new') out.sort((a, b) => b.since - a.since || tie(a, b));
+  if (sort === 'old' || sort === 'new' || sort === 'urgent') out.sort(tileCmp(sort));
   return out;
+}
+// ── URGENCE d'une tuile (tri « par urgence », celui de la file) : ce qui coûte le plus d'attendre passe d'abord.
+// 0 une session bloquée sur une question : elle ne fait rien tant qu'on n'a pas répondu ; 1 une décision attendue (session
+// ou demande du lanceur) ; 2 une conversation Teams où c'est à toi de répondre ; 3 ce qui est à relire (tour fini, aparté
+// /btw ouvert sur une session au travail) ; 4 une proposition 💡. queueRank est PURE (testée par server/test/mosaic-page.test.ts).
+function queueRank(t) {
+  if (!t) return 9;
+  if (t.kind === 'session') return t.state === 'waiting' ? 0 : t.state === 'ask' ? 1 : 3;
+  return t.kind === 'run' ? 1 : t.kind === 'chat' ? 2 : t.kind === 'sug' ? 4 : 9;
+}
+// Comparaison de deux tuiles pour un tri : 'new' la plus récente d'abord, 'urgent' par queueRank puis la plus ancienne,
+// tout autre la plus ancienne attente d'abord ; à égalité, par la clé. PURE (testée aussi).
+function tileCmp(sort) {
+  const tie = (a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+  if (sort === 'new') return (a, b) => b.since - a.since || tie(a, b);
+  if (sort === 'urgent') return (a, b) => queueRank(a) - queueRank(b) || a.since - b.since || tie(a, b);
+  return (a, b) => a.since - b.since || tie(a, b);
 }
 // Clic sur le compteur d'une sorte : elle entre dans le filtre ou en sort ; toutes les sortes offertes cochées = aucun filtre.
 function mosaicKindsToggle(kinds, kind, offered) {
@@ -5579,11 +5595,43 @@ const MOSAIC_VIEW_KEY = 'sd.mosaicView';
 // PURE (testée par server/test/mosaic-page.test.ts).
 function mosaicViewOf(raw) {
   const v = { kinds: [], sort: 'kind' };
-  try { const o = JSON.parse(raw || '{}'); if (o && Array.isArray(o.kinds)) v.kinds = o.kinds.filter(k => typeof k === 'string'); if (o && ['kind', 'old', 'new'].includes(o.sort)) v.sort = o.sort; } catch {}
+  try { const o = JSON.parse(raw || '{}'); if (o && Array.isArray(o.kinds)) v.kinds = o.kinds.filter(k => typeof k === 'string'); if (o && ['kind', 'old', 'new', 'urgent'].includes(o.sort)) v.sort = o.sort; } catch {}
   return v;
 }
 let mosaicView = { kinds: [], sort: 'kind' };
 try { mosaicView = mosaicViewOf(localStorage.getItem(MOSAIC_VIEW_KEY)); } catch {}
+// ── LA FILE (☰, ?view=queue, touche u) : la mosaïque en UNE colonne, triée par urgence (queueRank), la tâche du dessus
+// dépliée, les suivantes repliées sur leur en-tête et une ligne. Mêmes tuiles, mêmes gestes (dialogue, Répondre, Vu) ;
+// répondre ou « Vu » fait partir la tâche, la suivante se déplie sur place. j / k (ou ↓ / ↑) déplacent le curseur,
+// Entrée ouvre le détail, v vaut « Vu ». `queueMode` : la mise en page de la mosaïque dans CETTE fenêtre (une mosaïque
+// posée sur un autre écran garde la sienne) ; elle reste retenue pendant le détail d'une tuile, pour que l'enchaînement
+// suive l'ordre de la file et que Échap y ramène. `queueCur` : la clé de la tâche dépliée ; `queueKeys` : l'ordre affiché.
+let queueMode = false, queueCur = null, queueKeys = [];
+const mosaicSort = () => queueMode ? 'urgent' : mosaicView.sort;
+// La tâche dépliée : celle choisie si elle est encore dans la file, sinon la première. PURE (testée par mosaic-page.test.ts).
+function queueCurOf(keys, cur) {
+  return (keys || []).includes(cur) ? cur : (keys && keys.length ? keys[0] : null);
+}
+// j / k : la tâche d'à côté, sans sortir de la file. PURE (testée aussi).
+function queueStep(keys, cur, d) {
+  const k = keys || [], i = k.indexOf(cur);
+  return !k.length ? null : i < 0 ? k[0] : k[Math.min(k.length - 1, Math.max(0, i + d))];
+}
+// La ligne d'une tâche repliée : la FIN de son texte (c'est là qu'est la question), sans les signes du Markdown. PURE (testée aussi).
+function queueLine(t) {
+  const s = String((t && (t.text || t.pill)) || '').replace(/[*_`#>|]/g, '').replace(/\s+/g, ' ').trim();
+  return s.length > 180 ? '…' + s.slice(-179) : s;
+}
+function queueKey(e) {
+  if (e.key === 'j' || e.key === 'k' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault(); queueCur = queueStep(queueKeys, queueCurOf(queueKeys, queueCur), e.key === 'j' || e.key === 'ArrowDown' ? 1 : -1); renderMosaic(); queueShow(); return true;
+  }
+  const key = queueCurOf(queueKeys, queueCur); if (!key) return false;
+  if (e.key === 'Enter') { e.preventDefault(); mosaicSend(key.startsWith('chat:') ? { view:'chats' } : { sel: key }); return true; }
+  if (e.key === 'v') { const c = mosaicNodes.get(key), b = c && c.node.querySelector('button.mseen'); if (b && !b.disabled) { e.preventDefault(); b.click(); } return true; }
+  return false;
+}
+function queueShow() { const c = queueMode && mosaicNodes.get(queueCur); if (c && c.node.isConnected) c.node.scrollIntoView({ block:'nearest' }); }
 function mosaicViewSet(v) {
   mosaicView = { ...mosaicView, ...v };
   try { localStorage.setItem(MOSAIC_VIEW_KEY, JSON.stringify(mosaicView)); } catch {}
@@ -5604,8 +5652,7 @@ function mosaicViewSet(v) {
 function chainNext(tiles, cur, sort) {
   if (!cur || !cur.key) return null;
   const list = (tiles || []).filter(t => t && t.kind === 'session' && t.key !== cur.key).concat([cur]);
-  const tie = (a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
-  list.sort(sort === 'new' ? (a, b) => b.since - a.since || tie(a, b) : (a, b) => a.since - b.since || tie(a, b));
+  list.sort(tileCmp(sort));
   const i = list.indexOf(cur), rest = list.slice(i + 1).concat(list.slice(0, i));
   return rest.length ? rest[0].key : null;
 }
@@ -5625,8 +5672,8 @@ const chainPrune = now => { for (const [k, l] of [...chainSent]) if (now - l.at 
 // affichée n'attendait pas, pour « passer à la suivante » ; count : sessions qui attendent, hors celle-ci }.
 function chainView(tiles, cur, sort, key) {
   const list = (tiles || []).filter(t => t && t.kind === 'session' && t.key !== key), here = cur && cur.key ? cur : null;
-  const tie = (a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0), all = here ? list.concat([here]) : list.slice();
-  all.sort(sort === 'new' ? (a, b) => b.since - a.since || tie(a, b) : (a, b) => a.since - b.since || tie(a, b));
+  const all = here ? list.concat([here]) : list.slice();
+  all.sort(tileCmp(sort));
   const i = here ? all.indexOf(here) : -1, rest = all.slice(i + 1).concat(all.slice(0, Math.max(i, 0)));
   return { waits: !!here, next: rest.length ? rest[0].key : null, count: list.length };
 }
@@ -5639,7 +5686,7 @@ function chainSkip() {
   chainPrune(now);
   // 4 s seulement (le temps que l'état reçu la montre lue) : une session bloquée sur un dialogue attend toujours.
   if (cur) chainSent.set(cur.key, { state: cur.state, since: cur.since, text: cur.text, at: now - 11000, done: true });
-  const v = chainView(mosaicLeft(chainTiles(), chainSent, now), cur, mosaicView.sort, it.key);
+  const v = chainView(mosaicLeft(chainTiles(), chainSent, now), cur, mosaicSort(), it.key);
   if (!v.next) { say(T('aucune autre session ne t’attend', 'no other session waits for you')); chainBar(); return false; }
   if (it.sessionId && (it.state === 'done' || it.state === 'ask' || mosaicCanSeen(it, canWrite))) post(sx(it, '/api/ack?id=' + it.sessionId)).catch(() => {});
   const back = mosaicBack, name = label(it);
@@ -5653,7 +5700,7 @@ function chainSkip() {
 // Elle porte aussi les envois refusés (chainFails), enchaînement actif ou non.
 function chainBar() {
   const b = $('chainbar'); if (!b || !data) return;
-  const v = chainOn ? chainView(mosaicLeft(chainTiles(), chainSent, Date.now()), chainCur && chainCur.key === selected ? chainCur : null, mosaicView.sort, selected) : null;
+  const v = chainOn ? chainView(mosaicLeft(chainTiles(), chainSent, Date.now()), chainCur && chainCur.key === selected ? chainCur : null, mosaicSort(), selected) : null;
   const nx = v && v.next && byKey(v.next), fails = [...chainFails];
   const sig = JSON.stringify([!!v, v && v.waits, nx ? label(nx) : '', v ? v.count : 0, selected, fails.map(([k, f]) => [k, f.name, f.error])]);
   if (b.dataset.sig === sig) return;
@@ -5702,7 +5749,7 @@ function chainAhead(it, cur, o) {
   chainPrune(now);
   const mark = { state: cur.state, since: cur.since, text: cur.text, at: now, done: false };
   chainSent.set(cur.key, mark);
-  const next = chainNext(mosaicLeft(chainTiles(), chainSent, now), cur, mosaicView.sort);
+  const next = chainNext(mosaicLeft(chainTiles(), chainSent, now), cur, mosaicSort());
   if (!next) { if (was) chainSent.set(cur.key, was); else chainSent.delete(cur.key); return false; }
   if (o.clear) o.clear();
   chainFails.delete(it.key);
@@ -5739,7 +5786,7 @@ function chainNote() {
 function chainBtn(node) {
   const b = node || $('chainbtn'); if (!b) return;   // `node` : le bouton pas encore dans la page
   b.classList.toggle('on', chainOn); b.setAttribute('aria-pressed', String(chainOn));
-  const order = mosaicView.sort === 'new' ? T('la plus récente d’abord', 'most recent first') : T('la plus ancienne attente d’abord', 'longest wait first');
+  const order = mosaicSort() === 'new' ? T('la plus récente d’abord', 'most recent first') : mosaicSort() === 'urgent' ? T('par urgence', 'by urgency') : T('la plus ancienne attente d’abord', 'longest wait first');
   b.title = T('Enchaîner : après une réponse à une session qui t’attend, ouvrir la suivante qui attend, dans l’ordre de tri de la mosaïque (', 'Chain: after a reply to a session that waits for you, open the next waiting one, in the sort order of the mosaic (') + order + ')' + (chainOn ? T(' — activé', ' — on') : '');
 }
 function chainSet(on) {
@@ -5753,7 +5800,7 @@ function chainGo(it, cur, sent) {
   const now = Date.now();
   chainPrune(now);
   chainSent.set(cur.key, { state: cur.state, since: cur.since, text: cur.text, at: now, done: true });
-  const next = chainNext(mosaicLeft(chainTiles(), chainSent, now), cur, mosaicView.sort);
+  const next = chainNext(mosaicLeft(chainTiles(), chainSent, now), cur, mosaicSort());
   if (!next) { say(sent + T(' — plus aucune autre session ne t’attend', ' — no other session waits for you')); return false; }
   const back = mosaicBack;
   select(next, true); mosaicBack = back;   // ouverte depuis une tuile : « retour » ramène toujours à la mosaïque
@@ -5798,7 +5845,7 @@ function mosaicBar(force) {
     for (const k of ['session', 'sug', 'run', 'chat']) { const b = el('button', 'mfk'); b.dataset.kind = k; b.onclick = () => mosaicViewSet({ kinds: mosaicKindsToggle(mosaicView.kinds, k, mosaicKinds()) }); box.append(b); }
     // Libellés courts : la liste fermée affiche l'option choisie, et elle doit tenir dans la barre d'un téléphone.
     const sel = el('select', 'mfsort'); sel.title = T('Ordre des tuiles. Par sorte : sessions, puis propositions, puis demandes du lanceur, puis conversations ; dans chacune, la plus ancienne attente d’abord', 'Order of the tiles. By kind: sessions, then suggestions, then launcher requests, then conversations; in each, the longest wait first');
-    for (const [v, fr, en] of [['kind', 'Tri : par sorte', 'Sort: by kind'], ['old', 'Tri : plus ancienne d’abord', 'Sort: longest wait first'], ['new', 'Tri : plus récente d’abord', 'Sort: most recent first']]) { const o = el('option', null, T(fr, en)); o.value = v; sel.append(o); }
+    for (const [v, fr, en] of [['kind', 'Tri : par sorte', 'Sort: by kind'], ['old', 'Tri : plus ancienne d’abord', 'Sort: longest wait first'], ['new', 'Tri : plus récente d’abord', 'Sort: most recent first'], ['urgent', 'Tri : par urgence', 'Sort: by urgency']]) { const o = el('option', null, T(fr, en)); o.value = v; sel.append(o); }
     sel.onchange = () => mosaicViewSet({ sort: sel.value });
     // Sur téléphone, seul « ⇅ » se voit (.mfsi) : la liste, transparente, le recouvre et s'ouvre au toucher.
     const sw = el('span', 'mfsortw'); sw.append(el('span', 'mfsi', '⇅'), sel);
@@ -5806,7 +5853,7 @@ function mosaicBar(force) {
     // d'emploi en info-bulle), les avis passagers (.mnotice), puis « Dans une fenêtre » à côté du tri.
     const shown = el('span', 'mfshown');
     shown.title = T('Clic sur une tuile : ouvrir. Rien n’est marqué lu sans « Vu », « Écarter » ou ouverture.', 'Click a tile: open it. Nothing is marked read without "Seen", "Dismiss" or opening.');
-    box.append(el('span', 'mfbusy'), shown, el('span', 'mnotice'), sw);
+    box.prepend(el('span', 'mfq')); box.append(el('span', 'mfbusy'), shown, el('span', 'mnotice'), sw);
     if (window.name !== MOSAIC_WIN) {
       const b = el('button', 'mpop', T('↗ Dans une fenêtre', '↗ In a window')); b.onclick = mosaicPopup;
       b.title = T('Ouvrir la mosaïque dans sa propre fenêtre, à poser sur un autre écran ; cette fenêtre revient à la page habituelle  ( clic sur ⊞ )', 'Open the mosaic in its own window, to put on another screen; this window goes back to the usual page  ( click on ⊞ )');
@@ -5819,7 +5866,7 @@ function mosaicBar(force) {
 const mosaicKinds = () => ['session'].concat(canWrite ? ['sug'] : [], launcherOff() ? [] : ['run'], chatsOff() ? [] : ['chat']);
 let mosaicBack = false, mosaicChatsAt = null, mosaicChatsTry = 0;
 const mosaicNodes = new Map();   // clé → { sig, node } : une tuile inchangée garde son nœud (et son défilement)
-function openMosaic() { findMode = false; newMode = false; bcMode = false; boardMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); mosaicBack = false; mosaicMode = true; setPane(true); renderList(); renderDetail(true); if (winChan) winChan.postMessage({ t:'hello' }); }
+function openMosaic(layout) { if (layout) queueMode = layout === 'queue'; findMode = false; newMode = false; bcMode = false; boardMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); mosaicBack = false; mosaicMode = true; setPane(true); renderList(); renderDetail(true); if (winChan) winChan.postMessage({ t:'hello' }); }
 function closeMosaic() { mosaicMode = false; setPane(false); renderDetail(true); }
 // Quitter le détail d'une session : retour à la mosaïque si c'est une tuile qui l'avait ouvert, sinon à la vue d'ensemble.
 function leaveDetail() { if (mosaicBack) openMosaic(); else select(null); }
@@ -5963,7 +6010,7 @@ function mosaicTile(t) {
       bs.append(b);
       if (open) node.append(mosaicReplyBox(it));
     }
-    if (mosaicCanSeen(it, canWrite)) { const b = el('button', null, T('Vu', 'Seen')); b.title = T('Marquer cette session comme lue : elle quitte la mosaïque', 'Mark this session as read: it leaves the mosaic'); b.onclick = e => { e.stopPropagation(); b.disabled = true; void mosaicLeave(it.key, () => mosaicSeen(it)); }; bs.append(b); }
+    if (mosaicCanSeen(it, canWrite)) { const b = el('button', 'mseen', T('Vu', 'Seen')); b.title = T('Marquer cette session comme lue : elle quitte la mosaïque', 'Mark this session as read: it leaves the mosaic'); b.onclick = e => { e.stopPropagation(); b.disabled = true; void mosaicLeave(it.key, () => mosaicSeen(it)); }; bs.append(b); }
     mosaicActButtons(it, bs);
     node.title = T('Clic : ouvrir la session', 'Click: open the session');
     requestAnimationFrame(() => {
@@ -5972,8 +6019,10 @@ function mosaicTile(t) {
     });
   }
   head.append(title, sub); if (bs.firstChild) head.append(bs);
+  { const l = queueLine(t); if (l) head.append(el('div', 'mql', l)); }   // montrée seulement repliée, dans la file
   node.onclick = e => {
     if (e.target.closest('a, button:not(.off), .mreply, .msug') || String(getSelection())) return;   // un lien, un bouton actif, une sélection en cours : pas une ouverture (une option grisée, si : elle mène au détail)
+    if (queueMode && !node.classList.contains('cur')) { queueCur = t.key; renderMosaic(); queueShow(); return; }   // la file : une tâche repliée se déplie d'abord
     mosaicSend(t.kind === 'chat' ? { view:'chats' } : { sel: t.key });
   };
   return node;
@@ -6541,7 +6590,8 @@ function renderMosaic(force) {
   for (const [k, l] of [...mosaicLeaving]) { const d = mosaicDlg.get(k); if (!mosaicLeftAsks(l, d && d.dlg && !d.sent ? d.dlg.sig : '')) { mosaicLeaving.delete(k); mosaicNodes.delete(k); } }
   const offered = mosaicKinds(), kinds = mosaicView.kinds.filter(k => offered.includes(k));
   const all = mosaicTiles(mosaicUnseen(allItems(), runSeenRead()).filter(it => !closingOf(it)), chats, data.now).filter(t => offered.includes(t.kind)), every = mosaicLeft(all, mosaicLeaving, Date.now()), busy = allItems().filter(it => it.state === 'busy' || it.state === 'shell').length;
-  const tiles = mosaicArrange(every, kinds, mosaicView.sort);
+  const tiles = mosaicArrange(every, kinds, mosaicSort());
+  const was = queueCur; queueKeys = tiles.map(t => t.key); queueCur = queueCurOf(queueKeys, queueCur);
   mosaicRunReads(tiles);
   const fresh = detailKey !== '__mosaic__';
   if (force || fresh) {
@@ -6564,7 +6614,10 @@ function renderMosaic(force) {
     if (hides && !l.done) going++; else if (!hides && (l.done || Date.now() - l.at >= 90000)) mosaicLeaving.delete(k);
   }
   bar.querySelector('.mfbusy').textContent = T(busy + ' au travail', busy + ' working') + (going ? T(' · ' + going + ' en cours d’envoi…', ' · ' + going + ' being sent…') : '');
-  { const sel = bar.querySelector('.mfsort'); if (sel.value !== mosaicView.sort) sel.value = mosaicView.sort; bar.querySelector('.mfsortw').classList.toggle('on', mosaicView.sort !== 'kind'); }
+  { const sel = bar.querySelector('.mfsort'); if (sel.value !== mosaicView.sort) sel.value = mosaicView.sort; bar.querySelector('.mfsortw').classList.toggle('on', mosaicView.sort !== 'kind'); bar.querySelector('.mfsortw').hidden = queueMode; }   // la file a son ordre : par urgence
+  { const old = every.reduce((m, t) => Math.min(m, t.since), Infinity), q = bar.querySelector('.mfq');
+    q.textContent = queueMode && every.length ? T(plural(every.length, 'tâche', 'tâches') + ' · la plus ancienne attend depuis ' + ago(data.now - old), plural(every.length, 'task', 'tasks') + ' · oldest waiting for ' + ago(data.now - old)) : '';
+    q.title = queueMode ? T('Par urgence : bloquées sur une question, décisions, conversations à répondre, à relire, propositions ; à rang égal, la plus ancienne d’abord.  j / k : tâche suivante / précédente · Entrée : ouvrir · v : Vu', 'By urgency: blocked on a question, decisions, conversations to answer, to review, suggestions; same rank, oldest first.  j / k: next / previous task · Enter: open · v: Seen') : ''; }
   bar.querySelector('.mfshown').textContent = kinds.length ? T(tiles.length + ' sur ' + every.length + ' affichées', tiles.length + ' of ' + every.length + ' shown') : '';
   const box = main.querySelector('.mgrid'), next = [], openKeys = winOpenKeys([...winOpen.values()], Date.now());
   const act = document.activeElement, typing = act && act.classList && act.classList.contains('mrtext') ? { key: act.dataset.key, a: act.selectionStart, b: act.selectionEnd } : null;
@@ -6580,6 +6633,7 @@ function renderMosaic(force) {
     if (!c || c.sig !== sig) { c = { sig, node: mosaicTile(t) }; mosaicNodes.set(t.key, c); }
     c.node.querySelector('.mwhen').textContent = mosaicWhen(t, data.now);
     c.node.classList.toggle('open', t.kind !== 'chat' && openKeys.has(t.key));
+    c.node.classList.toggle('cur', queueMode && t.key === queueCur);
     next.push(c.node); mosaicBad.delete(t.key);
    } catch (e) { mosaicNodes.delete(t.key); next.push(mosaicBroken(t, e)); }   // refaite au tour suivant : l'erreur peut tenir à un état passager
   }
@@ -6589,6 +6643,7 @@ function renderMosaic(force) {
   for (const k of [...mosaicFull.keys()]) if (!all.some(t => t.key === k)) mosaicFull.delete(k);
   if (!next.length) next.push(el('div', 'mempty', every.length ? T('Rien dans ce filtre.', 'Nothing in this filter.') : T('Rien ne t’attend.', 'Nothing is waiting for you.')));
   placeTiles(box, next);
+  if (queueMode && was && queueCur !== was) queueShow();   // la tâche dépliée est partie : la suivante se montre
   if (typing) { const ta = mosaicArea(typing.key); if (ta && ta !== document.activeElement) refocus(ta, [typing.a, typing.b]); }
   for (const k of [...mosaicReplying]) if (!all.some(t => t.key === k)) mosaicReplying.delete(k);   // session repartie : sa zone se referme
 }
@@ -8311,7 +8366,7 @@ function routeParse(search) {
   const p = new URLSearchParams(search), v = p.get('view');
   if (v === 'review' && p.get('dir')) return /^[1-9]\d{0,8}$/.test(p.get('pr') || '') ? { view: v, dir: p.get('dir'), pr: Number(p.get('pr')) } : { view: v, dir: p.get('dir') };
   if (v === 'config') return { view: v, tab: ['folders', 'claude'].includes(p.get('tab')) ? p.get('tab') : 'file' };
-  if (v && ['board', 'launcher', 'deploys', 'envs', 'worktrees', 'hosts', 'chats', 'points', 'notion', 'new', 'bc', 'find', 'mosaic', 'sessions', 'memory'].includes(v)) return v === 'find' ? { view: v, q: p.get('q') || '' } : { view: v };
+  if (v && ['board', 'launcher', 'deploys', 'envs', 'worktrees', 'hosts', 'chats', 'points', 'notion', 'new', 'bc', 'find', 'mosaic', 'queue', 'sessions', 'memory'].includes(v)) return v === 'find' ? { view: v, q: p.get('q') || '' } : { view: v };
   return p.get('sel') ? { sel: p.get('sel') } : {};
 }
 // Que faire de l'historique pour aller à url, l'entrée courante étant st (history.state) et stack l'adresse de chaque
@@ -8340,7 +8395,7 @@ let navApplying = false, navReplace = false, navBacking = false, pendingRoute = 
 function routeNow() {
   if (reviewMode) return rvPr ? { view: 'review', dir: rvDir || '', pr: rvPr } : { view: 'review', dir: rvDir || '' };
   if (cfgMode) return { view: 'config', tab: cfgTab };
-  const v = mosaicMode ? 'mosaic' : launchMode ? 'launcher' : deployMode ? 'deploys' : envsMode ? 'envs' : wtMode ? 'worktrees' : histMode ? 'sessions' : memMode ? 'memory' : hostsMode ? 'hosts' : pointsMode ? 'points' : chatsMode ? 'chats' : notionMode ? 'notion' : boardMode ? 'board' : newMode ? 'new' : bcMode ? 'bc' : findMode ? 'find' : null;
+  const v = mosaicMode ? (queueMode ? 'queue' : 'mosaic') : launchMode ? 'launcher' : deployMode ? 'deploys' : envsMode ? 'envs' : wtMode ? 'worktrees' : histMode ? 'sessions' : memMode ? 'memory' : hostsMode ? 'hosts' : pointsMode ? 'points' : chatsMode ? 'chats' : notionMode ? 'notion' : boardMode ? 'board' : newMode ? 'new' : bcMode ? 'bc' : findMode ? 'find' : null;
   return v ? { view: v, q: v === 'find' ? findQ : '' } : { sel: selected || '' };
 }
 function syncRoute() {
@@ -8357,7 +8412,7 @@ function applyRoute(r) {
   navApplying = true;
   try {
     if (r.view === 'launcher') openLauncher(); else if (r.view === 'deploys') openDeploys(); else if (r.view === 'envs') openEnvs(); else if (r.view === 'worktrees') openWorktrees(); else if (r.view === 'sessions') openHist(); else if (r.view === 'memory') openMem(); else if (r.view === 'hosts') openHosts(); else if (r.view === 'points') openPoints(); else if (r.view === 'chats') openChats(); else if (r.view === 'notion') openNotion(); else if (r.view === 'board') openBoard();
-    else if (r.view === 'new') openNew(); else if (r.view === 'bc') openBc(); else if (r.view === 'mosaic') openMosaic(); else if (r.view === 'review') openReview(r.dir, undefined, false, r.pr); else if (r.view === 'config') openCfg(r.tab);
+    else if (r.view === 'new') openNew(); else if (r.view === 'bc') openBc(); else if (r.view === 'mosaic') openMosaic('grid'); else if (r.view === 'queue') openMosaic('queue'); else if (r.view === 'review') openReview(r.dir, undefined, false, r.pr); else if (r.view === 'config') openCfg(r.tab);
     else if (r.view === 'find') { $('q').value = r.q; renderList(); if (r.q) runFind(r.q); }
     else select(r.sel || null);
   } finally { navApplying = false; }
@@ -11481,15 +11536,15 @@ function renderDetail(force) {
   spinPhase();
   keepDraft();   // avant tout re-rendu : la zone de réponse peut être recréée (ou quittée)
   syncRoute();
-  $('newbtn').classList.toggle('on', newMode); $('bcbtn').classList.toggle('on', bcMode); $('boardbtn').classList.toggle('on', boardMode); $('mosbtn').classList.toggle('on', mosaicMode);
-  document.body.classList.toggle('mosaic', mosaicMode); winAnnounce();
+  $('newbtn').classList.toggle('on', newMode); $('bcbtn').classList.toggle('on', bcMode); $('boardbtn').classList.toggle('on', boardMode); $('mosbtn').classList.toggle('on', mosaicMode && !queueMode); $('queuebtn').classList.toggle('on', mosaicMode && queueMode);
+  document.body.classList.toggle('mosaic', mosaicMode); document.body.classList.toggle('queue', mosaicMode && queueMode); winAnnounce();
   $('launchbtn').classList.toggle('on', launchMode); $('deploybtn').classList.toggle('on', deployMode); $('envsbtn').classList.toggle('on', envsMode); $('wtbtn').classList.toggle('on', wtMode); $('histbtn').classList.toggle('on', histMode); $('membtn').classList.toggle('on', memMode); $('hostsbtn').classList.toggle('on', hostsMode); $('pointsbtn').classList.toggle('on', pointsMode); $('cfgbtn').classList.toggle('on', cfgMode);
   { const n = data ? pointsNow().total : 0; $('lb-pointsbtn').textContent = T('Points à traiter', 'Points to handle') + (n ? ' · ' + n : ''); } $('chatsbtn').classList.toggle('on', chatsMode); $('notionbtn').classList.toggle('on', notionMode);
   { const sig = [selected || '', newMode, bcMode, boardMode, launchMode, deployMode, envsMode, wtMode, histMode, memMode, hostsMode, pointsMode, cfgMode, chatsMode, notionMode, mosaicMode, reviewMode].join('|');   // une session ou un écran vient de s'ouvrir : la colonne dépliée par-dessus se replie
     if (railPeek && railSig !== null && sig !== railSig) setPeek(false); railSig = sig; }
   $('morebtn').classList.toggle('on', bcMode || deployMode || envsMode || wtMode || histMode || memMode || hostsMode || pointsMode || cfgMode);   // un écran du menu est ouvert : « ⋯ » le dit
   document.body.classList.toggle('finding', findMode);
-  const mt = reviewMode ? T('Relecture du diff', 'Diff review') : mosaicMode ? T('Mosaïque', 'Mosaic') : launchMode ? T('Lanceur', 'Launcher') : deployMode ? T('Déploiements', 'Deployments') : envsMode ? T('Environnements de test', 'Test environments') : wtMode ? T('Worktrees', 'Worktrees') : histMode ? T('Toutes les sessions', 'All sessions') : memMode ? T('Mémoires', 'Memories') : hostsMode ? T('Postes', 'Machines') : pointsMode ? T('Points à traiter', 'Points to handle') : cfgMode ? T('Configuration du poste', 'Configuration of this machine') : chatsMode ? T('Conversations Teams', 'Teams conversations') : notionMode ? T('Tâches Notion', 'Notion tasks') : boardMode ? T('Tableau par projet', 'Board by project') : newMode ? T('Nouvelle session', 'New session') : bcMode ? T('Message à plusieurs sessions', 'Message to several sessions') : findMode ? T('Recherche dans les conversations', 'Search in conversations') : null;
+  const mt = reviewMode ? T('Relecture du diff', 'Diff review') : mosaicMode ? (queueMode ? T('File', 'Queue') : T('Mosaïque', 'Mosaic')) : launchMode ? T('Lanceur', 'Launcher') : deployMode ? T('Déploiements', 'Deployments') : envsMode ? T('Environnements de test', 'Test environments') : wtMode ? T('Worktrees', 'Worktrees') : histMode ? T('Toutes les sessions', 'All sessions') : memMode ? T('Mémoires', 'Memories') : hostsMode ? T('Postes', 'Machines') : pointsMode ? T('Points à traiter', 'Points to handle') : cfgMode ? T('Configuration du poste', 'Configuration of this machine') : chatsMode ? T('Conversations Teams', 'Teams conversations') : notionMode ? T('Tâches Notion', 'Notion tasks') : boardMode ? T('Tableau par projet', 'Board by project') : newMode ? T('Nouvelle session', 'New session') : bcMode ? T('Message à plusieurs sessions', 'Message to several sessions') : findMode ? T('Recherche dans les conversations', 'Search in conversations') : null;
   if (mt) setMobileTitle(mt); else { const cur = selected && byKey(selected); cur ? setMobileTitle(label(cur), cur.look || cur.state) : setMobileTitle(T('Vue d’ensemble', 'Overview')); }
   if (launchMode) { if (detailKey !== '__launch__' || force) renderLauncher(); return; }   // rafraîchie par son propre minuteur (10 s)
   if (deployMode) { if (detailKey !== '__deploys__' || force) renderDeploys(); return; }   // redessinée à chaque relevé lu (30 s)
@@ -14552,6 +14607,7 @@ document.addEventListener('keydown', e => {
   if (!inSearch && dialogPadKey(e)) return;   // menu ouvert dans le terminal : flèches, Entrée, Espace, ⌫ pour lui
   if (e.key === 'Escape' && railPeek && !$('q').value) { setPeek(false); $('q').blur(); return; }
   if (e.key === 'Escape') { if ($('q').value) { $('q').value = ''; renderList(); scheduleFind(); } else if (inSearch) $('q').blur(); else if (dialogEsc()) e.preventDefault(); else if (selected) leaveDetail(); else if (reviewMode) rvEsc(); else if (mosaicMode) closeMosaic(); else setPane(false); return; }
+  if (!inSearch && mosaicMode && queueMode && !selected && queueKey(e)) return;   // la file : j / k, ↓ / ↑, Entrée, v
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1); return; }
   if (e.key === 'Enter') { let it = selected && flat.includes(selected) && byKey(selected); if (!it && inSearch && flat.length) { select(flat[0], true); it = byKey(flat[0]); } if (it) primary(it); return; }
   if (inSearch) return;
@@ -14574,7 +14630,8 @@ document.addEventListener('keydown', e => {
   else if (e.key === '+') { e.preventDefault(); newMode ? closeNew() : openNew(); }
   else if (e.key === 'd') { const it = selected && byKey(selected); if (it && !it.headless) { e.preventDefault(); openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags, machine: it.machine || '' }); } }
   else if (e.key === 't') { boardMode ? closeBoard() : openBoard(); }
-  else if (e.key === 'g') { mosaicMode ? closeMosaic() : openMosaic(); }
+  else if (e.key === 'g') { mosaicMode && !queueMode ? closeMosaic() : openMosaic('grid'); }
+  else if (e.key === 'u') { mosaicMode && queueMode ? closeMosaic() : openMosaic('queue'); }
   else if (e.key === 'l') { launchMode ? closeLauncher() : openLauncher(); }
   else if (e.key === 'y') { deployMode ? closeDeploys() : openDeploys(); }
   else if (e.key === 'q') { if (!promptsOff()) { e.preventDefault(); void openPrompts(); } }
@@ -14626,7 +14683,8 @@ function palEntries() {
   }
   view('＋', T('Nouvelle session', 'New session'), '+', () => openNew(), 'new nouvelle lancer start');
   view('▦', T('Tableau par projet', 'Board by project'), 't', () => openBoard(), 'board tableau kanban');
-  view('⊞', T('Mosaïque', 'Mosaic'), 'g', () => openMosaic(), 'mosaic mosaique tuiles tiles');
+  view('⊞', T('Mosaïque', 'Mosaic'), 'g', () => openMosaic('grid'), 'mosaic mosaique tuiles tiles');
+  view('☰', T('File', 'Queue'), 'u', () => openMosaic('queue'), 'file queue urgence urgent taches tasks todo');
   view('🌿', T('Worktrees du poste', 'Worktrees on this machine'), 'w', () => openWorktrees(), 'worktrees git');
   view('📚', T('Toutes les sessions', 'All sessions'), 'a', () => openHist(), T('historique tableau fermées anciennes', 'history table closed old'));
   view('🧠', T('Mémoires', 'Memories'), 'e', () => openMem(), T('memoire memory memories souvenirs retenu MEMORY.md postes en cours', 'memory memories remembered MEMORY.md machines in flight'));
@@ -14725,7 +14783,8 @@ C('cfgcheck').onclick = () => { void cfgSend('check'); }; C('cfgsave').onclick =
 C('cfgtext').addEventListener('input', cfgDirtyShow);
 $('bcbtn').onclick = () => bcMode ? closeBc() : openBc();
 $('boardbtn').onclick = () => boardMode ? closeBoard() : openBoard();
-$('mosbtn').onclick = e => { const a = mosbtnAction(mosaicMode, e.shiftKey, window.name === MOSAIC_WIN, NARROW.matches); a === 'close' ? closeMosaic() : a === 'popup' ? mosaicPopup() : openMosaic(); };
+$('mosbtn').onclick = e => { const a = mosbtnAction(mosaicMode && !queueMode, e.shiftKey, window.name === MOSAIC_WIN, NARROW.matches); a === 'close' ? closeMosaic() : a === 'popup' ? mosaicPopup() : openMosaic('grid'); };
+$('queuebtn').onclick = () => { mosaicMode && queueMode ? closeMosaic() : openMosaic('queue'); };
 $('launchbtn').onclick = () => launchMode ? closeLauncher() : openLauncher();
 $('deploybtn').onclick = () => deployMode ? closeDeploys() : openDeploys();
 $('envsbtn').onclick = () => envsMode ? closeEnvs() : openEnvs();
