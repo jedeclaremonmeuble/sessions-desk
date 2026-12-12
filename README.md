@@ -161,7 +161,8 @@ longer explanations.
   and a dialog option take it out of the mosaic at the click, while the request is made; if it is refused, the tile
   comes back and the bar says why, and it comes back with the next question when the dialog has one.
 - **Queue** — the mosaic as a to-do queue (`☰`, key `u`, address `?view=queue`): one column, sorted by urgency —
-  sessions blocked on a question, then decisions (sessions and launcher requests), then Teams conversations to
+  messages handed to the Teams watcher that leave by themselves unless held (with the time left, "Hold" and "Send
+  now"; also a kind of the mosaic), then sessions blocked on a question, then decisions (sessions and launcher requests), then Teams conversations to
   answer, then what is to review, then suggestions; same rank, longest wait first. The top task is unfolded, with
   the same gestures as a tile (dialog, Reply, Seen); the others are folded on their header and the end of their
   text, and a click unfolds one. Answering or "Seen" takes the task out and the next one unfolds in place. `j` / `k`
