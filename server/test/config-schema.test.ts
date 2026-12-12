@@ -54,6 +54,15 @@ group('validate', () => {
     expect(lines({ modules: { launcher: { host: 'un poste' } } })[0]).toMatch(/^modules\.launcher\.host : forme refusée/);
     expect(lines({ tagger: { worktrees: ['(' ] } })[0]).toMatch(/^tagger\.worktrees\[0\] : expression régulière invalide/);
   });
+  it('automate « prompt » : `monthDays`, jours du mois de 1 à 31', () => {
+    const auto = (monthDays: unknown) => ({ modules: { automations: [{ id: 'mensuel', label: 'Mensuel', history: 'C:\\m\\h.jsonl', runs: 'C:\\m\\runs',
+      run: { promptFile: 'C:\\m\\p.md', cwd: 'C:\\depot', at: ['09:00'], days: [1], monthDays } }] } });
+    expect(lines(auto([1, 2, 3, 4, 5, 6, 7]))).toEqual([]);
+    expect(lines(auto([31]))).toEqual([]);
+    expect(lines(auto([0]))).toEqual(['modules.automations[0].run.monthDays[0] : 1 au moins (0)']);
+    expect(lines(auto([32]))).toEqual(['modules.automations[0].run.monthDays[0] : 31 au plus (32)']);
+    expect(lines(auto([1.5]))).toHaveLength(1);
+  });
   it('suit les références ($defs)', () => {
     expect(lines({ tagger: { tools: [{ v: 'x' }] } })).toEqual(['tagger.tools[0] : clé « re » obligatoire']);
     expect(lines({ newSession: { folders: [3] } })).toEqual(['newSession.folders[0] : attendu : un texte, trouvé : un entier']);

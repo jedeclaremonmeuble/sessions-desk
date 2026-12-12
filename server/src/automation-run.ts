@@ -1,6 +1,6 @@
 // AUTOMATE « PROMPT » — un automate du module « automations » déclaré avec `run` (modules.ts, AutomationRun) n'a ni
 // script ni tâche planifiée : c'est un fichier de prompt, que le serveur principal joue lui-même en `claude -p` aux
-// heures déclarées (`at`, `days`), ou à la demande (ordre « run » de la page). Le code ne connaît aucun prompt.
+// heures déclarées (`at`, `days`, `monthDays`), ou à la demande (ordre « run » de la page). Le code ne connaît aucun prompt.
 //
 // UNE PASSE. Dossier `runs/<AAAAMMJJ-HHMMSS>` ; `claude -p --output-format json --add-dir <dossier> [--model …]
 // [options du réglage]` dans `cwd`, le prompt sur l'entrée standard : le texte du fichier, le compte rendu de la passe
@@ -48,9 +48,12 @@ const DAY = 24 * 3600e3;
 /** Jour de la semaine d'une date locale, 1 = lundi … 7 = dimanche. */
 const weekday = (d: Date): number => d.getDay() || 7;
 
-/** Créneaux (ms) du jour local de `day` : ses heures `at`, si ce jour est permis. */
+/** Créneaux (ms) du jour local de `day` : ses heures `at`, si ce jour est permis — par `days` (jour de la semaine) ET
+ *  par `monthDays` (jour du mois) quand les deux sont donnés : 1..7 et [1], le premier lundi du mois. Un jour absent du
+ *  mois (31 en avril) ne donne rien ce mois-là. */
 function slotsOf(run: AutomationRun, day: Date): number[] {
   if (run.days.length && !run.days.includes(weekday(day))) return [];
+  if (run.monthDays.length && !run.monthDays.includes(day.getDate())) return [];
   return run.at.map((m) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(m / 60), m % 60).getTime());
 }
 /** Le dernier créneau à jouer : passé, postérieur à `lastAt` (dernière passe connue) et vieux de moins de
@@ -60,9 +63,11 @@ export function dueSlot(run: AutomationRun, lastAt: number, now: number): number
   for (const back of [1, 0]) for (const s of slotsOf(run, new Date(now - back * DAY))) if (s <= now && (best === null || s > best)) best = s;
   return best !== null && best > lastAt && now - best <= CATCHUP_MS ? best : null;
 }
-/** Le prochain créneau après `now`, sur 8 jours ; null sans heure déclarée. Pure. */
+/** Le prochain créneau après `now` : cherché sur 8 jours, sur trois ans avec `monthDays` (un 31 qui tombe un lundi
+ *  peut se faire attendre plus d'un an) ; null sans heure déclarée ou sans créneau dans ce délai. Pure. */
 export function nextSlot(run: AutomationRun, now: number): number | null {
-  for (let i = 0; i <= 8; i++) {
+  const horizon = run.monthDays.length ? 3 * 366 : 8;
+  for (let i = 0; i <= horizon; i++) {
     const s = slotsOf(run, new Date(now + i * DAY)).filter((x) => x > now);
     if (s.length) return Math.min(...s);
   }

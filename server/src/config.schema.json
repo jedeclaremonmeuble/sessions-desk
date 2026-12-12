@@ -1362,6 +1362,16 @@
                     },
                     "maxItems": 7
                   },
+                  "monthDays": {
+                    "type": "array",
+                    "description": "Days of the month, 1 to 31. None: every day. With `days`, a pass must match both: [1, 2, 3, 4, 5, 6, 7] with `days` [1] is the first Monday of the month. A day the month lacks (31 in April) gives no pass that month.",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 31
+                    },
+                    "maxItems": 31
+                  },
                   "model": {
                     "type": "string",
                     "description": "Model of the session; the machine's default when absent.",

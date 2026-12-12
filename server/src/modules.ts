@@ -119,6 +119,8 @@
 //   planifiée ni script — { "promptFile": "C:\\outils\\couts.md", "cwd": "C:\\depot", "at": ["08:30"], "days": [1, 4],
 //   "model": "sonnet", "args": ["--allowedTools", "Read,Grep"], "timeoutMinutes": 30 }. `at` : heures locales des
 //   passes (aucune : seulement « Lancer maintenant ») ; `days` : 1 = lundi … 7 = dimanche (aucun : tous les jours) ;
+//   `monthDays` : jours du mois, 1 à 31 (aucun : tous) — avec `days`, un créneau satisfait les deux (1..7 et [1] : le
+//   premier lundi du mois) ; un jour absent du mois (31 en avril) ne donne aucune passe ce mois-là ;
 //   `args` : options passées telles quelles à `claude -p` (outils permis, mode de permission). Demande `runs`.
 //
 // - deployments : `{ "file": … }` — relevé de déploiement d'une application, tenu par un collecteur du poste
@@ -268,6 +270,7 @@ export interface AutomationRun {
   promptFile: string; cwd: string;
   at: number[];                 // minutes du jour (heure locale), triées ; vide : seulement à la demande
   days: number[];               // 1 = lundi … 7 = dimanche ; vide : tous les jours
+  monthDays: number[];          // jours du mois, 1 à 31, triés ; vide : tous ; avec `days`, les deux à la fois
   model: string;                // '' : celui du poste
   args: string[];               // options de `claude -p`, telles quelles
   timeoutMinutes: number;
@@ -348,7 +351,7 @@ function orderSession(v: unknown, env: PathEnv): { cwd: string; prompt: string }
   return cwd && prompt && prompt.length <= 4000 ? { cwd, prompt } : null;
 }
 /** `run` d'un automate : un fichier de prompt et un dossier en chemins absolus, sinon null (l'automate reste lu, sans
- *  être lancé). Une heure mal écrite ou un jour hors 1-7 sont ignorés ; 12 heures par jour, 40 options au plus. */
+ *  être lancé). Une heure mal écrite, un jour hors 1-7 ou un jour du mois hors 1-31 sont ignorés ; 12 heures par jour, 40 options au plus. */
 export function parseRun(v: unknown, env: PathEnv): AutomationRun | null {
   const r = obj(v); if (!r) return null;
   const promptFile = absPath(r.promptFile, env); const cwd = absPath(r.cwd, env);
@@ -360,9 +363,12 @@ export function parseRun(v: unknown, env: PathEnv): AutomationRun | null {
   }
   const days = new Set<number>();
   if (Array.isArray(r.days)) for (const x of r.days) if (typeof x === 'number' && Number.isInteger(x) && x >= 1 && x <= 7) days.add(x);
+  const monthDays = new Set<number>();
+  if (Array.isArray(r.monthDays)) for (const x of r.monthDays) if (typeof x === 'number' && Number.isInteger(x) && x >= 1 && x <= 31) monthDays.add(x);
   const args = Array.isArray(r.args) && r.args.length <= 40 && r.args.every((a) => typeof a === 'string' && a.length > 0 && a.length <= 400 && !/[\r\n\0]/.test(a)) ? r.args as string[] : [];
   const t = typeof r.timeoutMinutes === 'number' && Number.isFinite(r.timeoutMinutes) ? Math.min(Math.max(Math.round(r.timeoutMinutes), 1), 240) : 30;
   return { promptFile, cwd, at: [...at].sort((a, b) => a - b), days: [...days].sort((a, b) => a - b),
+    monthDays: [...monthDays].sort((a, b) => a - b),
     model: typeof r.model === 'string' && /^[\w.[\]-]{1,60}$/.test(r.model.trim()) ? r.model.trim() : '', args, timeoutMinutes: t };
 }
 /** `health` d'un automate : une clé simple et au moins une valeur rangée (10 par liste, 40 caractères) ; sinon null. */

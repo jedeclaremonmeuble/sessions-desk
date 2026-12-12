@@ -795,9 +795,10 @@ signature.**
 - **An automation that is a prompt** (`run` in its setting, `parseRun` in `modules.ts`; `automation-run.ts`): no
   script and no scheduled task, the main server plays a prompt file with `claude -p`. `Automations.runTick` — called
   by the main loop after `watch.tick`, at most every 30 s, only when `Automations.runner` is set (main server, write
-  allowed, background tasks on) — asks `dueSlot` (pure: the latest slot of `at` / `days`, local time, later than the
-  last pass known and less than `CATCHUP_MS` old) and starts one pass, never while one runs (`PromptRunner.busy`, and
-  `running()` for a pass a former server started). `PromptRunner.start` makes the folder `runs/<date-time>`, builds
+  allowed, background tasks on) — asks `dueSlot` (pure: the latest slot of `at` / `days` / `monthDays` — both day
+  lists must match when both are given —, local time, later than the last pass known and less than `CATCHUP_MS` old)
+  and starts one pass, never while one runs (`PromptRunner.busy`, and `running()` for a pass a former server
+  started). `PromptRunner.start` makes the folder `runs/<date-time>`, builds
   the prompt (`runPrompt`, pure: the file, the previous report as data, the closing rule) and spawns `claude`
   without a shell (`runArgs`, pure: `--add-dir <folder>` is what makes `runningPasses` see it), detached from the
   loop. At the end `passLine` (pure) turns the output (`readClaudeOut`, `readVerdict`: the last `PASS <value> |

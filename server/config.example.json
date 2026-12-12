@@ -305,6 +305,32 @@
             "alert"
           ]
         }
+      },
+      {
+        "id": "monthly-review",
+        "label": "Monthly review",
+        "icon": "🗓️",
+        "history": "%LOCALAPPDATA%\\monthly-review\\history.jsonl",
+        "runs": "%LOCALAPPDATA%\\monthly-review\\runs",
+        "run": {
+          "promptFile": "C:\\path\\to\\monthly-review.md",
+          "cwd": "C:\\path\\to\\repo",
+          "at": [
+            "09:00"
+          ],
+          "days": [
+            1
+          ],
+          "monthDays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ]
+        }
       }
     ]
   },
