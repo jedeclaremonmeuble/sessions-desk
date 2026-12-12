@@ -15,7 +15,9 @@ const env = { home: 'C:\\Users\\moi', localAppData: 'C:\\Users\\moi\\AppData\\Lo
 const H = 3600e3;
 /** Heure LOCALE du poste : les créneaux se lisent à l'heure du poste, quel que soit son fuseau. */
 const L = (day: number, h: number, m = 0): number => new Date(2026, 10, day, h, m).getTime();   // novembre 2026 ; le 16 est un lundi
-const run = (o: Partial<AutomationRun> = {}): AutomationRun => ({ promptFile: join(dir, 'p.md'), cwd: dir, at: [8 * 60 + 30], days: [], model: '', args: [], timeoutMinutes: 30, ...o });
+/** Date locale quelconque : mois de 1 à 12. */
+const D = (y: number, mo: number, day: number, h: number, m = 0): number => new Date(y, mo - 1, day, h, m).getTime();
+const run = (o: Partial<AutomationRun> = {}): AutomationRun => ({ promptFile: join(dir, 'p.md'), cwd: dir, at: [8 * 60 + 30], days: [], monthDays: [], model: '', args: [], timeoutMinutes: 30, ...o });
 const health = { field: 'state', ok: ['stable'], warn: ['drift'], error: ['alert'] };
 const def = (o: Partial<AutomationDef> = {}): AutomationDef => ({ id: 'couts', label: 'Coûts', icon: '💶', history: join(dir, 'h.jsonl'), runs: join(dir, 'runs'), cli: '', python: 'python', everyMinutes: null, orders: [], health, run: run(), ...o });
 const out = (result: string, o: Record<string, unknown> = {}): string => JSON.stringify({ type: 'result', is_error: false, result, session_id: '0f8fad5b-d9cb-469f-a165-70867728950e', total_cost_usd: 1.2345, ...o });
@@ -23,17 +25,17 @@ const out = (result: string, o: Record<string, unknown> = {}): string => JSON.st
 describe('configuration', () => {
   test('`run` : chemins absolus, heures et jours lisibles, options bornées ; demande `runs`', () => {
     const list = parseAutomations([
-      { id: 'couts', label: 'Coûts', history: 'C:\\c\\h.jsonl', runs: 'C:\\c\\runs', run: { promptFile: '%LOCALAPPDATA%\\c\\p.md', cwd: 'C:\\depot', at: ['14:00', '8:30', '25:00', 'midi', '08:30'], days: [4, 1, 9, 1.5], model: 'sonnet', args: ['--allowedTools', 'Read,Grep'], timeoutMinutes: 500 },
+      { id: 'couts', label: 'Coûts', history: 'C:\\c\\h.jsonl', runs: 'C:\\c\\runs', run: { promptFile: '%LOCALAPPDATA%\\c\\p.md', cwd: 'C:\\depot', at: ['14:00', '8:30', '25:00', 'midi', '08:30'], days: [4, 1, 9, 1.5], monthDays: [15, 1, 0, 32, 1, 2.5, '3'], model: 'sonnet', args: ['--allowedTools', 'Read,Grep'], timeoutMinutes: 500 },
         orders: [{ id: 'run', label: 'Pris', session: { cwd: 'C:\\x', prompt: 'p' } }] },
       { id: 'sans-runs', label: 'Sans dossier', history: 'C:\\c\\h.jsonl', run: { promptFile: 'C:\\p.md', cwd: 'C:\\d' } },
       { id: 'relatif', label: 'Relatif', history: 'C:\\c\\h.jsonl', runs: 'C:\\c\\runs', run: { promptFile: 'p.md', cwd: 'C:\\d' } },
       { id: 'defauts', label: 'Défauts', history: 'C:\\c\\h.jsonl', runs: 'C:\\c\\runs', run: { promptFile: 'C:\\p.md', cwd: 'C:\\d', model: 'a b', args: ['x\ny'] } },
     ], env);
-    expect(list[0]!.run).toEqual({ promptFile: 'C:\\Users\\moi\\AppData\\Local\\c\\p.md', cwd: 'C:\\depot', at: [510, 840], days: [1, 4], model: 'sonnet', args: ['--allowedTools', 'Read,Grep'], timeoutMinutes: 240 });
+    expect(list[0]!.run).toEqual({ promptFile: 'C:\\Users\\moi\\AppData\\Local\\c\\p.md', cwd: 'C:\\depot', at: [510, 840], days: [1, 4], monthDays: [1, 15], model: 'sonnet', args: ['--allowedTools', 'Read,Grep'], timeoutMinutes: 240 });
     expect(list[0]!.orders).toEqual([]);                       // « run » est l'ordre du prompt lui-même
     expect(list[1]!.run).toBeNull();
     expect(list[2]!.run).toBeNull();
-    expect(list[3]!.run).toMatchObject({ at: [], days: [], model: '', args: [], timeoutMinutes: 30 });
+    expect(list[3]!.run).toMatchObject({ at: [], days: [], monthDays: [], model: '', args: [], timeoutMinutes: 30 });
   });
 });
 
@@ -57,6 +59,41 @@ describe('créneaux', () => {
     expect(nextSlot(r, L(16, 9))).toBe(L(19, 8, 30));          // jeudi
     expect(nextSlot(r, L(19, 9))).toBe(L(23, 8, 30));          // lundi suivant
     expect(nextSlot(run({ at: [] }), L(16, 9))).toBeNull();
+  });
+  test('jours du mois : une passe par mois, prochaine passe le mois suivant', () => {
+    const r = run({ monthDays: [1] });
+    expect(dueSlot(r, 0, L(1, 9))).toBe(L(1, 8, 30));
+    expect(dueSlot(r, 0, L(2, 9))).toBeNull();
+    expect(dueSlot(r, L(1, 8, 31), L(1, 12))).toBeNull();                          // déjà jouée
+    expect(nextSlot(r, L(1, 9))).toBe(D(2026, 12, 1, 8, 30));
+    expect(nextSlot(run({ monthDays: [1, 15] }), L(1, 9))).toBe(L(15, 8, 30));
+  });
+  test('jours du mois : un jour absent du mois ne donne aucun créneau ce mois-là', () => {
+    const r = run({ monthDays: [31] });
+    expect(nextSlot(r, L(1, 9))).toBe(D(2026, 12, 31, 8, 30));                    // pas de 31 novembre
+    expect(nextSlot(r, D(2027, 1, 31, 9))).toBe(D(2027, 3, 31, 8, 30));           // ni de 31 février
+    expect(dueSlot(r, 0, L(30, 9))).toBeNull();
+    expect(dueSlot(r, 0, D(2026, 12, 1, 1))).toBeNull();
+    expect(nextSlot(run({ monthDays: [29, 30, 31] }), D(2027, 2, 1, 9))).toBe(D(2027, 3, 29, 8, 30));
+    expect(nextSlot(run({ monthDays: [29] }), D(2028, 2, 1, 9))).toBe(D(2028, 2, 29, 8, 30));   // année bissextile
+  });
+  test('jours du mois ET de la semaine : les deux à la fois (1..7 et lundi : le premier lundi du mois)', () => {
+    const r = run({ days: [1], monthDays: [1, 2, 3, 4, 5, 6, 7] });
+    expect(nextSlot(r, L(1, 9))).toBe(L(2, 8, 30));                               // le 1er novembre 2026 est un dimanche
+    expect(dueSlot(r, 0, L(2, 9))).toBe(L(2, 8, 30));
+    expect(dueSlot(r, 0, L(3, 9))).toBeNull();                                     // mardi
+    expect(dueSlot(r, 0, L(9, 9))).toBeNull();                                     // lundi, mais le 9
+    expect(nextSlot(r, L(2, 9))).toBe(D(2026, 12, 7, 8, 30));
+    const loin = run({ days: [1], monthDays: [31] });                              // un 31 qui tombe un lundi
+    expect(nextSlot(loin, L(1, 9))).toBe(D(2027, 5, 31, 8, 30));
+    expect(nextSlot(loin, D(2027, 6, 1, 9))).toBe(D(2028, 1, 31, 8, 30));
+  });
+  test('jours du mois : le rattrapage de CATCHUP_MS reste le même, y compris sur le créneau de la veille', () => {
+    const r = run({ at: [23 * 60 + 30], monthDays: [1] });
+    expect(dueSlot(r, 0, L(2, 1))).toBe(L(1, 23, 30));
+    expect(dueSlot(r, 0, L(1, 23, 30) + CATCHUP_MS)).toBe(L(1, 23, 30));
+    expect(dueSlot(r, 0, L(1, 23, 30) + CATCHUP_MS + 60000)).toBeNull();
+    expect(dueSlot(r, 0, L(30, 23, 45))).toBeNull();                     // le 30 : aucun créneau
   });
   test('nom du dossier d\'une passe', () => {
     expect(runName(new Date(2026, 10, 6, 8, 5, 9).getTime())).toBe('20261106-080509');

@@ -2285,6 +2285,11 @@ requests, whatever a session can read and report on.
   `cwd` is the folder the session runs in. `at` are local times and `days` the days of the week (1 is Monday; none
   means every day). With no `at`, the pass only runs when you press **Run now** in the page, which every such
   automation offers.
+- `monthDays` are days of the month, 1 to 31 (none means every day): `"monthDays": [1]` runs once a month, on the
+  1st. A day the month does not have gives no pass that month — `[31]` skips April, June, September, November and
+  February; write `[28]` or `[1]` for a pass every month. Given with `days`, a pass must match both lists: `"days":
+  [1], "monthDays": [1, 2, 3, 4, 5, 6, 7]` is the first Monday of the month. The page shows the date of the next
+  pass.
 - A machine that was off at the time catches the pass up when it is back, for six hours; after that the slot is
   skipped. One pass runs at a time. Only the main server of a machine runs them.
 - A pass outlives the server that started it: when the server restarts — every deployment restarts it — the pass

@@ -290,7 +290,7 @@ describe('fichiers et ordres (module complet)', () => {
   test('geste proposé : ouvre une session dans le dossier de l\'automate, sur son prompt ; sinon 404', async () => {
     const h3 = join(root, 'gestes.jsonl'); const t = now - 5 * 60000;
     writeFileSync(h3, line(t, { proposals: [{ title: 'Baisser le volume', why: 'au-dessus du forfait', gain: '~40 €/mois', prompt: 'Fais le geste A' }, { title: 'sans prompt' }] }) + '\n');
-    const r = { promptFile: 'p.md', cwd: 'C:\\depot', at: [], days: [], model: '', args: [], timeoutMinutes: 30 };
+    const r = { promptFile: 'p.md', cwd: 'C:\\depot', at: [], days: [], monthDays: [], model: '', args: [], timeoutMinutes: 30 };
     const m = fake([def({ id: 'g', label: 'Coûts', history: h3, runs: '', run: r })]);
     expect(m.details('g', iso(t)).body).toMatchObject({ proposals: [{ title: 'Baisser le volume', why: 'au-dessus du forfait', gain: '~40 €/mois' }] });
     expect(JSON.stringify(m.details('g', iso(t)).body)).not.toContain('Fais le geste A');
