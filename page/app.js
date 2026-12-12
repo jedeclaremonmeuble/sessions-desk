@@ -800,6 +800,102 @@ function planChip(p, now) {
   return { b: '∑', text: T('marge ' + Math.round(p.margin) + ' %/j', 'room ' + Math.round(p.margin) + '%/d'), level: '',
     tip: (p.rate > 0 ? T('À ce rythme, aucune coupure d\'ici ' + atFr(p.until) + '. ', 'At this pace, no cut before ' + atFr(p.until) + '. ') : T('Aucun compte en usage relevé : pas de rythme. ', 'No account in use measured: no pace. ')) + tip };
 }
+// ── Conseil de modèle : quel modèle pour quelle tâche, d'après ce qui reste à dépenser ──
+// La MARGE d'une limite est ce qui lui reste, divisé par les jours jusqu'à sa remise, rapporté au rythme régulier
+// (100 % en 7 jours) : 1 = on peut dépenser au rythme régulier jusqu'à la remise, 2 = deux fois plus vite. Elle monte
+// quand la remise approche avec du quota restant (il serait perdu), elle tombe quand on a consommé trop vite. Moins
+// d'une demi-journée avant la remise compte pour une demi-journée. Relevé absent ou d'avant la remise : null. PURE (testée).
+const ROOM_DAY = 100 / 7;
+function quotaRoom(pct, reset, now) {
+  if (typeof pct !== 'number' || !reset || reset <= now) return null;
+  return Math.max(0, 100 - pct) / Math.max(0.5, (reset - now) / DAY) / ROOM_DAY;
+}
+// La ZONE d'une marge : large (≥ 1,5), normale (≥ 0,8), tendue (≥ 0,4), fermée (en dessous, ou limite au seuil
+// d'alerte `alert`, 90 % par défaut). PURE (testée).
+function roomZone(r, pct, alert) {
+  if (r == null) return '';
+  return pct >= (alert || 90) || r < 0.4 ? 'closed' : r < 0.8 ? 'tight' : r < 1.5 ? 'normal' : 'wide';
+}
+// Les marges d'un relevé brut : celle de la semaine, puis celle de chaque limite propre à un modèle — jamais meilleure
+// que celle de la semaine, qui borne tous les modèles. `five` : fenêtre de 5 heures au seuil d'alerte. Relevé sans
+// semaine en cours : null. PURE (testée) : (relevé, maintenant, seuil d'alerte) → { week, models: [{ name, … }], five }.
+function accountRooms(q, now, alert) {
+  const wr = q && typeof q === 'object' ? quotaRoom(q.weeklyPct, q.weeklyResetsAt, now) : null;
+  if (wr == null) return null;
+  const week = { name: '', r: wr, pct: q.weeklyPct, zone: roomZone(wr, q.weeklyPct, alert) };
+  const models = (q.limits || []).filter(l => l && l.model && typeof l.pct === 'number').map(l => {
+    const r = Math.min(wr, quotaRoom(l.pct, l.resetsAt && l.resetsAt > now ? l.resetsAt : q.weeklyResetsAt, now)), pct = Math.max(l.pct, q.weeklyPct);
+    return { name: String(l.model), r, pct, zone: roomZone(r, pct, alert) };
+  });
+  return { week, models, five: typeof q.fiveHourPct === 'number' && q.fiveHourPct >= (alert || 90) && !(q.fiveHourResetsAt && q.fiveHourResetsAt <= now) };
+}
+// Les marges du poste : celles du compte connecté (comme hostPct) ; plusieurs comptes : le plus contraint. PURE (testée).
+function hostRooms(qs, now, alert) {
+  const all = (qs || []).filter(q => q && typeof q === 'object'), act = all.some(q => q.active) ? all.filter(q => q.active) : all;
+  return act.map(q => accountRooms(q, now, alert)).filter(Boolean).sort((a, b) => a.week.r - b.week.r)[0] || null;
+}
+// L'ÉCHELLE des modèles : ceux que le formulaire propose (`ui.models`, `offer`), du moins cher au plus cher. PURE (testée).
+function modelLadder(models) {
+  return (models || []).filter(e => e && e.match && e.offer !== false).slice().sort((a, b) => a.cost - b.cost);
+}
+// LE CONSEIL. Trois classes de tâche, chacune avec un modèle souhaité et un plancher, comptés depuis le haut de
+// l'échelle : difficile (le plus cher, plancher un cran dessous), courante (un cran dessous), mécanique (deux crans).
+// La zone du modèle souhaité décide : large → un cran au-dessus si ce modèle-là est large aussi ; normale → le
+// souhaité ; tendue → le plancher, sauf la tâche difficile qui garde le sien ; fermée → le premier modèle du dessous
+// encore ouvert. Fenêtre de 5 heures au seuil : un cran en dessous. PURE (testée) : (classe, marges de accountRooms,
+// échelle) → { match, label, why, zone, r, limit } ; `match` null : aucun modèle ouvert sur ce compte ; sans marges : null.
+function modelAdvice(cls, rooms, ladder) {
+  const n = (ladder || []).length;
+  if (!n || !rooms) return null;
+  const k = cls === 'hard' ? 0 : cls === 'usual' ? 1 : 2, want = Math.max(0, n - 1 - k), floor = Math.max(0, want - 1);
+  const at = i => { const e = ladder[i], m = String(e.match).toLowerCase(), lab = String(e.label || '').toLowerCase();
+    return rooms.models.find(x => { const s = x.name.toLowerCase(); return s.includes(m) || (!!lab && s === lab); }) || rooms.week; };
+  const w = at(want); let i = want, why = 'want';
+  if (w.zone === 'closed') why = 'closed';
+  else if (w.zone === 'wide') { if (want + 1 < n && at(want + 1).zone === 'wide') { i = want + 1; why = 'wide'; } }
+  else if (w.zone === 'tight') { if (k === 0) why = 'kept'; else if (floor < want) { i = floor; why = 'tight'; } }
+  while (i >= 0 && at(i).zone === 'closed') i--;
+  if (i >= 0 && rooms.five && i > 0) { i--; why = 'five'; while (i >= 0 && at(i).zone === 'closed') i--; }
+  const e = i >= 0 ? ladder[i] : null;
+  return { match: e ? e.match : null, label: e ? e.label || e.match : '', why: e ? why : 'none', zone: w.zone, r: w.r, limit: w.name };
+}
+// LE POSTE où lancer une tâche de cette classe : celui dont le modèle souhaité a la plus grande marge (ce qu'il garde
+// à sa remise est perdu) ; un poste sans relevé ou sans modèle ouvert n'est jamais choisi ; à égalité, le premier de
+// la liste, donc ce poste-ci. PURE (testée) : (classe, [{ host, rooms }], échelle) → { host, advice } ou null.
+function adviceHost(cls, rows, ladder) {
+  let best = null;
+  for (const row of rows || []) {
+    const a = row ? modelAdvice(cls, row.rooms, ladder) : null;
+    if (a && a.match && (best === null || a.r > best.advice.r)) best = { host: row.host || '', advice: a };
+  }
+  return best;
+}
+const ZONE_FR = { wide: ['large', 'wide'], normal: ['normale', 'normal'], tight: ['tendue', 'tight'], closed: ['fermée', 'closed'] };
+const roomTimes = r => '×' + (Math.round(r * 10) / 10).toLocaleString(LOCALE);
+// Le conseil en une phrase : le modèle, la marge qui l'a décidé, puis ce que la règle en a tiré. PURE (testée).
+function adviceText(a) {
+  const z = ZONE_FR[a.zone] || ['', ''], lim = a.limit ? T('marge ' + a.limit + ' ', a.limit + ' room ') : T('marge de la semaine ', 'weekly room ');
+  const room = lim + T(z[0], z[1]) + ' (' + roomTimes(a.r) + T(' le rythme régulier)', ' the steady pace)');
+  const why = { want: T('le modèle souhaité pour cette tâche', 'the model wanted for this task'),
+    wide: T('un cran au-dessus : ce qui reste serait perdu à la remise', 'one step up: what is left would be lost at the reset'),
+    kept: T('gardé pour une tâche difficile, à réserver à celles-là', 'kept for a hard task, to be saved for those'),
+    tight: T('le modèle plancher de cette tâche', 'the floor model for this task'),
+    closed: T('le modèle souhaité est fermé : celui du dessous', 'the wanted model is closed: the one below'),
+    five: T('un cran en dessous : fenêtre de 5 heures presque pleine', 'one step down: 5-hour window almost full'),
+    none: T('aucun modèle ouvert sur ce compte : lance sur un autre poste, ou attends la remise', 'no model open on this account: launch on another machine, or wait for the reset') }[a.why] || '';
+  return (a.match ? a.label + ' — ' : '') + room + ' : ' + why;
+}
+// Les marges d'un compte en pastilles : une par limite propre à un modèle, sinon celle de la semaine. La marge
+// normale reste en texte simple ; large, tendue et fermée se colorent. PURE (testée) : marges → [{ text, level, tip }].
+function roomChips(rooms) {
+  if (!rooms) return [];
+  return (rooms.models.length ? rooms.models : [rooms.week]).map(x => {
+    const z = ZONE_FR[x.zone] || ['', ''];
+    return { text: T('marge ' + (x.name ? x.name + ' ' : '') + z[0], (x.name ? x.name + ' ' : '') + 'room ' + z[1]), level: x.zone === 'closed' ? 'ko' : x.zone === 'tight' ? 'pending' : x.zone === 'wide' ? 'ok' : '',
+      tip: T('Ce qui reste, divisé par les jours jusqu’à la remise : ' + roomTimes(x.r) + ' le rythme régulier (100 % en 7 jours). Large à partir de ×1,5 : à dépenser, ce qui reste est perdu à la remise. Tendue sous ×0,8 : à garder pour les tâches difficiles. Fermée sous ×0,4, ou au seuil d’alerte.',
+        'What is left, divided by the days to the reset: ' + roomTimes(x.r) + ' the steady pace (100% in 7 days). Wide from ×1.5: spend it, what is left is lost at the reset. Tight under ×0.8: keep it for hard tasks. Closed under ×0.4, or at the alert threshold.') };
+  });
+}
 function quotaBar(v) {
   const b = el('div', 'qbar ' + v.level); const f = el('i'); f.style.width = Math.min(100, v.pct || 0) + '%'; b.append(f);
   if (v.elapsed != null) { const m = el('u'); m.style.left = v.elapsed + '%'; m.title = T(Math.round(v.elapsed) + ' % de la semaine écoulée', Math.round(v.elapsed) + '% of the week elapsed'); b.append(m); }
@@ -1894,6 +1990,7 @@ function hostRows(qs, sm, vit, ver, here, mine) {
     if (!v.ok) { parts.push({ text: T('quota pas encore mesuré', 'quota not measured yet'), level: 'pending', tip: v.status || '' }); continue; }
     parts.push({ text: Math.round(v.pct) + T(' % semaine', '% week'), level: v.expired ? 'draft' : tag(v.level), tip: v.expired ? T('Relevé d’avant la remise du quota', 'Reading from before the quota reset') : T('Quota hebdomadaire du compte connecté sur ce poste', 'Weekly quota of the account signed in on that machine') });
     for (const m of v.models || []) parts.push({ text: Math.round(m.pct) + ' % ' + m.name, level: tag(m.level), tip: T('Quota hebdomadaire propre au modèle ', 'Weekly quota of the model ') + m.name });
+    for (const z of v.zones || []) parts.push(z);
     if (v.fiveHour) parts.push({ text: Math.round(v.fiveHour.pct) + T(' % sur 5 h', '% over 5 h'), level: tag(v.fiveHour.pct >= 90 ? 'waiting' : v.fiveHour.pct >= 75 ? 'ask' : ''), tip: T('Fenêtre de 5 heures', '5-hour window') });
     if (v.resetIn) parts.push({ text: '↻ ' + v.resetIn, level: v.fullAt ? 'pending' : '', tip: v.fullAt ? T('Quota plein avant la remise', 'Quota full before the reset') : T('Remise du quota', 'Quota reset') });
     if (v.stale && !v.expired) parts.push({ text: T('relevé ancien', 'old reading'), level: 'draft', tip: T('Relevé de plus de 30 minutes, ou dernière tentative en échec', 'Reading older than 30 minutes, or last attempt failed') });
@@ -1909,7 +2006,7 @@ function hostRows(qs, sm, vit, ver, here, mine) {
   return { parts, sub };
 }
 // Relevés de quota d'un poste prêts pour hostRows : quotaView, plus le compte, l'offre et le délai avant la remise.
-const hostQuotas = (h, now) => ((h && h.quota) || []).map(q => { const v = quotaView(q, now); return { ...v, ...acctLook(q.alias), uuid: q.uuid || '', plan: q.plan ? PLAN_FR(q.plan) : '', resetIn: v.reset && !v.expired ? leftFr(v.reset - now) : '' }; });
+const hostQuotas = (h, now) => ((h && h.quota) || []).map(q => { const v = quotaView(q, now); return { ...v, ...acctLook(q.alias), uuid: q.uuid || '', plan: q.plan ? PLAN_FR(q.plan) : '', resetIn: v.reset && !v.expired ? leftFr(v.reset - now) : '', zones: v.ok ? roomChips(accountRooms(q, now, (ui().quota || {}).alert)) : [] }; });
 function hostBlock(it) {
   const h = hostOf(it, data), now = Date.now();
   const qs = hostQuotas(h, now);
@@ -11361,6 +11458,32 @@ function renderNew() {
   }
   pickModel(MODELS.some(([k]) => k === mo.value) ? mo.value : '*', false);
   const mbox = el('div', 'nf-model'); mbox.append(mg, mo, costNote);
+  // Tâche : trois classes ; un clic choisit le modèle (et le poste, quand il est libre) d'après la marge des comptes
+  // (modelAdvice, adviceHost) et dit pourquoi. Rien n'est retenu : un choix à la main du modèle ou du poste l'efface.
+  const tg = el('div', 'nf-seg'); tg.setAttribute('role', 'radiogroup'); tg.setAttribute('aria-label', T('Tâche', 'Task'));
+  const taskNote = el('div', 'hint', T('Facultatif : choisit le modèle, et le poste s’il est libre, d’après ce qui reste à chaque compte avant sa remise. Tu peux changer ensuite.', 'Optional: picks the model, and the machine when it is free, from what each account has left before its reset. You can change afterwards.'));
+  const tsegs = [];
+  const clearTask = () => { for (const b of tsegs) { b.classList.remove('sel'); b.setAttribute('aria-checked', 'false'); } };
+  const adviseTask = cls => {
+    const alert = (ui().quota || {}).alert, ladder = modelLadder(ui().models), at = (data && data.now) || Date.now();
+    const marginsOf = h => hostRooms(h ? hostOf({ machine: h }, data).quota : data && data.quota, at, alert);
+    const free = pinned === null && hosts.length > 0;
+    const best = free ? adviceHost(cls, [{ host: '', rooms: marginsOf('') }, ...hosts.map(h => ({ host: h, rooms: marginsOf(h) }))], ladder) : null;
+    const h = best ? best.host : newHost, a = best ? best.advice : modelAdvice(cls, marginsOf(newHost), ladder);
+    for (const b of tsegs) { const on = b.dataset.k === cls; b.classList.toggle('sel', on); b.setAttribute('aria-checked', on ? 'true' : 'false'); }
+    if (!a) { taskNote.textContent = T('Quota non relevé : pas de conseil, le modèle reste celui choisi.', 'Quota not read: no advice, the model stays the one chosen.'); return; }
+    if (h !== newHost) { host.value = h; newAuto = false; newHost = h; newMandateHint(); reloadHost(); }
+    if (a.match && MODELS.some(([k]) => k === a.match)) pickModel(a.match, false);
+    taskNote.textContent = (free ? (h ? '🖧 ' + h : T('Ce poste', 'This machine')) + ' · ' : '') + adviceText(a);
+  };
+  for (const [k, lab, tip] of [['light', T('Mécanique', 'Mechanical'), T('Renommage, recherche, relance, mise en forme', 'Renaming, lookup, follow-up, formatting')],
+    ['usual', T('Courante', 'Usual'), T('Correctif localisé, tests, revue de pull request', 'Local fix, tests, pull request review')],
+    ['hard', T('Difficile', 'Hard'), T('Cadrage, architecture, bug transverse, long travail autonome', 'Scoping, architecture, cross-cutting bug, long autonomous work')]]) {
+    const b = el('button', null, lab); b.type = 'button'; b.dataset.k = k; b.title = tip; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', 'false');
+    b.onclick = () => adviseTask(k); tsegs.push(b); tg.append(b);
+  }
+  for (const b of segs) b.addEventListener('click', clearTask);
+  const taskBox = el('div', 'nf-model'); taskBox.append(tg, taskNote);
   const br = el('input'); br.id = 'nf-branch'; br.autocomplete = 'off'; br.spellcheck = false;
   br.placeholder = T('facultatif — ex. feat/ma-branche : worktree neuf sur la branche principale', 'optional — e.g. feat/my-branch: new worktree on the main branch');
   if (draft) br.value = draft.branch;
@@ -11409,6 +11532,7 @@ function renderNew() {
            el('label', null, T('Pièces jointes', 'Attachments')), attachBar('new'),
            el('label', null, 'Tags'), tbox, tdl,
            el('div', 'hint', T('Entrée ajoute · clic sur un tag le retire. Domaine et outil : listes fermées ; sinon le mot devient une fonction (power-dial). Posés comme une correction à la main : l’étiqueteur ne les retire jamais.', 'Enter adds · click a tag to remove it. Domain and tool: fixed lists; otherwise the word becomes a function (power-dial). Set as a manual correction: the tagger never removes them.')),
+           el('label', null, T('Tâche', 'Task')), taskBox,
            el('label', null, T('Modèle', 'Model')), mbox,
            el('label', null, T('Branche neuve', 'New branch')), br,
            el('div', 'hint', T('Remplie : l’onglet récupère la branche principale du dépôt (origin/master, sinon origin/main), crée la branche dans un worktree neuf (.claude\\worktrees\\<dernier segment>) et y lance la session, au même sous-dossier. Vide : session dans le dossier choisi.', 'Filled: the tab fetches the repository’s main branch (origin/master, else origin/main), creates the branch in a new worktree (.claude\\worktrees\\<last segment>) and starts the session there, in the same subfolder. Empty: session in the chosen folder.')),
@@ -11449,10 +11573,11 @@ function renderNew() {
     else if (last && [...cwd.options].some(o => o.value === last)) cwd.value = last;
     cwd.disabled = false; trustHint(); loadStarters();
   }).catch(() => { if (cwd.isConnected && newHost === h) cwd.replaceChildren(el('option', null, T('liste des dossiers indisponible', 'folder list unavailable'))); }); };
+  const reloadHost = () => { cwd.disabled = true; cwd.replaceChildren(el('option', null, T('chargement des dossiers…', 'loading folders…'))); trustHint(); loadStarters(); loadFolders(); };
   host.onchange = () => {
     // Le choix est retenu d'un formulaire à l'autre : « Auto », ou rien (ce poste-ci à l'ouverture).
-    newAuto = host.value === AUTO_HOST && !!auto; newHost = newAuto ? auto.host : host.value; autoKeep(newAuto); newMandateHint();
-    cwd.disabled = true; cwd.replaceChildren(el('option', null, T('chargement des dossiers…', 'loading folders…'))); trustHint(); loadStarters(); loadFolders();
+    newAuto = host.value === AUTO_HOST && !!auto; newHost = newAuto ? auto.host : host.value; autoKeep(newAuto); newMandateHint(); clearTask();
+    reloadHost();
   };
   newFoldersChanged = () => { if (!newHost) loadFolders(); };   // liste des dossiers de ce poste modifiée (cfgFolderOp, dans un autre onglet du navigateur : événement « storage »)
   loadFolders();

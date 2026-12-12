@@ -973,6 +973,16 @@ page does, and a click opens the session there.
   number of sessions it had — with, folded, their titles and the state each one was in then —, its quota, vitals and
   version, kept in the state folder, so a restart of the server does not lose it. From a line: filter the list on that machine, or open its own page. Nothing is commanded from
   this screen.
+- **Model advice.** Each limit of an account has a *room*: what it has left, divided by the days to its reset,
+  compared with a steady pace (100% in 7 days). Wide from ×1.5 (spend it: what is left is lost at the reset), normal
+  from ×0.8, tight from ×0.4, closed below or at the alert threshold of `ui.quota`; the weekly limit caps the room of
+  every model. The machines screen and the machine block of a session show it as a chip per account ("Fable room
+  tight"). The "New session" form has a **Task** choice — mechanical, usual, hard — that picks the model from it, and
+  the machine when it is free, and says why in one line: each class has a wanted model and a floor counted from the
+  top of the offered models (`ui.models`, by cost); wide goes one step up, tight goes to the floor except for a hard
+  task, closed goes to the next model still open, a 5-hour window at the threshold goes one step down. The machine is
+  the one with the most room on the wanted model. Nothing is remembered; you can change the model and the machine
+  afterwards.
 - The "New session" form has a **Machine** list while another machine answers, each machine with the share of the
   weekly quota already used by the account signed in there, and an **Auto** entry that names the machine where that
   share is lowest (a machine whose quota is not read is never picked; choosing Auto is remembered in this browser):
