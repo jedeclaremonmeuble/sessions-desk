@@ -16,6 +16,7 @@ import { isFromSession, isRelance } from './quiet.ts';
 import { checkTag, Dashboard, type Session } from './state.ts';
 import type { Scheduled } from './scheduled.ts';
 import { agentsOf } from './bg-agents.ts';
+import { workLeft } from './auto-close.ts';
 import { BTW_EXPECT, BTW_KEYS, btwOpen } from './btw.ts';
 import { addContent, GUID, ieq, isDir, netTrim, nowMs, psArray, psIntZero, psString, sleep } from './util.ts';
 import { T } from './i18n.ts';
@@ -477,10 +478,12 @@ export class Actions {
     return { reply: { started: true, id: job.id }, done };
   }
 
-  /** Test-Closable : même règle que la page (closable dans app.js). */
+  /** Test-Closable : même règle que la page (closable dans app.js). Une session qui dit qu'il lui reste du travail
+   *  (workLeft, auto-close.ts) ne peut pas se fermer, même PR mergée. */
   static closable(s: Session): boolean {
     const g = s.git; const merged = !!s.prInfo && ieq(psString(s.prInfo.state), 'MERGED');
     if (!ieq(s.status, 'idle') || !g || Actions.pendingJobs(s).length) return false;
+    const left = workLeft(s); if (left.tasks || left.points || left.prs) return false;
     if (!g.worktree) return merged;
     if ((Number(g.nFiles) || 0) > 0 || (g.upstream && (Number(g.ahead) || 0) > 0)) return false;
     return merged || !!(g.upstream && g.merged);
