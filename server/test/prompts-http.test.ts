@@ -32,6 +32,13 @@ describe('module « prompts » allumé', () => {
     expect((await post(s, '/api/prompts-draft', { id: 'reformuler', input: '  ' })).json()).toEqual({ error: 'demande vide' });
     expect((await post(s, '/api/prompts-draft', [])).code).toBe(400);
   });
+  test('classe d’une tâche : un POST de la page seulement ; message vide dit sans appeler le modèle', async () => {
+    expect((await call(s, '/api/task-class')).code).toBe(403);
+    expect((await call(s, '/api/task-class', { method: 'POST', origin: null, body: '{}' })).code).toBe(403);
+    expect((await call(s, '/api/task-class', { method: 'POST', origin: 'https://ailleurs.example.com', body: '{}' })).code).toBe(403);
+    expect((await post(s, '/api/task-class', { text: '  ' })).json()).toEqual({ error: 'premier message vide : rien à classer' });
+    expect((await post(s, '/api/task-class', [])).code).toBe(400);
+  });
   test('message direct : un POST de la page seulement ; une demande douteuse est refusée sans lancer le veilleur', async () => {
     expect((await call(s, '/api/teams-direct')).code).toBe(403);
     expect((await call(s, '/api/teams-direct', { method: 'POST', origin: null, body: '{}' })).code).toBe(403);

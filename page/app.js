@@ -870,6 +870,7 @@ function adviceHost(cls, rows, ladder) {
   }
   return best;
 }
+const TASK_CLASSES = ['light', 'usual', 'hard'];
 const ZONE_FR = { wide: ['large', 'wide'], normal: ['normale', 'normal'], tight: ['tendue', 'tight'], closed: ['fermée', 'closed'] };
 const roomTimes = r => '×' + (Math.round(r * 10) / 10).toLocaleString(LOCALE);
 // Le conseil en une phrase : le modèle, la marge qui l'a décidé, puis ce que la règle en a tiré. PURE (testée).
@@ -11483,7 +11484,22 @@ function renderNew() {
     b.onclick = () => adviseTask(k); tsegs.push(b); tg.append(b);
   }
   for (const b of segs) b.addEventListener('click', clearTask);
-  const taskBox = el('div', 'nf-model'); taskBox.append(tg, taskNote);
+  // « Deviner » : un petit modèle lit le premier message et rend la classe (serveur : task-class.ts), appliquée comme
+  // un clic sur son bouton. Sur un clic seulement : chaque demande consomme un peu de quota. Toujours demandé à ce
+  // poste-ci, quel que soit le poste où la session sera lancée.
+  const guess = el('button', 'quick', T('✨ Deviner', '✨ Guess')); guess.type = 'button'; guess.id = 'nf-guess'; guess.hidden = !canWrite;
+  guess.title = T('Fait lire le premier message à un petit modèle, qui choisit la classe de la tâche (quelques secondes, un peu de quota)', 'Has a small model read the first message and choose the class of the task (a few seconds, a little quota)');
+  guess.onclick = async () => {
+    if (!pr.value.trim()) return say(T('écris d’abord le premier message : c’est lui qui est classé', 'write the first message first: it is what gets classified'));
+    guess.disabled = true; guess.textContent = T('✨ lecture…', '✨ reading…');
+    let r; try { r = await postJson('/api/task-class', { text: pr.value }); } catch { r = { error: T('serveur injoignable', 'server unreachable') }; }
+    if (!guess.isConnected) return;
+    guess.disabled = false; guess.textContent = T('✨ Deviner', '✨ Guess');
+    if (!r || !TASK_CLASSES.includes(r.class)) return say((r && r.error) || T('classe non devinée', 'class not guessed'));
+    adviseTask(r.class); taskNote.textContent = T('Classe devinée · ', 'Guessed class · ') + taskNote.textContent;
+  };
+  const trow = el('div', 'nf-task'); trow.append(tg, guess);
+  const taskBox = el('div', 'nf-model'); taskBox.append(trow, taskNote);
   const br = el('input'); br.id = 'nf-branch'; br.autocomplete = 'off'; br.spellcheck = false;
   br.placeholder = T('facultatif — ex. feat/ma-branche : worktree neuf sur la branche principale', 'optional — e.g. feat/my-branch: new worktree on the main branch');
   if (draft) br.value = draft.branch;

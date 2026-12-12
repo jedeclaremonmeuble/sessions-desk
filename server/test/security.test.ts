@@ -8,7 +8,7 @@ import { Readable } from 'node:stream';
 import { afterAll, describe, expect, test } from 'vitest';
 import { accountLoginScript, Actions, SEMICOLON_REFUSED } from '../src/actions.ts';
 import { parseArgs } from '../src/config.ts';
-import { ACTIONS, CONFIG_ROUTES, ENVIRONMENT_ROUTES, MAX_BODY, peerRelayed, PROMPT_ROUTES, PROMPTS_DRAFT, PUSH_ROUTES, readBody, relayHostOk, REMOTE_NEVER, REMOTE_OK, vendorFile } from '../src/http.ts';
+import { ACTIONS, CONFIG_ROUTES, ENVIRONMENT_ROUTES, MAX_BODY, peerRelayed, PROMPT_ROUTES, PROMPTS_DRAFT, PUSH_ROUTES, readBody, relayHostOk, REMOTE_NEVER, REMOTE_OK, TASK_CLASS, vendorFile } from '../src/http.ts';
 import { claudeArgsOk, loadSettings, parseClaudeArgs } from '../src/modules.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-securite-'));
@@ -274,6 +274,13 @@ describe('prompts rapides (prompts.ts) et message direct Teams', () => {
     expect(REMOTE_OK.has(PROMPTS_DRAFT)).toBe(false);
     expect(ACTIONS.has(PROMPTS_DRAFT)).toBe(false);
     expect(REMOTE_NEVER.has(PROMPTS_DRAFT)).toBe(false);
+  });
+  test('la classe d’une tâche attend le modèle hors de la file, avec les contrôles de la rédaction', () => {
+    expect(TASK_CLASS).toBe('/api/task-class');
+    // Ni lecture distante (un GET ne classe rien) ni action de la file : POST de la page, serveur qui écrit.
+    expect(REMOTE_OK.has(TASK_CLASS)).toBe(false);
+    expect(ACTIONS.has(TASK_CLASS)).toBe(false);
+    expect(REMOTE_NEVER.has(TASK_CLASS)).toBe(false);
   });
   test('le message direct part du poste qui lit Teams : relayé comme la réponse d’une conversation, jamais lu par un GET', () => {
     expect(REMOTE_OK.has('/api/teams-direct')).toBe(false);
