@@ -871,6 +871,13 @@ function adviceHost(cls, rows, ladder) {
   return best;
 }
 const TASK_CLASSES = ['light', 'usual', 'hard'];
+// Devinette automatique de la classe, à la sortie du champ du premier message : seulement pour un texte assez long
+// pour dire une tâche, pas encore lu, et tant que rien n'a été choisi à la main (classe, modèle ou poste).
+const GUESS_MIN = 10;
+function guessDue(text, last, manual) {
+  const t = String(text || '').trim();
+  return !manual && t.length >= GUESS_MIN && t !== last;
+}
 const ZONE_FR = { wide: ['large', 'wide'], normal: ['normale', 'normal'], tight: ['tendue', 'tight'], closed: ['fermée', 'closed'] };
 const roomTimes = r => '×' + (Math.round(r * 10) / 10).toLocaleString(LOCALE);
 // Le conseil en une phrase : le modèle, la marge qui l'a décidé, puis ce que la règle en a tiré. PURE (testée).
@@ -11464,6 +11471,7 @@ function renderNew() {
   const tg = el('div', 'nf-seg'); tg.setAttribute('role', 'radiogroup'); tg.setAttribute('aria-label', T('Tâche', 'Task'));
   const taskNote = el('div', 'hint', T('Facultatif : choisit le modèle, et le poste s’il est libre, d’après ce qui reste à chaque compte avant sa remise. Tu peux changer ensuite.', 'Optional: picks the model, and the machine when it is free, from what each account has left before its reset. You can change afterwards.'));
   const tsegs = [];
+  let byHand = false, guessed = '';   // choix fait à la main ; dernier texte lu par le petit modèle
   const clearTask = () => { for (const b of tsegs) { b.classList.remove('sel'); b.setAttribute('aria-checked', 'false'); } };
   const adviseTask = cls => {
     const alert = (ui().quota || {}).alert, ladder = modelLadder(ui().models), at = (data && data.now) || Date.now();
@@ -11481,23 +11489,36 @@ function renderNew() {
     ['usual', T('Courante', 'Usual'), T('Correctif localisé, tests, revue de pull request', 'Local fix, tests, pull request review')],
     ['hard', T('Difficile', 'Hard'), T('Cadrage, architecture, bug transverse, long travail autonome', 'Scoping, architecture, cross-cutting bug, long autonomous work')]]) {
     const b = el('button', null, lab); b.type = 'button'; b.dataset.k = k; b.title = tip; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', 'false');
-    b.onclick = () => adviseTask(k); tsegs.push(b); tg.append(b);
+    b.onclick = () => { byHand = true; adviseTask(k); }; tsegs.push(b); tg.append(b);
   }
-  for (const b of segs) b.addEventListener('click', clearTask);
+  for (const b of segs) b.addEventListener('click', () => { byHand = true; clearTask(); });
+  mo.addEventListener('input', () => { byHand = true; });
   // « Deviner » : un petit modèle lit le premier message et rend la classe (serveur : task-class.ts), appliquée comme
-  // un clic sur son bouton. Sur un clic seulement : chaque demande consomme un peu de quota. Toujours demandé à ce
-  // poste-ci, quel que soit le poste où la session sera lancée.
+  // un clic sur son bouton. Demandé sur un clic, et de lui-même à la sortie du champ du premier message (guessDue :
+  // une fois par texte, jamais par-dessus un choix fait à la main, pas au moment de lancer) : chaque demande consomme
+  // un peu de quota. Toujours demandé à ce poste-ci, quel que soit le poste où la session sera lancée.
   const guess = el('button', 'quick', T('✨ Deviner', '✨ Guess')); guess.type = 'button'; guess.id = 'nf-guess'; guess.hidden = !canWrite;
   guess.title = T('Fait lire le premier message à un petit modèle, qui choisit la classe de la tâche (quelques secondes, un peu de quota)', 'Has a small model read the first message and choose the class of the task (a few seconds, a little quota)');
-  guess.onclick = async () => {
+  const guessNow = async auto => {
+    if (guess.disabled) return;
     if (!pr.value.trim()) return say(T('écris d’abord le premier message : c’est lui qui est classé', 'write the first message first: it is what gets classified'));
+    const text = pr.value; guessed = text.trim();
     guess.disabled = true; guess.textContent = T('✨ lecture…', '✨ reading…');
-    let r; try { r = await postJson('/api/task-class', { text: pr.value }); } catch { r = { error: T('serveur injoignable', 'server unreachable') }; }
+    let r; try { r = await postJson('/api/task-class', { text }); } catch { r = { error: T('serveur injoignable', 'server unreachable') }; }
     if (!guess.isConnected) return;
     guess.disabled = false; guess.textContent = T('✨ Deviner', '✨ Guess');
-    if (!r || !TASK_CLASSES.includes(r.class)) return say((r && r.error) || T('classe non devinée', 'class not guessed'));
+    if (auto && byHand) return;                              // un choix à la main pendant la lecture l'emporte
+    const err = !r || !TASK_CLASSES.includes(r.class) ? (r && r.error) || T('classe non devinée', 'class not guessed') : '';
+    if (err && auto) { taskNote.textContent = T('Classe non devinée (', 'Class not guessed (') + err + T(') : choisis-la, ou « ✨ Deviner » pour réessayer.', '): choose it, or “✨ Guess” to try again.'); return; }
+    if (err) return say(err);
     adviseTask(r.class); taskNote.textContent = T('Classe devinée · ', 'Guessed class · ') + taskNote.textContent;
   };
+  guess.onclick = () => { byHand = false; guessNow(false); };
+  pr.addEventListener('blur', e => {
+    const to = e.relatedTarget;                             // vers « Lancer » ou « Deviner » : pas de lecture en plus
+    if (!canWrite || (to && (to === guess || to.id === 'nf-go' || to.id === 'nf-bg'))) return;
+    if (guessDue(pr.value, guessed, byHand)) guessNow(true);
+  });
   const trow = el('div', 'nf-task'); trow.append(tg, guess);
   const taskBox = el('div', 'nf-model'); taskBox.append(trow, taskNote);
   const br = el('input'); br.id = 'nf-branch'; br.autocomplete = 'off'; br.spellcheck = false;
@@ -11592,7 +11613,7 @@ function renderNew() {
   const reloadHost = () => { cwd.disabled = true; cwd.replaceChildren(el('option', null, T('chargement des dossiers…', 'loading folders…'))); trustHint(); loadStarters(); loadFolders(); };
   host.onchange = () => {
     // Le choix est retenu d'un formulaire à l'autre : « Auto », ou rien (ce poste-ci à l'ouverture).
-    newAuto = host.value === AUTO_HOST && !!auto; newHost = newAuto ? auto.host : host.value; autoKeep(newAuto); newMandateHint(); clearTask();
+    newAuto = host.value === AUTO_HOST && !!auto; newHost = newAuto ? auto.host : host.value; autoKeep(newAuto); newMandateHint(); byHand = true; clearTask();
     reloadHost();
   };
   newFoldersChanged = () => { if (!newHost) loadFolders(); };   // liste des dossiers de ce poste modifiée (cfgFolderOp, dans un autre onglet du navigateur : événement « storage »)

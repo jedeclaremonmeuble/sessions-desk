@@ -198,6 +198,26 @@ describe('hostsLine', () => {
   });
 });
 
+describe('devinette automatique de la classe', () => {
+  const { guessDue } = load(grabConst('GUESS_MIN') + grab('guessDue'), ['guessDue']);
+  test('part pour un texte assez long, pas encore lu', () => {
+    expect(guessDue!('corrige le test de pagination', '', false)).toBe(true);
+    expect(guessDue!('  corrige le test de pagination \n', 'autre texte', false)).toBe(true);
+  });
+  test('ne part pas deux fois pour le même texte, espaces de bord compris', () => {
+    expect(guessDue!(' corrige le test de pagination ', 'corrige le test de pagination', false)).toBe(false);
+  });
+  test('ne part pas pour un texte vide ou trop court pour dire une tâche', () => {
+    expect(guessDue!('', '', false)).toBe(false);
+    expect(guessDue!('   ', '', false)).toBe(false);
+    expect(guessDue!('go', '', false)).toBe(false);
+    expect(guessDue!(undefined, '', false)).toBe(false);
+  });
+  test('ne passe jamais par-dessus un choix fait à la main', () => {
+    expect(guessDue!('corrige le test de pagination', '', true)).toBe(false);
+  });
+});
+
 describe('conseil de modèle', () => {
   const { quotaRoom, roomZone, accountRooms, hostRooms, modelLadder, modelAdvice, adviceHost, adviceText, roomChips } = load(
     'const LOCALE = "fr-FR";\n' + grabConst('WEEK') + grabConst('ROOM_DAY') + grabConst('ZONE_FR') + grabConst('roomTimes')
