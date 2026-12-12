@@ -27,11 +27,26 @@ test('aucune règle ne part de la classe d\'état « more » seule', () => {
   expect(sels.some(s => s === '#more')).toBe(true);
 });
 
-// Écran étroit : la liste OU le détail. « main:has(> #compose) { display:flex } » (un id dans :has) pèse plus que
+// Écran étroit : la liste OU le détail. « main:has(> #compose) { display:flex } » (un id dans :has, devenu depuis
+// « main.h-compose ») pesait plus que
 // « body:not(.mdetail) main » : le détail d'une session restée sélectionnée s'affichait sous la liste, les deux
 // coupés en deux. La règle qui masque le détail doit donc viser l'id.
 test('écran étroit : le détail est masqué par son id, pas par le nom de la balise', () => {
   const sels = selectors();
   expect(sels).toContain('body:not(.mdetail) #main');
   expect(sels.filter(s => /^body:not\(\.mdetail\) main\b/.test(s))).toEqual([]);
+});
+
+// Saisie lente dans la zone de réponse d'une session : « main:has(> #compose) », « #body:has(> .split) »… faisaient
+// revérifier main à chaque insertion sous lui (une lettre colorée, le texte du bouton Envoyer) ; main étant un
+// conteneur de requêtes, Chrome remettait en page toute la conversation, une dizaine de millisecondes par frappe.
+// La forme de main se dit en classes, posées par mainShape (app.js).
+test('aucun :has() sur main ni sur #body ; leurs classes de forme sont posées par la page', () => {
+  const sels = selectors();
+  expect(sels.filter(s => /(^|[\s>+~(,])(main|#main|#body)(\.[\w-]+)*:has\(/.test(s))).toEqual([]);
+  const js = readFileSync(fileURLToPath(new URL('../../page/app.js', import.meta.url)), 'utf8');
+  const shape = js.slice(js.indexOf('function mainShape()'), js.indexOf('\n}\n', js.indexOf('function mainShape()')));
+  const used = new Set([...css.matchAll(/(?:main|#body)((?:\.h-[\w-]+)+)/g)].flatMap(m => (m[1] ?? '').split('.').filter(Boolean)));
+  expect(used.size).toBeGreaterThan(4);
+  for (const c of used) expect(shape, c).toContain("'" + c + "'");
 });

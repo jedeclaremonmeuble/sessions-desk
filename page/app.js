@@ -5529,7 +5529,7 @@ function renderBoard(force) {
     if (!list.length) col.append(el('div', 'empty', '—'));
     board.append(col);
   }
-  main.append(board);
+  main.append(board); mainShape();
   board.querySelectorAll(':scope > .bcol').forEach((c, i) => { if (keep[i]) c.scrollTop = keep[i]; });
 }
 
@@ -7055,7 +7055,7 @@ function renderHist() {
       if (it) { tr.title = T('Ouvrir le détail de la session', 'Open the session details'); tr.onclick = () => select(it.key, true); }
       body.append(tr);
     }
-    t.append(body); wrap.append(t); main.append(wrap); wrap.scrollTop = keepScroll;
+    t.append(body); wrap.append(t); main.append(wrap); mainShape(); wrap.scrollTop = keepScroll;
     if (r.pages > 1) {
       const nav = el('div', 'histpages'), page = r.page || h.page;
       const go = (n, text) => { const b = el('button', null, text); b.type = 'button'; b.disabled = n < 1 || n > r.pages || n === page; b.onclick = () => { histQ = { ...histQ, page: n }; histTop = true; loadHist(); }; return b; };
@@ -8479,7 +8479,7 @@ function openCfg(tab) {
 function closeCfg() { cfgMode = false; setPane(false); renderDetail(true); }
 function renderCfg() {
   const main = $('main');
-  if (detailKey !== '__cfg__' || cfgRoot.parentNode !== main) { detailKey = '__cfg__'; cfgRoot.hidden = false; main.replaceChildren(cfgRoot); main.scrollTop = 0; if (cfgEd) cfgEd.layout(); }
+  if (detailKey !== '__cfg__' || cfgRoot.parentNode !== main) { detailKey = '__cfg__'; cfgRoot.hidden = false; main.replaceChildren(cfgRoot); mainShape(); main.scrollTop = 0; if (cfgEd) cfgEd.layout(); }
   cfgShowTab();
 }
 function cfgShowTab() {
@@ -9324,6 +9324,26 @@ function draftEntries(store) {
   return out.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
 }
 addEventListener('pagehide', keepDraft);
+// ── Forme de main, en classes plutôt qu'en `:has()` ──
+// La mise en page de main dépend de ses enfants (zone de réponse, historique, tableau, réglages) et de la colonne du
+// détail. Écrite `main:has(> #compose)`, `#body:has(> .split)`…, elle faisait revérifier main à chaque insertion
+// sous lui — une lettre colorée dans la zone de saisie, le texte du bouton Envoyer — et Chrome, main étant un
+// conteneur de requêtes, remettait alors en page toute la conversation : une dizaine de millisecondes par frappe
+// derrière une longue session. Ces classes disent la même chose (app.css) ; elles sont posées par les vues qui
+// construisent main, avant toute mesure, et par l'observateur ci-dessous pour tout autre chemin.
+function mainShape() {
+  const main = $('main'), body = $('body'); if (!main) return;
+  const set = (e, c, on) => { if (e && e.classList.contains(c) !== on) e.classList.toggle(c, on); };
+  const kid = s => !!main.querySelector(':scope > ' + s), split = body ? body.querySelector(':scope > .split') : null;
+  set(main, 'h-compose', kid('#compose')); set(main, 'h-hist', kid('.histframe')); set(main, 'h-board', kid('.board')); set(main, 'h-cfg', kid('.cfgpage'));
+  set(body, 'h-split', !!split); set(body, 'h-np', !!split && split.classList.contains('noprompts'));
+}
+if (typeof MutationObserver === 'function' && $('main')) {
+  // Seuls comptent les enfants de main et de #body, et la classe de la colonne (.split.noprompts).
+  new MutationObserver(recs => { if (recs.some(r => r.target.id === 'main' || r.target.id === 'body' || r.type === 'attributes' && r.target.classList.contains('split'))) mainShape(); })
+    .observe($('main'), { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+  mainShape();
+}
 function growArea(t) { if (!t) return; t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight + 2, 300) + 'px'; }
 function promptArea(id, rows = 4) {
   const t = el('textarea', 'parea'); t.id = id; t.rows = rows; t.autocomplete = 'off'; t.spellcheck = true;
@@ -9861,13 +9881,20 @@ const taValue = typeof HTMLTextAreaElement === 'function' ? Object.getOwnPropert
 function hlAttach(ta, ctx) {
   const back = el('div', 'phl'); back.setAttribute('aria-hidden', 'true'); let wrap = null, shown = null, marks = [], refs = {};
   const note = el('div', 'pnote'); note.setAttribute('role', 'status');
+  // Lire le style calculé et les largeurs force la mise en page de TOUTE la page : derrière une longue conversation,
+  // cela coûtait une dizaine de millisecondes, plusieurs fois par frappe. `fitSoon` regroupe les demandes en une
+  // seule par image, et `fit` n'écrit que ce qui a changé (une écriture relancerait la mise en page).
+  let fitFrame = 0;
+  const put = (s, k, v) => { if (s[k] !== v) s[k] = v; };
   const fit = () => {
-    const cs = getComputedStyle(ta); for (const k of HL_COPY) back.style[k] = cs[k];
+    fitFrame = 0; if (!ta.isConnected) return;
+    const cs = getComputedStyle(ta); for (const k of HL_COPY) put(back.style, k, cs[k]);
     // Barre de défilement de la zone : elle prend sur la largeur du texte, la couche fait la même place.
-    const bar = ta.offsetWidth - ta.clientWidth - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth);
-    back.style.paddingRight = (parseFloat(cs.paddingRight) + Math.max(0, bar || 0)) + 'px'; back.scrollTop = ta.scrollTop;
-    note.style.right = (8 + Math.max(0, bar || 0)) + 'px'; note.style.maxWidth = 'calc(100% - ' + (16 + Math.max(0, bar || 0)) + 'px)';
+    const bar = Math.max(0, ta.offsetWidth - ta.clientWidth - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth) || 0);
+    put(back.style, 'paddingRight', (parseFloat(cs.paddingRight) + bar) + 'px'); if (back.scrollTop !== ta.scrollTop) back.scrollTop = ta.scrollTop;
+    put(note.style, 'right', (8 + bar) + 'px'); put(note.style, 'maxWidth', 'calc(100% - ' + (16 + bar) + 'px)');
   };
+  const fitSoon = () => { if (!fitFrame) fitFrame = requestAnimationFrame(fit); };
   const mount = () => {
     const foc = document.activeElement === ta, s = ta.selectionStart, e = ta.selectionEnd;
     wrap = el('div', 'pwrap'); ta.replaceWith(wrap); wrap.append(back, ta, note);
@@ -9896,7 +9923,7 @@ function hlAttach(ta, ctx) {
     note.className = 'pnote' + (n && n.level ? ' ' + n.level : '');
     // La note a sa ligne sous le texte : elle ne couvre pas la fin de ce qu'on tape.
     if (note.hidden !== !said) { note.hidden = !said; ta.style.paddingBottom = said ? '22px' : ''; if (ta.classList.contains('parea')) growArea(ta); }
-    fit();
+    fitSoon();
   };
   // Beaucoup d'endroits écrivent `zone.value = …` sans événement (brouillon repris, proposition, raccourci) : la
   // couche suit l'écriture elle-même plutôt que de compter sur chacun d'eux.
@@ -10104,8 +10131,10 @@ function syncSendBtn(it) {
   const inp = $('sendtext'), btn = $('sendbtn'), ed = $('sugedit'); if (!inp || !btn) return;
   const s = suggestShown(it, inp), queue = it && it.status === 'busy';
   const fill = suggestKept && s && s.endsWith('…');
-  btn.textContent = fill ? T('✎ Compléter', '✎ Complete') : s ? (suggestGuessed ? T('▶ Envoyer', '▶ Send') : T('▶ Lancer', '▶ Launch')) : queue ? T('Mettre en file', 'Queue') : T('Envoyer', 'Send');
-  btn.title = !s ? '' : suggestGuessed ? T('Tape cette réponse probable dans la session et l’envoie  ( Entrée )', 'Types this likely reply into the session and sends it  ( Enter )')
+  const label = fill ? T('✎ Compléter', '✎ Complete') : s ? (suggestGuessed ? T('▶ Envoyer', '▶ Send') : T('▶ Lancer', '▶ Launch')) : queue ? T('Mettre en file', 'Queue') : T('Envoyer', 'Send');
+  // Appelée à chaque frappe : n'écrire que ce qui change (réécrire le même texte remet le bouton en page).
+  if (btn.textContent !== label) btn.textContent = label;
+  let tip = !s ? '' : suggestGuessed ? T('Tape cette réponse probable dans la session et l’envoie  ( Entrée )', 'Types this likely reply into the session and sends it  ( Enter )')
     : fill ? T('Recopie la proposition dans la zone : elle était coupée à l’écran, sa fin est à écrire  ( Entrée )', 'Copies the suggestion into the box: it was cut off on screen, its end is yours to write  ( Enter )')
     : suggestKept ? T('Tape cette proposition dans la session et l’envoie  ( Entrée )', 'Types this suggestion into the session and sends it  ( Enter )')
     : s.endsWith('…') ? T('Accepte la proposition dans le terminal (Tab puis Entrée) : c’est son texte complet qui part, pas la version coupée', 'Accepts the suggestion in the terminal (Tab then Enter): its full text is sent, not the cut-off version')
@@ -10113,7 +10142,8 @@ function syncSendBtn(it) {
   if (ed) ed.hidden = !s;
   // Redémarrage prévu sur ce poste : l'envoi passe (c'est toi), mais le tour lancé retiendra le redémarrage.
   const held = !!(data.rebootPlanned && it && !it.machine); btn.classList.toggle('rpwarn', held);
-  if (held) btn.title = T('Redémarrage prévu : ce message lance un tour, qui retiendra le redémarrage', 'Restart planned: this message starts a turn, which will hold the restart') + (btn.title ? '\n' + btn.title : '');
+  if (held) tip = T('Redémarrage prévu : ce message lance un tour, qui retiendra le redémarrage', 'Restart planned: this message starts a turn, which will hold the restart') + (tip ? '\n' + tip : '');
+  if (btn.title !== tip) btn.title = tip;
 }
 function fillSuggestion() {
   const inp = $('sendtext'); if (!inp || inp.disabled || !suggestion) return false;
@@ -11634,7 +11664,7 @@ function renderDetail(force) {
       // Colonne « Contexte » repliable : repliée, l'historique prend toute la largeur et la fiche de la session
       // revient dans l'en-tête (retenu : cc.prompts).
       const ptg = el('button', 'ptoggle', T('◧ contexte', '◧ context'));
-      const showPrompts = on => { split.classList.toggle('noprompts', !on); ptg.classList.toggle('shown', on); ptg.title = on ? T('Replier la colonne de contexte (fiche de la session, prompts) : l’historique prend toute la largeur', 'Fold the context column (session sheet, prompts): the history takes the full width') : T('Afficher la colonne de contexte : fiche de la session et prompts', 'Show the context column: session sheet and prompts'); };
+      const showPrompts = on => { split.classList.toggle('noprompts', !on); mainShape(); ptg.classList.toggle('shown', on); ptg.title = on ? T('Replier la colonne de contexte (fiche de la session, prompts) : l’historique prend toute la largeur', 'Fold the context column (session sheet, prompts): the history takes the full width') : T('Afficher la colonne de contexte : fiche de la session et prompts', 'Show the context column: session sheet and prompts'); };
       ptg.onclick = () => { const on = split.classList.contains('noprompts'); localStorage.setItem('cc.prompts', on ? '1' : '0'); showPrompts(on); renderDetail(); };
       // Téléphone : colonne repliée tant qu'on ne l'a pas demandée — l'historique remplit l'écran entre l'en-tête et la zone de réponse.
       { const pv = localStorage.getItem('cc.prompts'); showPrompts(pv === null ? !NARROW.matches : pv !== '0'); } vh.append(ptg);
@@ -11661,6 +11691,7 @@ function renderDetail(force) {
     } else body.append(el('h2', null, T('Derniers prompts', 'Recent prompts')), pr);
     if (!term) body.append(el('h2', null, T('Conversation complète', 'Full conversation')), convPane());
     if (compose) main.append(compose);   // après #body, enfant direct de main : il colle en bas tant que main défile
+    mainShape();
     applyConvView(it);
   }
   const stick = $('dstick'); stick.className = it.state + ($('main').scrollTop > 0 ? ' stuck' : '') + headCls();
