@@ -707,6 +707,12 @@ body.mosaic main { padding-top:min(12px, var(--mp-t)); }   /* rien au-dessus des
   #tabs .tab:hover .tx, #tabs .tab.on .tx, #tabs .tx:focus-visible { opacity:1; } #tabs .tx:hover { background:var(--line); color:var(--ink); }
   #tabs .tnew { flex:none; align-self:center; width:26px; height:24px; padding:0; margin:0 0 3px 2px; border:0; border-radius:6px; background:none; color:var(--mute); font-size:17px; line-height:1; }
   #tabs .tnew:hover { background:var(--sel); color:var(--ink); }
+  /* le menu d'un onglet (clic droit), posé à l'endroit du clic */
+  .tabmenu { position:fixed; z-index:60; display:flex; flex-direction:column; gap:2px; min-width:230px; padding:4px; background:var(--card); border:1px solid var(--line); border-radius:8px; box-shadow:0 6px 18px rgba(0,0,0,.18); }
+  .tabmenu button { display:flex; align-items:center; justify-content:space-between; gap:18px; text-align:left; border-color:transparent; background:none; white-space:nowrap; }
+  .tabmenu button:hover:not(:disabled), .tabmenu button:focus-visible { background:var(--line); outline:none; }
+  .tabmenu button kbd { color:var(--mute); font-size:11px; } .tabmenu button:disabled { opacity:.45; }
+  .tabmenu hr { width:100%; margin:2px 0; border:0; border-top:1px solid var(--line); }
 }
 #mflt .mfshown { color:var(--mute); cursor:help; } #mflt .mfshown:empty, #mflt .mnotice:empty { display:none; }
 #mflt .mnotice { color:var(--shell); } #mflt .mpop { padding:2px 10px; font-size:12px; }
