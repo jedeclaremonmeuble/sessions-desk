@@ -15,6 +15,8 @@ const tabsClose = extract('tabsClose', 't, i');
 const tabsMove = extract('tabsMove', 't, from, to');
 const tabsPrune = extract('tabsPrune', 't, gone');
 const tabsStep = extract('tabsStep', 't, code');
+const tabsKeep = extract('tabsKeep', 't, from, to');
+const tabsReopen = extract('tabsReopen', 't, url, at');
 
 const A = '?sel=aaa', B = '?sel=bbb', C = '?sel=ccc', BOARD = '?view=board';
 
@@ -112,6 +114,42 @@ describe('tabsMove', () => {
     expect(tabsMove(t, 1, 1)).toBe(t);
     expect(tabsMove(t, 0, 2)).toBe(t);
     expect(tabsMove(t, -1, 0)).toBe(t);
+  });
+});
+
+describe('tabsKeep', () => {
+  test('fermer les autres : l’onglet gardé devient l’actif', () => {
+    expect(tabsKeep({ list: [A, B, C], active: 0 }, 1, 1)).toEqual({ list: [B], active: 0 });
+    expect(tabsKeep({ list: [A, B, C], active: 1 }, 1, 1)).toEqual({ list: [B], active: 0 });
+  });
+  test('fermer ceux de droite : l’actif reste le même onglet, sinon le dernier gardé', () => {
+    expect(tabsKeep({ list: [A, B, C], active: 0 }, 0, 1)).toEqual({ list: [A, B], active: 0 });
+    expect(tabsKeep({ list: [A, B, C], active: 2 }, 0, 0)).toEqual({ list: [A], active: 0 });
+    expect(tabsKeep({ list: [A, B, C, BOARD], active: 3 }, 0, 1)).toEqual({ list: [A, B], active: 1 });
+  });
+  test('rien à fermer, ou rangs hors liste : même état', () => {
+    const t = { list: [A, B], active: 0 };
+    expect(tabsKeep(t, 0, 1)).toBe(t);
+    expect(tabsKeep(t, 1, 0)).toBe(t);
+    expect(tabsKeep(t, -1, 0)).toBe(t);
+    expect(tabsKeep(t, 0, 2)).toBe(t);
+  });
+});
+
+describe('tabsReopen', () => {
+  const t = { list: [A, C], active: 1 };
+  test('l’onglet revient à sa place et devient l’actif', () => {
+    expect(tabsReopen(t, B, 1)).toEqual({ list: [A, B, C], active: 1 });
+    expect(tabsReopen(t, B, 0)).toEqual({ list: [B, A, C], active: 0 });
+    expect(t).toEqual({ list: [A, C], active: 1 });
+  });
+  test('un rang au-delà de la barre, ou inconnu : à la fin', () => {
+    expect(tabsReopen(t, B, 9)).toEqual({ list: [A, C, B], active: 2 });
+    expect(tabsReopen(t, B, undefined)).toEqual({ list: [A, C, B], active: 2 });
+  });
+  test('déjà ouvert : on passe à cet onglet, sans doublon', () => {
+    expect(tabsReopen(t, A, 1)).toEqual({ list: [A, C], active: 0 });
+    expect(tabsReopen(t, C, 0)).toBe(t);
   });
 });
 

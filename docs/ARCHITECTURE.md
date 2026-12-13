@@ -772,7 +772,11 @@ sessions that are gone (`tabsPrune`, same rule as the address of a vanished sess
 its signature changes — never while a tab is being dragged. The bar exists on wide screens only (`body.tabs`, CSS),
 not in the mosaic and not in a file window. The keyboard (`Alt+1`…`9`, `Alt+PageDown` / `PageUp`: `tabsStep`; `Alt+W`,
 `Alt+T`) is read at the top of the page's `keydown` handler, before the per-field rules, so it works while typing.
-`tabsRead`, `tabsFollow`, `tabsClose`, `tabsMove`, `tabsStep` and `tabsPrune` are
+Every close by hand goes through `tabsApply`, which records the tabs that
+go (`tabsShut`, per window, `sd.tabs.shut`) and shows the active tab's screen if it changed; `tabReopen`
+(`Alt+Shift+T`, or the menu) puts the last one back at its rank. A right click on a tab opens `tabMenu`, a
+fixed-position menu that names its tab by address, since the bar may redraw under it.
+`tabsRead`, `tabsFollow`, `tabsClose`, `tabsKeep`, `tabsReopen`, `tabsMove`, `tabsStep` and `tabsPrune` are
 pure (`tabs-page.test.ts`). `screenName` names a screen from its `view`, for the tabs and for the window title.
 
 **Pending suggestions** (`suggestPanel`) launch in one go: every row has a checkbox, "Launch the selection" in the
