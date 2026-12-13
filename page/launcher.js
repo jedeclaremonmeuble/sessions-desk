@@ -1294,12 +1294,13 @@ function renderRunDetail(it, force) {
     // Bloc « Piloter » dans le CORPS (reconstruit au changement de run seulement) : la consigne en cours de frappe ne
     // doit pas être effacée par le rafraîchissement de l'en-tête, toutes les 2 s.
     const ob = el('div', 'orders'); ob.id = 'orders'; body.append(ob); renderOrders(it);
+    // Les questions au diagnostic, juste sous les ordres : on les pose au moment de décider, pas après avoir défilé.
+    const ax = el('div'); ax.id = 'askx'; body.append(ax); askSig = null;
     const hx = el('div'); hx.id = 'hdx'; body.append(hx); hdxSig = null;
     const tl = el('div'); tl.id = 'tl'; body.append(tl); tlSig = null; tlAll = false; renderTimeline(it);
     const hr = el('div'); hr.id = 'hdr'; body.append(hr); hdrSig = null;
     // Ce qui a été diagnostiqué, puis développé, quel que soit le run affiché.
     const gx = el('div'); gx.id = 'diagx'; body.append(gx); diagxSig = null;
-    const ax = el('div'); ax.id = 'askx'; body.append(ax); askSig = null;
     const dx = el('div'); dx.id = 'devx'; body.append(dx); devxSig = null;
     // Le RUN affiché : ce qu'il a coûté, ses fichiers, sa conversation, et ce qu'on peut en faire (la reprendre dans un onglet).
     body.append(el('h2', null, T('Run affiché — ', 'Run shown — ') + (RUN_FR[r.phase] || r.phase) + T(' du ', ' of ') + new Date(r.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' })));
