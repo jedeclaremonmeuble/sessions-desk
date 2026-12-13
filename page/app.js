@@ -9217,27 +9217,36 @@ const awaitingRelaunch = key => !!relaunching && relaunching.key === key && Date
 async function closeSession(it) {
   if (!isLive(it)) return;
   if (!await ask(T('Fermer « ' + label(it) + ' » ?\n\nLa conversation est conservée : elle passe dans « Fermées, reprenables ». L’onglet du terminal reste ouvert sur une invite PowerShell.', 'Close "' + label(it) + '"?\n\nThe conversation is kept: it moves to "Closed, reopenable". The terminal tab stays open on a PowerShell prompt.'), T('Fermer', 'Close'))) return;
-  // La fermeture tourne EN FOND sur le serveur : la demande répond dès que /exit est tapé, la sortie du process (jusqu'à
-  // 15 s) est attendue sans retenir les autres actions, et l'état publie le résultat (`closes`, followCloseOne).
-  // D'ici là la session reste listée « ouverte » : sa ligne et son bouton le disent (closingOf). Rien pendant une
-  // question : elle n'est pas encore décidée.
-  const busy = on => { if (on) closing.set(it.key, Date.now()); else closing.delete(it.key); renderList(); renderDetail(); };
-  busy(true);
+  await closePost(it, false);
+}
+// La fermeture tourne EN FOND sur le serveur : la demande répond tout de suite, /exit est tapé puis la sortie du process
+// (jusqu'à 15 s) attendue sans retenir les autres actions, et l'état publie le résultat (`closes`, followCloseOne).
+// D'ici là la session reste listée « ouverte » : sa ligne et son bouton le disent (closingOf). Rien pendant une
+// question : elle n'est pas encore décidée.
+async function closePost(it, force) {
+  closing.set(it.key, Date.now()); renderList(); renderDetail();
   try {
-    let r = await post(sx(it, '/api/close?async=1&pid=' + it.pid));
-    if (r.needForce) busy(false);
-    if (r.needForce && r.jobs) {
-      if (!await ask(T(r.error + '.\n\n' + schedList(it) + '\n\nFermer quand même ? Elle ne s’exécutera pas.', r.error + '.\n\n' + schedList(it) + '\n\nClose anyway? It will not run.'), T('Fermer quand même', 'Close anyway'))) { say(T('fermeture annulée', 'close cancelled')); return; }
-      busy(true); r = await post(sx(it, '/api/close?async=1&pid=' + it.pid + '&force=1'));
-    } else if (r.needForce) {
-      if (!await ask(T(r.error + '.\n\nL’arrêter de force ? Le travail en cours dans ce tour sera perdu ; la conversation reste reprenable.', r.error + '.\n\nForce it to stop? The work in progress in this turn will be lost; the conversation stays reopenable.'), T('Arrêter de force', 'Force stop'), true)) { say(T('fermeture annulée', 'close cancelled')); return; }
-      busy(true); r = await post(sx(it, '/api/close?async=1&pid=' + it.pid + '&force=1'));
-    }
-    if (r.error) busy(false);
-    if (r.started) closeAsked.set((it.machine || '') + '|' + r.id, label(it));      // le résultat viendra par l'état
-    else say(closeOneSummary(r, label(it)));
-  } catch { busy(false); say(T('échec de la demande', 'request failed')); }
+    const r = await post(sx(it, '/api/close?async=1&pid=' + it.pid + (force ? '&force=1' : '')));
+    if (r.started) closeAsked.set((it.machine || '') + '|' + r.id, { name: label(it), it, force });      // le résultat viendra par l'état
+    else await closeRefused(it, r, force);
+  } catch { closing.delete(it.key); renderList(); renderDetail(); say(T('échec de la demande', 'request failed')); }
   tick(); loadClosed();
+}
+// Fermeture refusée, par la réponse à la demande ou par le résultat publié (une invite non vide ne se voit qu'à la frappe
+// de /exit) : la confirmation à demander quand le serveur en veut une et qu'elle n'a pas déjà été donnée, sinon l'erreur.
+async function closeRefused(it, r, force) {
+  closing.delete(it.key); renderList(); renderDetail();   // pas fermée : sa ligne et son bouton reviennent
+  const q = closeQuestion(r, force, schedList(it));
+  if (!q) { say(closeOneSummary(r, label(it))); return; }
+  if (!await ask(q.text, q.ok, q.danger)) { say(T('fermeture annulée', 'close cancelled')); return; }
+  await closePost(it, true);
+}
+// La question à poser après un refus de fermeture : null quand il n'y en a pas (erreur simple, ou déjà confirmée).
+// `sched` : les tâches programmées de la session, en lignes. Pure.
+function closeQuestion(r, force, sched) {
+  if (!r || !r.needForce || force) return null;
+  if (r.jobs) return { text: T(r.error + '.\n\n' + sched + '\n\nFermer quand même ? Elle ne s’exécutera pas.', r.error + '.\n\n' + sched + '\n\nClose anyway? It will not run.'), ok: T('Fermer quand même', 'Close anyway'), danger: false };
+  return { text: T(r.error + '.\n\nL’arrêter de force ? Le travail en cours dans ce tour sera perdu ; la conversation reste reprenable.', r.error + '.\n\nForce it to stop? The work in progress in this turn will be lost; the conversation stays reopenable.'), ok: T('Arrêter de force', 'Force stop'), danger: true };
 }
 // Résultat de la fermeture d'une session, en une ligne. Pure.
 function closeOneSummary(r, name) {
@@ -9257,15 +9266,16 @@ function hostJobs(d, field) {
   for (const p of (d && d.peers) || []) for (const c of (p && p.host && p.host[field]) || []) out.push({ key: p.name + '|' + c.id, job: c });
   return out;
 }
-// Fermetures de fond demandées par CETTE page (poste|id → nom de la session) : leur résultat est annoncé quand l'état le publie.
+// Fermetures de fond demandées par CETTE page (poste|id → { name, it, force }) : leur résultat est annoncé quand l'état
+// le publie, et un refus qui demande confirmation pose sa question ici.
 const closeAsked = new Map();
 function followCloseOne() {
   let ended = false;
   for (const { key: jk, job: c } of hostJobs(data, 'closes')) {
     if (c.running || !c.result || !closeAsked.has(jk)) continue;
-    const name = closeAsked.get(jk); closeAsked.delete(jk); ended = true;
-    if (c.result.error) { closing.delete(c.sessionId); renderList(); renderDetail(); }   // pas fermée : sa ligne et son bouton reviennent
-    say(closeOneSummary(c.result, name));
+    const a = closeAsked.get(jk); closeAsked.delete(jk); ended = true;
+    if (c.result.error) void closeRefused(a.it, c.result, a.force);
+    else say(closeOneSummary(c.result, a.name));
   }
   if (ended) loadClosed();
 }

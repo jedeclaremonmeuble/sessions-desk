@@ -427,19 +427,27 @@ export class Actions {
     const b = await this.#closeBegin(pid, force, shells);
     return b.finish ? b.finish() : b.reply!;
   }
-  /** La fermeture en deux temps. D'abord ce qui se décide tout de suite : les refus, la confirmation à demander, /exit
-   *  tapé. Puis `finish`, l'attente de la sortie du process (jusqu'à 15 s) — absente quand `reply` dit le refus. */
+  /** Ce qui refuse une fermeture sans rien lire d'autre que la session : introuvable, process sorti, tâche programmée
+   *  ou sous-agent qui mourrait avec elle (confirmation à demander), session au travail. null : rien ne s'y oppose. */
+  #closeRefusal(sess: Session | undefined, pid: number, force: boolean): Record<string, unknown> | null {
+    if (!sess) return { error: T('session introuvable', 'session not found') };
+    if (!alive(pid)) return { error: T('process introuvable', 'process not found') };
+    // Tâche programmée en attente : on demande confirmation ; confirmée, une session inactive sort quand même par /exit.
+    const pending = Actions.pendingJobs(sess);
+    if (!force && pending.length) return { error: Actions.jobsLost(pending), needForce: true, jobs: pending.length };
+    if (!force && !ieq(sess.status, 'idle')) return { error: T(`la session travaille (statut ${psString(sess.status)})`, `the session is working (status ${psString(sess.status)})`), needForce: true };
+    return null;
+  }
+  /** La fermeture en deux temps. D'abord les refus, la confirmation à demander, le relevé des onglets et /exit tapé.
+   *  Puis `finish`, l'attente de la sortie du process (jusqu'à 15 s) — absente quand `reply` dit le refus. */
   async #closeBegin(pid: number, force: boolean, shells?: Map<number, number>): Promise<{ reply?: Record<string, unknown>; sess?: Session; finish?: () => Promise<Record<string, unknown>> }> {
     const sess = await this.session(pid);
-    if (!sess) return { reply: { error: T('session introuvable', 'session not found') } };
-    if (!alive(pid)) return { reply: { error: T('process introuvable', 'process not found') } };
+    const no = this.#closeRefusal(sess, pid, force);
+    if (no || !sess) return { reply: no ?? {} };
     const shell = (shells ?? await this.tabShells()).get(pid);
-    // Tâche programmée en attente : on demande confirmation ; confirmée, une session inactive sort quand même par /exit.
-    const pending = Actions.pendingJobs(sess), jobs = pending.length;
-    if (!force && jobs) return { reply: { error: Actions.jobsLost(pending), needForce: true, jobs } };
+    const jobs = Actions.pendingJobs(sess).length;
     let asked = false;                                   // /exit tapé et accepté : la sortie reste à attendre
     if (!force || (jobs && ieq(sess.status, 'idle'))) {
-      if (!ieq(sess.status, 'idle')) return { reply: { error: T(`la session travaille (statut ${psString(sess.status)})`, `the session is working (status ${psString(sess.status)})`), needForce: true } };
       let code = 2; try { code = await this.d.driver.call('send', { pid, line: '/exit' }); } catch { /* idem */ }
       if (code === 5) return { reply: { error: notEmpty(), needForce: true } };
       asked = code === 0; force = !asked;
@@ -456,9 +464,11 @@ export class Actions {
     return { sess, finish };
   }
 
-  /** Fermeture d'UNE session EN FOND : les refus et la confirmation à demander répondent comme `close` ; sinon la
-   *  demande répond dès que /exit est tapé, et la file des actions n'attend pas la sortie du process (jusqu'à 15 s).
-   *  L'avancement et le résultat sont publiés dans l'état (`closes`), gardés une minute après la fin. */
+  /** Fermeture d'UNE session EN FOND : ce que la session suffit à refuser (#closeRefusal) répond comme `close` ; sinon
+   *  la demande répond TOUT DE SUITE, et la file des actions n'attend ni le relevé des onglets, ni la frappe de /exit
+   *  (une demi-seconde au moins, davantage derrière une autre lecture de console), ni la sortie du process (jusqu'à
+   *  15 s). L'avancement et le résultat sont publiés dans l'état (`closes`), gardés une minute après la fin. Une invite
+   *  non vide n'est connue qu'à la frappe : ce refus-là arrive par le résultat (`needForce`), plus par la réponse. */
   closeJobs: { id: number; pid: number; sessionId: string; title: unknown; at: number; running: boolean; endedAt: number | null; result: Record<string, unknown> | null }[] = [];
   #closeOnes = 0;
   /** Les fermetures de fond à publier : celles en cours, et celles finies depuis moins d'une minute. */
@@ -468,11 +478,12 @@ export class Actions {
   }
   async startClose(pid: number, force: boolean): Promise<{ reply: Record<string, unknown>; done?: Promise<void> }> {
     if (this.closeJobs.some((j) => j.running && j.pid === pid)) return { reply: { error: T('la fermeture de cette session est déjà en cours', 'this session is already closing') } };
-    const b = await this.#closeBegin(pid, force);
-    if (!b.finish) return { reply: b.reply! };
-    const job = { id: ++this.#closeOnes, pid, sessionId: psString(b.sess!.sessionId), title: b.sess!.title, at: nowMs(), running: true, endedAt: null as number | null, result: null as Record<string, unknown> | null };
+    const sess = await this.session(pid);
+    const no = this.#closeRefusal(sess, pid, force);
+    if (no || !sess) return { reply: no ?? {} };
+    const job = { id: ++this.#closeOnes, pid, sessionId: psString(sess.sessionId), title: sess.title, at: nowMs(), running: true, endedAt: null as number | null, result: null as Record<string, unknown> | null };
     this.closeJobs.push(job);
-    const done = b.finish()
+    const done = this.close(pid, force)
       .catch((e: Error) => ({ error: e.message }) as Record<string, unknown>)
       .then((r) => { job.result = r; job.running = false; job.endedAt = nowMs(); });
     return { reply: { started: true, id: job.id }, done };
