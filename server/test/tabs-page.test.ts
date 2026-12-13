@@ -72,9 +72,9 @@ describe('tabsFollow', () => {
   test('un écran déjà tenu par un autre onglet : on passe à cet onglet, sans doublon', () => {
     expect(tabsFollow(t, B, false)).toEqual({ list: [A, B], active: 1 });
   });
-  test('aux flèches (stay) : l’onglet courant défile sur place, l’autre garde sa session', () => {
-    expect(tabsFollow(t, B, true)).toEqual({ list: [B, B], active: 0 });
+  test('aux flèches (stay) : l’onglet courant défile sur place, sauf vers une session qu’un autre onglet tient', () => {
     expect(tabsFollow(t, C, true)).toEqual({ list: [C, B], active: 0 });
+    expect(tabsFollow(t, B, true)).toEqual({ list: [A, B], active: 1 });
   });
 });
 
