@@ -49,7 +49,7 @@ longer explanations.
 | **Start, fork, reopen, close** | A new session in a folder or a fresh worktree, with starters and drafts of the first message, launched and opened or launched in the background; a fork; reopening a closed one; closing in one go those whose work is merged |
 | **Attach files** | Drag and drop, paste or pick; the session receives the path |
 | **Dictate** | A 🎤 button writes what you say into the message, if you turn it on in "Display" |
-| **Tabs** | A tab bar above the details, as in a browser: `Ctrl`+click or middle click a session to open it in a new tab |
+| **Tabs** | A tab bar above the details, as in a browser: a session you open takes a tab of its own, `Ctrl`+click or middle click opens it in the background |
 | **Go to** (`Ctrl+K`) | One field to jump to a session, a pull request, a worktree or a screen by name |
 | **Find** (`/`) | Full-text search across conversations; favourites, hidden sessions, [tags](#tags) |
 | **[Keyboard shortcuts](#keyboard-shortcuts)** | One key per screen and per frequent action |
@@ -427,9 +427,10 @@ longer explanations.
   page's language, French or English.
 - **From your phone** — read and answer over your own Tailscale network.
 - **Tabs** — on a wide screen, a tab bar sits above the details, as in a browser. A tab holds one screen of the page: a
-  session, the board, a search, the overview. Clicking a session in the list opens it in the current tab — or goes to
-  the tab that already shows it; `Ctrl`+click (`⌘`+click) or a middle click opens it in a new tab without leaving the
-  current one; "+" opens a tab on the overview. `×` or a middle click closes a tab, dragging moves it, and the tab of a
+  session, the board, a search, the overview. Opening a session or a screen goes to the tab that already shows it,
+  or opens a new tab to the right of the current one; only a tab on the overview is reused. The arrow keys walk the
+  list inside the current tab. `Ctrl`+click (`⌘`+click) or a middle click on a session opens its tab without leaving
+  the current one; "+" opens a tab on the overview. `×` or a middle click closes a tab, dragging moves it, and the tab of a
   session that no longer exists closes by itself. Each tab shows the colour of its session's status. Tabs are kept per
   browser window, until it is closed; "Tabs" in "Display" hides the bar.
 - **Display** — "Display" in the `⋯` menu of the sidebar sets the text size, the size of the small grey text, the theme (system, light,

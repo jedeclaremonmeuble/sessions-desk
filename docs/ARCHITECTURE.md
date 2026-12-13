@@ -760,9 +760,11 @@ code of its own** is a line in the table, a `<script>` tag in `index.html` and a
 **Tabs** (display setting `tabs`, on by default; `#tabs` in `index.html`, between the phone bar and `<main>`). A tab
 is an address of the page (`routeUrl`: a session, a screen, a search, `''` for the overview); the state is
 `{ list, active }`, never empty, kept per window in `sessionStorage` (`sd.tabs`). `syncRoute` is the only place that
-writes the active tab (`tabsFollow`): it takes the address of the screen shown, or — when another tab already holds
-that address — that tab becomes the active one. Walking the list with the arrow keys sets `tabStay`, so the current
-tab scrolls in place. `tabGo`, `tabClose` and `tabNew` change the state, then call `applyRoute(route, true)`, which
+writes the active tab (`tabsFollow`): the tab that already holds the address of the screen shown becomes the active
+one; otherwise a new tab opens to the right of the active one. The active tab takes the address in place when it has
+nothing to keep (overview, the "new session" and "message to several sessions" forms), when the address is one of
+those forms, when it is the same screen (a refined search), or when the bar is full. Walking the list with the arrow
+keys sets `tabStay`, so the current tab scrolls in place. `tabGo`, `tabClose` and `tabNew` change the state, then call `applyRoute(route, true)`, which
 pushes a history entry instead of replacing one. `rowOpens` gives a row of the list its clicks: plain click `select`,
 `Ctrl`+click or middle click `tabOpen` (a background tab). `renderTabs`, called by `renderDetail`, drops the tabs of
 sessions that are gone (`tabsPrune`, same rule as the address of a vanished session) and redraws the bar only when
