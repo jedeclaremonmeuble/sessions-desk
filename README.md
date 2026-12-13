@@ -431,7 +431,9 @@ longer explanations.
   or opens a new tab to the right of the current one; only a tab on the overview is reused. The arrow keys walk the
   list inside the current tab, or go to the tab that already shows the session. `Ctrl`+click (`⌘`+click) or a middle click on a session opens its tab without leaving
   the current one; "+" opens a tab on the overview. `×` or a middle click closes a tab, dragging moves it, and the tab of a
-  session that no longer exists, or that you just closed, closes by itself. Each tab shows the colour of its session's status. Tabs are kept per
+  session that no longer exists, or that you just closed, closes by itself. Each tab shows the colour of its session's status. From the keyboard, anywhere in the page: `Alt+1`…`Alt+8` go
+  to the tab at that rank and `Alt+9` to the last one, `Alt+PageDown` / `Alt+PageUp` to the neighbouring tab, `Alt+W`
+  closes the tab, `Alt+T` opens one (a browser keeps `Ctrl+Tab`, `Ctrl+W` and `Ctrl+T` for its own tabs). Tabs are kept per
   browser window, until it is closed; "Tabs" in "Display" hides the bar.
 - **Display** — "Display" in the `⋯` menu of the sidebar sets the text size, the size of the small grey text, the theme (system, light,
   dark), the density and the shape of the list: "simple" (the default) keeps each session to three lines at most —
@@ -2950,7 +2952,7 @@ transcript keeps what was known of it, until the read ends in the background (`l
 
 ## Keyboard shortcuts
 
-`Ctrl+K` go to a session, a pull request, a worktree or a screen by name · `/` search · `n` next session that needs you · `r` reply · `p` take the suggested prompt · `Shift+P` switch the selected session to plan mode, or leave it · `h` screen /
+`Ctrl+K` go to a session, a pull request, a worktree or a screen by name · `Alt+1`…`Alt+8` go to the tab at that rank, `Alt+9` to the last one · `Alt+PageDown` / `Alt+PageUp` next / previous tab · `Alt+W` close the tab · `Alt+T` new tab · `/` search · `n` next session that needs you · `r` reply · `p` take the suggested prompt · `Shift+P` switch the selected session to plan mode, or leave it · `h` screen /
 conversation · `z` reading mode (header on one line, context column hidden) · `d` fork the selected session · `f` favourite · `x` close the session (or hide a closed one) ·
 `c` copy the command that resumes it · `s` seen, next (chaining on) · `b` back · `t` board · `g` mosaic · `u` queue (`j` / `k` move, `Enter` opens, `v` seen) · `l` launcher view · `y` deployments view · `q` quick prompt · `w` worktrees · `a` all sessions · `e` memories · `o` machines ·
 `v` review the diff of the selected session.

@@ -8579,7 +8579,7 @@ for (const [id, way] of [['navback', -1], ['railback', -1], ['navfwd', 1], ['rai
 // Ctrl+clic ou clic molette sur une session de la liste : un nouvel onglet, en arrière-plan. Un onglet dont la session
 // n'existe plus se ferme seul, comme celui d'une session vue ouverte dans cette page puis fermée (tabLive) ; l'onglet
 // d'une session déjà fermée quand on l'ouvre, pour la relire, reste. Écran étroit, mosaïque, fenêtre d'un fichier : pas de barre.
-// tabsRead, tabsFollow, tabsClose, tabsMove et tabsPrune sont PURES (testées par server/test/tabs-page.test.ts) ; un
+// tabsRead, tabsFollow, tabsClose, tabsMove, tabsStep et tabsPrune sont PURES (testées par server/test/tabs-page.test.ts) ; un
 // état est { list: [adresse…], active: rang }, jamais vide.
 const TABS_KEY = 'sd.tabs', TABS_MAX = 30;
 function tabsRead(raw) {
@@ -8620,6 +8620,16 @@ function tabsMove(t, from, to) {
   const list = t.list.slice(), [u] = list.splice(from, 1); list.splice(to, 0, u);
   const a = t.active;
   return { list, active: a === from ? to : from < a && to >= a ? a - 1 : from > a && to <= a ? a + 1 : a };
+}
+// Le rang de l'onglet que vise Alt+touche (code physique, quelle que soit la disposition du clavier), ou -1 : Alt+1…8
+// l'onglet de ce rang, Alt+9 le dernier, Alt+Page suivante / Page précédente le voisin, en boucle — les gestes de
+// Ctrl+1…9 et Ctrl+Page suivante d'un navigateur, que la page ne peut pas reprendre tels quels.
+function tabsStep(t, code) {
+  const n = t.list.length, d = /^Digit([1-9])$/.exec(code);
+  if (d) return d[1] === '9' ? n - 1 : +d[1] <= n ? +d[1] - 1 : -1;
+  if (code === 'PageDown') return (t.active + 1) % n;
+  if (code === 'PageUp') return (t.active + n - 1) % n;
+  return -1;
 }
 // Retire les onglets que gone(adresse) dit disparus ; jamais l'actif (renderDetail le ramène à la vue d'ensemble).
 function tabsPrune(t, gone) {
@@ -8701,7 +8711,7 @@ function renderTabs() {
     b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(i === tabs.active)); b.tabIndex = 0; b.title = v.text;
     if (v.state) b.append(el('span', 'dot'));
     b.append(el('span', 't', v.text));
-    const x = el('button', 'tx', '×'); x.type = 'button'; x.title = T('Fermer l’onglet  ( clic molette )', 'Close the tab  ( middle click )'); x.setAttribute('aria-label', T('Fermer l’onglet', 'Close the tab'));
+    const x = el('button', 'tx', '×'); x.type = 'button'; x.title = T('Fermer l’onglet  ( clic molette, Alt+W )', 'Close the tab  ( middle click, Alt+W )'); x.setAttribute('aria-label', T('Fermer l’onglet', 'Close the tab'));
     x.onclick = e => { e.stopPropagation(); tabClose(i); };
     b.append(x);
     b.onclick = () => tabGo(i);
@@ -8715,7 +8725,7 @@ function renderTabs() {
     b.ondragend = () => { tabDrag = -1; renderTabs(); };
     bar.append(b);
   });
-  const plus = el('button', 'tnew', '+'); plus.type = 'button'; plus.title = T('Nouvel onglet, sur la vue d’ensemble — ou Ctrl+clic sur une session de la liste', 'New tab, on the overview — or Ctrl+click a session of the list'); plus.setAttribute('aria-label', T('Nouvel onglet', 'New tab'));
+  const plus = el('button', 'tnew', '+'); plus.type = 'button'; plus.title = T('Nouvel onglet, sur la vue d’ensemble  ( Alt+T ) — ou Ctrl+clic sur une session de la liste', 'New tab, on the overview  ( Alt+T ) — or Ctrl+click a session of the list'); plus.setAttribute('aria-label', T('Nouvel onglet', 'New tab'));
   plus.onclick = () => tabNew();
   bar.append(plus);
   const cur = bar.children[tabs.active]; if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -12639,6 +12649,7 @@ function notifPanel() {
 function keysHelp() {
   const keys = el('div', 'keys');
   for (const [k, d] of [['/', T('rechercher (titre, prompt, numéro de PR, dossier, identifiant) — le début d’un filtre (« ta », « do », « et »…) propose les filtres tag:, domaine:, etat:…, puis leurs valeurs ; Tab complète', 'search (title, prompt, PR number, folder, id) — the start of a filter ("ta", "do", "st"…) suggests the filters tag:, domaine:, state:…, then their values; Tab completes')], ['↑ ↓', T('parcourir les sessions — menu ouvert dans le terminal (pavé de touches affiché) : les flèches, Entrée, Espace et ⌫ vont au menu', 'move through the sessions — menu open in the terminal (key pad shown): the arrows, Enter, Space and ⌫ go to the menu')], [T('Entrée', 'Enter'), T('afficher l\'onglet de la session (ou rouvrir une session fermée)', 'show the session tab (or reopen a closed session)')],
+                        ['Alt+1…9', T('onglets : aller à l’onglet de ce rang (Alt+9 : le dernier) — Alt+Page suiv. / Page préc. : l’onglet voisin, Alt+W : fermer l’onglet, Alt+T : nouvel onglet', 'tabs: go to the tab at that rank (Alt+9: the last one) — Alt+PageDown / PageUp: the neighbouring tab, Alt+W: close the tab, Alt+T: new tab')],
                         ['n', T('aller à la prochaine session à traiter et afficher son onglet', 'go to the next session to handle and show its tab')], ['r', T('répondre à la session sélectionnée (Entrée envoie)', 'reply to the selected session (Enter sends)')], ['/', T('zone de réponse : menu des commandes de la session — ↑ ↓ choisir, Tab ou Entrée compléter, Échap fermer', 'reply box: the session’s command menu — ↑ ↓ choose, Tab or Enter complete, Esc close')], ['p', T('reprendre la proposition de prompt de Claude Code dans la zone de réponse (Entrée l’envoie) — aussi Tab dans la zone vide', 'take the Claude Code prompt suggestion into the reply box (Enter sends it) — also Tab in the empty box')], [T('Maj+P', 'Shift+P'), T('passer la session sélectionnée en mode plan (/plan) ; déjà en mode plan : en sortir, vers le mode d’avant (session inactive) — dans la zone de réponse : Alt+Entrée envoie le message en mode plan', 'switch the selected session to plan mode (/plan); already in plan mode: leave it, back to the mode before it (idle session) — in the reply box: Alt+Enter sends the message in plan mode')],['f', T('mettre la session en favori, ou la retirer (★ à côté de la recherche : favoris seulement)', 'add the session to favourites, or remove it (★ next to the search: favourites only)')], ['c', T('copier la commande de reprise', 'copy the resume command')], ['1 – 9', T('session bloquée sur un dialogue : choisir l’option correspondante (tapée dans son terminal)', 'session waiting on a dialog: pick the matching option (typed into its terminal)')], ['+', T('lancer une nouvelle session (dossier, premier message, modèle)', 'start a new session (folder, first message, model)')], ['d', T('nouvelle session à partir de la session sélectionnée : elle reprend toute sa conversation (fork), l’originale n’est pas touchée', 'new session from the selected session: it carries over its whole conversation (fork), the original is not touched')],['h', T('basculer entre l’écran du terminal et la conversation complète (tout l’historique, relu dans le transcript)', 'switch between the terminal screen and the full conversation (the whole history, read from the transcript)')], ['z', T('mode lecture : l’en-tête de la session tient sur une ligne et la colonne de contexte est masquée — de nouveau z, ou un clic sur le nom, pour en sortir', 'reading mode: the session header fits on one line and the context column is hidden — z again, or a click on the name, to leave it')], ['b', T('revenir à la session consultée juste avant (liste « Consultées récemment » en tête)', 'go back to the session viewed just before ("Recently viewed" list at the top)')], ['x', T('fermer la session sélectionnée (avec confirmation ; elle reste reprenable) — sur une session déjà fermée : la masquer / ré-afficher', 'close the selected session (with confirmation; it can still be reopened) — on a session already closed: hide / show it again')], [T('Échap', 'Esc'), T('vider la recherche, puis revenir à cette vue', 'clear the search, then come back to this view')],
                         [T('sélection', 'selection'), T('tout texte sélectionné à la souris est copié dans le presse-papier au relâchement', 'any text selected with the mouse is copied to the clipboard on release')], ['Ctrl+R', T('zone de réponse : chercher dans les prompts déjà tapés — Ctrl+R de nouveau : plus ancien, Entrée : le reprendre', 'reply box: search the prompts already typed — Ctrl+R again: older, Enter: use it')], ['↑ ↓', T('zone de réponse : rappeler les prompts déjà tapés (ceux de la session, puis ceux du même dossier), comme dans le terminal', 'reply box: recall the prompts already typed (the session’s, then those of the same folder), as in the terminal')], ['Échap', T('zone de réponse vide, session au travail : interrompre le tour en cours, comme dans le terminal (sinon : sortir de la zone)', 'empty reply box, session working: interrupt the current turn, as in the terminal (otherwise: leave the box)')], ['Maj+Tab', T('zone de réponse : passer au mode de permission suivant (normal → modifications acceptées → plan…), comme dans le terminal', 'reply box: switch to the next permission mode (normal → edits accepted → plan…), as in the terminal')], ['Ctrl+K Ctrl+U', T('zone de saisie : couper jusqu’à la fin / au début de la ligne', 'text box: cut to the end / start of the line')], ['Ctrl+Y', T('zone de saisie : recoller le dernier texte coupé', 'text box: paste back the last cut text')], ['Ctrl+E', T('zone de saisie : aller en fin de ligne', 'text box: go to the end of the line')], ['Alt+B Alt+F', T('zone de saisie : reculer / avancer d’un mot', 'text box: move back / forward one word')], ['Ctrl+_', T('zone de saisie : annuler (comme Ctrl+Z)', 'text box: undo (like Ctrl+Z)')]]) {
     const kk = el('span'); k.split(' ').forEach((x, i) => { if (i) kk.append(' '); kk.append(el('kbd', null, x)); }); keys.append(kk, el('span', null, d));
@@ -14976,6 +14987,14 @@ document.addEventListener('keydown', e => {
   if (FILE_WIN) return;   // fenêtre d'un fichier : aucun raccourci de la page (ils agiraient sur une page qu'on ne voit pas)
   // Ctrl+K : la palette, de partout sauf d'un champ de saisie (Ctrl+K y efface la fin de la ligne) ; la recherche compte comme « partout ».
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k' && (!typingField(document.activeElement) || document.activeElement === $('q'))) { e.preventDefault(); openPalette(); return; }
+  // Onglets, de partout (comme dans un navigateur) : Alt+1…9, Alt+Page suiv. / préc., Alt+W fermer, Alt+T nouvel onglet.
+  // AltGr (Ctrl+Alt) n'en est pas : il sert à taper.
+  if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && tabsOn() && !mosaicMode) {
+    const i = tabsStep(tabs, e.code);
+    if (i >= 0) { e.preventDefault(); tabGo(i); return; }
+    if (e.code === 'KeyW') { e.preventDefault(); tabClose(tabs.active); return; }
+    if (e.code === 'KeyT') { e.preventDefault(); tabNew(); return; }
+  }
   if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#newform')) {   // dans le formulaire : Ctrl+Entrée / Échap seulement
     if (e.key === 'Escape') { e.preventDefault(); closeNew(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); launchNew(e.shiftKey); }
     else if (e.key.toLowerCase() === 's' && (e.ctrlKey || e.metaKey) && !e.altKey) { e.preventDefault(); saveDraft(); }

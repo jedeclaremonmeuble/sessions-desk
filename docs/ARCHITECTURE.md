@@ -770,7 +770,9 @@ pushes a history entry instead of replacing one. `rowOpens` gives a row of the l
 `Ctrl`+click or middle click `tabOpen` (a background tab). `renderTabs`, called by `renderDetail`, drops the tabs of
 sessions that are gone (`tabsPrune`, same rule as the address of a vanished session) and redraws the bar only when
 its signature changes — never while a tab is being dragged. The bar exists on wide screens only (`body.tabs`, CSS),
-not in the mosaic and not in a file window. `tabsRead`, `tabsFollow`, `tabsClose`, `tabsMove` and `tabsPrune` are
+not in the mosaic and not in a file window. The keyboard (`Alt+1`…`9`, `Alt+PageDown` / `PageUp`: `tabsStep`; `Alt+W`,
+`Alt+T`) is read at the top of the page's `keydown` handler, before the per-field rules, so it works while typing.
+`tabsRead`, `tabsFollow`, `tabsClose`, `tabsMove`, `tabsStep` and `tabsPrune` are
 pure (`tabs-page.test.ts`). `screenName` names a screen from its `view`, for the tabs and for the window title.
 
 **Pending suggestions** (`suggestPanel`) launch in one go: every row has a checkbox, "Launch the selection" in the
