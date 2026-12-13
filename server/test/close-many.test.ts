@@ -70,7 +70,43 @@ describe('fermeture groupée', () => {
 });
 
 describe("fermeture d'une session en fond", () => {
-  test('réponse dès que /exit est tapé, session publiée « en cours », résultat à la fin', async () => {
+  test('réponse avant même la frappe de /exit : ni le relevé des onglets ni le pilote ne sont attendus', async () => {
+    const p = fakeSession(); const ops: string[] = [];
+    const d = {
+      sessionsDir: join(dir, 'sessions'), openSeen: new Map(), sf: (n: string) => join(dir, 'state', n),
+      openSessions: async () => [idle(p, 1)].filter((s) => isAlive(s.pid as number)),
+      driver: { call: async (op: string, args: any) => {                 // pilote lent : 400 ms par appel
+        ops.push(op); await new Promise((r) => setTimeout(r, 400));
+        if (op === 'send') process.kill(args.pid);
+        return op === 'procs' ? [] : 0;
+      } },
+    };
+    const a = new Actions(d as never); a.posix = false;
+    const t0 = Date.now();
+    const s = await a.startClose(p, false);
+    expect(Date.now() - t0).toBeLessThan(300);
+    expect(s.reply).toEqual({ started: true, id: 1 });
+    expect(ops.includes('send')).toBe(false);                     // /exit n'est pas encore tapé
+    expect(a.closesView()).toMatchObject([{ id: 1, pid: p, running: true }]);
+    await s.done;
+    expect(ops).toContain('send');
+    expect(a.closesView()[0]!.result).toEqual({ error: null, forced: false });
+  });
+  test('invite non vide : connue à la frappe seulement, le refus arrive par le résultat', async () => {
+    const p = fakeSession();
+    const d = {
+      sessionsDir: join(dir, 'sessions'), openSeen: new Map(), sf: (n: string) => join(dir, 'state', n),
+      openSessions: async () => [idle(p, 1)], driver: { call: async (op: string) => (op === 'send' ? 5 : 0) },
+    };
+    const a = new Actions(d as never);
+    const s = await a.startClose(p, false);
+    expect(s.reply).toEqual({ started: true, id: 1 });
+    await s.done;
+    expect(a.closesView()[0]).toMatchObject({ running: false, result: { error: "l'invite de la session n'est pas vide (brouillon, menu ou dialogue ouvert)", needForce: true } });
+    expect(isAlive(p)).toBe(true);
+    expect((await a.startClose(p, true)).reply).toMatchObject({ started: true, id: 2 });   // confirmée : la suivante part
+  });
+  test('session publiée « en cours » dès la réponse, résultat à la fin', async () => {
     const p = fakeSession();
     const a = make([idle(p, 1)], 800);
     const t0 = Date.now();
@@ -119,6 +155,13 @@ describe("page : fermeture d'une session en fond", () => {
     expect(f({ error: null, forced: false }, 'HD-111111')).toBe('« HD-111111 » fermée — reprenable depuis « Fermées »');
     expect(f({ error: null, forced: true }, 'HD-111111')).toBe('« HD-111111 » arrêtée — reprenable depuis « Fermées »');
     expect(f({ error: "le process n'a pas pu être arrêté" }, 'x')).toBe("non fermée : le process n'a pas pu être arrêté");
+  });
+  test('refus : la confirmation à demander, une fois ; sinon l’erreur seule', () => {
+    const f = new Function('T', cut(/\nfunction closeQuestion\(r, force, sched\) \{[\s\S]*?\n\}\r?\n/) + '; return closeQuestion;')(T);
+    expect(f({ error: 'une tâche programmée attend', needForce: true, jobs: 1 }, false, '• 9 h')).toEqual({ text: 'une tâche programmée attend.\n\n• 9 h\n\nFermer quand même ? Elle ne s’exécutera pas.', ok: 'Fermer quand même', danger: false });
+    expect(f({ error: 'invite non vide', needForce: true }, false, '')).toMatchObject({ ok: 'Arrêter de force', danger: true });
+    expect(f({ error: 'invite non vide', needForce: true }, true, '')).toBeNull();      // déjà confirmée : pas de boucle de questions
+    expect(f({ error: 'session introuvable' }, false, '')).toBeNull();
   });
   test('une session est « en fermeture » tant que le serveur publie la sienne en cours', () => {
     const f = new Function(cut(/\nfunction closeRunningFor\(closes, pid\) \{[\s\S]*?\n\}\r?\n/) + '; return closeRunningFor;')();

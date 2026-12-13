@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { closeVerdict, allSessions, firstPrompt, lastReply, NO_OPEN, parseArgs, peersPending, pick, pickClosed, routeOf, row, splitRef, SESSION_MARK, stateOf, taskName, waitFor, waitListed, waitMany, waitOpen, wrap, type Sess } from '../src/sd.ts';
+import { closeResult, closeVerdict, allSessions, firstPrompt, lastReply, NO_OPEN, parseArgs, peersPending, pick, pickClosed, routeOf, row, splitRef, SESSION_MARK, stateOf, taskName, waitFor, waitListed, waitMany, waitOpen, wrap, type Sess } from '../src/sd.ts';
 import { FROM_SESSION_MARK, isFromSession, isRelance } from '../src/quiet.ts';
 import { FILES, installSkill, uninstallSkill } from '../scripts/install-skill.ts';
 
@@ -309,5 +309,13 @@ describe('sd close', () => {
     expect(closeVerdict({ status: 'idle' }, what, false, { error: null, forced: true })!.text).toContain('its process was stopped');
     const no = closeVerdict({ status: 'idle' }, what, false, { error: 'une tâche programmée serait perdue', needForce: true })!;
     expect(no.code).toBe(1); expect(no.text).toContain('une tâche programmée serait perdue'); expect(no.text).toContain('the user\'s decision');
+  });
+  test('fermeture de fond : le résultat se lit dans l\'état, une fois finie', () => {
+    const st = { closes: [{ id: 3, running: true, result: null }, { id: 4, running: false, result: { error: null, forced: false } }] };
+    expect(closeResult(st, 3)).toBeNull();
+    expect(closeResult(st, 4)).toEqual({ error: null, forced: false });
+    expect(closeResult(st, 5)).toBe('gone');
+    expect(closeResult({}, 3)).toBe('gone');
+    expect(closeResult(null, 3)).toBe('gone');
   });
 });

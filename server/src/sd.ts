@@ -112,6 +112,14 @@ export function closeVerdict(t: Pick<Sess, 'status' | 'machine'>, what: string, 
   return { code: 0, text: `closed ${what}${r.forced ? ' (/exit could not be typed: its process was stopped)' : ''} — its conversation can still be read (sd read) and reopened` };
 }
 
+/** `sd close` : la fermeture de fond n° `id` telle que l'état la publie (`closes`, gardée une minute après sa fin) —
+ *  son résultat une fois finie, null tant qu'elle tourne, 'gone' quand l'état ne la liste pas (serveur redémarré). Pure. */
+export function closeResult(st: { closes?: unknown } | null | undefined, id: unknown): { error?: unknown; forced?: unknown; needForce?: unknown } | 'gone' | null {
+  const job = (Array.isArray(st?.closes) ? st.closes as { id?: unknown; running?: unknown; result?: unknown }[] : []).find((c) => c && c.id === id);
+  if (!job) return 'gone';
+  return job.running || !job.result || typeof job.result !== 'object' ? null : job.result;
+}
+
 /** `sd delegation` : le mandat de la session, tel que l'état le donne ({ max, used }). Pure. */
 export function delegationLine(d: unknown): string {
   const o = d && typeof d === 'object' ? d as Record<string, unknown> : null;
@@ -467,7 +475,23 @@ Folders offered: ${offered.slice(0, 15).join(' · ')}${offered.length > 15 ? ' �
   }
   if (a.cmd === 'close') {
     const what = `${t.sessionId.slice(0, 8)} "${titleOf(t)}"`;
-    const v = closeVerdict(t, what, closed) ?? closeVerdict(t, what, false, await api('/api/close?pid=' + t.pid, {}))!;
+    let v = closeVerdict(t, what, closed);
+    if (!v) {
+      // Fermeture de fond, comme la page : la file des actions du serveur n'attend pas la sortie du process (jusqu'à
+      // 15 s) ; le résultat est lu dans l'état.
+      let r = await api('/api/close?async=1&pid=' + t.pid, {});
+      if (r.started) {
+        const id = r.id as unknown, until = Date.now() + 45_000;
+        r = { error: 'the close was started but its result did not come within 45 s — sd list says whether the session is still open' };
+        while (Date.now() < until) {
+          await new Promise((ok) => setTimeout(ok, 500));
+          const c = closeResult(await api('/api/state').catch(() => ({ closes: [{ id, running: true }] })), id);
+          if (c === 'gone') { r = { error: 'the close was started but the server no longer reports it — sd list says whether the session is still open' }; break; }
+          if (c) { r = c; break; }
+        }
+      }
+      v = closeVerdict(t, what, false, r)!;
+    }
     if (v.code) err(`sd: ${v.text}`); else say(v.text);
     return v.code;
   }

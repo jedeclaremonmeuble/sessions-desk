@@ -261,7 +261,7 @@ describe('gestes', () => {
     expect(hostJobs(d, 'relaunches')).toEqual([]);
     expect(hostJobs(null, 'closes')).toEqual([]);
     // La page note sa demande sous la même clé, et suit la fermeture d'une session là où elle tourne.
-    expect(js).toContain("closeAsked.set((it.machine || '') + '|' + r.id, label(it))");
+    expect(js).toContain("closeAsked.set((it.machine || '') + '|' + r.id, { name: label(it), it, force })");
     expect(js).toContain("relaunchAsked.set((it.machine || '') + '|' + r.id, it.key)");
     expect(js).toContain('closeRunningFor(hostOf(it, data).closes, it.pid)');
   });
