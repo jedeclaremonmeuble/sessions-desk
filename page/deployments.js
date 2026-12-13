@@ -124,7 +124,7 @@ function renderDeploys() {
     const title = []; if (r.url) { const a = el('a', null, 'PR #' + r.pr); a.href = r.url; a.target = '_blank'; a.rel = 'noopener'; title.push(a, ' '); }
     title.push((r.url ? r.title.replace(/\s*\(#\d+\)$/, '') : r.title) || r.sha);   // le « (#123) » de fin de titre répète le lien
     const sub = [r.sha + (extra ? ' · ' + extra : '')];
-    if (r.sid) { const b = el('a', null, T('→ session « ', '→ session "') + r.session + T(' »', '"')); b.href = routeUrl({ sel: r.sid }); b.onclick = e => { e.preventDefault(); select(r.sid, true); }; sub.push(' · ', b); }
+    if (r.sid) { const b = el('a', null, T('→ session « ', '→ session "') + r.session + T(' »', '"')); b.href = routeUrl({ sel: r.sid }); b.onclick = e => { e.preventDefault(); select(r.sid, true); }; b.dataset.opens = r.sid; sub.push(' · ', b); }
     return row(level, when, title, sub);
   };
   const section = (title, list, level, when, extra, empty) => {

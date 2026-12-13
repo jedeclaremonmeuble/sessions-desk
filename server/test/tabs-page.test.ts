@@ -26,6 +26,7 @@ const tabsInPlace = extract('tabsInPlace', 'a, b');
 const tabsHistPush = extract('tabsHistPush', 'h, from, to');
 const tabsHistGo = extract('tabsHistGo', 'h, cur, way, ok');
 const tabsHistRead = extract('tabsHistRead', 'raw');
+const tabsAlone = extract('tabsAlone', 'alive, me, now');
 
 const A = '?sel=aaa', B = '?sel=bbb', C = '?sel=ccc', BOARD = '?view=board';
 
@@ -336,5 +337,20 @@ describe('historique de chaque onglet', () => {
     expect(tabsHistRead(JSON.stringify([[A, { b: ['', B], f: [] }]]))).toEqual([[A, { b: ['', B], f: [] }]]);
     expect(tabsHistRead([[A, { b: ['https://example.com/', 3, B], f: 'x' }], [B, { b: [], f: [] }], [7, {}], 'x', [C, null]])).toEqual([[A, { b: [B], f: [] }]]);
     for (const raw of [null, undefined, '{pas du json', '{}', 42, [[A, undefined]]]) expect(tabsHistRead(raw)).toEqual([]);
+  });
+});
+
+describe('tabsAlone : une fenêtre neuve reprend les onglets si elle est la seule', () => {
+  const now = 1_000_000_000;
+  test('aucune autre fenêtre, ou seulement elle-même : seule', () => {
+    for (const alive of [{}, null, undefined, 'x', { moi: now }]) expect(tabsAlone(alive, 'moi', now)).toBe(true);
+  });
+  test('une autre fenêtre a donné signe de vie il y a moins de 90 s : pas seule', () => {
+    expect(tabsAlone({ autre: now - 20_000 }, 'moi', now)).toBe(false);
+    expect(tabsAlone({ moi: now, autre: now - 89_000 }, 'moi', now)).toBe(false);
+  });
+  test('un signe de vie trop ancien, ou illisible, ne compte pas', () => {
+    expect(tabsAlone({ autre: now - 91_000 }, 'moi', now)).toBe(true);
+    expect(tabsAlone({ autre: 'hier', encore: null }, 'moi', now)).toBe(true);
   });
 });

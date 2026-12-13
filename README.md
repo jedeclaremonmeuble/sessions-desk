@@ -441,8 +441,11 @@ longer explanations.
   page and the browser's Back / Forward (button, mouse, `Alt+←` / `Alt+→`) walk the screens the tab has shown, without
   leaving it, and do nothing when it has none; a reopened tab comes back with its history. A pinned tab sits on the
   left, shorter and without `×`; it keeps its screen (opening something else from it takes another tab), "close the
-  other tabs" and "close all tabs" leave it, and a new browser window starts with the pinned tabs. Tabs are kept per
-  browser window, until it is closed; "Tabs" in "Display" hides the bar.
+  other tabs" and "close all tabs" leave it, and a new browser window starts with the pinned tabs. `Ctrl`+click and middle click open a background tab wherever a
+  click opens a session — the board, the search results, the links to a session in the other screens — and
+  `Ctrl+Enter` does it in the `Ctrl+K` palette. Tabs are kept per browser window; when the last window of the page is
+  closed, the next one opened in the same browser takes its tabs back, with their history (a window opened while
+  another one is still open starts with the pinned tabs only). "Tabs" in "Display" hides the bar.
 - **Display** — "Display" in the `⋯` menu of the sidebar sets the text size, the size of the small grey text, the theme (system, light,
   dark), the density and the shape of the list: "simple" (the default) keeps each session to three lines at most —
   its title, its status, then its signals as pictograms with their detail on hover, and the suggestion (a Teams reply that has arrived stays written in full) — while

@@ -152,7 +152,7 @@ function renderDisplayPanel() {
     ['list', T('Liste', 'List'), T('Épurée : trois lignes par session au plus — le titre, l’état, puis les signaux en pictogrammes (leur détail au survol) et la proposition. Détaillée : les tags et une ligne par signal.', 'Simple: three lines per session at most — the title, the status, then the signals as pictograms (their detail on hover) and the suggestion. Detailed: the tags and one line per signal.'), v => ({ simple:T('épurée', 'simple'), full:T('détaillée', 'detailed') })[v]],
     ['sound', T('Son', 'Sound'), T('Un signal quand une session attend une réponse (deux notes qui descendent) ou finit un long tour (deux notes qui montent), aux mêmes moments que la notification. Le navigateur ne joue rien tant que tu n’as pas cliqué dans la page depuis son ouverture.', 'A signal when a session waits for an answer (two falling notes) or ends a long turn (two rising notes), at the same moments as the notification. The browser plays nothing until you have clicked in the page since it was opened.'), v => ({ off:T('coupé', 'off'), on:T('activé', 'on') })[v]],
     ['dictation', T('Dictée', 'Dictation'), T('Un bouton 🎤 à côté de « Joindre » : tu parles, le texte s’écrit dans le message (rien n’est envoyé sans toi). La transcription est celle du navigateur : sous Chrome, Edge et Safari, ta voix part chez l’éditeur du navigateur pour être transcrite. Coupée par défaut.', 'A 🎤 button next to "Attach": you speak, the text is written into the message (nothing is sent without you). The transcription is the browser’s: under Chrome, Edge and Safari, your voice goes to the browser’s vendor to be transcribed. Off by default.'), v => ({ off:T('coupée', 'off'), on:T('activée', 'on') })[v]],
-    ['tabs', T('Onglets', 'Tabs'), T('Une barre d’onglets au-dessus du détail, comme dans un navigateur : chaque onglet garde son écran (une session, le tableau, une recherche…). Ctrl+clic ou clic molette sur une session de la liste l’ouvre dans un nouvel onglet ; « + » en ouvre un sur la vue d’ensemble ; clic molette ou × le ferme ; glisser le déplace ; clic droit : son menu (épingler, fermer les autres, tout fermer). Chaque onglet a son historique : ← → y restent. Écran large seulement.', 'A tab bar above the details, as in a browser: each tab keeps its screen (a session, the board, a search…). Ctrl+click or middle click on a session of the list opens it in a new tab; "+" opens one on the overview; middle click or × closes it; drag moves it; right click: its menu (pin, close the others, close all). Each tab has its own history: ← → stay in it. Wide screens only.'), v => ({ off:T('masqués', 'hidden'), on:T('affichés', 'shown') })[v]] ];
+    ['tabs', T('Onglets', 'Tabs'), T('Une barre d’onglets au-dessus du détail, comme dans un navigateur : chaque onglet garde son écran (une session, le tableau, une recherche…). Ctrl+clic ou clic molette sur une session de la liste l’ouvre dans un nouvel onglet ; « + » en ouvre un sur la vue d’ensemble ; clic molette ou × le ferme ; glisser le déplace ; clic droit : son menu (épingler, fermer les autres, tout fermer). Chaque onglet a son historique : ← → y restent. Ctrl+clic et clic molette valent partout où un clic ouvre une session. Fenêtre fermée puis rouverte : les onglets reviennent. Écran large seulement.', 'A tab bar above the details, as in a browser: each tab keeps its screen (a session, the board, a search…). Ctrl+click or middle click on a session of the list opens it in a new tab; "+" opens one on the overview; middle click or × closes it; drag moves it; right click: its menu (pin, close the others, close all). Each tab has its own history: ← → stay in it. Ctrl+click and middle click work wherever a click opens a session. Window closed then opened again: the tabs come back. Wide screens only.'), v => ({ off:T('masqués', 'hidden'), on:T('affichés', 'shown') })[v]] ];
   const head = el('div', 'dh', T('Affichage', 'Display')); head.append(el('span', null, T('ce navigateur seulement', 'this browser only')));
   box.replaceChildren(head);
   for (const [k, label, help, fmt] of rows) {
@@ -1750,7 +1750,7 @@ function usePanel() {
       row.append(el('b', null, pc(r.pct)), bar, el('span', 'ut', r.label), el('span', 'um', r.models.map(m => (modelCost(m) || { label: m }).label).join(', ') + ' · ' + ktok(r.out)));
       row.title = r.label + '\n' + T(pc(r.pct) + ' du poids estimé du compte sur sa semaine · ' + r.out.toLocaleString(LOCALE) + ' tokens de sortie · ' + r.models.join(', '), pc(r.pct) + ' of the estimated weight of the account over its week · ' + r.out.toLocaleString('en-GB') + ' output tokens · ' + r.models.join(', '))
         + (it ? T('\nClic : ouvrir la session', '\nClick: open the session') : '');
-      if (it) { row.type = 'button'; row.onclick = () => select(it.key, true); }
+      if (it) { row.type = 'button'; row.onclick = () => select(it.key, true); row.dataset.opens = it.key; }
       c.append(row);
     }
     if (a.count > a.rows.length) c.append(el('div', 'userow rest', T('… et ' + plural(a.count - a.rows.length, 'autre session', 'autres sessions') + ' : ' + pc(a.rest), '… and ' + plural(a.count - a.rows.length, 'other session', 'other sessions') + ': ' + pc(a.rest))));
@@ -1771,7 +1771,7 @@ function usePanel() {
     }
     for (const n of hk.notes) {
       const it = n.sid ? items.find(i => i.sessionId === n.sid) : null, row = el(it ? 'button' : 'div', 'userow rest' + (n.bad ? ' bad' : ''), n.text);
-      if (it) { row.type = 'button'; row.title = T('Clic : ouvrir la session', 'Click: open the session'); row.onclick = () => select(it.key, true); }
+      if (it) { row.type = 'button'; row.title = T('Clic : ouvrir la session', 'Click: open the session'); row.onclick = () => select(it.key, true); row.dataset.opens = it.key; }
       c.append(row);
     }
     wrap.append(c);
@@ -4531,7 +4531,7 @@ function renderPoints(force) {
     main.append(card);
   } else for (const s of shown) {
     const r = s.r, card = el('div', 'twaits points ptcard'), h = el('div', 'vh'), { it, name } = sess(r);
-    if (it) { const a = el('a', 'lnk', name); a.href = '#'; a.title = T('Ouvrir cette session', 'Open this session'); a.onclick = e => { e.preventDefault(); select(r.key); }; h.append(a); } else h.append(name);
+    if (it) { const a = el('a', 'lnk', name); a.href = '#'; a.title = T('Ouvrir cette session', 'Open this session'); a.onclick = e => { e.preventDefault(); select(r.key); }; a.dataset.opens = r.key; h.append(a); } else h.append(name);
     h.append(el('span', 'tx', ' — ' + (r.kind === 'closed' ? T('fermée', 'closed') : (LABEL[r.state] || r.state) + (r.machine ? ' · 🖧 ' + r.machine : ''))));
     h.append(el('span', 'ptn', pointsMix(r.caveats, r.points)));
     if (s.points.length > 1) { const w = el('span', 'twb'), b = el('button', 'ptall', T('Tout fait', 'All done')); b.type = 'button';
@@ -5510,7 +5510,7 @@ function ovRow(it, o) {
   if (o.sug) { const x = el('span', 'ovx sg', o.sug); x.title = o.sug; d.append(x); }
   if (o.when) d.append(el('span', 'ovw', o.when));
   if (o.act) d.append(o.act);
-  d.onclick = () => select(it.key, true);
+  d.onclick = () => select(it.key, true); d.dataset.opens = it.key;
   return d;
 }
 // Bloc replié de la vue d'ensemble (raccourcis, relances…) : l'état est retenu par ce navigateur, le contenu n'est
@@ -5630,7 +5630,7 @@ function renderBoard(force) {
       const open = c.items.filter(i => i.kind === 'open').length;
       card.append(el('div', 'bs', (open ? plural(open, T('session ouverte', 'open session'), T('sessions ouvertes', 'open sessions')) : T('fermée', 'closed')) + (c.items.length > open && open ? T(' · ' + (c.items.length - open) + ' fermée(s)', ' · ' + (c.items.length - open) + ' closed') : '') + ' · ' + LABEL[it.state] + ' · ' + T('il y a ' + ago(data.now - c.at), ago(data.now - c.at) + ' ago')));
       card.title = c.items.map(i => '• ' + label(i) + ' — ' + LABEL[i.state]).join('\n');
-      card.onclick = () => select(it.key, true);
+      card.onclick = () => select(it.key, true); card.dataset.opens = it.key;
       col.append(card);
     }
     if (!list.length) col.append(el('div', 'empty', '—'));
@@ -6931,7 +6931,7 @@ function renderWorktrees() {
       nx.append(bits.join(' · '));
       if (g && g.lastSubject) nx.append(el('div', 'wtlast', '« ' + g.lastSubject + ' »'));
       const acts = el('div', 'wtacts');
-      for (const s of w.sessions || []) { const a = el('a', null, '→ ' + (s.title || s.sessionId.slice(0, 8))); a.href = routeUrl({ sel: s.sessionId }); a.onclick = e => { e.preventDefault(); select(s.sessionId, true); }; acts.append(a); }
+      for (const s of w.sessions || []) { const a = el('a', null, '→ ' + (s.title || s.sessionId.slice(0, 8))); a.href = routeUrl({ sel: s.sessionId }); a.onclick = e => { e.preventDefault(); select(s.sessionId, true); }; a.dataset.opens = s.sessionId; acts.append(a); }
       if (!w.main && w.prunable === null && canWrite) { const b = el('button', null, T('+ Session ici', '+ Session here')); b.type = 'button'; b.title = T('Nouvelle session dans ce worktree', 'New session in this worktree'); b.onclick = () => openNew(null, null, w.path); acts.append(b); }
       if (w.prunable === null) { const b = el('button', null, T('Relire le diff', 'Review the diff')); b.type = 'button'; b.title = T('Ce que cette branche a changé, fichier par fichier', 'What this branch changed, file by file'); b.onclick = () => openReview(w.path, { view: 'worktrees' }); acts.append(b); }
       const cp = el('button', null, T('Copier le chemin', 'Copy path')); cp.type = 'button';
@@ -7189,7 +7189,7 @@ function renderHist() {
       if (machines) tr.append(el('td', 'hmach', x.machine || T('ce poste', 'this machine')));
       const when = (ms) => { const td = el('td', 'hwhen', histDate(ms)); if (ms) td.title = T('il y a ', '') + ago(now - ms) + T('', ' ago'); return td; };
       tr.append(when(x.first), when(x.last));
-      if (it) { tr.title = T('Ouvrir le détail de la session', 'Open the session details'); tr.onclick = () => select(it.key, true); }
+      if (it) { tr.title = T('Ouvrir le détail de la session', 'Open the session details'); tr.onclick = () => select(it.key, true); tr.dataset.opens = it.key; }
       body.append(tr);
     }
     t.append(body); wrap.append(t); main.append(wrap); mainShape(); wrap.scrollTop = keepScroll;
@@ -7541,7 +7541,7 @@ function renderReview() {
   main.append(head);
   const meta = el('div', 'meta rvmeta'); meta.title = rvDir;
   meta.append((rvPr ? T('PR #' + rvPr + ' · sans worktree, lue dans ', 'PR #' + rvPr + ' · no worktree, read from ') : '') + (short(rvDir) || rvDir));
-  if (it) { const a = el('a', null, '→ ' + label(it)); a.href = routeUrl({ sel: it.key }); a.onclick = e => { e.preventDefault(); select(it.key, true); }; meta.append(' · ', a); const pr = prLink(it); if (pr) meta.append(' · ', pr); }
+  if (it) { const a = el('a', null, '→ ' + label(it)); a.href = routeUrl({ sel: it.key }); a.onclick = e => { e.preventDefault(); select(it.key, true); }; a.dataset.opens = it.key; meta.append(' · ', a); const pr = prLink(it); if (pr) meta.append(' · ', pr); }
   main.append(meta);
   const places = (rvFrom && rvFrom.sel && rvPlacesFor === rvFrom.sel && rvPlaces && rvPlaces.places) || [], here = places.find(rvPlaceHere);
   if (places.length > 1) {
@@ -7830,7 +7830,7 @@ function rebootPlanPanel() {
     for (const w of rp.working) {
       const it = allItems().find(x => !x.machine && x.sessionId === w.sessionId);
       const row = el('div', 'rpw'); const t = el('span', null, w.title);
-      if (it) { t.className = 'lnk'; t.title = T('Clic : sélectionner la session', 'Click: select the session'); t.onclick = () => select(it.key); }
+      if (it) { t.className = 'lnk'; t.title = T('Clic : sélectionner la session', 'Click: select the session'); t.onclick = () => select(it.key); t.dataset.opens = it.key; }
       row.append(t, el('span', 'rm', (w.headless ? T('automate · ', 'automation · ') : '') + w.why)); ul.append(row);
     }
     box.append(ul);
@@ -7964,7 +7964,7 @@ function kinTags(it, nested, all) {
   const name = x => x ? label(x) : '';
   if (kin.parent && !nested && all.has(kin.parent)) {
     const m = all.get(kin.parent), t = el('span', 'tag kin', '↳ ' + name(m)); t.title = T('Session fille de « ' + name(m) + ' » — clic : l’afficher', 'Child session of "' + name(m) + '" — click: show it');
-    t.onclick = e => { e.stopPropagation(); select(m.key); }; box.append(' ', t);
+    t.onclick = e => { e.stopPropagation(); select(m.key); }; t.dataset.opens = m.key; box.append(' ', t);
   }
   const dg = ((data && data.delegations) || {})[String(it.key).toLowerCase()];
   if (dg) { const t = el('span', 'tag kins', '↘ ' + dg.used + '/' + dg.max); t.title = T('Mandat de délégation : ' + dg.used + ' session(s) fille(s) lancée(s) d’elle-même sur ' + dg.max, 'Delegation mandate: ' + dg.used + ' of ' + dg.max + ' child session(s) started on its own'); box.append(' ', t); }
@@ -8596,6 +8596,8 @@ for (const [id, way] of [['navback', -1], ['railback', -1], ['navfwd', 1], ['rai
 // l'historique du navigateur ne sert plus alors que de support (chaque pas y réécrit l'adresse de l'entrée atteinte).
 // Les onglets épinglés (menu) sont les t.pins premiers : sans ×, épargnés par « fermer les autres / tous », ils
 // gardent leur écran (ouvrir autre chose depuis l'un d'eux prend un autre onglet) et une fenêtre neuve les reprend.
+// Ce qui ouvre une session ailleurs que dans la liste porte data-opens : Ctrl+clic et clic molette y valent aussi.
+// tabsAlone est PURE elle aussi.
 // tabsRead, tabsStart, tabsFollow, tabsClose, tabsKeep, tabsShutAll, tabsPin, tabsReopen, tabsMove, tabsStep, tabsPrune,
 // tabsInPlace, tabsHistPush, tabsHistGo, tabsHistRead et tabFresh sont PURES (testées par server/test/tabs-page.test.ts) ;
 // un état est { list: [adresse…], active: rang, pins: nombre d'épinglés }, jamais vide.
@@ -8705,6 +8707,11 @@ function tabsPrune(t, gone) {
   if (keep.every(Boolean)) return t;
   return { list: t.list.filter((_, i) => keep[i]), active: keep.slice(0, t.active).filter(Boolean).length, pins: keep.slice(0, t.pins || 0).filter(Boolean).length };
 }
+// Cette fenêtre (me) est-elle la seule de la page dans ce navigateur ? alive : { fenêtre: heure de son dernier signe de
+// vie } ; un signe de plus de 90 s ne compte plus (fenêtre fermée sans avoir pu le dire).
+function tabsAlone(alive, me, now) {
+  return !Object.entries(alive && typeof alive === 'object' ? alive : {}).some(([id, at]) => id !== me && typeof at === 'number' && Math.abs(now - at) < 90000);
+}
 // ── Historique propre à chaque onglet : h = { b: [adresses d'avant], f: [adresses d'après] } ──
 // L'onglet actif a-t-il changé d'adresse SUR PLACE entre les états a et b (même barre, même rang) ?
 function tabsInPlace(a, b) {
@@ -8745,10 +8752,43 @@ function tabFresh(seen, state, since, todo) {
   return todo.includes(state) && seen !== state + ':' + since;
 }
 const TABS_PINS_KEY = 'sd.tabs.pins', TABS_HIST_KEY = 'sd.tabs.hist';
-// La fenêtre garde ses onglets (sessionStorage) ; une fenêtre neuve reprend les onglets épinglés (localStorage).
-let tabs = tabsRead((() => { try { const raw = sessionStorage.getItem(TABS_KEY); return raw != null ? raw : tabsStart(JSON.parse(localStorage.getItem(TABS_PINS_KEY) || '[]')); } catch { return null; } })());
+// La fenêtre garde ses onglets (sessionStorage). Une fenêtre neuve reprend ceux de la dernière fenêtre fermée, avec
+// leur historique (localStorage, sd.tabs.last) quand aucune autre fenêtre de la page n'est ouverte (tabsAlone, signes
+// de vie dans sd.tabs.alive) ; sinon les seuls onglets épinglés.
+const TABS_LAST_KEY = 'sd.tabs.last', TABS_ALIVE_KEY = 'sd.tabs.alive';
+const tabsBoot = (() => {
+  try {
+    const raw = sessionStorage.getItem(TABS_KEY); if (raw != null) return { raw };
+    if (!FILE_WIN && tabsAlone(JSON.parse(localStorage.getItem(TABS_ALIVE_KEY) || '{}'), WIN_ID, Date.now())) { const last = JSON.parse(localStorage.getItem(TABS_LAST_KEY) || 'null'); if (last && last.t) return { raw: last.t, h: last.h, back: true }; }
+    return { raw: tabsStart(JSON.parse(localStorage.getItem(TABS_PINS_KEY) || '[]')) };
+  } catch { return { raw: null }; }
+})();
+let tabs = tabsRead(tabsBoot.raw);
 let tabsPinned = JSON.stringify(tabs.list.slice(0, tabs.pins));
-const tabHist = new Map((() => { try { return tabsHistRead(sessionStorage.getItem(TABS_HIST_KEY)); } catch { return []; } })());   // adresse d'un onglet → son historique
+const tabHist = new Map((() => { try { return tabsHistRead(tabsBoot.back ? tabsBoot.h : sessionStorage.getItem(TABS_HIST_KEY)); } catch { return []; } })());   // adresse d'un onglet → son historique
+if (tabsBoot.back && !location.search && tabs.list[tabs.active]) pendingRoute = routeParse(tabs.list[tabs.active]);   // fenêtre reprise, ouverte sans adresse : l'écran de son onglet actif
+// Signe de vie de cette fenêtre (gone : elle se ferme), et les onglets qu'une fenêtre neuve reprendra : ceux de la
+// dernière fenêtre à avoir bougé ou à s'être fermée. Une fenêtre restée sur la seule vue d'ensemble n'écrit rien.
+let tabsLastMine = !!tabsBoot.back;
+function tabsBeat(gone) {
+  if (FILE_WIN) return;
+  try {
+    const now = Date.now(), o = JSON.parse(localStorage.getItem(TABS_ALIVE_KEY) || '{}'), a = {};
+    for (const [id, at] of Object.entries(o && typeof o === 'object' ? o : {})) if (id !== WIN_ID && typeof at === 'number' && Math.abs(now - at) < 90000) a[id] = at;
+    if (!gone) a[WIN_ID] = now;
+    localStorage.setItem(TABS_ALIVE_KEY, JSON.stringify(a));
+  } catch {}
+}
+function tabsLastStore(t) {
+  if (FILE_WIN) return;
+  try {
+    if (t.list.length > 1 || t.list[0] !== '') { tabsLastMine = true; localStorage.setItem(TABS_LAST_KEY, JSON.stringify({ t, h: [...tabHist] })); }
+    else if (tabsLastMine) { tabsLastMine = false; localStorage.removeItem(TABS_LAST_KEY); }
+  } catch {}
+}
+tabsBeat(false); setInterval(() => tabsBeat(false), 20000);
+addEventListener('pageshow', () => tabsBeat(false)); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tabsBeat(false); });   // jamais en se cachant : l'événement suit pagehide à la fermeture
+addEventListener('pagehide', () => { tabsBeat(true); tabsLastStore(tabs); });
 let tabHistMove = null, tabHistDrop = false, tabKeys = null;   // l'historique que pose un Précédent / Suivant ; une fermeture n'en laisse pas ; les sessions connues (renderTabs)
 const tabsHistOn = () => tabsOn() && !mosaicMode && !NARROW.matches;   // là où la barre se voit
 const tabHistOk = u => { const k = routeParse(u).sel; return (!k || !tabKeys || tabKeys.has(k)) && !tabs.list.includes(u); };
@@ -8808,6 +8848,7 @@ function tabsSet(t) {
   const pinned = JSON.stringify(t.list.slice(0, t.pins));
   if (pinned !== tabsPinned) { tabsPinned = pinned; try { localStorage.setItem(TABS_PINS_KEY, pinned); } catch {} }
   tabs = t; try { sessionStorage.setItem(TABS_KEY, JSON.stringify(t)); } catch {}
+  tabsLastStore(t);
 }
 // La conversation gardée par l'onglet qu'on vient de rouvrir sur la session key, ou null. Rendue une seule fois.
 function tabConvBack(key, id) {
@@ -8888,6 +8929,7 @@ function tabNew() {
 }
 // Ctrl+clic ou clic molette dans la liste : la session s'ouvre dans un onglet de plus, sans quitter l'écran courant.
 function tabOpen(key) {
+  if (!byKey(key)) { say(T('session pas encore dans la liste', 'session not in the list yet')); return; }
   const url = routeUrl({ sel: key });
   if (tabs.list.includes(url)) { say(T('déjà ouverte dans un onglet', 'already open in a tab')); return; }
   if (tabs.list.length >= TABS_MAX) { say(T('trop d’onglets ouverts : ferme-en un d’abord', 'too many tabs open: close one first')); return; }
@@ -8900,6 +8942,16 @@ function rowOpens(row, it) {
   row.onmousedown = e => { if (e.button === 1 && tabsOn()) e.preventDefault(); };   // pas de défilement automatique à la molette
   row.onauxclick = e => { if (e.button === 1 && tabsOn()) { e.preventDefault(); tabOpen(it.key); } };
 }
+// Partout ailleurs dans la page : ce qui ouvre une session au clic porte sa clé (data-opens). Barre affichée, Ctrl+clic
+// ou clic molette dessus l'ouvrent dans un onglet d'arrière-plan, sans quitter l'écran — vu avant le clic de l'élément.
+function tabBgKey(target) {
+  const n = target && target.closest ? target.closest('[data-opens]') : null; if (!n || !tabsHistOn()) return null;
+  const inner = target.closest('button, a, input, select, textarea, label, summary');   // un bouton posé DANS une carte garde son propre clic
+  return inner && inner !== n && n.contains(inner) ? null : n.dataset.opens || null;
+}
+document.addEventListener('click', e => { const k = e.button === 0 && (e.ctrlKey || e.metaKey) ? tabBgKey(e.target) : null; if (k) { e.preventDefault(); e.stopPropagation(); tabOpen(k); } }, true);
+document.addEventListener('mousedown', e => { if (e.button === 1 && tabBgKey(e.target)) e.preventDefault(); }, true);   // pas de défilement automatique à la molette
+document.addEventListener('auxclick', e => { const k = e.button === 1 ? tabBgKey(e.target) : null; if (k) { e.preventDefault(); e.stopPropagation(); tabOpen(k); } }, true);
 // Le nom des écrans (barre du téléphone, titre de la fenêtre, onglets), par leur nom dans l'adresse.
 function screenName(view) {
   return ({ review: T('Relecture du diff', 'Diff review'), mosaic: T('Mosaïque', 'Mosaic'), launcher: T('Lanceur', 'Launcher'), deploys: T('Déploiements', 'Deployments'), envs: T('Environnements de test', 'Test environments'), worktrees: T('Worktrees', 'Worktrees'), sessions: T('Toutes les sessions', 'All sessions'), memory: T('Mémoires', 'Memories'), hosts: T('Postes', 'Machines'), points: T('Points à traiter', 'Points to handle'), config: T('Configuration du poste', 'Configuration of this machine'), chats: T('Conversations Teams', 'Teams conversations'), notion: T('Tâches Notion', 'Notion tasks'), board: T('Tableau par projet', 'Board by project'), new: T('Nouvelle session', 'New session'), bc: T('Message à plusieurs sessions', 'Message to several sessions'), find: T('Recherche dans les conversations', 'Search in conversations') })[view] || null;
@@ -9504,7 +9556,7 @@ const HANDOFF_STAGE = { writing: ['la session écrit sa note de passation…', '
 // Bandeau du détail : d'où vient la session, où en est sa passation, et au rouge, le geste à faire.
 function handoffBlock(it) {
   const h = handoffOf(it.sessionId, hostOf(it, data).handoffs), box = el('div', 'handoff');
-  const go = (sid, text) => { const a = el('a', null, text); a.href = '#'; a.onclick = e => { e.preventDefault(); if (byKey(sid)) select(sid, true); else say(T('session pas encore dans la liste', 'session not in the list yet')); }; return a; };
+  const go = (sid, text) => { const a = el('a', null, text); a.href = '#'; a.onclick = e => { e.preventDefault(); if (byKey(sid)) select(sid, true); else say(T('session pas encore dans la liste', 'session not in the list yet')); }; a.dataset.opens = sid; return a; };
   const line = (cls, ...parts) => { const l = el('div', 'hl ' + cls); l.append(...parts); box.append(l); return l; };
   const when = at => new Date(at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
   // D'où vient la session : une pastille de l'en-tête le dit (originPill) ; la ligne entière ne s'affiche qu'avec « détails ».
@@ -9538,7 +9590,7 @@ function originPill(it) {
   a.href = '#';
   a.title = (i.subject ? T('Sujet détaché de « ' + name + ' » le ' + when + ' : « ' + i.subject + ' »', 'Subject detached from "' + name + '" on ' + when + ': "' + i.subject + '"')
     : T('Reprise de « ' + name + ' » — passation ' + (i.auto ? 'automatique ' : '') + 'le ' + when, 'Takes over from "' + name + '" — ' + (i.auto ? 'automatic ' : '') + 'handoff on ' + when)) + T('\nClic : afficher cette session', '\nClick: show that session');
-  a.onclick = e => { e.preventDefault(); if (byKey(i.from)) select(i.from, true); else say(T('session pas encore dans la liste', 'session not in the list yet')); };
+  a.onclick = e => { e.preventDefault(); if (byKey(i.from)) select(i.from, true); else say(T('session pas encore dans la liste', 'session not in the list yet')); }; a.dataset.opens = i.from;
   return a;
 }
 // ── TRANSFERT À UN COLLÈGUE (module « team », team.ts) : la session écrit une note, le serveur l'envoie au poste du
@@ -11272,7 +11324,7 @@ function renderFind() {
     if (h.cwd) c.append(el('div', 'meta', short(h.cwd)));
     for (const m of h.matched || []) { const d = el('div', 'snip'); d.append(el('span', 'who', '🏷 ' + matchedLabel(m.field)), marked(m.text, m.marks)); c.append(d); }
     for (const s of h.snippets) c.append(snipEl(s, findQ));
-    if (it) { c.title = T('Ouvrir le détail de la session', 'Open the session details'); c.onclick = () => select(it.key, true); }
+    if (it) { c.title = T('Ouvrir le détail de la session', 'Open the session details'); c.onclick = () => select(it.key, true); c.dataset.opens = it.key; }
     else {
       const a = el('div', 'actions');
       if (h.purged) {
@@ -14972,7 +15024,7 @@ function deskDraw(d, og, when, raw) {
     const to = f.sid ? allItems().find(it => it.sessionId && it.sessionId.startsWith(f.sid)) : null;
     if (to) {
       const a = el('a', null, '« ' + label(to) + ' »'); a.href = routeUrl({ sel: to.key }); a.title = T('Afficher cette session', 'Show this session') + ' (' + f.v + ')';
-      a.onclick = e => { e.preventDefault(); select(to.key, true); }; r.append(a);
+      a.onclick = e => { e.preventDefault(); select(to.key, true); }; a.dataset.opens = to.key; r.append(a);
     } else if (f.sid) r.append(f.v);
     else r.append(withFiles(sess, f.v, () => attachText(f.v)));
     d.append(r);
@@ -14986,7 +15038,7 @@ function sesDraw(d, og, when, raw) {
   const s = og.ses, w = el('div', 'who'), from = s.id ? allItems().find(it => it.sessionId && it.sessionId.startsWith(s.id)) : null;
   if (from) {
     const a = el('a', null, og.who); a.href = routeUrl({ sel: from.key }); a.title = T('Afficher cette session', 'Show this session') + ' (' + s.id + ')';
-    a.onclick = e => { e.preventDefault(); select(from.key, true); }; w.append(a);
+    a.onclick = e => { e.preventDefault(); select(from.key, true); }; a.dataset.opens = from.key; w.append(a);
   } else { w.append(og.who); if (s.id) w.title = 'Session ' + s.id + (s.machine ? '@' + s.machine : '') + T(' : introuvable dans la liste', ': not in the list'); }
   w.append(when); d.append(w, el('div', 'sctx', T('↪ écrit par une autre session, pas par toi', '↪ written by another session, not by you')));
   const sess = conv && { sessionId: conv.id, machine: conv.machine };
@@ -15356,7 +15408,7 @@ function palEntries() {
   const rank = it => { const i = PAL_STATES.indexOf(it.state); return i < 0 ? PAL_STATES.length : i; };
   for (const it of allItems().filter(it => (it.kind === 'open' || it.kind === 'peer') && !it.headless).sort((a, b) => rank(a) - rank(b))) {
     E.push({ type: 'session', icon: '', dot: it.state, label: label(it), sub: sub(LABEL[it.state] || it.state, it.pr ? 'PR #' + it.pr : '', it.git && it.git.branch, short(it.cwd)),
-      hay: sesHay(it), go: () => select(it.key, true),
+      hay: sesHay(it), go: () => select(it.key, true), key: it.key,
       // Tab : lui écrire au lieu d'y sauter (session de ce poste seulement) ; fermer le formulaire ramène à la session qu'on lisait.
       write: isLive(it) && !it.headless ? () => openBc({ to: it.key, from: selected && selected !== it.key ? selected : null }) : null });
   }
@@ -15405,12 +15457,12 @@ function palRender() {
     tx.append(el('span', 'pallb', e.label)); if (e.sub) tx.append(el('span', 'palsub', e.sub));
     b.append(ic, tx); if (e.kb) b.append(el('span', 'kb', e.kb));
     b.onmousemove = () => { if (palIdx !== i) { palIdx = i; palRender(); } };
-    b.onclick = () => palGo(i);
+    b.onclick = ev => palGo(i, ev.ctrlKey || ev.metaKey); b.onauxclick = ev => { if (ev.button === 1) { ev.preventDefault(); palGo(i, true); } };
     box.append(b);
   });
   const on = box.querySelector('.on'); if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest' });
 }
-function palGo(i) { const e = palShown[i]; if (!e) return; closePalette(); e.go(); }
+function palGo(i, bg) { const e = palShown[i]; if (!e) return; closePalette(); if (bg && e.key && tabsHistOn()) tabOpen(e.key); else e.go(); }   // bg : une session, dans un onglet d'arrière-plan
 function closePalette() { palOpen = false; const p = $('pal'); if (p) p.remove(); }
 function openPalette() {
   if (palOpen) { closePalette(); return; }
@@ -15424,7 +15476,7 @@ function openPalette() {
     e.stopPropagation();
     if (e.key === 'Escape' || (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); closePalette(); }
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = palShown.length; if (n) { palIdx = (palIdx + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; palRender(); } }
-    else if (e.key === 'Enter') { e.preventDefault(); palGo(palIdx); }
+    else if (e.key === 'Enter') { e.preventDefault(); palGo(palIdx, e.ctrlKey || e.metaKey); }
     else if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); const en = palShown[palIdx]; if (en && en.write) { closePalette(); en.write(); } }
   };
   back.onmousedown = e => { if (e.target === back) closePalette(); };

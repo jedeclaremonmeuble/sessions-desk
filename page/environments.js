@@ -131,7 +131,7 @@ function renderEnvs(force) {
     if (rel) { const t = el('span', 'tag ' + (rel.state === 'failed' ? 'ko' : 'pending'), rel.state === 'running' ? T('libération en cours…', 'releasing…') : rel.state === 'done' ? T('libération demandée il y a ', 'release requested ') + ago(now - rel.at) + T('', ' ago') : T('libération en échec', 'release failed')); if (rel.error) t.title = rel.error; nt.append(' ', t); }
     const sub = [e.owner ? T('monté par ', 'set up by ') + e.owner : '', e.updatedAt ? T('déployé il y a ', 'deployed ') + ago(now - e.updatedAt) + T('', ' ago') : e.createdAt ? T('créé il y a ', 'created ') + ago(now - e.createdAt) + T('', ' ago') : ''].filter(Boolean).join(' · ');
     if (sub) nx.append(sub);
-    for (const s of r.sessions) { const a = el('a', null, T('→ session « ', '→ session "') + s.title + T(' »', '"')); a.href = routeUrl({ sel: s.key }); a.onclick = c => { c.preventDefault(); select(s.key, true); }; nx.append(' · ', a); }
+    for (const s of r.sessions) { const a = el('a', null, T('→ session « ', '→ session "') + s.title + T(' »', '"')); a.href = routeUrl({ sel: s.key }); a.onclick = c => { c.preventDefault(); select(s.key, true); }; a.dataset.opens = s.key; nx.append(' · ', a); }
     for (const l of e.links || []) { const a = el('a', null, (l.label || l.url.replace(/^https?:\/\//i, '')) + ' ↗'); a.href = l.url; a.target = '_blank'; a.rel = 'noopener'; a.title = l.url; nx.append(' · ', a); }
     for (const i of e.info || []) nx.append(' · ' + i.label + T(' : ', ': ') + i.value);
     if (ev.canRelease && canWrite && !REMOTE && !(rel && rel.state === 'running')) {

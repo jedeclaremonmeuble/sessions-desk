@@ -124,7 +124,7 @@ function notionRow(r, bySession) {
   row.append(t, cb, el('div', 'cm', notionFacts(r, data ? data.now : 0)));
   if (r.rank === 'held') {
     const s = el('div', 'cs'), it = bySession.get(r.sessionId);
-    if (it) { const b = el('button', 'chip', label(it)); b.title = T('Ouvrir la session qui tient cette page', 'Open the session that holds this page'); b.onclick = () => select(it.key, true); s.append(b); }
+    if (it) { const b = el('button', 'chip', label(it)); b.title = T('Ouvrir la session qui tient cette page', 'Open the session that holds this page'); b.onclick = () => select(it.key, true); b.dataset.opens = it.key; s.append(b); }
     else s.append(el('span', 'tag', r.fresh ? T('session en cours d’ouverture', 'session opening') : T('session fermée', 'session closed')));
     if (r.auto) { const a = el('span', 'tag', T('ouverte toute seule', 'opened by itself')); a.title = r.auto === 'row' ? T('Nouvelle ligne de la base : réglage `open`', 'New row of the database: the `open` setting') : T('Un commentaire t’y attendait : réglage `comments.open`', 'A comment was waiting for you: the `comments.open` setting'); s.append(a); }
     if (r.waiting) s.append(el('span', 'tag' + (r.waiting.status === 'replied' ? ' toreply' : ''), notionWaitText(r.waiting, data ? data.now : 0)));
@@ -231,7 +231,7 @@ function notionHolderMarks(list) {
 }
 function notionHolderChip(h, bySession, mark) {
   const it = bySession.get(h.sessionId), now = data ? data.now : 0, m = mark ? ' · ' + mark : '';
-  if (it) { const b = el('button', 'chip', label(it) + m); b.title = T('Ouvrir cette session', 'Open this session') + (mark ? T(' — plusieurs sessions de cette fiche portent ce nom : ' + mark + ' est le début de son identifiant', ' — several sessions of this record have this name: ' + mark + ' is the start of its id') : ''); b.onclick = () => select(it.key, true); return b; }
+  if (it) { const b = el('button', 'chip', label(it) + m); b.title = T('Ouvrir cette session', 'Open this session') + (mark ? T(' — plusieurs sessions de cette fiche portent ce nom : ' + mark + ' est le début de son identifiant', ' — several sessions of this record have this name: ' + mark + ' is the start of its id') : ''); b.onclick = () => select(it.key, true); b.dataset.opens = it.key; return b; }
   const t = el('span', 'tag', (h.label || T('session fermée', 'closed session')) + m + (h.last && now ? ' · ' + T('il y a ' + ago(Math.max(0, now - h.last)), ago(Math.max(0, now - h.last)) + ' ago') : ''));
   t.title = T('Session qui a tenu cette fiche et n’est plus listée', 'A session that held this record and is no longer listed');
   return t;
