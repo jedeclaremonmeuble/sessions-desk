@@ -22,11 +22,21 @@ describe('askArgs : la commande tapée pour une question', () => {
   });
 });
 
+describe('askArgs : garder une réponse en note sur la demande', () => {
+  test('demande et dossier de la question ; rien d’autre ne passe', () => {
+    expect(askArgs({ hd: '111111', note: '20261120-101500-question' })).toEqual(['question-note', '111111', '20261120-101500-question']);
+    expect(askArgs({ hd: '111111', note: '20261120-101500-question', text: 'ignoré', run: 'x' })).toEqual(['question-note', '111111', '20261120-101500-question']);
+    for (const j of [{ hd: '111111', note: '20261120-101500' }, { hd: '111111', note: '..\\20261120-101500-question' }, { hd: '111111', note: '--dry-run' }, { hd: '0', note: '20261120-101500-question' },
+      { hd: '111111', note: '', run: '20261120-101500', text: 'une question' }]) expect(askArgs(j)).toBeNull();
+  });
+});
+
 describe('askOf : ce que la vue rend d’une question', () => {
   const AT = Date.UTC(2026, 10, 20, 9, 0);
   test('question répondue : coût, durée, run repris', () => {
     expect(askOf({ status: 'done', source: '20261120-081500', question: 'Pourquoi ?', forked: true, costUsd: 1.81, seconds: 27 }, AT, false, AT + 60000))
-      .toEqual({ at: AT, running: false, status: 'done', source: '20261120-081500', question: 'Pourquoi ?', forked: true, costUsd: 1.81, seconds: 27, detail: null });
+      .toEqual({ at: AT, running: false, status: 'done', source: '20261120-081500', question: 'Pourquoi ?', forked: true, costUsd: 1.81, seconds: 27, detail: null, noted: false });
+    expect(askOf({ status: 'done', notedAt: '2026-11-20T10:00:00Z' }, AT, false, AT).noted).toBe(true);
   });
   test('en cours : dite par son dossier, ou par un process qui y tourne', () => {
     expect(askOf({ status: 'running', question: 'q' }, AT, false, AT + 60000)).toMatchObject({ running: true, status: 'running' });

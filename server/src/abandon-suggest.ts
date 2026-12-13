@@ -51,6 +51,8 @@ export function goPrompt(report: string): string {
     'si le compte rendu propose plusieurs options, reprends celle qu\'il recommande ; s\'il n\'en recommande aucune, la plus simple et la plus sûre ;',
     'les noms de fichiers, de classes ou de méthodes que cite le compte rendu sont bienvenus, n\'en invente aucun ;',
     'n\'ajoute ni test, ni livraison, ni relecture : la session les fait déjà. N\'invente rien.',
+    'Le compte rendu peut se terminer par des « Précisions demandées depuis » (questions posées au diagnostic et ses réponses) :',
+    'tiens-en compte, et là où une réponse corrige ou précise le compte rendu, c\'est elle qui compte.',
     'La consigne est faite de phrases complètes, jamais un mot-clé.',
     'Réponds UNIQUEMENT par une ligne JSON : {"message": "<la consigne>"}',
     '',
@@ -76,16 +78,33 @@ export function parseAbandonAnswer(out: string | undefined): string | null {
 /** Compte rendu du dernier DIAGNOSTIC d’une demande, lu dans son dossier de runs (`<horodatage>[-suite]/result.md` : le diagnostic et
  *  ses suites après réponse aux questions ; pas le dev, la livraison ni les relances), sans la ligne de marque finale
  *  du lanceur (« AUTO-…: … », en capitales) et borné à 6000 caractères. Null : aucun. */
-export function lastReport(dir: string): string | null {
+export function lastReport(dir: string): string | null { return lastReportRun(dir)?.text ?? null; }
+/** Le même, avec le nom du dossier du run qui l'a écrit. */
+export function lastReportRun(dir: string): { run: string; text: string } | null {
   let names: string[];
   try { names = readdirSync(dir).filter((n) => /^\d{8}-\d{6}(-suite)?$/.test(n)).sort().reverse(); } catch { return null; }
   for (const n of names) {
     let text: string;
     try { const f = join(dir, n, 'result.md'); if (!statSync(f).isFile()) continue; text = readFileSync(f, 'utf8'); } catch { continue; }
     text = text.replace(/^\s*AUTO-[A-Z-]+:.*$/gm, '').trim();
-    if (text) return text.slice(0, 6000);
+    if (text) return { run: n, text: text.slice(0, 6000) };
   }
   return null;
+}
+
+/** Précisions demandées au diagnostic APRÈS le run `after` (dossiers `<horodatage>-question` qui ont une réponse) :
+ *  les trois dernières, question et réponse bornées, en un bloc à mettre à la suite du compte rendu. '' : aucune. */
+export function answersSince(dir: string, after: string): string {
+  let names: string[];
+  try { names = readdirSync(dir).filter((n) => /^\d{8}-\d{6}-question$/.test(n) && n.slice(0, 15) > after.slice(0, 15)).sort(); } catch { return ''; }
+  const parts: string[] = [];
+  for (const n of names) {
+    try {
+      const q = readFileSync(join(dir, n, 'question.txt'), 'utf8').trim(), a = readFileSync(join(dir, n, 'answer.md'), 'utf8').trim();
+      if (q && a) parts.push('Question : ' + q.slice(0, 600) + '\nRéponse : ' + a.slice(0, 1500));
+    } catch { /* question sans réponse (en cours, en échec) */ }
+  }
+  return parts.length ? '\n\nPrécisions demandées depuis :\n\n' + parts.slice(-3).join('\n\n') : '';
 }
 
 interface Entry { text?: string; fails: number; nextTry: number; running?: boolean }
@@ -108,8 +127,10 @@ export class AbandonSuggest {
   }
   /** Le texte proposé pour cette demande ; s'il n'est pas encore là, la question part en arrière-plan. */
   get(hd: string, kind: SuggestKind = 'word'): Suggestion {
-    const report = lastReport(this.#dirOf(hd));
-    if (!report) return { state: 'none' };
+    const dir = this.#dirOf(hd), last = lastReportRun(dir);
+    if (!last) return { state: 'none' };
+    // La consigne du feu vert tient compte de ce qui a été demandé au diagnostic depuis ; le mot au demandeur, non.
+    const report = last.text + (kind === 'go' ? answersSince(dir, last.run) : '');
     const key = hd + (kind === 'go' ? ':go' : '') + ':' + createHash('sha1').update(ABANDON_PROMPT_VERSION + '\n' + report).digest('hex').slice(0, 16);
     let e = this.#entries.get(key);
     if (e?.text) return { state: 'ready', text: e.text };
