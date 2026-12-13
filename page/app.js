@@ -874,6 +874,7 @@ const TASK_CLASSES = ['light', 'usual', 'hard'];
 // Devinette automatique de la classe, à la sortie du champ du premier message : seulement pour un texte assez long
 // pour dire une tâche, pas encore lu, et tant que rien n'a été choisi à la main (classe, modèle ou poste).
 const GUESS_MIN = 10;
+const GUESS_LAUNCH_MS = 10000;   // au lancement, la lecture n'est pas attendue plus longtemps : la session part
 function guessDue(text, last, manual) {
   const t = String(text || '').trim();
   return !manual && t.length >= GUESS_MIN && t !== last;
@@ -11471,12 +11472,13 @@ function renderNew() {
   const tg = el('div', 'nf-seg'); tg.setAttribute('role', 'radiogroup'); tg.setAttribute('aria-label', T('Tâche', 'Task'));
   const taskNote = el('div', 'hint', T('Facultatif : choisit le modèle, et le poste s’il est libre, d’après ce qui reste à chaque compte avant sa remise. Tu peux changer ensuite.', 'Optional: picks the model, and the machine when it is free, from what each account has left before its reset. You can change afterwards.'));
   const tsegs = [];
-  let byHand = false, guessed = '';   // choix fait à la main ; dernier texte lu par le petit modèle
+  // Choix fait à la main (un brouillon porte le modèle choisi à son enregistrement) ; dernier texte lu par le petit modèle.
+  let byHand = !!draft, guessed = '', pending = null, staying = false;
   const clearTask = () => { for (const b of tsegs) { b.classList.remove('sel'); b.setAttribute('aria-checked', 'false'); } };
-  const adviseTask = cls => {
+  const adviseTask = (cls, keep) => {                       // keep : le poste ne bouge pas (devinette au lancement)
     const alert = (ui().quota || {}).alert, ladder = modelLadder(ui().models), at = (data && data.now) || Date.now();
     const marginsOf = h => hostRooms(h ? hostOf({ machine: h }, data).quota : data && data.quota, at, alert);
-    const free = pinned === null && hosts.length > 0;
+    const free = !keep && pinned === null && hosts.length > 0;
     const best = free ? adviceHost(cls, [{ host: '', rooms: marginsOf('') }, ...hosts.map(h => ({ host: h, rooms: marginsOf(h) }))], ladder) : null;
     const h = best ? best.host : newHost, a = best ? best.advice : modelAdvice(cls, marginsOf(newHost), ladder);
     for (const b of tsegs) { const on = b.dataset.k === cls; b.classList.toggle('sel', on); b.setAttribute('aria-checked', on ? 'true' : 'false'); }
@@ -11511,13 +11513,25 @@ function renderNew() {
     const err = !r || !TASK_CLASSES.includes(r.class) ? (r && r.error) || T('classe non devinée', 'class not guessed') : '';
     if (err && auto) { taskNote.textContent = T('Classe non devinée (', 'Class not guessed (') + err + T(') : choisis-la, ou « ✨ Deviner » pour réessayer.', '): choose it, or “✨ Guess” to try again.'); return; }
     if (err) return say(err);
-    adviseTask(r.class); taskNote.textContent = T('Classe devinée · ', 'Guessed class · ') + taskNote.textContent;
+    adviseTask(r.class, staying); taskNote.textContent = T('Classe devinée · ', 'Guessed class · ') + taskNote.textContent;
+    return r.class;
   };
-  guess.onclick = () => { byHand = false; guessNow(false); };
+  const guessOnce = auto => pending || (pending = guessNow(auto).finally(() => { pending = null; }));
+  guess.onclick = () => { byHand = false; guessOnce(false); };
+  // Au lancement, sans être sorti du champ (Ctrl+Entrée, clic direct sur « Lancer ») : la même lecture, attendue au plus
+  // GUESS_LAUNCH_MS. Elle choisit le modèle sur le poste déjà retenu, sans le déplacer ; rend la phrase à dire, ou ''.
+  newGuessFirst = async reading => {
+    if (!canWrite || !(pending || guessDue(pr.value, guessed, byHand))) return '';
+    staying = true; reading();
+    const cls = await Promise.race([guessOnce(true), new Promise(ok => setTimeout(ok, GUESS_LAUNCH_MS))]);
+    (pending || Promise.resolve()).finally(() => { staying = false; });   // une lecture tardive ne déplace pas le poste non plus
+    const b = tsegs.find(x => x.dataset.k === cls);
+    return b ? T('classe devinée : ' + b.textContent + ', modèle ' + (mo.value || 'par défaut'), 'guessed class: ' + b.textContent + ', model ' + (mo.value || 'default')) : '';
+  };
   pr.addEventListener('blur', e => {
     const to = e.relatedTarget;                             // vers « Lancer » ou « Deviner » : pas de lecture en plus
     if (!canWrite || (to && (to === guess || to.id === 'nf-go' || to.id === 'nf-bg'))) return;
-    if (guessDue(pr.value, guessed, byHand)) guessNow(true);
+    if (guessDue(pr.value, guessed, byHand)) guessOnce(true);
   });
   const trow = el('div', 'nf-task'); trow.append(tg, guess);
   const taskBox = el('div', 'nf-model'); taskBox.append(trow, taskNote);
@@ -11620,6 +11634,8 @@ function renderNew() {
   loadFolders();
 }
 let newFoldersChanged = null;
+// Posée par le formulaire : devine la classe du premier message avant un lancement, quand elle ne l'a pas été.
+let newGuessFirst = null;
 addEventListener('storage', e => { if (e.key === 'sd.cfg.folders' && newMode && newFoldersChanged) newFoldersChanged(); });
 // Approbation des dossiers par Claude Code (/api/folders → untrusted ; serveur : trust.ts). Une session lancée dans un
 // dossier non approuvé attendrait, sans rien montrer ici, la question « Do you trust the files in this folder? ». Sans
@@ -11680,7 +11696,13 @@ async function launchNew(quiet = false) {
   // Mode plan demandé sur un message qui est déjà une commande : dit avant de lancer, rien ne part.
   const plan = !!($('nf-plan-on') && $('nf-plan-on').checked);
   if (plan && planLine(pr.value) === null) { pr.focus(); return say(T('mode plan : le premier message commence déjà par une commande — décoche « Démarrer en mode plan », ou retire la commande', 'plan mode: the first message already starts with a command — untick "Start in plan mode", or remove the command')); }
-  launching = true; $('nf-go').disabled = true; $('nf-bg').disabled = true; say(T('lancement d’une nouvelle session…', 'starting a new session…'));
+  launching = true; $('nf-go').disabled = true; $('nf-bg').disabled = true;
+  let read = '';
+  if (newGuessFirst) {
+    try { read = await newGuessFirst(() => say(T('lecture du premier message pour choisir le modèle…', 'reading the first message to choose the model…'))); } catch { read = ''; }
+    if (!pr.isConnected) { launching = false; return; }     // formulaire fermé pendant la lecture : rien ne part
+  }
+  say(T('lancement d’une nouvelle session…', 'starting a new session…') + (read ? ' (' + read + ')' : ''));
   try {
     // Autre poste : les pièces jointes y sont d'abord recopiées par le serveur, et le message cite leur chemin là-bas.
     if (far && refs) {

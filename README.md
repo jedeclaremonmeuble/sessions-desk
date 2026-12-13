@@ -986,7 +986,10 @@ page does, and a click opens the session there.
   quota; Haiku by default, `SD_CLASS_MODEL` or `SD_ASK_MODEL` to change it). It answers one word, runs
   with no tool on this machine whatever machine the session will start on, and nothing of the message is kept. The
   same guess starts by itself when you leave the first-message field: once per text of ten characters or more, never
-  over a class, a model or a machine you chose by hand, and not when you leave the field to launch.
+  over a class, a model or a machine you chose by hand. When you launch without having left the field (Ctrl+Enter,
+  or a click on **Launch**), the guess runs first, waited for ten seconds at most: it picks the model on the machine
+  already selected, never moves the machine, and the launch message says the class and the model. A reopened draft
+  keeps the model it was saved with.
 - The "New session" form has a **Machine** list while another machine answers, each machine with the share of the
   weekly quota already used by the account signed in there, and an **Auto** entry that names the machine where that
   share is lowest (a machine whose quota is not read is never picked; choosing Auto is remembered in this browser):
