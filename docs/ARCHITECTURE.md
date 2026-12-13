@@ -463,6 +463,16 @@ carry yet (`pending`, `null` when unknown) and the date of the oldest one. `read
 bounds it and converts its times to milliseconds; `versionsView` (`page/app.js`) draws two tiles and turns one orange
 when a commit has been pending for more than 30 minutes. Without the file, the tiles are not shown.
 
+**Follow-up questions to a finished diagnosis.** A run folder named `<stamp>-question` is not a run of the request:
+it is a question asked to a finished diagnosis, which the launcher answers on a copy of that run's conversation,
+without a terminal. The view lists those folders apart (`asks`, built by `askOf` from the folder's `question.json`),
+so they never count as the request's latest run, in its timeline or in its cost. The request's detail shows them
+under "Questions about the diagnosis" (`fillAsk`, `page/launcher.js`; `askTarget`, `askRows` and `askLine` are pure),
+with the answer (`answer.md`, read through `/api/launcher/file`). Asking is `POST /api/launcher/ask`, an action that
+only types the launcher's `question` command (`askArgs`), relayed to the launcher's machine like an order. The field
+is offered only when the launcher publishes `"abilities": ["question"]` in `versions.json`: an older launcher does
+not know the command. A question its folder still calls running, with no process, after 15 minutes reads as lost.
+
 The launcher's own version also goes into the state (`launcherVersion`, `LauncherVersion` in `launcher-versions.ts`,
 re-read only when the file changes) for the 🤖 cell of the signals line (`versionCells`, pure, `page/app.js`):
 number, commits pending, and since when that version runs — `launcher.deployedAt` when the launcher publishes it,

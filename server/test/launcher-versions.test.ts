@@ -40,6 +40,11 @@ describe('readVersions', () => {
   test('fichier absent, vide ou d’une autre forme : rien à montrer', () => {
     for (const raw of [undefined, null, [], 'x', {}, { at: T0 }, { at: 'hier', launcher: { number: 1 } }]) expect(readVersions(raw)).toBeNull();
   });
+  test('ce que le lanceur dit savoir faire : des mots simples seulement ; rien de publié : liste vide', () => {
+    expect((readVersions(file()) as any).abilities).toEqual([]);
+    expect((readVersions(file({ abilities: ['question', 'Autre chose', 7, '--x', 'relance-2'] })) as any).abilities).toEqual(['question', 'relance-2']);
+    expect((readVersions(file({ abilities: 'question' })) as any).abilities).toEqual([]);
+  });
   test('un écart inconnu reste inconnu, jamais « à jour »', () => {
     const v = readVersions(file({ launcher: { number: 166, sha: 'aaaaaaaaaa', pending: null, pendingSince: null } })) as any;
     expect(v.launcher.pending).toBeNull();

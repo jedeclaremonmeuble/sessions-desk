@@ -2297,3 +2297,32 @@ describe('mandat proposé au lancement', () => {
     for (const o of [{ ...ok, teams: false }, { ...ok, far: true }, { ...ok, write: false }, null]) expect(newMandateTicket!(['HD-111111'], {}, o)).toBeNull();
   });
 });
+
+const asks = load(grabConst('ASK_PHASES') + grab('askTarget') + grab('askRows') + grab('askLine'), ['askTarget', 'askRows', 'askLine']);
+
+describe('questions complémentaires à un diagnostic', () => {
+  const runs = [
+    { dir: 'HD-111111\\20261120-081500', at: 10, phase: 'diagnostic', sessionId: 's1' },
+    { dir: 'HD-111111\\20261120-091500-suite', at: 20, phase: 'suite', sessionId: 's2' },
+    { dir: 'HD-111111\\20261120-101500-dev', at: 30, phase: 'dev', sessionId: 's3' },
+    { dir: 'HD-111111\\20261120-111500-suite', at: 40, phase: 'suite', sessionId: 's4', running: true },
+  ];
+  test('askTarget : le dernier diagnostic terminé dont la conversation se retrouve', () => {
+    expect(asks.askTarget!(runs)).toEqual({ dir: 'HD-111111\\20261120-091500-suite', run: '20261120-091500-suite', phase: 'suite', at: 20 });
+    expect(asks.askTarget!([{ ...runs[1], cwdGone: true }, runs[0]])).toMatchObject({ run: '20261120-081500' });
+    expect(asks.askTarget!([{ ...runs[0], sessionId: null }, runs[2], runs[3]])).toBeNull();
+    expect(asks.askTarget!(null)).toBeNull();
+  });
+  test('askRows : les questions de la demande, de la plus ancienne à la plus récente', () => {
+    const all = [{ hd: '111111', at: 30, dir: 'c' }, { hd: '222222', at: 20, dir: 'b' }, { hd: 111111, at: 10, dir: 'a' }];
+    expect(asks.askRows!(all, '111111').map((a: { dir: string }) => a.dir)).toEqual(['a', 'c']);
+    expect(asks.askRows!(undefined, '111111')).toEqual([]);
+  });
+  test('askLine : en cours, répondu avec durée et coût, perdue, en échec avec son détail', () => {
+    expect(asks.askLine!({ status: 'running' })).toEqual({ look: 'busy', text: '⏳ réponse en cours…' });
+    expect(asks.askLine!({ status: 'done', seconds: 27, costUsd: 1.806 })).toEqual({ look: 'done', text: '✅ répondu · 27 s · 1.81 $' });
+    expect(asks.askLine!({ status: 'done' }).text).toBe('✅ répondu');
+    expect(asks.askLine!({ status: 'lost' }).look).toBe('waiting');
+    expect(asks.askLine!({ status: 'failed', detail: 'budget dépassé' }).text).toBe('⛔ pas de réponse — budget dépassé');
+  });
+});

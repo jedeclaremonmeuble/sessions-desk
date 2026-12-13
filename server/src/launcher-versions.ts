@@ -45,7 +45,9 @@ export function readVersions(raw: unknown): Obj | null {
     prod = { label: text(p.label, 40), at: ms(p.at), error: p.error ? text(p.error, 300) : null, components };
   }
   if (!launcher && !prod) return null;
-  return { at, launcher, master, prod };
+  // Ce que cette version du lanceur sait faire de plus qu'une ancienne : la page n'offre un geste que s'il y est.
+  const abilities = (Array.isArray(r.abilities) ? r.abilities.slice(0, 40) : []).filter((a): a is string => typeof a === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(a));
+  return { at, launcher, master, prod, abilities };
 }
 
 /** Version vue sur le lanceur, et depuis quel relevé. `sure` faux : elle y était déjà au premier relevé (« au moins »). */

@@ -246,6 +246,10 @@ describe('réglages d’enchaînement du lanceur', () => {
     expect(REMOTE_NEVER.has('/api/launcher/abandon-reason')).toBe(false);
     expect(REMOTE_OK.has('/api/launcher/abandon-reason')).toBe(false);
     expect(REMOTE_NEVER.has('/api/launcher/order')).toBe(false);
+    // Une question complémentaire à un run terminé dépense du quota et ne change pas l'étape : une action, comme un ordre.
+    expect(ACTIONS.has('/api/launcher/ask')).toBe(true);
+    expect(REMOTE_NEVER.has('/api/launcher/ask')).toBe(false);
+    expect(REMOTE_OK.has('/api/launcher/ask')).toBe(false);
   });
 });
 

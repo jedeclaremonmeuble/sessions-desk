@@ -1299,6 +1299,7 @@ function renderRunDetail(it, force) {
     const hr = el('div'); hr.id = 'hdr'; body.append(hr); hdrSig = null;
     // Ce qui a été diagnostiqué, puis développé, quel que soit le run affiché.
     const gx = el('div'); gx.id = 'diagx'; body.append(gx); diagxSig = null;
+    const ax = el('div'); ax.id = 'askx'; body.append(ax); askSig = null;
     const dx = el('div'); dx.id = 'devx'; body.append(dx); devxSig = null;
     // Le RUN affiché : ce qu'il a coûté, ses fichiers, sa conversation, et ce qu'on peut en faire (la reprendre dans un onglet).
     body.append(el('h2', null, T('Run affiché — ', 'Run shown — ') + (RUN_FR[r.phase] || r.phase) + T(' du ', ' of ') + new Date(r.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' })));
@@ -1373,6 +1374,7 @@ function renderRunDetail(it, force) {
   fillExchanges(String(r.hd));
   fillRequest(String(r.hd));
   fillDiagRecap(it);
+  fillAsk(it);
   fillDevRecap(it);
   // LE RUN AFFICHÉ (plus bas, sous la chronologie) : son état, ce qu'il a coûté, sa conversation à reprendre.
   const rh = $('runhead');
@@ -1573,6 +1575,90 @@ function fillDiagRecap(it) {
   det.append(el('summary', null, T('🔍 Diagnostic — ce qui a été trouvé', '🔍 Diagnosis — what was found') + ' · ' + (RUN_FR[d.phase] || d.phase) + T(' du ', ' of ') + when));
   det.append(got == null ? loader(T('lecture…', 'loading…')) : got.trim() ? noteFrame(got) : el('div', 'mute', T('(illisible)', '(unreadable)')));
   box.append(det);
+}
+// QUESTION COMPLÉMENTAIRE à un diagnostic terminé : la poser sans relancer de diagnostic ni rouvrir la conversation dans
+// un onglet. La page ne fait que TAPER la commande du lanceur (`/api/launcher/ask`), qui reprend la conversation du run
+// sur une COPIE, sans terminal : ni le run ni l'étape de la demande ne changent, et un feu vert reste un geste à part.
+// Chaque question a son dossier (`<horodatage>-question`), que la vue range à part des runs (`asks`).
+const ASK_PHASES = ['diagnostic', 'suite', 'relance', 'relance-demandee'];
+// Le champ n'est offert que si le lanceur publie qu'il sait répondre (`versions.abilities`) : un lanceur plus ancien
+// ne connaît pas la commande. Les questions déjà posées, elles, se lisent toujours.
+// askTarget, askRows et askLine sont PURES (testées : server/test/page-pure.test.ts).
+// Le run qu'une question reprend : le dernier diagnostic TERMINÉ de la demande dont la conversation se retrouve
+// (identifiant connu, dossier de lancement encore là). `run` : le nom de son dossier, que la commande attend.
+function askTarget(runs) {
+  const d = (runs || []).filter(r => r && r.dir && !r.running && ASK_PHASES.includes(r.phase) && r.sessionId && !r.cwdGone).sort((a, b) => b.at - a.at)[0];
+  return d ? { dir: d.dir, run: d.dir.split(/[\\/]/).pop(), phase: d.phase, at: d.at } : null;
+}
+// Les questions déjà posées sur la demande, de la plus ancienne à la plus récente.
+function askRows(asks, hd) {
+  return (asks || []).filter(a => a && String(a.hd) === String(hd)).sort((a, b) => a.at - b.at);
+}
+// Où en est une question : sa couleur et sa ligne d'état (durée et coût quand elle a répondu).
+function askLine(a) {
+  if (a.status === 'running') return { look:'busy', text:T('⏳ réponse en cours…', '⏳ answering…') };
+  if (a.status === 'done') return { look:'done', text:[T('✅ répondu', '✅ answered'), a.seconds != null ? a.seconds + ' s' : null, a.costUsd != null ? (Math.round(a.costUsd * 100) / 100) + ' $' : null].filter(Boolean).join(' · ') };
+  if (a.status === 'lost') return { look:'waiting', text:T('⛔ sans réponse : la session s’est interrompue', '⛔ no answer: the session was interrupted') };
+  return { look:'waiting', text:T('⛔ pas de réponse', '⛔ no answer') + (a.detail ? ' — ' + a.detail : '') };
+}
+const askTexts = new Map();                     // dossier de la question → sa réponse (null : lecture en cours ; '' : illisible)
+const askDraft = new Map();                     // demande → question en cours de frappe (survit au changement de run affiché)
+const askUi = { busy:false, res:null, ok:false, hd:null, target:null };
+let askSig = null, askPoll = 0;
+async function sendAsk(hd, ta) {
+  const text = ta.value.trim(), tg = askUi.target;
+  if (!text || !tg || askUi.busy) return;
+  askUi.busy = true; askUi.res = null; askUi.hd = hd; renderDetail();
+  let j;
+  try { j = await (await fetch(launcherApi('/api/launcher/ask'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ hd, run: tg.run, text }) })).json(); }
+  catch (e) { j = { error: String((e && e.message) || e) }; }
+  askUi.busy = false; askUi.ok = !!(j && j.ok); askUi.res = askUi.ok ? j.message || '' : (j && j.error) || T('question non posée', 'question not asked');
+  if (askUi.ok) { ta.value = ''; askDraft.delete(hd); }
+  await loadRuns(); renderDetail();
+}
+function fillAsk(it) {
+  const box = $('askx'); if (!box) return;
+  const able = !!(runData && runData.versions && (runData.versions.abilities || []).includes('question'));
+  const hd = String(it.run.hd), target = able ? askTarget((it.runs || [it]).map(x => x.run)) : null, rows = askRows(runData && runData.asks, hd);
+  askUi.target = target;
+  if (!target && !rows.length) { if (askSig !== '') { askSig = ''; box.replaceChildren(); } return; }
+  for (const a of rows) if (a.answer && !askTexts.has(a.dir)) {
+    askTexts.set(a.dir, null);
+    fetch(launcherApi('/api/launcher/file?path=') + encodeURIComponent(a.dir + '\\answer.md'), { cache:'no-store' }).then(x => (x.ok ? x.text() : '')).catch(() => '')
+      .then(t => { askTexts.set(a.dir, t); renderDetail(); });
+  }
+  // Une question tourne : la vue se relit sans attendre le rythme de la liste, tant qu'elle n'a pas répondu.
+  if (rows.some(a => a.running) && !askPoll) askPoll = setTimeout(() => { askPoll = 0; loadRuns(); }, 5000);
+  const res = askUi.hd === hd ? askUi.res : null;
+  const sig = [hd, target ? target.dir : '', rows.map(a => a.dir + ':' + a.status + ':' + (askTexts.get(a.dir) == null ? '…' : askTexts.get(a.dir).length)).join(','), askUi.busy, res || ''].join('|');
+  if (sig === askSig) return;
+  askSig = sig;
+  let thread = box.querySelector('.askthread'), form = box.querySelector('.askform');
+  if (!thread) {
+    box.replaceChildren(el('h2', null, T('Questions sur le diagnostic', 'Questions about the diagnosis')));
+    thread = el('div', 'askthread'); form = el('div', 'askform'); box.append(thread, form);
+    const ta = el('textarea'); ta.rows = 3; ta.maxLength = 4000; ta.value = askDraft.get(hd) || '';
+    ta.placeholder = T('Une précision avant de décider ? Pose ta question : le diagnostic répond ici, sans être relancé.', 'Need a detail before deciding? Ask: the diagnosis answers here, without being run again.');
+    ta.oninput = () => askDraft.set(hd, ta.value);
+    const b = el('button', 'quick', T('Poser la question', 'Ask')); b.onclick = () => sendAsk(hd, ta);
+    form.append(ta, b, el('div', 'meta askhint'), el('pre', 'orderres askres'));
+  }
+  thread.replaceChildren();
+  for (const a of rows) {
+    const row = el('div', 'askrow'), ln = askLine(a), when = new Date(a.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
+    row.append(el('div', 'askq', '❓ ' + a.question), el('div', 'meta ' + ln.look, when + ' · ' + ln.text));
+    if (a.status === 'done') { const t = askTexts.get(a.dir); row.append(t == null ? loader(T('lecture…', 'loading…')) : t.trim() ? mdBody('md aska', t, it) : el('div', 'mute', T('(réponse illisible)', '(unreadable answer)'))); }
+    thread.append(row);
+  }
+  const waitingOne = rows.some(a => a.running);
+  form.style.display = target ? '' : 'none';
+  form.querySelector('button').disabled = askUi.busy || waitingOne;
+  form.querySelector('.askhint').textContent = !target ? '' : waitingOne ? T('Une question à la fois : la réponse arrive.', 'One question at a time: the answer is on its way.')
+    : T('Posée au ' + (RUN_FR[target.phase] || target.phase) + ' du ' + new Date(target.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) + ', sur une copie de sa conversation : ni le run ni l’étape de la demande ne changent. '
+      + (rows.some(a => a.status === 'done') ? 'Les questions qui se suivent coûtent peu.' : 'La première question relit toute la conversation : elle coûte plus que les suivantes.'),
+      'Asked to the ' + (RUN_FR[target.phase] || target.phase) + ' of ' + new Date(target.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) + ', on a copy of its conversation: neither the run nor the request’s stage changes. '
+      + (rows.some(a => a.status === 'done') ? 'Follow-up questions cost little.' : 'The first question re-reads the whole conversation: it costs more than the next ones.'));
+  const out = form.querySelector('.askres'); out.style.display = res ? '' : 'none'; out.className = 'orderres askres' + (askUi.ok ? '' : ' ko'); out.textContent = res ? (askUi.ok ? '' : T('⛔ Question non posée : ', '⛔ Question not asked: ')) + res : '';
 }
 // Bandeau du détail d'un run : il ne parle de conversation (ni de « Reprendre ») que si le run en a une — une étape
 // scriptée (go, merge, production, doc) n'a pas de session Claude.

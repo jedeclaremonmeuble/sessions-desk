@@ -221,6 +221,36 @@ export function runLauncherMode(j: unknown, env: NodeJS.ProcessEnv = process.env
   return runLauncherCli(modeArgs(j), env, mod);
 }
 
+/** Dossier d'une QUESTION complémentaire posée à un run terminé (`<horodatage>-question`) : ce n'est pas un run de la
+ *  demande — elle ne change ni son étape ni son run de tête — et la vue la range à part (`asks`). */
+export const ASK_PHASE = 'question';
+/** Au-delà, une question que son dossier dit « en cours » sans process reconnu est perdue (session interrompue). */
+export const ASK_LOST_MS = 15 * 60000;
+export const ASK_MAX = 4000;
+/** Question complémentaire au run `run` (son dossier) de la demande `hd` : arguments de la commande du lanceur, qui
+ *  refait ses gardes et répond tout de suite (la session tourne à part). Texte libre derrière « -- », retours à la
+ *  ligne gardés. null = demande invalide. PURE. */
+export function askArgs(j: unknown): string[] | null {
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
+  const o = j as Obj;
+  const hd = psString(o.hd), run = psString(o.run), text = psString(o.text).replace(/\r\n/g, '\n').trim();
+  if (!/^[1-9]\d{0,8}$/.test(hd) || !/^\d{8}-\d{6}(?:-[a-z]+(?:-[a-z]+)*)?$/.test(run) || !text || text.length > ASK_MAX) return null;
+  return ['question', hd, '--run', run, '--', text];
+}
+/** Pose la question : { ok, message } ou { error } (1re ligne de la commande, qui dit le refus). */
+export function runLauncherAsk(j: unknown, env: NodeJS.ProcessEnv = process.env, mod: { cli: string; python: string } | null = null): Promise<Obj> {
+  return runLauncherCli(askArgs(j), env, mod);
+}
+/** Ce que la vue rend d'une question, lu dans son `question.json` (illisible : `status` « unknown »). `live` : un
+ *  process tourne dans son dossier. Une question « en cours » sans process depuis `ASK_LOST_MS` est dite perdue. PURE. */
+export function askOf(rec: unknown, at: number, live: boolean, now: number): Obj {
+  const r = rec && typeof rec === 'object' && !Array.isArray(rec) ? (rec as Obj) : {};
+  const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const said = psString(r.status), status = live ? 'running' : said === 'done' || said === 'failed' ? said : said === 'running' ? (now - at > ASK_LOST_MS ? 'lost' : 'running') : 'unknown';
+  return { at, running: status === 'running', status, source: psString(r.source) || null, question: psString(r.question).slice(0, ASK_MAX), forked: r.forked === true,
+    costUsd: num(r.costUsd), seconds: num(r.seconds), detail: psString(r.detail).slice(0, 300) || null };
+}
+
 /** Invoke-LauncherOrder : { ok, message } ou { error } (1re ligne de la commande, qui dit le refus). */
 export function runLauncherOrder(j: unknown, env: NodeJS.ProcessEnv = process.env, mod: { cli: string; python: string } | null = null): Promise<Obj> {
   return runLauncherCli(orderArgs(j), env, mod);
@@ -688,12 +718,13 @@ export class Launcher {
     const standing = this.standing();
     if (whole) for (const r of standing) if (r.state === 'armed') awaited.add(r.hd);
     const runs: Obj[] = [];
+    const asks: Obj[] = [];
     const tk = this.tickets;
     for (const t of listDirs(this.runs).filter((x) => { const id = requestIdOfDir(x.name, tk); if (id) this.#dirNames.set(id, x.name); return !!id && (x.mtime >= cut || carded.has(id) || awaited.has(id)); })) {
       const hd = requestIdOfDir(t.name, tk)!;
       if (!titles.get(hd)) titles.set(hd, this.title(t.full));
       const dirs = listDirs(t.full);
-      const kept = carded.has(hd) ? dirs.map((x) => x.name).filter((n) => /^\d{8}-\d{6}/.test(n)).sort().pop() ?? null : null;
+      const kept = carded.has(hd) ? dirs.map((x) => x.name).filter((n) => /^\d{8}-\d{6}/.test(n) && !n.endsWith('-' + ASK_PHASE)).sort().pop() ?? null : null;
       for (const d of dirs) {
         const m = d.name.match(/^(\d{8}-\d{6})(?:-(.+))?$/);
         if (!m) continue;
@@ -701,6 +732,10 @@ export class Launcher {
         const at = Date.UTC(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8), +s.slice(9, 11), +s.slice(11, 13), +s.slice(13, 15));
         const phase = m[2] ?? 'diagnostic';
         const key = d.full.toLowerCase(); const lv = live.get(key);
+        if (phase === ASK_PHASE) {
+          asks.push({ hd, dir: d.full.slice(this.runs.length + 1), answer: exists(join(d.full, 'answer.md')), ...askOf(readJson(join(d.full, 'question.json')), at, !!lv, now) });
+          continue;
+        }
         if (at < cut && !lv && d.name !== kept && !whole) continue;
         const trFile = join(d.full, 'transcript.jsonl');
         let kf = lv ? undefined : this.#runFiles.get(key);
@@ -850,7 +885,7 @@ export class Launcher {
     errors.sort((a, b) => (b.at as number) - (a.at as number));
     if (whole) { this.#shown = listed; this.#shownAll = listedAll; }
     const v: Obj = { present: true, now, hours, heartbeat: this.#heartbeat(), quota: readClaudeUsage(this.d.cfg), errors,
-      versions: readVersions(readJson(join(this.root, 'versions.json'))), runs, waiting: shown, decisions, abandoned, abandonRefused,
+      versions: readVersions(readJson(join(this.root, 'versions.json'))), runs, asks: asks.sort((a, b) => (a.at as number) - (b.at as number)), waiting: shown, decisions, abandoned, abandonRefused,
       given: this.#given(now), standing, cards: Array.isArray(feed.cards) ? feed.cards : [], cardsToken: psString(feed.token) || 'unknown', cardsError: feed.error ?? null,
       abandonReasons: this.d.cfg.modules.launcher?.abandonReasons ?? [],
       takeoverNote: this.d.cfg.modules.launcher?.takeoverNote ?? '',

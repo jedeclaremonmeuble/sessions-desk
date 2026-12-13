@@ -84,7 +84,7 @@ export function peerOrigin(name: string, selfOrigin: string | null): string | nu
 
 /** Routes à DEUX segments qui se relaient, les seules : celles du lanceur d'un autre poste. Une route à deux segments
  *  de plus ne se relaie que si elle est ajoutée ici — `peerRelayed` (http.ts) lui applique ensuite la règle commune. */
-export const PEER_DEEP: ReadonlySet<string> = new Set(['launcher/file', 'launcher/hd', 'launcher/cards', 'launcher/delivery-diff', 'launcher/order', 'launcher/answer', 'launcher/standing', 'launcher/abandon-reason']);
+export const PEER_DEEP: ReadonlySet<string> = new Set(['launcher/file', 'launcher/hd', 'launcher/cards', 'launcher/delivery-diff', 'launcher/order', 'launcher/ask', 'launcher/answer', 'launcher/standing', 'launcher/abandon-reason']);
 /** `/api/peer/<poste>/<route>` ⇒ poste et route ; null si le chemin n'a pas cette forme. Un seul segment, ou une des
  *  routes de `PEER_DEEP`. */
 export function peerRoute(path: string): { name: string; op: string } | null {
