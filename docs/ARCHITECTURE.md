@@ -467,7 +467,7 @@ when a commit has been pending for more than 30 minutes. Without the file, the t
 it is a question asked to a finished diagnosis, which the launcher answers on a copy of that run's conversation,
 without a terminal. The view lists those folders apart (`asks`, built by `askOf` from the folder's `question.json`),
 so they never count as the request's latest run, in its timeline or in its cost. The request's detail shows them
-under "Questions about the diagnosis" (`fillAsk`, `page/launcher.js`; `askTarget`, `askRows` and `askLine` are pure),
+under "Questions about the diagnosis", right below the orders (`fillAsk`, `page/launcher.js`; `askTarget`, `askRows` and `askLine` are pure),
 with the answer (`answer.md`, read through `/api/launcher/file`). Asking is `POST /api/launcher/ask`, an action that
 only types the launcher's `question` command (`askArgs`), relayed to the launcher's machine like an order. The field
 is offered only when the launcher publishes `"abilities": ["question"]` in `versions.json`: an older launcher does
