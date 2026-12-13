@@ -764,7 +764,8 @@ writes the active tab (`tabsFollow`): the tab that already holds the address of 
 one; otherwise a new tab opens to the right of the active one. The active tab takes the address in place when it has
 nothing to keep (overview, the "new session" and "message to several sessions" forms), when the address is one of
 those forms, when it is the same screen (a refined search), or when the bar is full. Walking the list with the arrow
-keys sets `tabStay`, so the current tab scrolls in place. `tabGo`, `tabClose` and `tabNew` change the state, then call `applyRoute(route, true)`, which
+keys sets `tabStay`, so the current tab scrolls in place — unless another tab holds the session. A tab whose session
+was seen live in this page (`tabLive`) and is now closed closes too; a tab opened on a session already closed stays. `tabGo`, `tabClose` and `tabNew` change the state, then call `applyRoute(route, true)`, which
 pushes a history entry instead of replacing one. `rowOpens` gives a row of the list its clicks: plain click `select`,
 `Ctrl`+click or middle click `tabOpen` (a background tab). `renderTabs`, called by `renderDetail`, drops the tabs of
 sessions that are gone (`tabsPrune`, same rule as the address of a vanished session) and redraws the bar only when

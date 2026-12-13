@@ -429,9 +429,9 @@ longer explanations.
 - **Tabs** — on a wide screen, a tab bar sits above the details, as in a browser. A tab holds one screen of the page: a
   session, the board, a search, the overview. Opening a session or a screen goes to the tab that already shows it,
   or opens a new tab to the right of the current one; only a tab on the overview is reused. The arrow keys walk the
-  list inside the current tab. `Ctrl`+click (`⌘`+click) or a middle click on a session opens its tab without leaving
+  list inside the current tab, or go to the tab that already shows the session. `Ctrl`+click (`⌘`+click) or a middle click on a session opens its tab without leaving
   the current one; "+" opens a tab on the overview. `×` or a middle click closes a tab, dragging moves it, and the tab of a
-  session that no longer exists closes by itself. Each tab shows the colour of its session's status. Tabs are kept per
+  session that no longer exists, or that you just closed, closes by itself. Each tab shows the colour of its session's status. Tabs are kept per
   browser window, until it is closed; "Tabs" in "Display" hides the bar.
 - **Display** — "Display" in the `⋯` menu of the sidebar sets the text size, the size of the small grey text, the theme (system, light,
   dark), the density and the shape of the list: "simple" (the default) keeps each session to three lines at most —

@@ -8577,7 +8577,8 @@ for (const [id, way] of [['navback', -1], ['railback', -1], ['navfwd', 1], ['rai
 // depuis la vue d'ensemble ou un formulaire (onglets sans rien à garder), pour un formulaire, à l'intérieur d'un même
 // écran (recherche affinée), et en parcourant la liste aux flèches (tabStay) : là, l'onglet courant change sur place.
 // Ctrl+clic ou clic molette sur une session de la liste : un nouvel onglet, en arrière-plan. Un onglet dont la session
-// n'existe plus se ferme seul. Écran étroit, mosaïque, fenêtre d'un fichier : pas de barre.
+// n'existe plus se ferme seul, comme celui d'une session vue ouverte dans cette page puis fermée (tabLive) ; l'onglet
+// d'une session déjà fermée quand on l'ouvre, pour la relire, reste. Écran étroit, mosaïque, fenêtre d'un fichier : pas de barre.
 // tabsRead, tabsFollow, tabsClose, tabsMove et tabsPrune sont PURES (testées par server/test/tabs-page.test.ts) ; un
 // état est { list: [adresse…], active: rang }, jamais vide.
 const TABS_KEY = 'sd.tabs', TABS_MAX = 30;
@@ -8592,10 +8593,10 @@ function tabsRead(raw) {
 // un nouvel onglet s'ouvre à droite de l'actif. L'onglet actif prend l'adresse sur place quand il n'a rien à garder
 // (vue d'ensemble, formulaire « Nouvelle session » ou « Message à plusieurs sessions »), quand url est un de ces
 // formulaires (il se referme sur l'écran d'où il vient), quand c'est le même écran (recherche affinée, autre onglet de
-// la configuration), aux flèches (stay), ou quand la barre est pleine.
+// la configuration), aux flèches (stay : seulement si aucun onglet ne tient déjà url), ou quand la barre est pleine.
 function tabsFollow(t, url, stay) {
   if (t.list[t.active] === url) return t;
-  const i = stay ? -1 : t.list.indexOf(url);
+  const i = t.list.indexOf(url);
   if (i >= 0) return { list: t.list, active: i };
   const id = u => { const p = new URLSearchParams(u), v = p.get('view'); return v ? 'v:' + v : p.get('sel') ? 's:' + p.get('sel') : ''; };
   const light = k => k === '' || k === 'v:new' || k === 'v:bc';
@@ -8628,6 +8629,7 @@ function tabsPrune(t, gone) {
 }
 let tabs = tabsRead((() => { try { return sessionStorage.getItem(TABS_KEY); } catch { return null; } })());
 let tabStay = false, tabsSig = null, tabDrag = -1;
+const tabLive = new Set();   // sessions des onglets vues ouvertes dans cette page : leur fermeture ferme l'onglet
 const tabsOn = () => display.tabs === 'on' && !FILE_WIN;
 function tabsSet(t) { if (t === tabs) return; tabs = t; try { sessionStorage.setItem(TABS_KEY, JSON.stringify(t)); } catch {} }
 function tabGo(i) {
@@ -8679,7 +8681,16 @@ function renderTabs() {
   if (!on) { tabsSig = null; return; }
   if (tabDrag >= 0) return;   // un onglet est en train d'être glissé : la barre ne se redessine pas sous lui
   const all = new Map(allItems().map(it => [it.key, it]));
-  if (data && closedData.days) tabsSet(tabsPrune(tabs, u => { const k = routeParse(u).sel; return !!k && !all.has(k) && !awaitingRelaunch(k) && !sourcePending(k); }));
+  const keys = tabs.list.map(u => routeParse(u).sel || '');
+  for (const k of keys) { const it = k && all.get(k); if (it && isLive(it)) tabLive.add(k); }
+  for (const k of [...tabLive]) if (!keys.includes(k)) tabLive.delete(k);
+  const ended = k => tabLive.has(k) && !awaitingRelaunch(k) && (all.get(k) || {}).kind === 'closed';
+  if (data && closedData.days) tabsSet(tabsPrune(tabs, u => { const k = routeParse(u).sel; return !!k && (ended(k) || (!all.has(k) && !awaitingRelaunch(k) && !sourcePending(k))); }));
+  const cur0 = tabs.list[tabs.active], k0 = routeParse(cur0).sel;
+  if (k0 && ended(k0)) {   // la session de l'onglet actif vient d'être fermée : il se ferme après ce rendu, son voisin prend la place
+    tabLive.delete(k0);
+    setTimeout(() => { const i = tabs.list.indexOf(cur0); if (i >= 0 && tabsOn()) tabClose(i); }, 0);
+  }
   const views = tabs.list.map(u => tabView(u, all));
   const sig = JSON.stringify([tabs.active, views, LANG]);
   if (sig === tabsSig) return;
@@ -14944,7 +14955,7 @@ async function tick() {
 function move(delta) {
   if (!flat.length) return;
   const i = flat.indexOf(selected);
-  tabStay = true;   // l'onglet courant défile sur place, même sur une session qu'un autre onglet tient
+  tabStay = true;   // l'onglet courant défile sur place, sauf vers une session qu'un autre onglet tient
   select(flat[Math.max(0, Math.min(flat.length - 1, i < 0 ? (delta > 0 ? 0 : flat.length - 1) : i + delta))], true);
 }
 // Échap dans la zone de réponse : comme dans le terminal, elle interrompt le tour en cours — seulement zone VIDE (un
