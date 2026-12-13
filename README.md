@@ -436,8 +436,12 @@ longer explanations.
   conversation, older messages you loaded included, and where you were reading; it finds them again when you come back
   (until the page is reloaded). From the keyboard, anywhere in the page: `Alt+1`…`Alt+8` go
   to the tab at that rank and `Alt+9` to the last one, `Alt+PageDown` / `Alt+PageUp` to the neighbouring tab, `Alt+W`
-  closes the tab, `Alt+T` opens one, `Alt+Shift+T` reopens the last tab you closed, at its place (a browser keeps `Ctrl+Tab`, `Ctrl+W` and `Ctrl+T` for its own tabs). A right click on a tab opens its menu: close it, close the other tabs, close the tabs to its
-  right, reopen the closed tab. Tabs are kept per
+  closes the tab, `Alt+T` opens one, `Alt+Shift+T` reopens the last tab you closed, at its place (a browser keeps `Ctrl+Tab`, `Ctrl+W` and `Ctrl+T` for its own tabs). A right click on a tab opens its menu: pin it, close it, close the other tabs, close the tabs to its
+  right, close all tabs (`Alt+Shift+W`), reopen the closed tab. Each tab has its own history: the ← → buttons of the
+  page and the browser's Back / Forward (button, mouse, `Alt+←` / `Alt+→`) walk the screens the tab has shown, without
+  leaving it, and do nothing when it has none; a reopened tab comes back with its history. A pinned tab sits on the
+  left, shorter and without `×`; it keeps its screen (opening something else from it takes another tab), "close the
+  other tabs" and "close all tabs" leave it, and a new browser window starts with the pinned tabs. Tabs are kept per
   browser window, until it is closed; "Tabs" in "Display" hides the bar.
 - **Display** — "Display" in the `⋯` menu of the sidebar sets the text size, the size of the small grey text, the theme (system, light,
   dark), the density and the shape of the list: "simple" (the default) keeps each session to three lines at most —
@@ -2956,7 +2960,7 @@ transcript keeps what was known of it, until the read ends in the background (`l
 
 ## Keyboard shortcuts
 
-`Ctrl+K` go to a session, a pull request, a worktree or a screen by name · `Alt+1`…`Alt+8` go to the tab at that rank, `Alt+9` to the last one · `Alt+PageDown` / `Alt+PageUp` next / previous tab · `Alt+W` close the tab · `Alt+T` new tab · `Alt+Shift+T` reopen the closed tab · `/` search · `n` next session that needs you · `r` reply · `p` take the suggested prompt · `Shift+P` switch the selected session to plan mode, or leave it · `h` screen /
+`Ctrl+K` go to a session, a pull request, a worktree or a screen by name · `Alt+1`…`Alt+8` go to the tab at that rank, `Alt+9` to the last one · `Alt+PageDown` / `Alt+PageUp` next / previous tab · `Alt+W` close the tab · `Alt+T` new tab · `Alt+Shift+T` reopen the closed tab · `Alt+Shift+W` close all tabs but the pinned ones · `Alt+←` / `Alt+→` previous / next screen of the tab · `/` search · `n` next session that needs you · `r` reply · `p` take the suggested prompt · `Shift+P` switch the selected session to plan mode, or leave it · `h` screen /
 conversation · `z` reading mode (header on one line, context column hidden) · `d` fork the selected session · `f` favourite · `x` close the session (or hide a closed one) ·
 `c` copy the command that resumes it · `s` seen, next (chaining on) · `b` back · `t` board · `g` mosaic · `u` queue (`j` / `k` move, `Enter` opens, `v` seen) · `l` launcher view · `y` deployments view · `q` quick prompt · `w` worktrees · `a` all sessions · `e` memories · `o` machines ·
 `v` review the diff of the selected session.

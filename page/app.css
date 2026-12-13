@@ -701,6 +701,9 @@ body.mosaic main { padding-top:min(12px, var(--mp-t)); }   /* rien au-dessus des
   #tabs .tab:hover { background:var(--sel); color:var(--ink); }
   #tabs .tab.on { background:var(--bg); border-color:var(--line); color:var(--ink); font-weight:600; }
   #tabs .tab.fresh { color:var(--ink); font-weight:600; box-shadow:inset 0 2px 0 var(--shell); }   /* du nouveau dans un onglet d'arrière-plan */
+  #tabs .tab.pin { flex:0 1 132px; min-width:58px; padding-right:10px; }   /* épinglé : plus court, sans × */
+  #tabs .tab.pinend { margin-right:8px; }
+  #tabs .tab .tpin { flex:none; font-size:10px; line-height:1; opacity:.75; }
   #tabs .tab:focus-visible { outline:2px solid var(--shell); outline-offset:-2px; }
   #tabs .tab .dot { flex:none; width:8px; height:8px; }
   #tabs .tab .t { flex:1 1 auto; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
