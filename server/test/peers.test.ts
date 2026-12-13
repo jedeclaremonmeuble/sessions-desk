@@ -66,9 +66,9 @@ describe('routes relayées', () => {
   });
   test('à deux segments, seules les routes du lanceur d’un autre poste : liste fermée', () => {
     expect(peerRoute('/api/peer/Fixe/launcher/order')).toEqual({ name: 'fixe', op: 'launcher/order' });
-    expect([...PEER_DEEP].sort()).toEqual(['launcher/abandon-reason', 'launcher/answer', 'launcher/cards', 'launcher/delivery-diff', 'launcher/file', 'launcher/hd', 'launcher/order', 'launcher/standing']);
+    expect([...PEER_DEEP].sort()).toEqual(['launcher/abandon-reason', 'launcher/answer', 'launcher/ask', 'launcher/cards', 'launcher/delivery-diff', 'launcher/file', 'launcher/hd', 'launcher/order', 'launcher/standing']);
     for (const op of ['launcher/file', 'launcher/hd', 'launcher/cards', 'launcher/delivery-diff']) { expect(peerRoute('/api/peer/fixe/' + op), op).toEqual({ name: 'fixe', op }); expect(peerRelayed('GET', op), op).toBe(true); }
-    for (const op of ['launcher/order', 'launcher/answer', 'launcher/standing', 'launcher/abandon-reason']) { expect(peerRoute('/api/peer/fixe/' + op), op).toEqual({ name: 'fixe', op }); expect(peerRelayed('POST', op), op).toBe(true); expect(peerRelayed('GET', op), op).toBe(false); }
+    for (const op of ['launcher/order', 'launcher/ask', 'launcher/answer', 'launcher/standing', 'launcher/abandon-reason']) { expect(peerRoute('/api/peer/fixe/' + op), op).toEqual({ name: 'fixe', op }); expect(peerRelayed('POST', op), op).toBe(true); expect(peerRelayed('GET', op), op).toBe(false); }
     expect(peerRelayed('GET', 'launcher')).toBe(true);
     // Les modes d'enchaînement ne se changent que sur le poste du lanceur ; aucune autre route à deux segments ne passe.
     for (const p of ['launcher/mode', 'launcher/inconnue', 'launcher/file/x', 'launcher/', 'push/subscribe', 'account/login', 'account/remote-login', 'mcp-host/login', 'config/save', 'team/accept', 'automations/order', 'review/file', 'relay/restart']) expect(peerRoute('/api/peer/fixe/' + p), p).toBeNull();
