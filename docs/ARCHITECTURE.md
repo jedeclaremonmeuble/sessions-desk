@@ -757,6 +757,19 @@ cites must be in the stand-in, and nothing else; the scripts must compile togeth
 no name declared twice; and `index.html` must load exactly the table's scripts, in its order. **Giving a module page
 code of its own** is a line in the table, a `<script>` tag in `index.html` and a stand-in file.
 
+**Tabs** (display setting `tabs`, on by default; `#tabs` in `index.html`, between the phone bar and `<main>`). A tab
+is an address of the page (`routeUrl`: a session, a screen, a search, `''` for the overview); the state is
+`{ list, active }`, never empty, kept per window in `sessionStorage` (`sd.tabs`). `syncRoute` is the only place that
+writes the active tab (`tabsFollow`): it takes the address of the screen shown, or — when another tab already holds
+that address — that tab becomes the active one. Walking the list with the arrow keys sets `tabStay`, so the current
+tab scrolls in place. `tabGo`, `tabClose` and `tabNew` change the state, then call `applyRoute(route, true)`, which
+pushes a history entry instead of replacing one. `rowOpens` gives a row of the list its clicks: plain click `select`,
+`Ctrl`+click or middle click `tabOpen` (a background tab). `renderTabs`, called by `renderDetail`, drops the tabs of
+sessions that are gone (`tabsPrune`, same rule as the address of a vanished session) and redraws the bar only when
+its signature changes — never while a tab is being dragged. The bar exists on wide screens only (`body.tabs`, CSS),
+not in the mosaic and not in a file window. `tabsRead`, `tabsFollow`, `tabsClose`, `tabsMove` and `tabsPrune` are
+pure (`tabs-page.test.ts`). `screenName` names a screen from its `view`, for the tabs and for the window title.
+
 **Pending suggestions** (`suggestPanel`) launch in one go: every row has a checkbox, "Launch the selection" in the
 section header takes all checked sessions across groups, and the confirmation (`askSuggestions`) is one editable
 line per session. `suggestSends` (pure) turns those lines into sends: a text left as is goes as the suggestion, which

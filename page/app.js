@@ -100,8 +100,8 @@ applyStaticText();
 // (épurée : trois lignes par session au plus, voir renderList ; détaillée : une ligne par signal) ; son = un signal
 // quand une session attend une réponse ou finit un long tour (soundDue, plus bas).
 const DISPLAY_KEY = 'sd.display';
-const DISPLAY_STEPS = { size:[0.9, 1, 1.1, 1.25], sub:[1, 1.1, 1.2], theme:['auto', 'light', 'dark'], density:['compact', 'normal', 'roomy'], list:['simple', 'full'], sound:['off', 'on'], dictation:['off', 'on'] };
-const DISPLAY_DEFAULT = { size:1, sub:1, theme:'auto', density:'normal', list:'simple', sound:'off', dictation:'off' };
+const DISPLAY_STEPS = { size:[0.9, 1, 1.1, 1.25], sub:[1, 1.1, 1.2], theme:['auto', 'light', 'dark'], density:['compact', 'normal', 'roomy'], list:['simple', 'full'], sound:['off', 'on'], dictation:['off', 'on'], tabs:['off', 'on'] };
+const DISPLAY_DEFAULT = { size:1, sub:1, theme:'auto', density:'normal', list:'simple', sound:'off', dictation:'off', tabs:'on' };
 // Ramène ce qui est lu (texte JSON, objet, rien, n'importe quoi) à un réglage valide : toute valeur inconnue prend
 // sa valeur par défaut, une clé de trop est ignorée.
 function displayPrefs(raw) {
@@ -139,7 +139,7 @@ function setDisplay(next) {
     if (display.dictation !== 'on') dictStop();
     for (const bar of document.querySelectorAll('.attach')) fillAttach(bar);
   }
-  if (typeof data !== 'undefined' && data) renderList();   // la liste change de forme avec le réglage « Liste »
+  if (typeof data !== 'undefined' && data) { renderList(); renderDetail(); }   // la liste change de forme avec le réglage « Liste » ; la barre d'onglets suit le réglage « Onglets »
 }
 function renderDisplayPanel() {
   const box = document.getElementById('disp'); if (!box) return;
@@ -151,7 +151,8 @@ function renderDisplayPanel() {
     ['density', T('Densité', 'Density'), T('Espacement des lignes, cartes et boutons', 'Spacing of rows, cards and buttons'), v => ({ compact:T('compacte', 'compact'), normal:T('normale', 'normal'), roomy:T('aérée', 'roomy') })[v]],
     ['list', T('Liste', 'List'), T('Épurée : trois lignes par session au plus — le titre, l’état, puis les signaux en pictogrammes (leur détail au survol) et la proposition. Détaillée : les tags et une ligne par signal.', 'Simple: three lines per session at most — the title, the status, then the signals as pictograms (their detail on hover) and the suggestion. Detailed: the tags and one line per signal.'), v => ({ simple:T('épurée', 'simple'), full:T('détaillée', 'detailed') })[v]],
     ['sound', T('Son', 'Sound'), T('Un signal quand une session attend une réponse (deux notes qui descendent) ou finit un long tour (deux notes qui montent), aux mêmes moments que la notification. Le navigateur ne joue rien tant que tu n’as pas cliqué dans la page depuis son ouverture.', 'A signal when a session waits for an answer (two falling notes) or ends a long turn (two rising notes), at the same moments as the notification. The browser plays nothing until you have clicked in the page since it was opened.'), v => ({ off:T('coupé', 'off'), on:T('activé', 'on') })[v]],
-    ['dictation', T('Dictée', 'Dictation'), T('Un bouton 🎤 à côté de « Joindre » : tu parles, le texte s’écrit dans le message (rien n’est envoyé sans toi). La transcription est celle du navigateur : sous Chrome, Edge et Safari, ta voix part chez l’éditeur du navigateur pour être transcrite. Coupée par défaut.', 'A 🎤 button next to "Attach": you speak, the text is written into the message (nothing is sent without you). The transcription is the browser’s: under Chrome, Edge and Safari, your voice goes to the browser’s vendor to be transcribed. Off by default.'), v => ({ off:T('coupée', 'off'), on:T('activée', 'on') })[v]] ];
+    ['dictation', T('Dictée', 'Dictation'), T('Un bouton 🎤 à côté de « Joindre » : tu parles, le texte s’écrit dans le message (rien n’est envoyé sans toi). La transcription est celle du navigateur : sous Chrome, Edge et Safari, ta voix part chez l’éditeur du navigateur pour être transcrite. Coupée par défaut.', 'A 🎤 button next to "Attach": you speak, the text is written into the message (nothing is sent without you). The transcription is the browser’s: under Chrome, Edge and Safari, your voice goes to the browser’s vendor to be transcribed. Off by default.'), v => ({ off:T('coupée', 'off'), on:T('activée', 'on') })[v]],
+    ['tabs', T('Onglets', 'Tabs'), T('Une barre d’onglets au-dessus du détail, comme dans un navigateur : chaque onglet garde son écran (une session, le tableau, une recherche…). Ctrl+clic ou clic molette sur une session de la liste l’ouvre dans un nouvel onglet ; « + » en ouvre un sur la vue d’ensemble ; clic molette ou × le ferme ; glisser le déplace. Écran large seulement.', 'A tab bar above the details, as in a browser: each tab keeps its screen (a session, the board, a search…). Ctrl+click or middle click on a session of the list opens it in a new tab; "+" opens one on the overview; middle click or × closes it; drag moves it. Wide screens only.'), v => ({ off:T('masqués', 'hidden'), on:T('affichés', 'shown') })[v]] ];
   const head = el('div', 'dh', T('Affichage', 'Display')); head.append(el('span', null, T('ce navigateur seulement', 'this browser only')));
   box.replaceChildren(head);
   for (const [k, label, help, fmt] of rows) {
@@ -8035,7 +8036,7 @@ function renderList() {
         const tt = el('span', 't'); if (it.fav) tt.append(el('span', 'star', '★ ')); { const mt = mandateTagEl(it, 'tag'); if (mt) tt.append(mt); } tt.append(label(it)); { const rc = roomChip(it); if (rc) tt.append(' ', rc); } { const nc = notionChip(it); if (nc) tt.append(' ', nc); }
         row.append(el('span', 'dot'), tt, el('span', 'age', T('vue il y a ' + ago(Math.max(0, Date.now() - skew - r.at)), 'viewed ' + ago(Math.max(0, Date.now() - skew - r.at)) + ' ago')));
         row.append(todoPill(el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : (it.kind === 'closed' ? T('fermée — terminal disparu', 'closed — terminal gone') : stateText(it)) + (it.lastPrompt ? ' · ' + deskBrief(it.lastPrompt) : '')), it));
-        row.title = label(it); row.onclick = () => select(it.key); row.ondblclick = () => primary(it);
+        row.title = label(it); rowOpens(row, it); row.ondblclick = () => primary(it);
         list.append(row);
       }
     }
@@ -8189,7 +8190,7 @@ function renderList() {
       }
       if (sigs.childNodes.length) r.append(sigs);
       r.title = label(it) + (it.model ? T('\nmodèle : ', '\nmodel: ') + it.model : '') + (it.tokens ? T('\ncontexte : ' + it.tokens.toLocaleString(LOCALE) + ' tokens', '\ncontext: ' + it.tokens.toLocaleString('en-GB') + ' tokens') : '');
-      r.onclick = () => select(it.key);
+      rowOpens(r, it);
       r.ondblclick = () => primary(it);
       list.append(r);
     }
@@ -8537,6 +8538,8 @@ function routeNow() {
 function syncRoute() {
   if (FILE_WIN || navApplying || navBacking || pendingRoute) return;   // fenêtre d'un fichier : son adresse reste la sienne (F5 la rouvre) ; écran en cours d'ouverture / recul en vol / adresse d'arrivée pas encore appliquée
   const url = routeUrl(routeNow()), s = navStep(history.state, navStack, url, navReplace); navReplace = false;
+  if (tabsOn() && !mosaicMode) { const was = tabs; tabsSet(tabsFollow(tabs, url, tabStay)); if (tabs !== was && $('tabs')) renderTabs(); }   // l'onglet actif suit l'écran affiché ; la barre aussi (Précédent : renderDetail est passé avant)
+  tabStay = false;
   if (s.op === 'none') { navButtons(); return; }
   if (s.op === 'back') { navBacking = true; history.back(); return; }   // le popstate trouve l'écran déjà affiché
   if (s.op === 'push') navStack.length = s.idx;
@@ -8544,7 +8547,7 @@ function syncRoute() {
   history[s.op === 'push' ? 'pushState' : 'replaceState']({ sd: 1, idx: s.idx, url }, '', location.pathname + url);
   navButtons();
 }
-function applyRoute(r) {
+function applyRoute(r, push) {
   navApplying = true;
   try {
     if (r.view === 'launcher') openLauncher(); else if (r.view === 'deploys') openDeploys(); else if (r.view === 'envs') openEnvs(); else if (r.view === 'worktrees') openWorktrees(); else if (r.view === 'sessions') openHist(); else if (r.view === 'memory') openMem(); else if (r.view === 'hosts') openHosts(); else if (r.view === 'points') openPoints(); else if (r.view === 'chats') openChats(); else if (r.view === 'notion') openNotion(); else if (r.view === 'board') openBoard();
@@ -8552,7 +8555,8 @@ function applyRoute(r) {
     else if (r.view === 'find') { $('q').value = r.q; renderList(); if (r.q) runFind(r.q); }
     else select(r.sel || null);
   } finally { navApplying = false; }
-  navReplace = true; syncRoute();   // écran indisponible (module coupé) : l'adresse reprend celui réellement affiché
+  if (!push) navReplace = true;     // push : changement d'onglet, un écran de plus dans l'historique
+  syncRoute();                      // écran indisponible (module coupé) : l'adresse reprend celui réellement affiché
 }
 addEventListener('popstate', e => {
   const ours = navBacking; navBacking = false;
@@ -8564,6 +8568,137 @@ addEventListener('popstate', e => {
   navButtons();
 });
 for (const [id, way] of [['navback', -1], ['railback', -1], ['navfwd', 1], ['railfwd', 1]]) $(id).onclick = () => history.go(way);   // le popstate affiche l'écran
+
+// ── Onglets de la page (réglage d'affichage « Onglets ») ───────────────────────────────────────────────────────────
+// Une barre au-dessus du détail, comme dans un navigateur. Un onglet est une ADRESSE de la page (routeUrl : une session,
+// un écran, une recherche, '' pour la vue d'ensemble), gardée par fenêtre (sessionStorage). L'onglet actif suit l'écran
+// affiché : syncRoute est le seul point d'écriture. Ouvrir un écran déjà tenu par un autre onglet passe à cet onglet
+// au lieu de le doubler — sauf en parcourant la liste aux flèches (tabStay), où l'onglet courant défile sur place.
+// Ctrl+clic ou clic molette sur une session de la liste : un nouvel onglet, en arrière-plan. Un onglet dont la session
+// n'existe plus se ferme seul. Écran étroit, mosaïque, fenêtre d'un fichier : pas de barre.
+// tabsRead, tabsFollow, tabsClose, tabsMove et tabsPrune sont PURES (testées par server/test/tabs-page.test.ts) ; un
+// état est { list: [adresse…], active: rang }, jamais vide.
+const TABS_KEY = 'sd.tabs', TABS_MAX = 30;
+function tabsRead(raw) {
+  let o = raw;
+  if (typeof raw === 'string') { try { o = JSON.parse(raw); } catch { o = null; } }
+  const list = o && Array.isArray(o.list) ? o.list.filter(u => typeof u === 'string' && (u === '' || u[0] === '?') && u.length < 600).slice(0, 30) : [];
+  if (!list.length) return { list: [''], active: 0 };
+  return { list, active: Number.isInteger(o.active) && o.active >= 0 && o.active < list.length ? o.active : 0 };
+}
+// L'écran affiché est url : rien si l'onglet actif le tient déjà ; sinon l'onglet qui le tient devient l'actif ; sinon
+// (ou si stay) l'onglet actif prend cette adresse.
+function tabsFollow(t, url, stay) {
+  if (t.list[t.active] === url) return t;
+  const i = stay ? -1 : t.list.indexOf(url);
+  if (i >= 0) return { list: t.list, active: i };
+  const list = t.list.slice(); list[t.active] = url;
+  return { list, active: t.active };
+}
+// Fermer l'onglet i : l'actif fermé laisse la place à son voisin de droite, sinon de gauche ; le dernier onglet
+// redevient la vue d'ensemble.
+function tabsClose(t, i) {
+  if (!Number.isInteger(i) || i < 0 || i >= t.list.length) return t;
+  if (t.list.length === 1) return t.list[0] === '' ? t : { list: [''], active: 0 };
+  const list = t.list.slice(); list.splice(i, 1);
+  return { list, active: i < t.active ? t.active - 1 : Math.min(t.active, list.length - 1) };
+}
+// Déplacer l'onglet from au rang to : l'onglet actif reste le même onglet.
+function tabsMove(t, from, to) {
+  const n = t.list.length;
+  if (from === to || !Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < 0 || from >= n || to >= n) return t;
+  const list = t.list.slice(), [u] = list.splice(from, 1); list.splice(to, 0, u);
+  const a = t.active;
+  return { list, active: a === from ? to : from < a && to >= a ? a - 1 : from > a && to <= a ? a + 1 : a };
+}
+// Retire les onglets que gone(adresse) dit disparus ; jamais l'actif (renderDetail le ramène à la vue d'ensemble).
+function tabsPrune(t, gone) {
+  const keep = t.list.map((u, i) => i === t.active || !gone(u));
+  if (keep.every(Boolean)) return t;
+  return { list: t.list.filter((_, i) => keep[i]), active: keep.slice(0, t.active).filter(Boolean).length };
+}
+let tabs = tabsRead((() => { try { return sessionStorage.getItem(TABS_KEY); } catch { return null; } })());
+let tabStay = false, tabsSig = null, tabDrag = -1;
+const tabsOn = () => display.tabs === 'on' && !FILE_WIN;
+function tabsSet(t) { if (t === tabs) return; tabs = t; try { sessionStorage.setItem(TABS_KEY, JSON.stringify(t)); } catch {} }
+function tabGo(i) {
+  if (i < 0 || i >= tabs.list.length || i === tabs.active) return;
+  tabsSet({ list: tabs.list, active: i });
+  applyRoute(routeParse(tabs.list[i]), true);
+}
+function tabClose(i) {
+  const was = tabs.active, t = tabsClose(tabs, i); if (t === tabs) return;
+  tabsSet(t);
+  if (i === was) applyRoute(routeParse(t.list[t.active]), true); else renderTabs();
+}
+function tabNew() {
+  const i = tabs.list.indexOf('');   // une vue d'ensemble suffit : on y retourne
+  if (i >= 0) { tabGo(i); return; }
+  if (tabs.list.length >= TABS_MAX) { say(T('trop d’onglets ouverts : ferme-en un d’abord', 'too many tabs open: close one first')); return; }
+  tabsSet({ list: tabs.list.concat(''), active: tabs.list.length });
+  applyRoute({}, true);
+}
+// Ctrl+clic ou clic molette dans la liste : la session s'ouvre dans un onglet de plus, sans quitter l'écran courant.
+function tabOpen(key) {
+  const url = routeUrl({ sel: key });
+  if (tabs.list.includes(url)) { say(T('déjà ouverte dans un onglet', 'already open in a tab')); return; }
+  if (tabs.list.length >= TABS_MAX) { say(T('trop d’onglets ouverts : ferme-en un d’abord', 'too many tabs open: close one first')); return; }
+  tabsSet({ list: tabs.list.concat(url), active: tabs.active }); renderTabs();
+}
+// Une ligne de la liste : clic = ouvrir dans l'onglet courant ; Ctrl+clic ou clic molette = dans un nouvel onglet.
+function rowOpens(row, it) {
+  row.onclick = e => { if ((e.ctrlKey || e.metaKey) && tabsOn()) tabOpen(it.key); else select(it.key); };
+  row.onmousedown = e => { if (e.button === 1 && tabsOn()) e.preventDefault(); };   // pas de défilement automatique à la molette
+  row.onauxclick = e => { if (e.button === 1 && tabsOn()) { e.preventDefault(); tabOpen(it.key); } };
+}
+// Le nom des écrans (barre du téléphone, titre de la fenêtre, onglets), par leur nom dans l'adresse.
+function screenName(view) {
+  return ({ review: T('Relecture du diff', 'Diff review'), mosaic: T('Mosaïque', 'Mosaic'), launcher: T('Lanceur', 'Launcher'), deploys: T('Déploiements', 'Deployments'), envs: T('Environnements de test', 'Test environments'), worktrees: T('Worktrees', 'Worktrees'), sessions: T('Toutes les sessions', 'All sessions'), memory: T('Mémoires', 'Memories'), hosts: T('Postes', 'Machines'), points: T('Points à traiter', 'Points to handle'), config: T('Configuration du poste', 'Configuration of this machine'), chats: T('Conversations Teams', 'Teams conversations'), notion: T('Tâches Notion', 'Notion tasks'), board: T('Tableau par projet', 'Board by project'), new: T('Nouvelle session', 'New session'), bc: T('Message à plusieurs sessions', 'Message to several sessions'), find: T('Recherche dans les conversations', 'Search in conversations') })[view] || null;
+}
+function tabView(url, all) {
+  const r = routeParse(url);
+  if (r.view) return { text: r.view === 'find' && r.q ? T('Recherche : ', 'Search: ') + r.q : screenName(r.view) || r.view, state: '' };
+  if (!r.sel) return { text: T('Vue d’ensemble', 'Overview'), state: '' };
+  const it = all.get(r.sel);
+  return it ? { text: label(it), state: it.look || it.state || '' } : { text: T('session…', 'session…'), state: '' };
+}
+function renderTabs() {
+  const bar = $('tabs'); if (!bar) return;
+  const on = tabsOn() && !mosaicMode;
+  document.body.classList.toggle('tabs', on); bar.hidden = !on;
+  if (!on) { tabsSig = null; return; }
+  if (tabDrag >= 0) return;   // un onglet est en train d'être glissé : la barre ne se redessine pas sous lui
+  const all = new Map(allItems().map(it => [it.key, it]));
+  if (data && closedData.days) tabsSet(tabsPrune(tabs, u => { const k = routeParse(u).sel; return !!k && !all.has(k) && !awaitingRelaunch(k) && !sourcePending(k); }));
+  const views = tabs.list.map(u => tabView(u, all));
+  const sig = JSON.stringify([tabs.active, views, LANG]);
+  if (sig === tabsSig) return;
+  tabsSig = sig;
+  bar.replaceChildren();
+  views.forEach((v, i) => {
+    const b = el('div', 'tab' + (i === tabs.active ? ' on' : '') + (v.state ? ' ' + v.state : ''));
+    b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(i === tabs.active)); b.tabIndex = 0; b.title = v.text;
+    if (v.state) b.append(el('span', 'dot'));
+    b.append(el('span', 't', v.text));
+    const x = el('button', 'tx', '×'); x.type = 'button'; x.title = T('Fermer l’onglet  ( clic molette )', 'Close the tab  ( middle click )'); x.setAttribute('aria-label', T('Fermer l’onglet', 'Close the tab'));
+    x.onclick = e => { e.stopPropagation(); tabClose(i); };
+    b.append(x);
+    b.onclick = () => tabGo(i);
+    b.onkeydown = e => { if (e.target === b && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); tabGo(i); } };
+    b.onmousedown = e => { if (e.button === 1) e.preventDefault(); };
+    b.onauxclick = e => { if (e.button === 1) { e.preventDefault(); tabClose(i); } };
+    b.draggable = true;
+    b.ondragstart = e => { tabDrag = i; e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', v.text); } catch {} };
+    b.ondragover = e => { if (tabDrag >= 0 && tabDrag !== i) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } };
+    b.ondrop = e => { if (tabDrag < 0) return; e.preventDefault(); e.stopPropagation(); const from = tabDrag; tabDrag = -1; tabsSet(tabsMove(tabs, from, i)); renderTabs(); };
+    b.ondragend = () => { tabDrag = -1; renderTabs(); };
+    bar.append(b);
+  });
+  const plus = el('button', 'tnew', '+'); plus.type = 'button'; plus.title = T('Nouvel onglet, sur la vue d’ensemble — ou Ctrl+clic sur une session de la liste', 'New tab, on the overview — or Ctrl+click a session of the list'); plus.setAttribute('aria-label', T('Nouvel onglet', 'New tab'));
+  plus.onclick = () => tabNew();
+  bar.append(plus);
+  const cur = bar.children[tabs.active]; if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
 
 function select(key, scroll) {
   clearTimeout(recentTimer);
@@ -11779,7 +11914,7 @@ const sourcePending = key => (/^(hd|run):/.test(key) && !runsRead && !launcherOf
 function renderDetail(force) {
   spinPhase();
   keepDraft();   // avant tout re-rendu : la zone de réponse peut être recréée (ou quittée)
-  syncRoute();
+  syncRoute(); renderTabs();
   $('newbtn').classList.toggle('on', newMode); $('bcbtn').classList.toggle('on', bcMode); $('boardbtn').classList.toggle('on', boardMode); $('mosbtn').classList.toggle('on', mosaicMode && !queueMode); $('queuebtn').classList.toggle('on', mosaicMode && queueMode);
   document.body.classList.toggle('mosaic', mosaicMode); document.body.classList.toggle('queue', mosaicMode && queueMode); winAnnounce();
   $('launchbtn').classList.toggle('on', launchMode); $('deploybtn').classList.toggle('on', deployMode); $('envsbtn').classList.toggle('on', envsMode); $('wtbtn').classList.toggle('on', wtMode); $('histbtn').classList.toggle('on', histMode); $('membtn').classList.toggle('on', memMode); $('hostsbtn').classList.toggle('on', hostsMode); $('pointsbtn').classList.toggle('on', pointsMode); $('cfgbtn').classList.toggle('on', cfgMode);
@@ -11788,7 +11923,7 @@ function renderDetail(force) {
     if (railPeek && railSig !== null && sig !== railSig) setPeek(false); railSig = sig; }
   $('morebtn').classList.toggle('on', bcMode || deployMode || envsMode || wtMode || histMode || memMode || hostsMode || pointsMode || cfgMode);   // un écran du menu est ouvert : « ⋯ » le dit
   document.body.classList.toggle('finding', findMode);
-  const mt = reviewMode ? T('Relecture du diff', 'Diff review') : mosaicMode ? (queueMode ? T('File', 'Queue') : T('Mosaïque', 'Mosaic')) : launchMode ? T('Lanceur', 'Launcher') : deployMode ? T('Déploiements', 'Deployments') : envsMode ? T('Environnements de test', 'Test environments') : wtMode ? T('Worktrees', 'Worktrees') : histMode ? T('Toutes les sessions', 'All sessions') : memMode ? T('Mémoires', 'Memories') : hostsMode ? T('Postes', 'Machines') : pointsMode ? T('Points à traiter', 'Points to handle') : cfgMode ? T('Configuration du poste', 'Configuration of this machine') : chatsMode ? T('Conversations Teams', 'Teams conversations') : notionMode ? T('Tâches Notion', 'Notion tasks') : boardMode ? T('Tableau par projet', 'Board by project') : newMode ? T('Nouvelle session', 'New session') : bcMode ? T('Message à plusieurs sessions', 'Message to several sessions') : findMode ? T('Recherche dans les conversations', 'Search in conversations') : null;
+  const mt = (v => v ? screenName(v) : null)(routeNow().view);
   if (mt) setMobileTitle(mt); else { const cur = selected && byKey(selected); cur ? setMobileTitle(label(cur), cur.look || cur.state) : setMobileTitle(T('Vue d’ensemble', 'Overview')); }
   if (launchMode) { if (detailKey !== '__launch__' || force) renderLauncher(); return; }   // rafraîchie par son propre minuteur (10 s)
   if (deployMode) { if (detailKey !== '__deploys__' || force) renderDeploys(); return; }   // redessinée à chaque relevé lu (30 s)
@@ -14799,6 +14934,7 @@ async function tick() {
 function move(delta) {
   if (!flat.length) return;
   const i = flat.indexOf(selected);
+  tabStay = true;   // l'onglet courant défile sur place, même sur une session qu'un autre onglet tient
   select(flat[Math.max(0, Math.min(flat.length - 1, i < 0 ? (delta > 0 ? 0 : flat.length - 1) : i + delta))], true);
 }
 // Échap dans la zone de réponse : comme dans le terminal, elle interrompt le tour en cours — seulement zone VIDE (un
