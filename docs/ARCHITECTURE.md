@@ -774,7 +774,7 @@ code of its own** is a line in the table, a `<script>` tag in `index.html` and a
 
 **Tabs** (display setting `tabs`, on by default; `#tabs` in `index.html`, between the phone bar and `<main>`). A tab
 is an address of the page (`routeUrl`: a session, a screen, a search, `''` for the overview); the state is
-`{ list, active }`, never empty, kept per window in `sessionStorage` (`sd.tabs`). `syncRoute` is the only place that
+`{ list, active, pins }` (the first `pins` tabs are pinned), never empty, kept per window in `sessionStorage` (`sd.tabs`). `syncRoute` is the only place that
 writes the active tab (`tabsFollow`): the tab that already holds the address of the screen shown becomes the active
 one; otherwise a new tab opens to the right of the active one. The active tab takes the address in place when it has
 nothing to keep (overview, the "new session" and "message to several sessions" forms), when the address is one of
@@ -796,7 +796,18 @@ loaded, the scroll of `#convlist` and of `<main>` (followed by a scroll listener
 the route is synced) — and `loadConv` takes it back through `tabConvBack` instead of reading the transcript again.
 `tabSeen` holds, per tab session, the `state:since` seen while the tab was shown (or when it entered the bar);
 `tabFresh` marks a background tab whose session reached a to-handle state since.
-`tabsRead`, `tabsFollow`, `tabsClose`, `tabsKeep`, `tabsReopen`, `tabsMove`, `tabsStep`, `tabsPrune` and `tabFresh` are
+Each tab has its own history (`tabHist`, address → `{ b, f }`, per window in `sd.tabs.hist`): `tabsSet` sees that the
+active tab changed address in place (`tabsInPlace`) and pushes the screen left (`tabsHistPush`, same rules as
+`navStep`: a refined search replaces, a return to the screen just before steps back). Where the bar shows
+(`tabsHistOn`), the ← → buttons call `tabHistGo`, and so does `popstate` for one step of the browser's Back / Forward:
+the tab changes screen in place and the address of the browser entry reached is rewritten; with nothing to walk, the
+browser step is undone (`navBounce`). The browser history is then only a support; on a narrow screen and in the
+mosaic it keeps its former meaning. A closed tab keeps its history in `tabsShut` and takes it back when reopened.
+Pinned tabs (`tabsPin`, from the menu) are the leftmost ones: `tabsFollow` never replaces their screen but for a form
+or the same screen, `tabsKeep` and `tabsShutAll` leave them, `tabsMove` keeps them among themselves, and their
+addresses are also written to `localStorage` (`sd.tabs.pins`), from which a new window starts (`tabsStart`).
+`tabsRead`, `tabsStart`, `tabsFollow`, `tabsClose`, `tabsKeep`, `tabsShutAll`, `tabsPin`, `tabsReopen`, `tabsMove`,
+`tabsStep`, `tabsPrune`, `tabsInPlace`, `tabsHistPush`, `tabsHistGo`, `tabsHistRead` and `tabFresh` are
 pure (`tabs-page.test.ts`). `screenName` names a screen from its `view`, for the tabs and for the window title.
 
 **Pending suggestions** (`suggestPanel`) launch in one go: every row has a checkbox, "Launch the selection" in the
