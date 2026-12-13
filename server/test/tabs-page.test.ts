@@ -14,6 +14,7 @@ const tabsFollow = extract('tabsFollow', 't, url, stay');
 const tabsClose = extract('tabsClose', 't, i');
 const tabsMove = extract('tabsMove', 't, from, to');
 const tabsPrune = extract('tabsPrune', 't, gone');
+const tabsStep = extract('tabsStep', 't, code');
 
 const A = '?sel=aaa', B = '?sel=bbb', C = '?sel=ccc', BOARD = '?view=board';
 
@@ -111,6 +112,29 @@ describe('tabsMove', () => {
     expect(tabsMove(t, 1, 1)).toBe(t);
     expect(tabsMove(t, 0, 2)).toBe(t);
     expect(tabsMove(t, -1, 0)).toBe(t);
+  });
+});
+
+describe('tabsStep', () => {
+  const t = { list: [A, B, C], active: 0 };
+  test('Alt+1…8 : l’onglet de ce rang, rien au-delà du dernier', () => {
+    expect(tabsStep(t, 'Digit1')).toBe(0);
+    expect(tabsStep(t, 'Digit3')).toBe(2);
+    expect(tabsStep(t, 'Digit4')).toBe(-1);
+    expect(tabsStep(t, 'Digit8')).toBe(-1);
+  });
+  test('Alt+9 : le dernier onglet', () => {
+    expect(tabsStep(t, 'Digit9')).toBe(2);
+    expect(tabsStep({ list: [A], active: 0 }, 'Digit9')).toBe(0);
+  });
+  test('Page suivante / précédente : le voisin, en boucle', () => {
+    expect(tabsStep(t, 'PageDown')).toBe(1);
+    expect(tabsStep({ list: [A, B, C], active: 2 }, 'PageDown')).toBe(0);
+    expect(tabsStep(t, 'PageUp')).toBe(2);
+    expect(tabsStep({ list: [A, B, C], active: 2 }, 'PageUp')).toBe(1);
+  });
+  test('une autre touche : rien', () => {
+    for (const code of ['Digit0', 'KeyW', 'Tab', 'Numpad1', '']) expect(tabsStep(t, code)).toBe(-1);
   });
 });
 
