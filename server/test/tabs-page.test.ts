@@ -15,6 +15,7 @@ const tabsClose = extract('tabsClose', 't, i');
 const tabsMove = extract('tabsMove', 't, from, to');
 const tabsPrune = extract('tabsPrune', 't, gone');
 const tabsStep = extract('tabsStep', 't, code');
+const tabFresh = extract('tabFresh', 'seen, state, since, todo');
 const tabsKeep = extract('tabsKeep', 't, from, to');
 const tabsReopen = extract('tabsReopen', 't, url, at');
 
@@ -114,6 +115,21 @@ describe('tabsMove', () => {
     expect(tabsMove(t, 1, 1)).toBe(t);
     expect(tabsMove(t, 0, 2)).toBe(t);
     expect(tabsMove(t, -1, 0)).toBe(t);
+  });
+});
+
+describe('tabFresh', () => {
+  const TODO = ['waiting', 'ask', 'done'];
+  test('à traiter, et pas l’état déjà vu : non lu', () => {
+    expect(tabFresh('busy:10', 'done', 20, TODO)).toBe(true);
+    expect(tabFresh('done:10', 'done', 20, TODO)).toBe(true);    // un autre tour s'est terminé depuis
+    expect(tabFresh('done:10', 'ask', 10, TODO)).toBe(true);
+    expect(tabFresh(undefined, 'waiting', 5, TODO)).toBe(true);
+  });
+  test('l’état déjà vu, ou une session qui n’attend rien : lu', () => {
+    expect(tabFresh('done:20', 'done', 20, TODO)).toBe(false);
+    expect(tabFresh('done:10', 'busy', 30, TODO)).toBe(false);
+    expect(tabFresh(undefined, 'idle', 5, TODO)).toBe(false);
   });
 });
 

@@ -431,7 +431,10 @@ longer explanations.
   or opens a new tab to the right of the current one; only a tab on the overview is reused. The arrow keys walk the
   list inside the current tab, or go to the tab that already shows the session. `Ctrl`+click (`⌘`+click) or a middle click on a session opens its tab without leaving
   the current one; "+" opens a tab on the overview. `×` or a middle click closes a tab, dragging moves it, and the tab of a
-  session that no longer exists, or that you just closed, closes by itself. Each tab shows the colour of its session's status. From the keyboard, anywhere in the page: `Alt+1`…`Alt+8` go
+  session that no longer exists, or that you just closed, closes by itself. Each tab shows the colour of its session's status; a background tab whose
+  session starts waiting for you is marked (bold title, line on top) until you show it. A tab you leave keeps its
+  conversation, older messages you loaded included, and where you were reading; it finds them again when you come back
+  (until the page is reloaded). From the keyboard, anywhere in the page: `Alt+1`…`Alt+8` go
   to the tab at that rank and `Alt+9` to the last one, `Alt+PageDown` / `Alt+PageUp` to the neighbouring tab, `Alt+W`
   closes the tab, `Alt+T` opens one, `Alt+Shift+T` reopens the last tab you closed, at its place (a browser keeps `Ctrl+Tab`, `Ctrl+W` and `Ctrl+T` for its own tabs). A right click on a tab opens its menu: close it, close the other tabs, close the tabs to its
   right, reopen the closed tab. Tabs are kept per
