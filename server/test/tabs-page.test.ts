@@ -40,16 +40,41 @@ describe('tabsFollow', () => {
   test('l’onglet actif tient déjà cet écran : même état', () => {
     expect(tabsFollow(t, A, false)).toBe(t);
   });
-  test('un écran nouveau remplace celui de l’onglet actif', () => {
-    expect(tabsFollow(t, C, false)).toEqual({ list: [C, B], active: 0 });
-    expect(tabsFollow(t, '', false)).toEqual({ list: ['', B], active: 0 });
+  test('un écran nouveau s’ouvre dans un nouvel onglet, à droite de l’actif', () => {
+    expect(tabsFollow(t, C, false)).toEqual({ list: [A, C, B], active: 1 });
+    expect(tabsFollow(t, BOARD, false)).toEqual({ list: [A, BOARD, B], active: 1 });
+    expect(tabsFollow(t, '', false)).toEqual({ list: [A, '', B], active: 1 });
+    expect(tabsFollow({ list: [BOARD], active: 0 }, A, false)).toEqual({ list: [BOARD, A], active: 1 });
     expect(t).toEqual({ list: [A, B], active: 0 });   // l'état reçu n'est pas modifié
+  });
+  test('depuis la vue d’ensemble ou un formulaire, l’onglet actif prend l’écran sur place', () => {
+    expect(tabsFollow({ list: ['', B], active: 0 }, C, false)).toEqual({ list: [C, B], active: 0 });
+    expect(tabsFollow({ list: ['?view=new', B], active: 0 }, C, false)).toEqual({ list: [C, B], active: 0 });
+    expect(tabsFollow({ list: ['?view=bc'], active: 0 }, BOARD, false)).toEqual({ list: [BOARD], active: 0 });
+  });
+  test('un formulaire s’ouvre sur place, et se referme sur l’écran d’où il vient', () => {
+    const form = tabsFollow(t, '?view=new', false);
+    expect(form).toEqual({ list: ['?view=new', B], active: 0 });
+    expect(tabsFollow(form, A, false)).toEqual(t);
+    expect(tabsFollow(t, '?view=bc', false)).toEqual({ list: ['?view=bc', B], active: 0 });
+  });
+  test('le même écran sous une autre adresse reste dans son onglet', () => {
+    expect(tabsFollow({ list: ['?view=find&q=a', B], active: 0 }, '?view=find&q=ab', false)).toEqual({ list: ['?view=find&q=ab', B], active: 0 });
+    expect(tabsFollow({ list: ['?view=config'], active: 0 }, '?view=config&tab=claude', false)).toEqual({ list: ['?view=config&tab=claude'], active: 0 });
+  });
+  test('barre pleine (30 onglets) : l’onglet actif prend l’écran sur place', () => {
+    const list = Array.from({ length: 30 }, (_, i) => '?sel=s' + i);
+    const r = tabsFollow({ list, active: 4 }, C, false);
+    expect(r.list).toHaveLength(30);
+    expect(r.list[4]).toBe(C);
+    expect(r.active).toBe(4);
   });
   test('un écran déjà tenu par un autre onglet : on passe à cet onglet, sans doublon', () => {
     expect(tabsFollow(t, B, false)).toEqual({ list: [A, B], active: 1 });
   });
   test('aux flèches (stay) : l’onglet courant défile sur place, l’autre garde sa session', () => {
     expect(tabsFollow(t, B, true)).toEqual({ list: [B, B], active: 0 });
+    expect(tabsFollow(t, C, true)).toEqual({ list: [C, B], active: 0 });
   });
 });
 

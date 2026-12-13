@@ -8573,7 +8573,9 @@ for (const [id, way] of [['navback', -1], ['railback', -1], ['navfwd', 1], ['rai
 // Une barre au-dessus du détail, comme dans un navigateur. Un onglet est une ADRESSE de la page (routeUrl : une session,
 // un écran, une recherche, '' pour la vue d'ensemble), gardée par fenêtre (sessionStorage). L'onglet actif suit l'écran
 // affiché : syncRoute est le seul point d'écriture. Ouvrir un écran déjà tenu par un autre onglet passe à cet onglet
-// au lieu de le doubler — sauf en parcourant la liste aux flèches (tabStay), où l'onglet courant défile sur place.
+// au lieu de le doubler ; un écran qu'aucun onglet ne tient s'ouvre dans un NOUVEL onglet, à droite du courant — sauf
+// depuis la vue d'ensemble ou un formulaire (onglets sans rien à garder), pour un formulaire, à l'intérieur d'un même
+// écran (recherche affinée), et en parcourant la liste aux flèches (tabStay) : là, l'onglet courant change sur place.
 // Ctrl+clic ou clic molette sur une session de la liste : un nouvel onglet, en arrière-plan. Un onglet dont la session
 // n'existe plus se ferme seul. Écran étroit, mosaïque, fenêtre d'un fichier : pas de barre.
 // tabsRead, tabsFollow, tabsClose, tabsMove et tabsPrune sont PURES (testées par server/test/tabs-page.test.ts) ; un
@@ -8587,13 +8589,20 @@ function tabsRead(raw) {
   return { list, active: Number.isInteger(o.active) && o.active >= 0 && o.active < list.length ? o.active : 0 };
 }
 // L'écran affiché est url : rien si l'onglet actif le tient déjà ; sinon l'onglet qui le tient devient l'actif ; sinon
-// (ou si stay) l'onglet actif prend cette adresse.
+// un nouvel onglet s'ouvre à droite de l'actif. L'onglet actif prend l'adresse sur place quand il n'a rien à garder
+// (vue d'ensemble, formulaire « Nouvelle session » ou « Message à plusieurs sessions »), quand url est un de ces
+// formulaires (il se referme sur l'écran d'où il vient), quand c'est le même écran (recherche affinée, autre onglet de
+// la configuration), aux flèches (stay), ou quand la barre est pleine.
 function tabsFollow(t, url, stay) {
   if (t.list[t.active] === url) return t;
   const i = stay ? -1 : t.list.indexOf(url);
   if (i >= 0) return { list: t.list, active: i };
-  const list = t.list.slice(); list[t.active] = url;
-  return { list, active: t.active };
+  const id = u => { const p = new URLSearchParams(u), v = p.get('view'); return v ? 'v:' + v : p.get('sel') ? 's:' + p.get('sel') : ''; };
+  const light = k => k === '' || k === 'v:new' || k === 'v:bc';
+  const cur = id(t.list[t.active]), next = id(url), list = t.list.slice();
+  if (stay || light(cur) || next === 'v:new' || next === 'v:bc' || cur === next || list.length >= 30) { list[t.active] = url; return { list, active: t.active }; }
+  list.splice(t.active + 1, 0, url);
+  return { list, active: t.active + 1 };
 }
 // Fermer l'onglet i : l'actif fermé laisse la place à son voisin de droite, sinon de gauche ; le dernier onglet
 // redevient la vue d'ensemble.
@@ -8645,7 +8654,8 @@ function tabOpen(key) {
   if (tabs.list.length >= TABS_MAX) { say(T('trop d’onglets ouverts : ferme-en un d’abord', 'too many tabs open: close one first')); return; }
   tabsSet({ list: tabs.list.concat(url), active: tabs.active }); renderTabs();
 }
-// Une ligne de la liste : clic = ouvrir dans l'onglet courant ; Ctrl+clic ou clic molette = dans un nouvel onglet.
+// Une ligne de la liste : clic = ouvrir dans un nouvel onglet, affiché (tabsFollow) ; Ctrl+clic ou clic molette = dans
+// un nouvel onglet en arrière-plan.
 function rowOpens(row, it) {
   row.onclick = e => { if ((e.ctrlKey || e.metaKey) && tabsOn()) tabOpen(it.key); else select(it.key); };
   row.onmousedown = e => { if (e.button === 1 && tabsOn()) e.preventDefault(); };   // pas de défilement automatique à la molette
