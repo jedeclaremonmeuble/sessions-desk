@@ -8581,7 +8581,10 @@ for (const [id, way] of [['navback', -1], ['railback', -1], ['navfwd', 1], ['rai
 // d'une session déjà fermée quand on l'ouvre, pour la relire, reste. Écran étroit, mosaïque, fenêtre d'un fichier : pas de barre.
 // Clic droit sur un onglet : son menu (tabMenu). Les onglets fermés à la main sont gardés (tabsShut, par fenêtre) :
 // Alt+Maj+T ou le menu rouvre le dernier, à sa place.
-// tabsRead, tabsFollow, tabsClose, tabsKeep, tabsReopen, tabsMove, tabsStep et tabsPrune sont PURES (testées par server/test/tabs-page.test.ts) ; un
+// Un onglet qu'on quitte garde son état (tabState, en mémoire : perdu au rechargement) : la conversation chargée, sa
+// position de défilement et celle du détail ; il les retrouve quand on y revient. Un onglet d'arrière-plan dont la
+// session passe à traiter (TODO) porte un signal « non lu » jusqu'à ce qu'on l'affiche (tabFresh, tabSeen).
+// tabsRead, tabsFollow, tabsClose, tabsKeep, tabsReopen, tabsMove, tabsStep, tabsPrune et tabFresh sont PURES (testées par server/test/tabs-page.test.ts) ; un
 // état est { list: [adresse…], active: rang }, jamais vide.
 const TABS_KEY = 'sd.tabs', TABS_MAX = 30;
 function tabsRead(raw) {
@@ -8654,11 +8657,55 @@ function tabsPrune(t, gone) {
   if (keep.every(Boolean)) return t;
   return { list: t.list.filter((_, i) => keep[i]), active: keep.slice(0, t.active).filter(Boolean).length };
 }
+// Non lu : la session est à traiter (todo : la liste de ces états) et ce n'est pas l'état déjà vu (seen : « état:depuis »
+// noté quand l'onglet était affiché, ou à sa première apparition dans la barre).
+function tabFresh(seen, state, since, todo) {
+  return todo.includes(state) && seen !== state + ':' + since;
+}
 let tabs = tabsRead((() => { try { return sessionStorage.getItem(TABS_KEY); } catch { return null; } })());
 let tabStay = false, tabsSig = null, tabDrag = -1;
 const tabLive = new Set();   // sessions des onglets vues ouvertes dans cette page : leur fermeture ferme l'onglet
 const tabsOn = () => display.tabs === 'on' && !FILE_WIN;
-function tabsSet(t) { if (t === tabs) return; tabs = t; try { sessionStorage.setItem(TABS_KEY, JSON.stringify(t)); } catch {} }
+const tabState = new Map();   // adresse d'un onglet quitté → { main, conv, top, pinned }
+const tabSeen = new Map();    // session d'un onglet → « état:depuis » vu
+let tabTop = { url: null, top: 0 };   // le défilement du détail de l'onglet affiché, suivi au fil de l'eau (select le remet à zéro avant qu'on ne le lise)
+let tabBack = null;           // l'état à rendre à l'onglet qu'on vient d'afficher
+$('main').addEventListener('scroll', () => { if (tabsOn()) tabTop = { url: tabs.list[tabs.active], top: $('main').scrollTop }; }, { passive: true });
+// Avant de quitter l'onglet affiché : son état. L'écran est encore le sien (syncRoute passe avant tout rendu).
+function tabKeep() {
+  const url = tabs.list[tabs.active], k = routeParse(url).sel, list = $('convlist');
+  const s = { main: tabTop.url === url ? tabTop.top : 0, conv: null, top: 0, pinned: true };
+  if (k && conv && conv.key === k && conv.end != null && list) { s.conv = conv; s.top = list.scrollTop; s.pinned = list.scrollHeight - list.scrollTop - list.clientHeight < 60; }
+  if (s.main || s.conv) tabState.set(url, s); else tabState.delete(url);
+}
+// Rend au détail son défilement, après le rendu de l'écran. Son contenu arrive en plusieurs temps (écran du terminal,
+// conversation) : on réessaie tant que la hauteur ne permet pas d'y être, 1,5 s au plus, et jamais contre un geste.
+let tabBackStop = false;
+for (const ev of ['wheel', 'mousedown', 'keydown', 'touchstart']) addEventListener(ev, () => { tabBackStop = true; }, { capture: true, passive: true });
+function tabMainBack(url, top) {
+  const t0 = performance.now(); tabBackStop = false;
+  const step = () => {
+    if (tabBackStop || tabs.list[tabs.active] !== url || performance.now() - t0 > 1500) return;
+    const m = $('main'); if (Math.abs(m.scrollTop - top) > 1) m.scrollTop = top;
+    if (m.scrollTop < top - 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+function tabsSet(t) {
+  if (t === tabs) return;
+  const was = tabs.list[tabs.active], now = t.list[t.active];
+  if (now !== was && tabsOn()) {
+    tabKeep();
+    const s = tabState.get(now) || null; tabState.delete(now); tabBack = s && { url: now, ...s };
+    if (s && s.main) tabMainBack(now, s.main);
+  }
+  tabs = t; try { sessionStorage.setItem(TABS_KEY, JSON.stringify(t)); } catch {}
+}
+// La conversation gardée par l'onglet qu'on vient de rouvrir sur la session key, ou null. Rendue une seule fois.
+function tabConvBack(key, id) {
+  const b = tabBack; if (!b || b.url !== tabs.list[tabs.active] || !b.conv || b.conv.key !== key || b.conv.id !== id) return null;
+  tabBack = null; b.conv.busy = false; return b;
+}
 function tabGo(i) {
   if (i < 0 || i >= tabs.list.length || i === tabs.active) return;
   tabsSet({ list: tabs.list, active: i });
@@ -8749,7 +8796,7 @@ function tabView(url, all) {
   if (r.view) return { text: r.view === 'find' && r.q ? T('Recherche : ', 'Search: ') + r.q : screenName(r.view) || r.view, state: '' };
   if (!r.sel) return { text: T('Vue d’ensemble', 'Overview'), state: '' };
   const it = all.get(r.sel);
-  return it ? { text: label(it), state: it.look || it.state || '' } : { text: T('session…', 'session…'), state: '' };
+  return it ? { text: label(it), state: it.look || it.state || '', fresh: tabFresh(tabSeen.get(r.sel), it.state, it.since, TODO) } : { text: T('session…', 'session…'), state: '' };
 }
 function renderTabs() {
   const bar = $('tabs'); if (!bar) return;
@@ -8768,14 +8815,20 @@ function renderTabs() {
     tabLive.delete(k0);
     setTimeout(() => { const i = tabs.list.indexOf(cur0); if (i >= 0 && tabsOn()) tabClose(i); }, 0);
   }
+  for (const u of [...tabState.keys()]) if (!tabs.list.includes(u)) tabState.delete(u);
+  for (const k of [...tabSeen.keys()]) if (!keys.includes(k)) tabSeen.delete(k);
+  tabs.list.forEach((u, i) => {   // vu : l'onglet affiché, et l'état d'un onglet à son arrivée dans la barre
+    const k = routeParse(u).sel, it = k && all.get(k); if (!it) return;
+    if (i === tabs.active || !tabSeen.has(k)) tabSeen.set(k, it.state + ':' + it.since);
+  });
   const views = tabs.list.map(u => tabView(u, all));
   const sig = JSON.stringify([tabs.active, views, LANG]);
   if (sig === tabsSig) return;
   tabsSig = sig;
   bar.replaceChildren();
   views.forEach((v, i) => {
-    const b = el('div', 'tab' + (i === tabs.active ? ' on' : '') + (v.state ? ' ' + v.state : ''));
-    b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(i === tabs.active)); b.tabIndex = 0; b.title = v.text;
+    const b = el('div', 'tab' + (i === tabs.active ? ' on' : '') + (v.state ? ' ' + v.state : '') + (v.fresh ? ' fresh' : ''));
+    b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(i === tabs.active)); b.tabIndex = 0; b.title = v.text + (v.fresh ? T(' — du nouveau, pas encore lu', ' — something new, not read yet') : '');
     if (v.state) b.append(el('span', 'dot'));
     b.append(el('span', 't', v.text));
     const x = el('button', 'tx', '×'); x.type = 'button'; x.title = T('Fermer l’onglet  ( clic molette, Alt+W )', 'Close the tab  ( middle click, Alt+W )'); x.setAttribute('aria-label', T('Fermer l’onglet', 'Close the tab'));
@@ -13355,10 +13408,18 @@ function applyConvView(it) {
 const CONV_TIMEOUT = 25000;
 async function loadConv(it, mode) {
   if (!$('convlist') || !it || !it.sessionId) return;
-  if (!conv || conv.key !== it.key || conv.id !== it.sessionId) conv = { key: it.key, id: it.sessionId, machine: it.machine || null, items: [], start: null, end: null, more: false, busy: false, err: null };
+  let back = null;
+  if (!conv || conv.key !== it.key || conv.id !== it.sessionId) {
+    back = mode === 'init' ? tabConvBack(it.key, it.sessionId) : null;   // l'onglet retrouve sa conversation, lue plus haut comprise, et sa position
+    conv = back ? back.conv : { key: it.key, id: it.sessionId, machine: it.machine || null, items: [], start: null, end: null, more: false, busy: false, err: null };
+  }
   const c = conv;
   c.phase = it.kind === 'run' && it.run ? it.run.phase : null;     // conversation d'un run : ses messages ont un auteur précis
-  if (mode === 'init' && c.end != null) { drawConv(true); return; }      // déjà chargée : on revient dessus
+  if (mode === 'init' && c.end != null) {                                // déjà chargée : on revient dessus
+    drawConv(true);
+    if (back && !back.pinned) { const l = $('convlist'); if (l) l.scrollTop = back.top; }   // là où on lisait ; à la fin si on y était
+    return;
+  }
   if (mode === 'more' && c.end == null) mode = 'init';
   if (c.busy) return; c.busy = true;
   if (mode === 'older') { const b = $('convlist').querySelector('.older'); if (b) { b.disabled = true; b.classList.add('sending'); } }   // le bouton tourne le temps de la lecture ; drawConv le refait

@@ -776,7 +776,12 @@ Every close by hand goes through `tabsApply`, which records the tabs that
 go (`tabsShut`, per window, `sd.tabs.shut`) and shows the active tab's screen if it changed; `tabReopen`
 (`Alt+Shift+T`, or the menu) puts the last one back at its rank. A right click on a tab opens `tabMenu`, a
 fixed-position menu that names its tab by address, since the bar may redraw under it.
-`tabsRead`, `tabsFollow`, `tabsClose`, `tabsKeep`, `tabsReopen`, `tabsMove`, `tabsStep` and `tabsPrune` are
+`tabsSet` is where a tab is left: `tabKeep` stores its state in `tabState` (memory only) — the `conv` object as
+loaded, the scroll of `#convlist` and of `<main>` (followed by a scroll listener, because `select` resets it before
+the route is synced) — and `loadConv` takes it back through `tabConvBack` instead of reading the transcript again.
+`tabSeen` holds, per tab session, the `state:since` seen while the tab was shown (or when it entered the bar);
+`tabFresh` marks a background tab whose session reached a to-handle state since.
+`tabsRead`, `tabsFollow`, `tabsClose`, `tabsKeep`, `tabsReopen`, `tabsMove`, `tabsStep`, `tabsPrune` and `tabFresh` are
 pure (`tabs-page.test.ts`). `screenName` names a screen from its `view`, for the tabs and for the window title.
 
 **Pending suggestions** (`suggestPanel`) launch in one go: every row has a checkbox, "Launch the selection" in the
