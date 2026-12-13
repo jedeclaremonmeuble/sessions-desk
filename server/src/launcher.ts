@@ -234,6 +234,8 @@ export function askArgs(j: unknown): string[] | null {
   if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
   const o = j as Obj;
   const hd = psString(o.hd), run = psString(o.run), text = psString(o.text).replace(/\r\n/g, '\n').trim();
+  // « Ajouter à la demande » : la réponse d'une question (son dossier) devient une note interne, posée par le lanceur.
+  if (o.note !== undefined) { const note = psString(o.note); return /^[1-9]\d{0,8}$/.test(hd) && /^\d{8}-\d{6}-question$/.test(note) ? ['question-note', hd, note] : null; }
   if (!/^[1-9]\d{0,8}$/.test(hd) || !/^\d{8}-\d{6}(?:-[a-z]+(?:-[a-z]+)*)?$/.test(run) || !text || text.length > ASK_MAX) return null;
   return ['question', hd, '--run', run, '--', text];
 }
@@ -248,7 +250,7 @@ export function askOf(rec: unknown, at: number, live: boolean, now: number): Obj
   const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const said = psString(r.status), status = live ? 'running' : said === 'done' || said === 'failed' ? said : said === 'running' ? (now - at > ASK_LOST_MS ? 'lost' : 'running') : 'unknown';
   return { at, running: status === 'running', status, source: psString(r.source) || null, question: psString(r.question).slice(0, ASK_MAX), forked: r.forked === true,
-    costUsd: num(r.costUsd), seconds: num(r.seconds), detail: psString(r.detail).slice(0, 300) || null };
+    costUsd: num(r.costUsd), seconds: num(r.seconds), detail: psString(r.detail).slice(0, 300) || null, noted: !!psString(r.notedAt) };
 }
 
 /** Invoke-LauncherOrder : { ok, message } ou { error } (1re ligne de la commande, qui dit le refus). */

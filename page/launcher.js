@@ -1612,13 +1612,23 @@ async function sendAsk(hd, ta) {
   let j;
   try { j = await (await fetch(launcherApi('/api/launcher/ask'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ hd, run: tg.run, text }) })).json(); }
   catch (e) { j = { error: String((e && e.message) || e) }; }
-  askUi.busy = false; askUi.ok = !!(j && j.ok); askUi.res = askUi.ok ? j.message || '' : (j && j.error) || T('question non posée', 'question not asked');
+  askUi.busy = false; askUi.ok = !!(j && j.ok); askUi.res = askUi.ok ? j.message || '' : T('⛔ Question non posée : ', '⛔ Question not asked: ') + ((j && j.error) || T('refusée', 'refused'));
   if (askUi.ok) { ta.value = ''; askDraft.delete(hd); }
+  await loadRuns(); renderDetail();
+}
+// « Ajouter à la demande » : la réponse devient une note interne sur la demande, posée par le lanceur, une seule fois.
+async function keepAsk(hd, a) {
+  if (askUi.busy) return;
+  askUi.busy = true; askUi.res = null; askUi.hd = hd; renderDetail();
+  let j;
+  try { j = await (await fetch(launcherApi('/api/launcher/ask'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ hd, note: a.dir.split(/[\\/]/).pop() }) })).json(); }
+  catch (e) { j = { error: String((e && e.message) || e) }; }
+  askUi.busy = false; askUi.ok = !!(j && j.ok); askUi.res = askUi.ok ? j.message || '' : T('⛔ Réponse non ajoutée : ', '⛔ Answer not added: ') + ((j && j.error) || T('refusée', 'refused'));
   await loadRuns(); renderDetail();
 }
 function fillAsk(it) {
   const box = $('askx'); if (!box) return;
-  const able = !!(runData && runData.versions && (runData.versions.abilities || []).includes('question'));
+  const can = runData && runData.versions && runData.versions.abilities || [], able = can.includes('question'), keep = can.includes('question-note') && canWrite;
   const hd = String(it.run.hd), target = able ? askTarget((it.runs || [it]).map(x => x.run)) : null, rows = askRows(runData && runData.asks, hd);
   askUi.target = target;
   if (!target && !rows.length) { if (askSig !== '') { askSig = ''; box.replaceChildren(); } return; }
@@ -1630,7 +1640,7 @@ function fillAsk(it) {
   // Une question tourne : la vue se relit sans attendre le rythme de la liste, tant qu'elle n'a pas répondu.
   if (rows.some(a => a.running) && !askPoll) askPoll = setTimeout(() => { askPoll = 0; loadRuns(); }, 5000);
   const res = askUi.hd === hd ? askUi.res : null;
-  const sig = [hd, target ? target.dir : '', rows.map(a => a.dir + ':' + a.status + ':' + (askTexts.get(a.dir) == null ? '…' : askTexts.get(a.dir).length)).join(','), askUi.busy, res || ''].join('|');
+  const sig = [hd, target ? target.dir : '', rows.map(a => a.dir + ':' + a.status + ':' + (a.noted ? 'n' : '') + ':' + (askTexts.get(a.dir) == null ? '…' : askTexts.get(a.dir).length)).join(','), askUi.busy, res || '', keep].join('|');
   if (sig === askSig) return;
   askSig = sig;
   let thread = box.querySelector('.askthread'), form = box.querySelector('.askform');
@@ -1648,17 +1658,19 @@ function fillAsk(it) {
     const row = el('div', 'askrow'), ln = askLine(a), when = new Date(a.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
     row.append(el('div', 'askq', '❓ ' + a.question), el('div', 'meta ' + ln.look, when + ' · ' + ln.text));
     if (a.status === 'done') { const t = askTexts.get(a.dir); row.append(t == null ? loader(T('lecture…', 'loading…')) : t.trim() ? mdBody('md aska', t, it) : el('div', 'mute', T('(réponse illisible)', '(unreadable answer)'))); }
+    if (a.status === 'done' && a.noted) row.append(el('div', 'meta askkept', T('📌 en note interne sur la demande', '📌 kept as an internal note on the request')));
+    else if (a.status === 'done' && a.answer && keep) { const b = el('button', 'quick askkeep', T('Ajouter à la demande', 'Add to the request')); b.title = T('Pose la question et sa réponse en note interne sur la demande. Rien d’autre ne change.', 'Posts the question and its answer as an internal note on the request. Nothing else changes.'); b.disabled = askUi.busy; b.onclick = () => keepAsk(hd, a); row.append(b); }
     thread.append(row);
   }
   const waitingOne = rows.some(a => a.running);
-  form.style.display = target ? '' : 'none';
+  form.querySelector('textarea').style.display = form.querySelector('button').style.display = form.querySelector('.askhint').style.display = target ? '' : 'none';
   form.querySelector('button').disabled = askUi.busy || waitingOne;
   form.querySelector('.askhint').textContent = !target ? '' : waitingOne ? T('Une question à la fois : la réponse arrive.', 'One question at a time: the answer is on its way.')
     : T('Posée au ' + (RUN_FR[target.phase] || target.phase) + ' du ' + new Date(target.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) + ', sur une copie de sa conversation : ni le run ni l’étape de la demande ne changent. '
       + (rows.some(a => a.status === 'done') ? 'Les questions qui se suivent coûtent peu.' : 'La première question relit toute la conversation : elle coûte plus que les suivantes.'),
       'Asked to the ' + (RUN_FR[target.phase] || target.phase) + ' of ' + new Date(target.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) + ', on a copy of its conversation: neither the run nor the request’s stage changes. '
       + (rows.some(a => a.status === 'done') ? 'Follow-up questions cost little.' : 'The first question re-reads the whole conversation: it costs more than the next ones.'));
-  const out = form.querySelector('.askres'); out.style.display = res ? '' : 'none'; out.className = 'orderres askres' + (askUi.ok ? '' : ' ko'); out.textContent = res ? (askUi.ok ? '' : T('⛔ Question non posée : ', '⛔ Question not asked: ')) + res : '';
+  const out = form.querySelector('.askres'); out.style.display = res ? '' : 'none'; out.className = 'orderres askres' + (askUi.ok ? '' : ' ko'); out.textContent = res || '';
 }
 // Bandeau du détail d'un run : il ne parle de conversation (ni de « Reprendre ») que si le run en a une — une étape
 // scriptée (go, merge, production, doc) n'a pas de session Claude.

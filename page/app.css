@@ -1440,8 +1440,8 @@ main.h-cfg { display:flex; flex-direction:column; overflow:hidden; }
 .cfgfaddrow input { flex:1; min-width:0; font:12px ui-monospace, Consolas, monospace; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:4px 6px; }
 .hint .linkbtn { background:none; border:0; padding:0; color:var(--done); text-decoration:underline; cursor:pointer; font:inherit; }
 /* Blocs repliables du détail d'une demande (ce qui a été développé). */
-#askx .askrow { margin:8px 0; padding:8px 12px; background:var(--card); border:1px solid var(--line); border-radius:6px; font-size:13px; } #askx .askq { font-weight:600; white-space:pre-wrap; } #askx .aska { margin-top:6px; }
-#askx .askform textarea { display:block; width:100%; box-sizing:border-box; margin:8px 0 6px; font:inherit; } #askx .askhint { margin:6px 0 0; } .ro #askx .askform, body.offline #askx .askform { display:none !important; }
+#askx .askrow { margin:8px 0; padding:8px 12px; background:var(--card); border:1px solid var(--line); border-radius:6px; font-size:13px; } #askx .askq { font-weight:600; white-space:pre-wrap; } #askx .aska { margin-top:6px; } #askx .askkeep { margin-top:8px; } #askx .askkept { margin:6px 0 0; }
+#askx .askform textarea { display:block; width:100%; box-sizing:border-box; margin:8px 0 6px; font:inherit; } #askx .askhint { margin:6px 0 0; } .ro #askx .askform, body.offline #askx .askform, .ro #askx .askkeep, body.offline #askx .askkeep { display:none !important; }
 details.hdx { margin:8px 0; padding:6px 12px; background:var(--card); border:1px solid var(--line); border-radius:6px; font-size:13px; }
 details.hdx > summary { cursor:pointer; font-weight:600; }
 details.diagx .lnote { margin-top:6px; } details.devx .md { margin-top:6px; } details.devr { margin-top:10px; padding-top:6px; border-top:1px solid var(--line); } details.devr > summary { cursor:pointer; color:var(--mute); }

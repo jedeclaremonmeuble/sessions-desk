@@ -472,6 +472,11 @@ with the answer (`answer.md`, read through `/api/launcher/file`). Asking is `POS
 only types the launcher's `question` command (`askArgs`), relayed to the launcher's machine like an order. The field
 is offered only when the launcher publishes `"abilities": ["question"]` in `versions.json`: an older launcher does
 not know the command. A question its folder still calls running, with no process, after 15 minutes reads as lost.
+An answered question carries an "Add to the request" button, offered when the launcher publishes `question-note`:
+the same route, with `note` (the question's folder) instead of a question, types the launcher's `question-note`
+command, which posts the question and its answer as an internal note, once (`noted` in the view). The proposed
+go-ahead instruction (`abandon-suggest.ts`, kind `go`) also reads the answers given after the diagnosis report
+(`answersSince`: the last three, bounded); the word to the requester does not.
 
 The launcher's own version also goes into the state (`launcherVersion`, `LauncherVersion` in `launcher-versions.ts`,
 re-read only when the file changes) for the 🤖 cell of the signals line (`versionCells`, pure, `page/app.js`):

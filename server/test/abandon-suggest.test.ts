@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { AbandonSuggest, abandonPrompt, goPrompt, lastReport, parseAbandonAnswer } from '../src/abandon-suggest.ts';
+import { AbandonSuggest, abandonPrompt, answersSince, goPrompt, lastReport, parseAbandonAnswer } from '../src/abandon-suggest.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-abandon-suggest-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -28,6 +28,33 @@ describe('lastReport', () => {
   test('aucun run ou aucun compte rendu : null', () => {
     expect(lastReport(join(runs({}), 'HD-222222'))).toBeNull();
     expect(lastReport(join(runs({ 'HD-222222/20260101-100000/order.json': '{}' }), 'HD-222222'))).toBeNull();
+  });
+});
+
+describe('answersSince : les précisions demandées au diagnostic depuis son compte rendu', () => {
+  const dir = runs({
+    'HD-333333/20260102-100000/result.md': 'Corriger le calcul.',
+    'HD-333333/20260101-090000-question/question.txt': 'Avant le diagnostic ?', 'HD-333333/20260101-090000-question/answer.md': 'Hors sujet.',
+    'HD-333333/20260102-110000-question/question.txt': 'Quel fichier ?', 'HD-333333/20260102-110000-question/answer.md': 'Le fichier total.js.',
+    'HD-333333/20260102-120000-question/question.txt': 'En cours, sans réponse',
+    'HD-333333/20260102-130000-question/question.txt': 'Et les tests ?', 'HD-333333/20260102-130000-question/answer.md': 'x'.repeat(3000),
+  });
+  test('seulement celles posées après le run, avec une réponse, bornées', () => {
+    const out = answersSince(join(dir, 'HD-333333'), '20260102-100000');
+    expect(out.startsWith('\n\nPrécisions demandées depuis :\n\nQuestion : Quel fichier ?\nRéponse : Le fichier total.js.\n\nQuestion : Et les tests ?\nRéponse : xxx')).toBe(true);
+    expect(out).not.toContain('Hors sujet'); expect(out).not.toContain('En cours');
+    expect(out.length).toBeLessThan(1800);
+  });
+  test('aucune précision, ou dossier absent : rien', () => {
+    expect(answersSince(join(dir, 'HD-333333'), '20260102-130000-suite')).toBe('');
+    expect(answersSince(join(dir, 'HD-absent'), '20260102-100000')).toBe('');
+  });
+  test('la consigne du feu vert les lit, le mot au demandeur non', async () => {
+    const asked: string[] = [];
+    const s = new AbandonSuggest(join(root, 'precisions.json'), (hd) => join(dir, 'HD-' + hd), async (p) => { asked.push(p); return '{"message": "Corrige le calcul dans total.js."}'; });
+    s.get('333333', 'go'); s.get('333333'); await tick(); await tick(); await tick(); await tick();
+    expect(asked.find((p) => p === goPrompt('Corriger le calcul.' + answersSince(join(dir, 'HD-333333'), '20260102-100000')))).toBeTruthy();
+    expect(asked.find((p) => p === abandonPrompt('Corriger le calcul.'))).toBeTruthy();
   });
 });
 
