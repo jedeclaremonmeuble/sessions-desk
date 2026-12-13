@@ -273,7 +273,7 @@ function renderLauncher() {
   for (const r of running) {
     const c = el('div', 'fhit busy'); const t = el('div', 'ft'); t.append(el('span', 'dot'), el('span', null, refOf(r.hd) + ' · ' + (PHASE_FR[r.phase] || r.phase) + ' — ' + (r.title || '')), el('span', 'n', T('depuis ', 'for ') + ago(L.now - r.at) + (r.tokens ? ' · ' + ktok(r.tokens) : '') + ' · pid ' + r.pid)); c.append(t);
     if (r.reply) c.append(el('div', 'snip', tailOf(r.reply).slice(-400)));
-    if (r.liveSessionId) { const a = el('div', 'actions'); const b = el('button', null, T('Voir la session', 'View the session')); b.onclick = () => select(r.liveSessionId, true); a.append(b); c.append(a); }
+    if (r.liveSessionId) { const a = el('div', 'actions'); const b = el('button', null, T('Voir la session', 'View the session')); b.onclick = () => select(r.liveSessionId, true); b.dataset.opens = r.liveSessionId; a.append(b); c.append(a); }
     main.append(c);
   }
   // Tickets qui attendent
@@ -2661,7 +2661,7 @@ function renderOrders(it) {
     const n = it.carried.starting ? el('div', 'meta', T('⏳ La session de cadrage vient d’être lancée : elle s’ouvre dans son onglet, et c’est elle qui mènera le cadrage. Les ordres ci-dessous restent ceux du lanceur.', '⏳ The scoping session was just launched: it is opening in its tab, and it will run the scoping. The orders below remain the launcher’s.') + ' ')
       : el('div', 'meta', T('↪ Le sujet est repris dans une session ouverte : la suite s’y joue, et c’est elle qui se signale quand elle t’attend. Les ordres ci-dessous restent ceux du lanceur' + (view.abandon && view.conclusion === 'manual' ? ' — « Geste fait — clore la demande » clôt la demande une fois le geste fait (ton mot prévient le demandeur).' : view.abandon ? ' — « Clore — livré sans code » clôt la demande une fois le geste fait (ton mot prévient le demandeur).' : '.'),
       '↪ The subject is taken over in an open session: what follows happens there, and the session flags itself when it waits for you. The orders below remain the launcher’s' + (view.abandon && view.conclusion === 'manual' ? ' — "Action done — close the request" closes the request once the action is done (your note tells the requester).' : view.abandon ? ' — "Close — delivered without code" closes the request once the action is done (your note tells the requester).' : '.')) + ' ');
-    const b = el('button', 'quick', T('Voir la session', 'View the session')); b.onclick = () => select(it.carried.sid, true); n.append(b);
+    const b = el('button', 'quick', T('Voir la session', 'View the session')); b.onclick = () => select(it.carried.sid, true); b.dataset.opens = it.carried.sid; n.append(b);
     box.append(n);
   }
   for (const c of cards) renderCard(box, it, c);

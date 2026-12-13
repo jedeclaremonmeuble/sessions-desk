@@ -806,8 +806,14 @@ mosaic it keeps its former meaning. A closed tab keeps its history in `tabsShut`
 Pinned tabs (`tabsPin`, from the menu) are the leftmost ones: `tabsFollow` never replaces their screen but for a form
 or the same screen, `tabsKeep` and `tabsShutAll` leave them, `tabsMove` keeps them among themselves, and their
 addresses are also written to `localStorage` (`sd.tabs.pins`), from which a new window starts (`tabsStart`).
+Every window also writes its tabs and their history to `localStorage` (`sd.tabs.last`, on each change and on
+`pagehide`) and a sign of life every 20 s (`sd.tabs.alive`, removed on `pagehide`): a window with no `sessionStorage`
+state takes `sd.tabs.last` back when no other window is alive (`tabsAlone`, 90 s), and shows the screen of its
+active tab if it was opened without an address (`pendingRoute`). An element that opens a session on click, outside
+the list, carries its key in `data-opens`; capture listeners on the document turn `Ctrl`+click and middle click on
+it into `tabOpen` (`tabBgKey`; a control inside a card keeps its own click). A new such element needs the attribute.
 `tabsRead`, `tabsStart`, `tabsFollow`, `tabsClose`, `tabsKeep`, `tabsShutAll`, `tabsPin`, `tabsReopen`, `tabsMove`,
-`tabsStep`, `tabsPrune`, `tabsInPlace`, `tabsHistPush`, `tabsHistGo`, `tabsHistRead` and `tabFresh` are
+`tabsStep`, `tabsPrune`, `tabsInPlace`, `tabsHistPush`, `tabsHistGo`, `tabsHistRead`, `tabsAlone` and `tabFresh` are
 pure (`tabs-page.test.ts`). `screenName` names a screen from its `view`, for the tabs and for the window title.
 
 **Pending suggestions** (`suggestPanel`) launch in one go: every row has a checkbox, "Launch the selection" in the
