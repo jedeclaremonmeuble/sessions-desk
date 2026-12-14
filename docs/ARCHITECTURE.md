@@ -813,7 +813,10 @@ active tab if it was opened without an address (`pendingRoute`). An element that
 the list, carries its key in `data-opens`; capture listeners on the document turn `Ctrl`+click and middle click on
 it into `tabOpen` (`tabBgKey`; a control inside a card keeps its own click). A new such element needs the attribute.
 `tabsRead`, `tabsStart`, `tabsFollow`, `tabsClose`, `tabsKeep`, `tabsShutAll`, `tabsPin`, `tabsReopen`, `tabsMove`,
-`tabsStep`, `tabsPrune`, `tabsInPlace`, `tabsHistPush`, `tabsHistGo`, `tabsHistRead`, `tabsAlone` and `tabFresh` are
+The tab search is the `Ctrl+K` palette in another mode (`openPalette('tabs')`, `palTabs`): its entries are the
+open tabs then the recently closed ones (`tabsSeek`), ranked by `palRank`. Tabs shrink by CSS alone (each `.tab` is
+a size container: `@container` rules drop its `×`, then its name); the bar scrolls on the wheel past that.
+`tabsStep`, `tabsPrune`, `tabsInPlace`, `tabsHistPush`, `tabsHistGo`, `tabsHistRead`, `tabsAlone`, `tabsSeek` and `tabFresh` are
 pure (`tabs-page.test.ts`). `screenName` names a screen from its `view`, for the tabs and for the window title.
 
 **Pending suggestions** (`suggestPanel`) launch in one go: every row has a checkbox, "Launch the selection" in the

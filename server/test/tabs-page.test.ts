@@ -27,6 +27,7 @@ const tabsHistPush = extract('tabsHistPush', 'h, from, to');
 const tabsHistGo = extract('tabsHistGo', 'h, cur, way, ok');
 const tabsHistRead = extract('tabsHistRead', 'raw');
 const tabsAlone = extract('tabsAlone', 'alive, me, now');
+const tabsSeek = extract('tabsSeek', 't, shut, ok, max');
 
 const A = '?sel=aaa', B = '?sel=bbb', C = '?sel=ccc', BOARD = '?view=board';
 
@@ -352,5 +353,25 @@ describe('tabsAlone : une fenêtre neuve reprend les onglets si elle est la seul
   test('un signe de vie trop ancien, ou illisible, ne compte pas', () => {
     expect(tabsAlone({ autre: now - 91_000 }, 'moi', now)).toBe(true);
     expect(tabsAlone({ autre: 'hier', encore: null }, 'moi', now)).toBe(true);
+  });
+});
+
+describe('tabsSeek : ce que liste la recherche d’onglets', () => {
+  const t = { list: ['?view=board', '?sel=a', '?sel=b'], active: 1, pins: 1 };
+  test('les onglets de la barre dans leur ordre, avec leur rang, l’épinglé et l’affiché', () => {
+    expect(tabsSeek(t, [], () => true, 10)).toEqual([
+      { type: 'tab', u: '?view=board', at: 0, pin: true, on: false },
+      { type: 'tab', u: '?sel=a', at: 1, pin: false, on: true },
+      { type: 'tab', u: '?sel=b', at: 2, pin: false, on: false },
+    ]);
+  });
+  test('puis les fermés, du plus récent au plus ancien, sans doublon ni onglet déjà rouvert', () => {
+    const shut = [{ u: '?sel=c', at: 1 }, { u: '?sel=a', at: 1 }, { u: '?sel=d', at: 2 }, { u: '?sel=c', at: 3 }];
+    expect(tabsSeek(t, shut, () => true, 10).slice(3)).toEqual([{ type: 'shut', u: '?sel=c' }, { type: 'shut', u: '?sel=d' }]);
+  });
+  test('un fermé qui ne peut pas revenir (session disparue) n’est pas listé ; pas plus de max fermés', () => {
+    const shut = [{ u: '?sel=c' }, { u: '?sel=d' }, { u: '?sel=e' }, null, { u: 3 }];
+    expect(tabsSeek(t, shut, (u: string) => u !== '?sel=d', 10).slice(3).map((x: { u: string }) => x.u)).toEqual(['?sel=e', '?sel=c']);
+    expect(tabsSeek(t, shut, () => true, 1).slice(3).map((x: { u: string }) => x.u)).toEqual(['?sel=e']);
   });
 });
