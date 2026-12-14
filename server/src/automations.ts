@@ -285,13 +285,18 @@ export const passView = (p: Pass): Omit<Pass, 'runDir' | 'details' | 'proposals'
 /**
  * Une page de l'historique d'un automate, de la plus récente à la plus ancienne : `n` passes (HISTORY_PAGE par
  * défaut, HISTORY_MAX au plus) commencées avant `before` s'il est donné ; `more` dit s'il en reste de plus anciennes.
- * Avec `run`, cette passe seule (la plus récente de ce nom), ou aucune. `total` : les passes gardées. Pure.
+ * Avec `run`, cette passe seule (la plus récente de ce nom), ou aucune. Avec `kind`, les passes de ce genre seulement
+ * (`passKind` ; un genre inconnu ne filtre pas). `total` : les passes gardées ; `counts` : combien de chaque genre
+ * parmi elles, pour les filtres de la page. Pure.
  */
-export function historyPage(passes: Pass[], n: number | null, before: number | null, run: string | null = null) {
-  if (run) { const p = passes.findLast((x) => x.run === run); return { total: passes.length, passes: p ? [passView(p)] : [], more: false }; }
+export function historyPage(passes: Pass[], n: number | null, before: number | null, run: string | null = null, kind: string | null = null) {
+  const counts = { quiet: 0, acted: 0, warn: 0, error: 0 };
+  for (const p of passes) counts[passKind(p)]++;
+  if (run) { const p = passes.findLast((x) => x.run === run); return { total: passes.length, counts, passes: p ? [passView(p)] : [], more: false }; }
   const k = n && n > 0 ? Math.min(Math.floor(n), HISTORY_MAX) : HISTORY_PAGE;
-  const older = before && before > 0 ? passes.filter((p) => p.at < before) : passes;
-  return { total: passes.length, passes: older.slice(-k).reverse().map(passView), more: older.length > k };
+  const of = kind && (PASS_KINDS as readonly string[]).includes(kind) ? passes.filter((p) => passKind(p) === kind) : passes;
+  const older = before && before > 0 ? of.filter((p) => p.at < before) : of;
+  return { total: passes.length, counts, passes: older.slice(-k).reverse().map(passView), more: older.length > k };
 }
 
 /**
@@ -310,6 +315,14 @@ export function nextPass(passes: Pass[], everyMinutes: number | null, now: numbe
   return next;
 }
 
+/** Genres de passe, du plus calme au plus grave : ce que les filtres de l'historique et la frise distinguent. */
+export const PASS_KINDS = ['quiet', 'acted', 'warn', 'error'] as const;
+export type PassKind = typeof PASS_KINDS[number];
+const kindRank = (p: Pass): number => (p.level === 'error' || p.health?.level === 'error' ? 3 : p.level === 'warn' || p.health?.level === 'warn' ? 2 : !p.quiet && p.status === 'ok' ? 1 : 0);
+/** Genre d'une passe : en erreur, ou qui dit en erreur ce qu'elle surveille (error) ; une alerte (warn) ; elle a agi
+ *  (acted) ; sinon sans effet (quiet). Pure. */
+export const passKind = (p: Pass): PassKind => PASS_KINDS[kindRank(p)]!;
+
 /** Un jour de la frise d'un automate : son pire état, le nombre de passes, et la passe à ouvrir (la plus récente de cet état). */
 export interface DayView { at: number; level: 'error' | 'warn' | 'acted' | 'quiet' | 'none'; count: number; pass: ReturnType<typeof passView> | null }
 
@@ -321,8 +334,7 @@ export interface DayView { at: number; level: 'error' | 'warn' | 'acted' | 'quie
  */
 export function weekDays(passes: Pass[], since: number, now: number): DayView[] {
   const start = since > now - DAY && since <= now ? since : now - DAY;
-  const rank = (p: Pass): number => (p.level === 'error' || p.health?.level === 'error' ? 3 : p.level === 'warn' || p.health?.level === 'warn' ? 2 : !p.quiet && p.status === 'ok' ? 1 : 0);
-  const names = ['quiet', 'acted', 'warn', 'error'] as const;
+  const rank = kindRank; const names = PASS_KINDS;
   const out: DayView[] = [];
   for (let i = 6; i >= 0; i--) {
     const from = start - i * DAY; const to = i ? from + DAY : Infinity;
@@ -447,9 +459,9 @@ export class Automations {
   }
 
   /** Historique d'un automate (`historyPage`), pour le détail d'une passe dans la page. */
-  history(id: string, n: number | null, before: number | null, run: string | null): { status: number; body: Record<string, unknown> } {
+  history(id: string, n: number | null, before: number | null, run: string | null, kind: string | null = null): { status: number; body: Record<string, unknown> } {
     if (!this.defs.some((x) => x.id === id)) return { status: 404, body: {} };
-    return { status: 200, body: { id, ...historyPage(this.#tail(id).passes, n, before, run) } };
+    return { status: 200, body: { id, ...historyPage(this.#tail(id).passes, n, before, run, kind) } };
   }
 
   /** Compte rendu de la dernière passe qui en a laissé un : donné à la suivante pour qu'elle compare. */

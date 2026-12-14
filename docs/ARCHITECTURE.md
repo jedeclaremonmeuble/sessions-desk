@@ -891,7 +891,12 @@ signature.**
   order): a strip of the last 7 days (`days` of the view — `weekDays`, pure, in `automations.ts`: the worst state
   of each day and the pass to open; a machine whose server does not give it shows none), the orders in a menu
   (`automationMenu`: those asking for a confirmation apart), and the figures of `automationCard` under an unfolded
-  row. The unfolded row and the open menu are redrawn in place (`autoRowsDraw`), outside the overview's signature; the **pass history** of a pass's detail comes from
+  row. The unfolded row and the open menu are redrawn in place (`autoRowsDraw`), outside the overview's signature.
+  **The detail of a pass opens on the sheet of its automation** (`autoFicheBox`, redrawn in place at each reading by
+  `autoFicheDraw`): state, key figures (`automationFiche`, pure), the strip, the last failure, and the orders as
+  tiles saying what each does (`automationOrderTiles`); then the history, with one filter per kind of pass
+  (`passHistoryChips`, pure; `kind=` of the history route and its `counts` — `passKind`, pure, in `automations.ts`,
+  the same kinds as the strip; a machine whose server gives no counts shows no filter); then the pass itself; the **pass history** of a pass's detail comes from
   `GET /api/automations/history?id=&n=&before=` (a read, remote allowed; `historyPage`, pure, in `automations.ts`:
   the passes the server keeps in memory — 8 days, quiet ones included — newest first, by pages; `run=` asks for one
   pass). It is asked when a pass of that automation is opened and again when a newer pass arrived, and redrawn in
