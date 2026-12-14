@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { automationView, Automations, historyPage, HISTORY_MAX, HISTORY_PAGE, HistoryTail, nextPass, passAlerts, passOf, passView, runningPasses, type Pass } from '../src/automations.ts';
+import { automationView, Automations, historyPage, HISTORY_MAX, HISTORY_PAGE, HistoryTail, nextPass, passAlerts, passOf, passView, runningPasses, weekDays, type Pass } from '../src/automations.ts';
 import { modulesView, parseAutomations, parseModules, type AutomationDef } from '../src/modules.ts';
 import type { Dashboard } from '../src/state.ts';
 
@@ -129,6 +129,25 @@ describe('vue d\'un automate', () => {
     expect(v.week.lastFailure!.summary).toBe('hier, échec');
     expect(JSON.stringify(v)).not.toContain('runDir');
     expect(v.passes[1]).toMatchObject({ run: 'a', hasDir: true, files: ['recap.md'] });
+  });
+  test('frise : pire état de chacun des 7 derniers jours, du plus ancien à aujourd\'hui, avec la passe à ouvrir', () => {
+    const d = weekDays(passes, MIDNIGHT, NOW);
+    expect(d.map((x) => x.level)).toEqual(['none', 'none', 'none', 'none', 'none', 'error', 'warn']);
+    expect(d.map((x) => x.count)).toEqual([0, 0, 0, 0, 0, 1, 4]);
+    expect(d[6]!.at).toBe(MIDNIGHT);
+    expect(d[5]!.pass!.summary).toBe('hier, échec');
+    expect(d[6]!.pass!.summary).toBe('conflit');
+    expect(JSON.stringify(d)).not.toContain('runDir');
+    // a agi > sans effet ; à niveau égal, la plus récente ; ce que la passe surveille compte comme son propre état
+    const p = (at: number, o: Record<string, unknown>, extra = {}) => passOf(JSON.parse(line(at, o, extra)), { field: 'etat', ok: ['calme'], warn: ['tendu'], error: ['rouge'] })!;
+    const day = (list: Pass[]) => { const x = weekDays(list, MIDNIGHT, NOW)[6]!; return [x.level, x.pass?.summary]; };
+    expect(day([p(MIDNIGHT + H, { status: 'ok', summary: 'un' }), p(MIDNIGHT + 2 * H, { status: 'nothing', quiet: true, summary: 'rien' })])).toEqual(['acted', 'un']);
+    expect(day([p(MIDNIGHT + H, { status: 'nothing', quiet: true, summary: 'a' }), p(MIDNIGHT + 2 * H, { status: 'nothing', quiet: true, summary: 'b' })])).toEqual(['quiet', 'b']);
+    expect(day([p(MIDNIGHT + H, { status: 'ok', summary: 'mesure' }, { etat: 'tendu' })])).toEqual(['warn', 'mesure']);
+    expect(day([p(MIDNIGHT + H, { status: 'ok', summary: 'mesure' }, { etat: 'rouge' })])).toEqual(['error', 'mesure']);
+    // sans minuit plausible : des tranches de 24 h qui finissent maintenant
+    expect(weekDays(passes, 0, NOW)[6]!.at).toBe(NOW - 24 * H);
+    expect(automationView(def(), passes, true, null, MIDNIGHT, NOW).days).toHaveLength(7);
   });
   test('passe en cours : à part, et sa ligne d\'historique (si déjà écrite) n\'est pas comptée deux fois', () => {
     const v = automationView(def(), passes, true, { run: 'a', runDir: 'C:\\r\\runs\\a', sessionId: 's', pid: 7, at: NOW }, MIDNIGHT, NOW);

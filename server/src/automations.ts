@@ -310,6 +310,33 @@ export function nextPass(passes: Pass[], everyMinutes: number | null, now: numbe
   return next;
 }
 
+/** Un jour de la frise d'un automate : son pire état, le nombre de passes, et la passe à ouvrir (la plus récente de cet état). */
+export interface DayView { at: number; level: 'error' | 'warn' | 'acted' | 'quiet' | 'none'; count: number; pass: ReturnType<typeof passView> | null }
+
+/**
+ * Les 7 derniers jours d'un automate, du plus ancien à aujourd'hui (le jour commence à `since`, minuit de la page ;
+ * sans minuit plausible, des tranches de 24 h finissant maintenant). Pire état du jour : une passe en erreur ou qui dit
+ * en erreur ce qu'elle surveille (error), puis une alerte (warn), puis une passe qui a agi (acted), sinon des passes
+ * sans effet (quiet), ou aucune passe (none). Pure.
+ */
+export function weekDays(passes: Pass[], since: number, now: number): DayView[] {
+  const start = since > now - DAY && since <= now ? since : now - DAY;
+  const rank = (p: Pass): number => (p.level === 'error' || p.health?.level === 'error' ? 3 : p.level === 'warn' || p.health?.level === 'warn' ? 2 : !p.quiet && p.status === 'ok' ? 1 : 0);
+  const names = ['quiet', 'acted', 'warn', 'error'] as const;
+  const out: DayView[] = [];
+  for (let i = 6; i >= 0; i--) {
+    const from = start - i * DAY; const to = i ? from + DAY : Infinity;
+    let worst: Pass | null = null; let count = 0;
+    for (const p of passes) {
+      if (p.at < from || p.at >= to) continue;
+      count++;
+      if (!worst || rank(p) >= rank(worst)) worst = p;
+    }
+    out.push({ at: from, level: worst ? names[rank(worst)]! : 'none', count, pass: worst ? passView(worst) : null });
+  }
+  return out;
+}
+
 /** Vue d'un automate (GET /api/automations). Pure : historique et passe en cours sont donnés. */
 export function automationView(d: AutomationDef, passes: Pass[], present: boolean, running: RunningPass | null, since: number, now: number) {
   const today = passes.filter((p) => p.at >= since);
@@ -332,6 +359,8 @@ export function automationView(d: AutomationDef, passes: Pass[], present: boolea
     next: d.run ? nextSlot(d.run, now) : nextPass(week, d.everyMinutes, now),
     // Aucune passe depuis une fois et demie la période (+ 2 min) : la tâche planifiée ne tourne plus ?
     late: !!(d.everyMinutes && !running && (!last || now - last.at > d.everyMinutes * 90000 + 120000)) && present,
+    // Frise de la page : le pire état de chacun des 7 derniers jours.
+    days: weekDays(passes, since, now),
     week: {
       count: week.length, failures: fails.length, warnings: week.filter((p) => p.level === 'warn').length,
       costUsd: costs.length ? Math.round(costs.reduce((s, p) => s + p.costUsd!, 0) * 100) / 100 : null,
