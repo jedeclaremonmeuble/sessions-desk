@@ -13,8 +13,9 @@
 // - files  : noms de fichiers présents dans runDir, les seuls que GET /api/automations/file accepte de servir ;
 // - details: compte rendu de la passe en sections (titre, lignes, ouverte ou repliée), facultatif : le détail de la
 //            passe le montre, pour un script qui n'a ni conversation ni fichier. Lu par GET /api/automations/details.
-// - proposals: gestes que la passe propose (titre, raison, gain, prompt), facultatif : le détail de la passe montre
-//            chacun avec un bouton qui ouvre une session sur son prompt (POST /api/automations/propose).
+// - proposals: gestes que la passe propose (titre, raison, gain, prompt), facultatif, pour TOUT automate — script du
+//            poste comme prompt : le détail de la passe montre chacun avec un bouton qui ouvre une session sur son
+//            prompt (POST /api/automations/propose), dans le dossier que dit `proposalCwd`.
 // Le reste de la ligne appartient à l'automate et n'est pas lu. Une ligne sans `pass` compte comme une passe
 // silencieuse « issue inconnue ».
 //
@@ -39,7 +40,7 @@
 // prompt en `claude -p` aux heures dites et écrit lui-même la ligne d'historique (automation-run.ts). `runTick` le
 // lance, l'ordre « run » aussi ; `healthAlerts` notifie ce que ses passes disent de ce qu'il surveille.
 import { spawn } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import type { AutomationDef, AutomationHealth } from './modules.ts';
 import type { Dashboard } from './state.ts';
@@ -122,6 +123,24 @@ export function proposalsOf(v: unknown): PassProposal[] {
     out.push({ title, why: text(s.why, 300), gain: text(s.gain, 300), prompt });
   }
   return out;
+}
+
+/**
+ * Dossier où s'ouvre la session d'un geste proposé par une passe : le `sessionCwd` déclaré ; à défaut le dossier du
+ * prompt (`run.cwd`) ; à défaut, pour un script, le dépôt git qui le contient (premier dossier portant `.git` en
+ * remontant depuis `cli`), sinon le dossier du script. '' : l'automate n'a ni l'un ni l'autre. Pure, hors `isGit`.
+ */
+export function proposalCwd(d: Pick<AutomationDef, 'sessionCwd' | 'run' | 'cli'>, isGit: (dir: string) => boolean = (dir) => existsSync(join(dir, '.git'))): string {
+  if (d.sessionCwd) return d.sessionCwd;
+  if (d.run) return d.run.cwd;
+  if (!d.cli) return '';
+  const home = dirname(d.cli);
+  for (let dir = home, n = 0; n < 40; n++) {
+    if (isGit(dir)) return dir;
+    const up = dirname(dir); if (up === dir) break;
+    dir = up;
+  }
+  return home;
 }
 
 /** Une ligne d'historique → passe ; null si elle n'est pas datée (illisible ou sans heure de début). Pure. */
@@ -481,14 +500,17 @@ export class Automations {
   }
 
   /** « Ouvrir une session » sur le geste n° `n` proposé par une passe gardée en mémoire : une session interactive dans
-   *  le dossier de l'automate « prompt », sur le prompt du geste. 404 si l'automate, la passe ou le geste manque. */
+   *  le dossier de l'automate (`proposalCwd`), sur le prompt du geste — que la passe vienne d'un prompt ou d'un script
+   *  du poste. 404 si l'automate, la passe ou le geste manque ; 409 si l'automate n'a aucun dossier où l'ouvrir. */
   async propose(id: string, run: string, n: number): Promise<{ status: number; body: Record<string, unknown> }> {
     const a = this.defs.find((x) => x.id === id);
-    const p = a?.run ? this.#tail(id).passes.find((x) => x.run === run) : undefined;
+    const p = a ? this.#tail(id).passes.find((x) => x.run === run) : undefined;
     const g = p && Number.isInteger(n) && n >= 0 ? p.proposals[n] : undefined;
-    if (!a?.run || !g) return { status: 404, body: { error: T('geste introuvable (passe trop ancienne ?)', 'proposal not found (pass too old?)') } };
+    if (!a || !g) return { status: 404, body: { error: T('geste introuvable (passe trop ancienne ?)', 'proposal not found (pass too old?)') } };
+    const cwd = proposalCwd(a);
+    if (!cwd) return { status: 409, body: { error: T('aucun dossier où ouvrir la session : déclarez `sessionCwd` sur cet automate', 'no folder to open the session in: declare `sessionCwd` on this automation') } };
     if (!this.openSession) return { status: 500, body: { error: T('ouverture de session indisponible', 'cannot open a session') } };
-    const err = await this.openSession(a.run.cwd, g.prompt, `${a.label} — ${g.title}`);
+    const err = await this.openSession(cwd, g.prompt, `${a.label} — ${g.title}`);
     return err ? { status: 409, body: { error: err } } : { status: 200, body: { session: true } };
   }
 

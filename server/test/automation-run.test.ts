@@ -19,7 +19,7 @@ const L = (day: number, h: number, m = 0): number => new Date(2026, 10, day, h, 
 const D = (y: number, mo: number, day: number, h: number, m = 0): number => new Date(y, mo - 1, day, h, m).getTime();
 const run = (o: Partial<AutomationRun> = {}): AutomationRun => ({ promptFile: join(dir, 'p.md'), cwd: dir, at: [8 * 60 + 30], days: [], monthDays: [], model: '', args: [], timeoutMinutes: 30, ...o });
 const health = { field: 'state', ok: ['stable'], warn: ['drift'], error: ['alert'] };
-const def = (o: Partial<AutomationDef> = {}): AutomationDef => ({ id: 'couts', label: 'Coûts', icon: '💶', history: join(dir, 'h.jsonl'), runs: join(dir, 'runs'), cli: '', python: 'python', everyMinutes: null, orders: [], health, run: run(), ...o });
+const def = (o: Partial<AutomationDef> = {}): AutomationDef => ({ id: 'couts', label: 'Coûts', icon: '💶', history: join(dir, 'h.jsonl'), runs: join(dir, 'runs'), cli: '', python: 'python', everyMinutes: null, orders: [], health, run: run(), sessionCwd: '', ...o });
 const out = (result: string, o: Record<string, unknown> = {}): string => JSON.stringify({ type: 'result', is_error: false, result, session_id: '0f8fad5b-d9cb-469f-a165-70867728950e', total_cost_usd: 1.2345, ...o });
 
 describe('configuration', () => {

@@ -2311,6 +2311,24 @@ under `runs`. A running `claude -p` whose command line cites a folder under `run
 lines, open at first when `open` is true, folded otherwise. The detail of the pass shows it under the summary; a
 section without lines reads "none".
 
+**A pass can propose actions.** Whatever the automation — a script of yours or a prompt — a pass may add
+`"proposals"` to its `pass` key: what it found that someone should now do, each with the request for the session
+that will do it.
+
+```json
+"proposals": [{"title": "Remove the flag NewCheckout", "why": "on everywhere for 40 weeks",
+               "gain": "12 call sites", "prompt": "The full request for the session that will do it"}]
+```
+
+Up to 10 (a title of 120 characters, `why` and `gain` of 300, a prompt of 8 KB; one without a title or a prompt is
+dropped). The detail of the pass lists them under "Proposed actions", each with an "Open a session" button: it opens
+an interactive session with that prompt as its first message (`POST /api/automations/propose`, write allowed), named
+after the automation and the action. Nothing runs before that click. The session opens in the automation's
+`sessionCwd`; without it, in the `cwd` of its `run` (a prompt), else in the git repository that holds its `cli`
+(a script). That folder must be one the "New session" form offers. For an automation of another machine, the button
+names that machine and the session opens there, through the relay. So a script that used to end on a list — flags to
+remove, branches to delete, references to repair — hands each line over as a piece of work.
+
 The list keeps one finished pass per automation, the latest of the day that acted or failed. The others are in the
 **pass history**, at the top of any pass's detail: every pass of the last 8 days, `quiet` ones included, newest
 first, a day at a time, with its outcome, duration and cost — 60 at first, older ones on request. A click on a line
@@ -2368,11 +2386,9 @@ requests, whatever a session can read and report on.
   ```
 
   The block is taken out of `report.md` and saved as it is in `result.json`. `details` are the report's sections,
-  shown in the detail of the pass (same limits as above). `proposals` (up to 10; a title of 120 characters, `why`
-  and `gain` of 300, a prompt of 8 KB; one without a title or a prompt is dropped) are listed under "Proposed
-  actions", each with an "Open a session" button: it opens an interactive session in the automation's `cwd` with
-  that prompt (`POST /api/automations/propose`, write allowed). For an automation of another machine, the button
-  names that machine and the session opens there, through the relay. Nothing runs before that click.
+  shown in the detail of the pass (same limits as above). `proposals` are the actions the pass proposes, as for
+  any automation (see "A pass can propose actions" above): each gets an "Open a session" button, and the session
+  opens in the `cwd` of `run` unless the automation declares a `sessionCwd`.
   A block that is not a JSON object leaves the pass as it is and adds a section saying so.
 - You are notified of a failed pass, of every pass whose value is in `error`, and of a pass whose value is in `warn`
   when the previous one said something else. The signals line carries the latest value.
