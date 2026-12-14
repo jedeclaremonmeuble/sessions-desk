@@ -2266,6 +2266,15 @@ A request's detail starts with one sentence saying who has the ball and what to 
 one stands out), then a single timeline, newest first: its runs, what you answered and the ticket's exchanges, with
 the time that passed between them. The request, what was developed and the run shown (files, conversation) follow.
 
+**The automations of your other machines.** Each machine declares and runs its own automations. With
+[`peers`](#several-machines), the page of any of your machines shows them all: one group and one card per automation,
+its label followed by the name of its machine, with the pass history, the report, the files and the conversation of a
+pass read from that machine. Nothing to configure: a machine that has automations says so in its state. It is a
+reading only — "Run now", the other orders and "Open a session" stay on the page of the machine that runs the
+automation. When that machine stops answering, its cards turn grey and say how old the last reading is. An automation
+is shown under the machine that declares it: if you move a scheduled task to another machine, move its entry of
+`modules.automations` too, or the old machine keeps showing it as late.
+
 The `automations` module reads one key per history line, written by your script:
 
 ```json

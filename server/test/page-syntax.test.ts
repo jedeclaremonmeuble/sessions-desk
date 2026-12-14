@@ -64,6 +64,8 @@ describe('scripts de la page', () => {
     expect(servedFile(m.script, { [m.name]: {} })).toBe(m.script);
     expect(servedFile(m.script, {})).toBe(m.off);
     // Le lanceur d'un autre poste (modules.launcher.host) : sa page est servie ici aussi.
+    // Les automates d'un autre poste se lisent d'ici : son script est servi dès que le poste a des pairs.
+    if (m.name === 'automations') { expect(servedFile(m.script, { automations: [], peers: true })).toBe(m.script); expect(servedFile(m.script, { automations: [], peers: false })).toBe(m.off); expect(servedFile(m.script, { automations: [{}] })).toBe(m.script); }
     if (m.name === 'launcher') { expect(servedFile(m.script, { launcher: null, launcherHost: 'fixe' })).toBe(m.script); expect(servedFile(m.script, { launcher: null, launcherHost: null })).toBe(m.off); }
     expect(pageFile('/' + m.script, { [m.name]: {} })).toBe(m.script);
     expect(pageFile('/' + m.script, { [m.name]: null })).toBe(m.off);

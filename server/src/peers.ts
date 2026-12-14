@@ -10,7 +10,9 @@
 // refuse (lecture seule, module éteint, ce qu'il n'admet jamais à distance). Ne se relaient pas : l'onglet mis au
 // premier plan, la configuration du poste, et les routes à plusieurs segments (équipe, comptes) — sauf celles de
 // `PEER_DEEP`, liste fermée : le lanceur, qui tourne sur un seul poste et se lit et se commande des autres
-// (`modules.launcher.host`), hormis ses modes d'enchaînement (`launcher/mode`, jamais à distance).
+// (`modules.launcher.host`), hormis ses modes d'enchaînement (`launcher/mode`, jamais à distance) ; et les LECTURES des
+// automates d'un autre poste (`automations/history`, `-/details`, `-/file`) : chaque poste tient les siens, la page de
+// n'importe lequel les montre tous (`host.automations` dit qu'un poste en a). Leurs ordres restent sur leur poste.
 //
 // Module « teams » sur plusieurs postes (teams-watcher.ts, `hub`) : `teams-graph` fait lire Teams par le poste veilleur,
 // `teams-share` lui dit ce que les sessions d'ici ont écrit et attendent. Deux LECTURES ; la remise reste à chaque poste.
@@ -82,9 +84,11 @@ export function peerOrigin(name: string, selfOrigin: string | null): string | nu
   return `https://${name}.${m[2]!.toLowerCase()}`;
 }
 
-/** Routes à DEUX segments qui se relaient, les seules : celles du lanceur d'un autre poste. Une route à deux segments
+/** Routes à DEUX segments qui se relaient, les seules : celles du lanceur d'un autre poste, et les lectures de ses automates. Une route à deux segments
  *  de plus ne se relaie que si elle est ajoutée ici — `peerRelayed` (http.ts) lui applique ensuite la règle commune. */
-export const PEER_DEEP: ReadonlySet<string> = new Set(['launcher/file', 'launcher/hd', 'launcher/cards', 'launcher/delivery-diff', 'launcher/order', 'launcher/ask', 'launcher/answer', 'launcher/standing', 'launcher/abandon-reason']);
+export const PEER_DEEP: ReadonlySet<string> = new Set(['launcher/file', 'launcher/hd', 'launcher/cards', 'launcher/delivery-diff', 'launcher/order', 'launcher/ask', 'launcher/answer', 'launcher/standing', 'launcher/abandon-reason',
+  // Les automates d'un autre poste se LISENT d'ici (historique, compte rendu, fichiers d'une passe) ; leurs ordres ne se relaient pas.
+  'automations/file', 'automations/details', 'automations/history']);
 /** `/api/peer/<poste>/<route>` ⇒ poste et route ; null si le chemin n'a pas cette forme. Un seul segment, ou une des
  *  routes de `PEER_DEEP`. */
 export function peerRoute(path: string): { name: string; op: string } | null {
@@ -145,6 +149,7 @@ export function peerHost(state: unknown, ids: Set<string>, now: number): Record<
   if (pb) out.pairedBrowser = pb;
   const cc = readClaudeCode(st.claudeCode);   // absent d'un pair plus ancien
   if (cc) out.claudeCode = { ...cc, ...(cc.at ? { at: cc.at + skew } : {}), ...(cc.update ? { update: { ...cc.update, at: cc.update.at + skew } } : {}) };
+  if (obj(st.modules)?.automations === true) out.automations = true;   // ce poste a des automates : la page les lit par le relais
   const sv = obj(st.server);
   if (obj(st.launcherVersion)) out.launcherVersion = st.launcherVersion;   // version du lanceur de ce poste-là (launcher-versions.ts)
   if (sv) out.server = { version: typeof sv.version === 'string' ? sv.version : null, commit: typeof sv.commit === 'string' ? sv.commit : null };
