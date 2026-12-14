@@ -880,8 +880,11 @@ signature.**
   appended; no verdict, an error or the timeout is a `failed` pass. A ```` ```pass-json ```` block of the answer
   (`readPassJson`, pure) is taken out of the report and written as `result.json`; its `details` and `proposals`
   (`proposalsOf`, pure, `automations.ts`) go into the line. `GET /api/automations/details` gives the proposals
-  without their prompt; `POST /api/automations/propose {id, run, n}` (`Automations.propose`) opens a session in
-  `run.cwd` on the prompt of proposal `n` (page: `passProposalsBox`, `proposalLines` pure; for an automation of another
+  without their prompt; `POST /api/automations/propose {id, run, n}` (`Automations.propose`) opens a session
+  on the prompt of proposal `n` — for any automation: a script of the machine writes `proposals` in its own history
+  line and gets the same button. The folder is `proposalCwd` (pure but for the `.git` test): the setting
+  `sessionCwd`, else `run.cwd`, else the git repository that holds `cli`, else the folder of `cli`; none is a 409
+  (page: `passProposalsBox`, `proposalLines` pure; for an automation of another
   machine, `proposalAsk`, pure, gives the relayed route — `automations/propose` is in `PEER_DEEP` — and the session opens on the machine of the pass). The order `run` of such an automation
   (`automationView` adds it, `Automations.order`) starts a pass on request. `healthAlerts` (pure) adds to `alerts()`
   the passes whose watched state is `error`, or a new `warn` — for these automations only: a script's own health

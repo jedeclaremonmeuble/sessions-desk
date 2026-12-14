@@ -264,6 +264,7 @@ export interface AutomationDef {
   orders: AutomationOrder[];
   health: AutomationHealth | null;
   run: AutomationRun | null;    // prompt lancé par le serveur (automation-run.ts) ; null : un script du poste écrit l'historique
+  sessionCwd: string;           // dossier de la session d'un geste proposé par une passe ('' : celui du prompt, sinon le dépôt du script — proposalCwd)
 }
 /** Un automate qui est un prompt : son fichier, où et quand `claude -p` le joue, avec quelles options. */
 export interface AutomationRun {
@@ -399,7 +400,7 @@ export function parseAutomations(v: unknown, env: PathEnv): AutomationDef[] {
       }
     }
     const every = typeof a.everyMinutes === 'number' && Number.isFinite(a.everyMinutes) && a.everyMinutes >= 1 && a.everyMinutes <= 7 * 24 * 60 ? a.everyMinutes : null;
-    out.push({ id, label, icon: text(a.icon, 8), history, runs, cli, run,
+    out.push({ id, label, icon: text(a.icon, 8), history, runs, cli, run, sessionCwd: absPath(a.sessionCwd, env),
       python: typeof a.python === 'string' && a.python.trim() ? a.python.trim() : 'python', everyMinutes: every, orders, health: parseHealth(a.health) });
   }
   return out;

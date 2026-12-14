@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { automationView, Automations, historyPage, HISTORY_MAX, HISTORY_PAGE, HistoryTail, nextPass, passAlerts, passKind, passOf, passView, runningPasses, seenOf, weekDays, type Pass } from '../src/automations.ts';
+import { automationView, Automations, historyPage, HISTORY_MAX, HISTORY_PAGE, HistoryTail, nextPass, passAlerts, passKind, passOf, passView, proposalCwd, runningPasses, seenOf, weekDays, type Pass } from '../src/automations.ts';
 import { modulesView, parseAutomations, parseModules, type AutomationDef } from '../src/modules.ts';
 import type { Dashboard } from '../src/state.ts';
 
@@ -25,7 +25,7 @@ const iso = (ms: number): string => new Date(ms).toISOString().replace(/\.\d+Z$/
 function line(at: number, pass: Record<string, unknown> | null, extra: Record<string, unknown> = {}): string {
   return JSON.stringify({ startedAt: iso(at), outcome: 'done', level: 'calme', ...extra, ...(pass ? { pass: { v: 1, startedAt: iso(at), status: 'ok', level: 'ok', summary: 'résumé', minutes: 1, runDir: null, sessionId: null, costUsd: null, files: [], quiet: false, dryRun: false, ...pass } } : {}) });
 }
-const def = (o: Partial<AutomationDef> = {}): AutomationDef => ({ id: 'menage', label: 'Ménage', icon: '🧹', history: join(dir, 'h.jsonl'), runs: join(dir, 'runs'), cli: '', python: 'python', everyMinutes: 60, orders: [], health: null, run: null, ...o });
+const def = (o: Partial<AutomationDef> = {}): AutomationDef => ({ id: 'menage', label: 'Ménage', icon: '🧹', history: join(dir, 'h.jsonl'), runs: join(dir, 'runs'), cli: '', python: 'python', everyMinutes: 60, orders: [], health: null, run: null, sessionCwd: '', ...o });
 
 describe('configuration', () => {
   test('absente : module éteint ; un automate mal décrit est ignoré sans éteindre les autres', () => {
@@ -43,7 +43,7 @@ describe('configuration', () => {
     expect(list.map((a) => a.id)).toEqual(['rapport', 'sans-cli']);
     expect(list[0]).toEqual({ id: 'rapport', label: 'Rapport', icon: '📊', history: 'C:\\Users\\moi\\AppData\\Local\\s\\history.jsonl', runs: 'C:\\Users\\moi\\AppData\\Local\\s\\runs',
       cli: 'C:\\s\\run.py', python: 'python', everyMinutes: 60,
-      orders: [{ id: 'blanc', label: 'À blanc', args: ['run', '--dry-run'], session: null, confirm: '' }, { id: 'vrai', label: 'Publier', args: ['run'], session: null, confirm: 'Publier ?' }], health: null, run: null });
+      orders: [{ id: 'blanc', label: 'À blanc', args: ['run', '--dry-run'], session: null, confirm: '' }, { id: 'vrai', label: 'Publier', args: ['run'], session: null, confirm: 'Publier ?' }], health: null, run: null, sessionCwd: '' });
     expect(list[1]).toMatchObject({ runs: '', cli: '', orders: [], everyMinutes: null });     // sans commande : aucun ordre
     expect(modulesView(parseModules({ modules: { automations: list } }, env)).automations).toBe(true);
   });
@@ -336,7 +336,33 @@ describe('fichiers et ordres (module complet)', () => {
     expect((await m.propose('g', iso(t), 1)).status).toBe(404);              // le geste sans prompt a été écarté
     expect((await m.propose('g', iso(t - 60000), 0)).status).toBe(404);
     expect((await m.propose('autre', iso(t), 0)).status).toBe(404);
-    expect((await fake([def({ id: 'g', history: h3, runs: '' })]).propose('g', iso(t), 0)).status).toBe(404);   // automate sans `run`
+  });
+
+  test('geste proposé par la passe d\'un SCRIPT : même bouton ; dossier déclaré, sinon le dépôt du script ; aucun ⇒ 409', async () => {
+    const h4 = join(root, 'gestes-script.jsonl'); const t = now - 5 * 60000;
+    writeFileSync(h4, line(t, { proposals: [{ title: 'Retirer le flag A', why: 'allumé partout depuis 60 semaines', prompt: 'Retire le flag A' }] }) + '\n');
+    const open = (m: Automations): string[][] => { const seen: string[][] = []; m.openSession = async (cwd, prompt, name) => { seen.push([cwd, prompt, name]); return null; }; return seen; };
+    const repo = join(root, 'depot'); mkdirSync(join(repo, '.git'), { recursive: true }); mkdirSync(join(repo, 'scripts', 'flags'), { recursive: true });
+    const cli = join(repo, 'scripts', 'flags', 'flags.py');
+    const m = fake([def({ id: 'f', label: 'Flags', history: h4, runs: '', cli })]); const seen = open(m);
+    expect(await m.propose('f', iso(t), 0)).toEqual({ status: 200, body: { session: true } });
+    expect(seen).toEqual([[repo, 'Retire le flag A', 'Flags — Retirer le flag A']]);
+    const m2 = fake([def({ id: 'f', label: 'Flags', history: h4, runs: '', cli, sessionCwd: 'C:\\ailleurs' })]); const seen2 = open(m2);
+    await m2.propose('f', iso(t), 0);
+    expect(seen2[0]![0]).toBe('C:\\ailleurs');
+    const m3 = fake([def({ id: 'f', history: h4, runs: '' })]); const seen3 = open(m3);     // ni prompt, ni script, ni dossier déclaré
+    expect(await m3.propose('f', iso(t), 0)).toEqual({ status: 409, body: { error: 'aucun dossier où ouvrir la session : déclarez `sessionCwd` sur cet automate' } });
+    expect(seen3).toEqual([]);
+  });
+
+  test('proposalCwd : dossier déclaré, puis celui du prompt, puis le dépôt du script, puis son dossier', () => {
+    const r = { promptFile: 'p.md', cwd: 'C:\\depot', at: [], days: [], monthDays: [], model: '', args: [], timeoutMinutes: 30 };
+    const cli = join('C:\\src', 'depot', 'scripts', 'x', 'x.py'); const top = join('C:\\src', 'depot');
+    expect(proposalCwd({ sessionCwd: 'C:\\dit', run: r, cli }, () => true)).toBe('C:\\dit');
+    expect(proposalCwd({ sessionCwd: '', run: r, cli }, () => true)).toBe('C:\\depot');
+    expect(proposalCwd({ sessionCwd: '', run: null, cli }, (d) => d === top)).toBe(top);
+    expect(proposalCwd({ sessionCwd: '', run: null, cli }, () => false)).toBe(join(top, 'scripts', 'x'));
+    expect(proposalCwd({ sessionCwd: '', run: null, cli: '' }, () => true)).toBe('');
   });
 
   test('ordre « session » : ouvre une session interactive, sans lancer la commande ; refus relayé', async () => {

@@ -1259,6 +1259,10 @@
                 "$ref": "#/$defs/path",
                 "description": "Folder of its passes."
               },
+              "sessionCwd": {
+                "$ref": "#/$defs/path",
+                "description": "Folder where the session of an action proposed by a pass opens. Default: the `cwd` of `run`, else the git repository that holds `cli`."
+              },
               "cli": {
                 "$ref": "#/$defs/path"
               },
