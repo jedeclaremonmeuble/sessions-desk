@@ -743,6 +743,12 @@ body.mosaic main { padding-top:min(12px, var(--mp-t)); }   /* rien au-dessus des
   .tabmenu button { display:flex; align-items:center; justify-content:space-between; gap:18px; text-align:left; border-color:transparent; background:none; white-space:nowrap; }
   .tabmenu button:hover:not(:disabled), .tabmenu button:focus-visible { background:var(--line); outline:none; }
   .tabmenu button kbd { color:var(--mute); font-size:11px; } .tabmenu button:disabled { opacity:.45; }
+  .tabmenu.navmenu { max-width:360px; } .tabmenu.navmenu button { justify-content:flex-start; gap:8px; } .tabmenu.navmenu .nm { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+  /* l'aperçu d'un onglet au survol, posé sous lui ; il ne prend pas la souris */
+  .tabtip { position:fixed; z-index:59; width:max-content; max-width:340px; padding:9px 12px; display:flex; flex-direction:column; gap:3px; background:var(--card); border:1px solid var(--line); border-radius:10px; box-shadow:0 6px 18px rgba(0,0,0,.18); font-size:12.5px; line-height:17px; color:var(--mute); pointer-events:none; }
+  .tabtip .tt { color:var(--ink); font-size:13.5px; font-weight:600; line-height:18px; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
+  .tabtip .ts { display:flex; align-items:center; gap:6px; color:var(--ink); }
+  .tabtip .tl { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; } .tabtip .tq { font-style:italic; }
   .tabmenu hr { width:100%; margin:2px 0; border:0; border-top:1px solid var(--line); }
 }
 #mflt .mfshown { color:var(--mute); cursor:help; } #mflt .mfshown:empty, #mflt .mnotice:empty { display:none; }

@@ -25,6 +25,7 @@ const tabsPin = extract('tabsPin', 't, i');
 const tabsInPlace = extract('tabsInPlace', 'a, b');
 const tabsHistPush = extract('tabsHistPush', 'h, from, to');
 const tabsHistGo = extract('tabsHistGo', 'h, cur, way, ok');
+const tabsHistList = extract('tabsHistList', 'h, cur, way, ok');
 const tabsHistRead = extract('tabsHistRead', 'raw');
 const tabsAlone = extract('tabsAlone', 'alive, me, now');
 const tabsSeek = extract('tabsSeek', 't, shut, ok, max');
@@ -373,5 +374,26 @@ describe('tabsSeek : ce que liste la recherche d’onglets', () => {
     const shut = [{ u: '?sel=c' }, { u: '?sel=d' }, { u: '?sel=e' }, null, { u: 3 }];
     expect(tabsSeek(t, shut, (u: string) => u !== '?sel=d', 10).slice(3).map((x: { u: string }) => x.u)).toEqual(['?sel=e', '?sel=c']);
     expect(tabsSeek(t, shut, () => true, 1).slice(3).map((x: { u: string }) => x.u)).toEqual(['?sel=e']);
+  });
+});
+
+describe('tabsHistList : ce que liste le menu d’historique de ← →', () => {
+  const h = { b: ['?view=board', '?sel=a', '?sel=b'], f: ['?sel=c', '?view=points'] };
+  test('en arrière du plus récent au plus ancien, en avant dans l’ordre', () => {
+    expect(tabsHistList(h, '?sel=x', -1, () => true)).toEqual(['?sel=b', '?sel=a', '?view=board']);
+    expect(tabsHistList(h, '?sel=x', 1, () => true)).toEqual(['?sel=c', '?view=points']);
+  });
+  test('les écrans refusés, l’écran courant et les doublons voisins sont sautés, comme pas à pas', () => {
+    const hh = { b: ['?view=board', '?sel=a', '?sel=a', '?sel=gone', '?sel=x'], f: [] };
+    const ok = (u: string) => u !== '?sel=gone';
+    const list = tabsHistList(hh, '?sel=x', -1, ok);
+    expect(list).toEqual(['?sel=a', '?view=board']);
+    let cur = '?sel=x', cursor: unknown = hh; const walked: string[] = [];
+    for (;;) { const g = tabsHistGo(cursor, cur, -1, ok); if (!g) break; walked.push(g.url); cur = g.url; cursor = g.h; }
+    expect(walked).toEqual(list);
+  });
+  test('sans historique : rien', () => {
+    expect(tabsHistList(undefined, '?sel=x', -1, () => true)).toEqual([]);
+    expect(tabsHistList({ b: [], f: [] }, '', 1, () => true)).toEqual([]);
   });
 });
