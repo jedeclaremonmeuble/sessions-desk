@@ -557,6 +557,18 @@ describe('état des questions poussé vers l’outil de tickets', () => {
     expect(before[0]!.doc.messageUrl).toContain('teams.microsoft.com/l/message/19%3Aabc/' + R1.id);
     expect(after[0]).toMatchObject({ key: 'x1', doc: { sessionId: 'sess-2' } });
   });
+  test('lien : sans réponse, le message où la question a été posée ; tranchée, celui de la réponse', () => {
+    const sent = (more: Partial<Wait> = {}): Wait => ({ v: 1, sessionId: SID, chatId: '19:abc', messageId: 'm1', sentAt: NOW + 60_000, excerpt: '', cwd: null, status: 'open', ...more });
+    const url = (events: ValEvent[], waits: Wait[]) => questionStates(events, waits, NOW + 120_000)[0]!.doc.messageUrl;
+    expect(url([ask('x1', NOW)], [sent()])).toContain('teams.microsoft.com/l/message/19%3Aabc/m1');
+    expect(url([ask('x1', NOW), yes('e1', NOW + 90_000)], [sent()])).toContain('/19%3Aabc/' + R1.id);
+    // rien à lier : aucun message de la session, un message trop loin de la déclaration, un courriel, un ticket
+    expect(url([ask('x1', NOW)], [])).toBeUndefined();
+    expect(url([ask('x1', NOW)], [sent({ sentAt: NOW + 31 * 60_000 })])).toBeUndefined();
+    expect(url([ask('x1', NOW)], [sent({ chatId: '' })])).toBeUndefined();
+    expect(url([ask('x1', NOW)], [sent({ chatId: 'ticket:111111' })])).toBeUndefined();
+    expect(url([ask('x1', NOW)], [sent({ sessionId: 'autre' })])).toBeUndefined();
+  });
   test('déclarée : poussée « attendue » ; rejouée : rien ; tranchée : la même clé réécrite', () => {
     appendValEvent(validationsDir(dir), ask('x1', NOW));
     const r = recorder();
