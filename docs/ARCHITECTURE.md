@@ -884,9 +884,14 @@ signature.**
   pid is still a `claude` or `node` process), one gone without an answer is a `failed` pass said interrupted. The
   marker goes when the history line is written. The page is unchanged. Tests: `automation-run.test.ts`, with a fake `claude`.
 - `automations.js` — the page part of the `automations` module: the passes in the list (one group per automation),
-  their card in the overview, their detail and their orders. Stand-in: `automations-off.js` (`autoGroup` gives no
-  group, `groupList` the core's own groups). The list and the card come from `/api/automations` (the day's passes
-  that acted, read again every 30 s); the **pass history** of a pass's detail comes from
+  their row in the overview, their detail and their orders. Stand-in: `automations-off.js` (`autoGroup` gives no
+  group, `groupList` the core's own groups). The list and the rows come from `/api/automations` (the day's passes
+  that acted, read again every 30 s). **The overview** holds one row per automation (`automationRow`, pure: colour,
+  rank, why it needs a look; `automationRows`, pure: failures first, then what needs a look, then the configuration's
+  order): a strip of the last 7 days (`days` of the view — `weekDays`, pure, in `automations.ts`: the worst state
+  of each day and the pass to open; a machine whose server does not give it shows none), the orders in a menu
+  (`automationMenu`: those asking for a confirmation apart), and the figures of `automationCard` under an unfolded
+  row. The unfolded row and the open menu are redrawn in place (`autoRowsDraw`), outside the overview's signature; the **pass history** of a pass's detail comes from
   `GET /api/automations/history?id=&n=&before=` (a read, remote allowed; `historyPage`, pure, in `automations.ts`:
   the passes the server keeps in memory — 8 days, quiet ones included — newest first, by pages; `run=` asks for one
   pass). It is asked when a pass of that automation is opened and again when a newer pass arrived, and redrawn in
