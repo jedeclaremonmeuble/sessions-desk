@@ -441,7 +441,15 @@ longer explanations.
   page and the browser's Back / Forward (button, mouse, `Alt+←` / `Alt+→`) walk the screens the tab has shown, without
   leaving it, and do nothing when it has none; a right click or a long press on ← or → lists those screens, to jump
   straight to one; a reopened tab comes back with its history. Hovering a tab shows a preview under it: its full
-  name and, for a session, its state, folder, branch, pull request and last prompt. A pinned tab sits on the
+  name and, for a session, its state, folder, branch, pull request and last prompt. `Ctrl`+click on a tab adds it
+  to a selection (or takes it out), `Shift`+click selects up to it from the shown tab: the menu (close, pin, group),
+  `Alt+W` and dragging then apply to all of them; a plain click on a tab drops the selection. Tabs go into groups
+  (menu of a tab: "add to a new group", or to an existing one): a coloured label sits before the tabs of a group,
+  with a line of that colour under each. A click on the label collapses the group to its label and expands it
+  again, a right click opens its menu (name, colour, ungroup, close the group), dragging it moves the whole
+  group, dropping a tab on it adds the tab. A tab opened from a tab of a group joins it, a tab dragged between two
+  tabs of a group too, and a tab dragged away leaves it. Groups last as long as the tabs: they come back with them
+  when the window is reopened, and a reopened tab finds its group again. A pinned tab sits on the
   left, shorter and without `×`; it keeps its screen (opening something else from it takes another tab), "close the
   other tabs" and "close all tabs" leave it, and a new browser window starts with the pinned tabs. `Ctrl`+click and middle click open a background tab wherever a
   click opens a session — the board, the search results, the links to a session in the other screens — and

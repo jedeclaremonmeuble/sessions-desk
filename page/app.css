@@ -750,6 +750,22 @@ body.mosaic main { padding-top:min(12px, var(--mp-t)); }   /* rien au-dessus des
   .tabtip .ts { display:flex; align-items:center; gap:6px; color:var(--ink); }
   .tabtip .tl { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; } .tabtip .tq { font-style:italic; }
   .tabmenu hr { width:100%; margin:2px 0; border:0; border-top:1px solid var(--line); }
+  /* Sélection de plusieurs onglets : un fond clair, entre l'onglet au repos et l'onglet affiché. */
+  #tabs .tab.sel:not(.on) { color:var(--ink); } #tabs .tab.sel:not(.on)::after, #tabs .tab.sel:not(.on):hover::after { background:color-mix(in srgb, var(--bg) 68%, transparent); }
+  #tabs .tab.sel:not(.on)::before, #tabs .tab.sel + .tab::before { content:none; }
+  /* Groupes d'onglets : une étiquette de couleur devant eux, un trait de cette couleur sous chacun. */
+  .g-grey { --g:light-dark(#5f6368, #bdc1c6); } .g-blue { --g:light-dark(#1a73e8, #8ab4f8); } .g-red { --g:light-dark(#d93025, #f28b82); } .g-yellow { --g:light-dark(#b06000, #fdd663); }
+  .g-green { --g:light-dark(#188038, #81c995); } .g-pink { --g:light-dark(#d01884, #ff8bcb); } .g-purple { --g:light-dark(#9334e6, #c58af9); } .g-cyan { --g:light-dark(#007b83, #78d9ec); }
+  #tabs .tgrp { flex:0 0 auto; align-self:center; max-width:170px; min-width:0; height:20px; margin:0 5px 4px 7px; padding:0 7px; border:0; border-radius:6px; background:var(--g); color:light-dark(#fff, #202124); font-size:12px; font-weight:600; line-height:20px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer; }
+  #tabs .tgrp:empty { width:14px; height:14px; padding:0; border-radius:50%; }
+  #tabs .tgrp:hover { filter:brightness(1.12); } #tabs .tgrp:focus-visible { outline:2px solid var(--ink); outline-offset:1px; }
+  #tabs .tgrp.shut { margin-right:7px; }
+  #tabs .tab.ingrp { box-shadow:inset 0 -2px 0 var(--g); } #tabs .tab.gend { margin-right:6px; }
+  .tabmenu.grpmenu input { margin:2px 2px 4px; padding:5px 7px; font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:6px; }
+  .tabmenu .gcolors { display:flex; gap:7px; padding:3px 6px 5px; }
+  .tabmenu .gcolors button, .tabmenu .gcolors button:hover:not(:disabled), .tabmenu .gcolors button:focus-visible { flex:none; width:18px; height:18px; min-width:0; padding:0; border:0; border-radius:50%; background:var(--g); }
+  .tabmenu .gcolors button.on { outline:2px solid var(--ink); outline-offset:2px; } .tabmenu .gcolors button:focus-visible { outline:2px solid var(--shell); outline-offset:2px; }
+  .tabmenu button.gitem { justify-content:flex-start; gap:8px; } .tabmenu .gdot { flex:none; width:10px; height:10px; border-radius:50%; background:var(--g); }
 }
 #mflt .mfshown { color:var(--mute); cursor:help; } #mflt .mfshown:empty, #mflt .mnotice:empty { display:none; }
 #mflt .mnotice { color:var(--shell); } #mflt .mpop { padding:2px 10px; font-size:12px; }

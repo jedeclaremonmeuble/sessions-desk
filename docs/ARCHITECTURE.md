@@ -819,6 +819,14 @@ a size container: `@container` rules drop its `×`, then its name); the bar scro
 A right click or a long press on ← → opens the history of the shown tab (`navMenu`, entries from `tabsHistList`;
 `tabHistGo(way, steps)` jumps several steps at once). Hovering a tab shows a preview card under it (`tabTipShow`,
 `#tabtip`), built when it appears and removed on leave, click, drag or redraw.
+The selection of several tabs is `tabSel` (addresses, in memory, besides the shown tab; `tabSelUrls` reads it and
+it falls when another tab is shown). Tab groups live beside the tab state, not in it: `tabGroups` is
+`{ defs: [{ id, name, color, shut }], of: { address: group id } }`, kept per window (`sd.tabs.groups`) and with the
+tabs a new window takes back. `tabsSet` is the one place that keeps them right: a tab that changes screen in place
+keeps its group, a tab opened against the one it comes from joins its group (`tabsGroupAt`), then `tabsGroupFix`
+drops what is pinned, gone or cut off from the start of its group, and the group of the shown tab is expanded. A
+move or a grouping that decides memberships itself goes through `tabGroupsPut` (`tabGroupsNext`). `tabsCloseMany`,
+`tabsMoveMany`, `tabsGroupFix`, `tabsGroupAt` and `tabsGroupsRead` are pure too.
 `tabsStep`, `tabsPrune`, `tabsInPlace`, `tabsHistPush`, `tabsHistGo`, `tabsHistList`, `tabsHistRead`, `tabsAlone`, `tabsSeek` and `tabFresh` are
 pure (`tabs-page.test.ts`). `screenName` names a screen from its `view`, for the tabs and for the window title.
 
