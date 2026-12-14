@@ -1977,6 +1977,13 @@ the Ctrl+K palette) that opens a box instead:
 
 Nothing is sent without that last click.
 
+**A voice call instead.** Once the recipient is named, **📞 Call** (Ctrl+Shift+Enter in the recipient field) starts a
+Teams voice call to them, with nothing to draft: the page opens a `msteams:/l/call/0/0?users=…` link, which the Teams
+app of the device you are on picks up and asks you to confirm — the server takes no part, and no Graph right is
+needed. The link names the person by their sign-in address: a typed address, someone from the organization's
+directory (below), or a 1:1 chat whose other member the directory knows. Without the directory, a 1:1 chat cannot be
+called from the box: type the address instead.
+
 **No session is opened, and none is kept.** Each draft is one `claude -p` call with no tool and no MCP server, on a
 small model: it lasts a few seconds, then nothing runs and nothing stays in memory. A resident session would hold a
 process for good and would mix one message with the next; a new interactive session per message would load a

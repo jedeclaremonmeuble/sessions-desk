@@ -15519,7 +15519,7 @@ function palEntries() {
   if (!hostsOff()) view('🖧', T('Postes', 'Machines'), 'o', () => openHosts(), 'postes machines peers hosts ordinateurs computers');
   if (!launcherOff()) view('🤖', T('Lanceur', 'Launcher'), 'l', () => openLauncher(), 'launcher lanceur demandes requests runs');
   if (!deploysOff()) view('🚀', T('Déploiements', 'Deployments'), 'y', () => openDeploys(), 'deployments deploiements production');
-  if (!promptsOff()) view('⚡', T('Prompt rapide', 'Quick prompt'), 'q', () => void openPrompts(), T('prompt rapide message teams ecrire rediger dicter collegue', 'quick prompt teams message write draft dictate colleague'));
+  if (!promptsOff()) view('⚡', T('Prompt rapide', 'Quick prompt'), 'q', () => void openPrompts(), T('prompt rapide message teams ecrire rediger dicter collegue appel appeler telephoner', 'quick prompt teams message write draft dictate colleague call phone'));
   if (!envsOff()) view('🧪', T('Environnements de test', 'Test environments'), '', () => openEnvs(), 'environnements environments slots emplacements recette test branche liberer release');
   if (!chatsOff()) view('💬', T('Conversations Teams', 'Teams conversations'), 'm', () => openChats(), 'teams chats conversations');
   if (!notionOff()) view('📄', T('Tâches Notion', 'Notion tasks'), '', () => openNotion(), 'notion tâches tasks pages');
