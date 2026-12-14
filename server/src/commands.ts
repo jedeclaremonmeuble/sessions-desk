@@ -28,7 +28,7 @@ export interface SlashCommand {
 }
 interface Builtin { n: string; fr: string; en: string; a?: string; d?: 'bare' | 'always'; r?: true; p?: true; i?: true; f?: string[]; al?: string[]; c?: string[]; cx?: true }
 
-// Relevé sur Claude Code 2.1.337, d'après la page « Commands » de sa documentation : toutes les commandes du terminal,
+// Relevé sur Claude Code 2.1.346, d'après la page « Commands » de sa documentation : toutes les commandes du terminal,
 // leurs autres noms (`al` : « /quit » pour /exit) et les skills livrés avec Claude Code (/ship, /simplify, /loop… :
 // aucun fichier sur le disque). N'y sont pas : les commandes retirées et celles de l'application de bureau seule.
 // `c` : les premiers arguments écrits tels quels dans `a` (pas les mots qui en décrivent un : « modèle », « nom ») ;
@@ -53,6 +53,7 @@ const BUILTINS: readonly Builtin[] = [
   { n: '/btw', fr: 'Question en aparté, sans interrompre le tour', en: 'Side question, without interrupting the turn', a: '[question]', i: true },
   { n: '/bug', fr: 'Signaler un bug ou partager la conversation', en: 'Report a bug or share the conversation', a: '[rapport]', d: 'always', al: ['/share'] },
   { n: '/cd', fr: 'Déplacer la session dans un autre dossier', en: 'Move the session to another directory', a: '<chemin>' },
+  { n: '/changelog', fr: 'Notes de version, par version', en: 'Release notes, version by version', d: 'always', al: ['/release-notes'] },
   { n: '/chrome', fr: 'Réglages de Claude dans Chrome', en: 'Claude in Chrome settings', d: 'always' },
   { n: '/claude-api', fr: 'Référence de l’API Claude et du SDK Anthropic', en: 'Claude API and Anthropic SDK reference', a: '[question]' },
   { n: '/claude-approvals', fr: 'Règles d’approbation des pull requests', en: 'Pull request approval policy', a: '[demande]' },
@@ -74,6 +75,7 @@ const BUILTINS: readonly Builtin[] = [
   { n: '/diff', fr: 'Voir les changements du dossier de travail', en: 'See the working tree changes', d: 'always' },
   { n: '/doctor', fr: 'Diagnostic de l’installation', en: 'Installation check', a: '[prompt-audit [chemin]]', d: 'always', al: ['/checkup'] },
   { n: '/effort', fr: 'Niveau d’effort de réflexion', en: 'Reasoning effort level', a: '[low|medium|high|xhigh|max|auto|status|ultracode [on|off]]', d: 'bare', p: true, i: true, c: ['low', 'medium', 'high', 'xhigh', 'max', 'auto', 'status', 'ultracode'], cx: true },
+  { n: '/eval-builder', fr: 'Tester /code-review sur les bugs passés du dépôt', en: 'Test /code-review on the repository’s past bugs', a: '[question]' },
   { n: '/exit', fr: 'Quitter la session', en: 'Quit the session', r: true, al: ['/quit'] },
   { n: '/export', fr: 'Exporter la conversation', en: 'Export the conversation', a: '[fichier]', d: 'bare' },
   { n: '/fast', fr: 'Mode rapide', en: 'Fast mode', a: '[on|off]', i: true, c: ['on', 'off'], cx: true },
@@ -111,7 +113,6 @@ const BUILTINS: readonly Builtin[] = [
   { n: '/radio', fr: 'Ouvrir la radio Claude FM', en: 'Open Claude FM radio' },
   { n: '/rate-limit-options', fr: 'Que faire quand le quota est atteint', en: 'What to do when the usage limit is reached', d: 'always' },
   { n: '/recap', fr: 'Résumer la session en une ou deux phrases', en: 'Sum up the session in a sentence or two' },
-  { n: '/release-notes', fr: 'Notes de version', en: 'Release notes', d: 'always' },
   { n: '/reload-plugins', fr: 'Recharger les plugins sans redémarrer', en: 'Reload the plugins without restarting', a: '[--force]' },
   { n: '/reload-skills', fr: 'Relire les skills et commandes du disque', en: 'Re-read the skills and commands on disk' },
   { n: '/remote-control', fr: 'Piloter cette session depuis claude.ai', en: 'Drive this session from claude.ai', al: ['/rc'] },
