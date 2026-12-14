@@ -439,7 +439,9 @@ longer explanations.
   closes the tab, `Alt+T` opens one, `Alt+Shift+T` reopens the last tab you closed, at its place (a browser keeps `Ctrl+Tab`, `Ctrl+W` and `Ctrl+T` for its own tabs). A right click on a tab opens its menu: pin it, close it, close the other tabs, close the tabs to its
   right, close all tabs (`Alt+Shift+W`), reopen the closed tab. Each tab has its own history: the ← → buttons of the
   page and the browser's Back / Forward (button, mouse, `Alt+←` / `Alt+→`) walk the screens the tab has shown, without
-  leaving it, and do nothing when it has none; a reopened tab comes back with its history. A pinned tab sits on the
+  leaving it, and do nothing when it has none; a right click or a long press on ← or → lists those screens, to jump
+  straight to one; a reopened tab comes back with its history. Hovering a tab shows a preview under it: its full
+  name and, for a session, its state, folder, branch, pull request and last prompt. A pinned tab sits on the
   left, shorter and without `×`; it keeps its screen (opening something else from it takes another tab), "close the
   other tabs" and "close all tabs" leave it, and a new browser window starts with the pinned tabs. `Ctrl`+click and middle click open a background tab wherever a
   click opens a session — the board, the search results, the links to a session in the other screens — and

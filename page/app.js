@@ -86,8 +86,8 @@ function applyStaticText() {
   set('mfind', null, 'Passages trouvés dans les conversations →', 'Matches found in conversations →');
   set('mback', 'title', 'Revenir à la liste des sessions  ( Échap )', 'Back to the session list  ( Esc )');
   set('mback', null, '← Sessions', '← Sessions');
-  for (const id of ['navback', 'railback']) { set(id, 'title', 'Écran précédent  ( Alt+← )', 'Previous screen  ( Alt+← )'); set(id, 'aria-label', 'Écran précédent', 'Previous screen'); }
-  for (const id of ['navfwd', 'railfwd']) { set(id, 'title', 'Écran suivant  ( Alt+→ )', 'Next screen  ( Alt+→ )'); set(id, 'aria-label', 'Écran suivant', 'Next screen'); }
+  for (const id of ['navback', 'railback']) { set(id, 'title', 'Écran précédent  ( Alt+← ) — clic droit ou clic long : l’historique de l’onglet', 'Previous screen  ( Alt+← ) — right click or long press: the history of the tab'); set(id, 'aria-label', 'Écran précédent', 'Previous screen'); }
+  for (const id of ['navfwd', 'railfwd']) { set(id, 'title', 'Écran suivant  ( Alt+→ ) — clic droit ou clic long : l’historique de l’onglet', 'Next screen  ( Alt+→ ) — right click or long press: the history of the tab'); set(id, 'aria-label', 'Écran suivant', 'Next screen'); }
 }
 applyStaticText();
 // Bascule de langue, dans le menu « ⋯ » : 🌐 + la langue VERS laquelle on bascule, écrite dans cette langue.
@@ -8574,7 +8574,14 @@ addEventListener('popstate', e => {
   if (routeUrl(routeNow()) !== routeUrl(r)) applyRoute(r);
   navButtons();
 });
-for (const [id, way] of [['navback', -1], ['railback', -1], ['navfwd', 1], ['railfwd', 1]]) $(id).onclick = () => { if (tabsHistOn()) tabHistGo(way); else history.go(way); };   // sans onglets : le popstate affiche l'écran
+// Clic droit ou clic long sur ← → : l'historique de l'onglet affiché, pour sauter à un écran (navMenu).
+for (const [id, way] of [['navback', -1], ['railback', -1], ['navfwd', 1], ['railfwd', 1]]) {
+  const b = $(id); let held = false, timer = 0;
+  b.onclick = () => { if (held) { held = false; return; } if (tabsHistOn()) tabHistGo(way); else history.go(way); };   // sans onglets : le popstate affiche l'écran
+  b.oncontextmenu = e => { if (tabsHistOn()) { e.preventDefault(); navMenu(b, way); } };
+  b.onpointerdown = e => { held = false; clearTimeout(timer); if (e.button === 0) timer = setTimeout(() => { held = navMenu(b, way); }, 500); };
+  b.onpointerup = b.onpointerleave = () => clearTimeout(timer);
+}
 
 // ── Onglets de la page (réglage d'affichage « Onglets ») ───────────────────────────────────────────────────────────
 // Une barre au-dessus du détail, comme dans un navigateur. Un onglet est une ADRESSE de la page (routeUrl : une session,
@@ -8601,7 +8608,7 @@ for (const [id, way] of [['navback', -1], ['railback', -1], ['navfwd', 1], ['rai
 // fermés récemment (palTabs). Les onglets rétrécissent jusqu'à leur seule pastille avant que la barre ne défile.
 // tabsAlone et tabsSeek sont PURES elles aussi.
 // tabsRead, tabsStart, tabsFollow, tabsClose, tabsKeep, tabsShutAll, tabsPin, tabsReopen, tabsMove, tabsStep, tabsPrune,
-// tabsInPlace, tabsHistPush, tabsHistGo, tabsHistRead et tabFresh sont PURES (testées par server/test/tabs-page.test.ts) ;
+// tabsInPlace, tabsHistPush, tabsHistGo, tabsHistList, tabsHistRead et tabFresh sont PURES (testées par server/test/tabs-page.test.ts) ;
 // un état est { list: [adresse…], active: rang, pins: nombre d'épinglés }, jamais vide.
 const TABS_KEY = 'sd.tabs', TABS_MAX = 30;
 function tabsRead(raw) {
@@ -8752,6 +8759,14 @@ function tabsHistGo(h, cur, way, ok) {
   }
   return null;
 }
+// Les écrans où l'onglet affiché sur cur peut reculer (way < 0) ou avancer, du plus proche au plus lointain : ceux
+// que tabsHistGo atteindrait pas à pas (mêmes écrans sautés).
+function tabsHistList(h, cur, way, ok) {
+  const src = h ? (way < 0 ? h.b.slice().reverse() : h.f.slice()) : [], out = [];
+  let c = cur;
+  for (const u of src) { if (u === c || !ok(u)) continue; out.push(u); c = u; }
+  return out;
+}
 // Les historiques gardés par la fenêtre : [[adresse, h]…], ce qui n'en est pas écarté.
 function tabsHistRead(raw) {
   let o = raw;
@@ -8808,8 +8823,9 @@ const tabsHistOn = () => tabsOn() && !mosaicMode && !NARROW.matches;   // là o�
 const tabHistOk = u => { const k = routeParse(u).sel; return (!k || !tabKeys || tabKeys.has(k)) && !tabs.list.includes(u); };
 function tabHistStore() { try { sessionStorage.setItem(TABS_HIST_KEY, JSON.stringify([...tabHist])); } catch {} }
 // Reculer (way -1) ou avancer dans l'historique de l'onglet affiché, qui change d'écran sur place. Faux s'il n'y a rien.
-function tabHistGo(way) {
-  const cur = tabs.list[tabs.active], g = tabsHistGo(tabHist.get(cur), cur, way, tabHistOk);
+function tabHistGo(way, steps) {   // steps : autant de pas d'un coup (menu d'historique)
+  let cur = tabs.list[tabs.active], h = tabHist.get(cur), g = null;
+  for (let n = steps || 1; n > 0; n--) { const x = tabsHistGo(h, cur, way, tabHistOk); if (!x) break; g = x; cur = x.url; h = x.h; }
   if (!g) { navButtons(); return false; }
   const list = tabs.list.slice(); list[tabs.active] = g.url;
   tabHistMove = g.h; tabsSet({ list, active: tabs.active, pins: tabs.pins });
@@ -8905,7 +8921,7 @@ function tabReopen(only) {   // only : cet onglet-là (recherche d'onglets), pas
 // barre peut se redessiner pendant qu'il est ouvert.
 function tabMenuClose() { const m = $('tabmenu'); if (m) m.remove(); }
 function tabMenu(url, x, y) {
-  tabMenuClose();
+  tabMenuClose(); tabTipHide();
   const at = () => tabs.list.indexOf(url), i = at(); if (i < 0) return;
   const m = el('div', 'tabmenu'); m.id = 'tabmenu'; m.setAttribute('role', 'menu');
   const item = (text, keys, off, run) => {
@@ -8922,6 +8938,9 @@ function tabMenu(url, x, y) {
   item(T('Fermer tous les onglets', 'Close all tabs'), T('Alt+Maj+W', 'Alt+Shift+W'), tabsShutAll(tabs) === tabs, () => tabsApply(tabsShutAll(tabs)));
   m.append(el('hr'));
   item(T('Rouvrir l’onglet fermé', 'Reopen the closed tab'), T('Alt+Maj+T', 'Alt+Shift+T'), !tabsShut.length, () => tabReopen());
+  tabMenuShow(m, x, y);
+}
+function tabMenuShow(m, x, y) {
   document.body.append(m);
   const r = m.getBoundingClientRect();
   m.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + 'px'; m.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + 'px';
@@ -8935,8 +8954,50 @@ function tabMenu(url, x, y) {
 }
 document.addEventListener('mousedown', e => { const m = $('tabmenu'); if (m && !m.contains(e.target)) tabMenuClose(); }, true);
 // La molette sur la barre la fait défiler quand les onglets, même rétrécis, n'y tiennent pas tous.
+{ const bar = $('tabs'); if (bar) bar.addEventListener('mouseleave', () => { tabTipMute = false; }); }
 { const bar = $('tabs'); if (bar) bar.addEventListener('wheel', e => { if (bar.scrollWidth > bar.clientWidth && e.deltaY && !e.deltaX && !e.shiftKey) { e.preventDefault(); bar.scrollLeft += e.deltaY; } }, { passive: false }); }
-window.addEventListener('blur', tabMenuClose); window.addEventListener('resize', tabMenuClose);
+window.addEventListener('blur', () => { tabMenuClose(); tabTipHide(); }); window.addEventListener('resize', tabMenuClose);
+// Le menu d'historique de ← → : les écrans de l'onglet affiché, du plus proche au plus lointain ; un clic y saute.
+function navMenu(btn, way) {
+  tabMenuClose(); tabTipHide();
+  if (!tabsHistOn()) return false;
+  const cur = tabs.list[tabs.active], list = tabsHistList(tabHist.get(cur), cur, way, tabHistOk); if (!list.length) return false;
+  const all = new Map(allItems().map(it => [it.key, it])), m = el('div', 'tabmenu navmenu'); m.id = 'tabmenu'; m.setAttribute('role', 'menu');
+  m.setAttribute('aria-label', way < 0 ? T('Écrans précédents de l’onglet', 'Previous screens of the tab') : T('Écrans suivants de l’onglet', 'Next screens of the tab'));
+  list.slice(0, 15).forEach((u, n) => {
+    const v = tabView(u, all), k = routeParse(u).sel, it = k && all.get(k), b = el('button'); b.type = 'button'; b.setAttribute('role', 'menuitem');
+    b.append(el('span', 'palic' + (it ? ' paldot ' + it.state : ''), it ? '' : way < 0 ? '←' : '→'), el('span', 'nm', v.text));
+    b.onclick = () => { tabMenuClose(); tabHistGo(way, n + 1); };
+    m.append(b);
+  });
+  const r = btn.getBoundingClientRect(); tabMenuShow(m, r.left, r.bottom + 4);
+  return true;
+}
+// L'aperçu d'un onglet au survol : son nom entier et, pour une session, son état, son dossier, sa branche, sa PR et
+// son dernier prompt — ce qu'un onglet rétréci ne montre plus. Posé sous l'onglet après un court délai (aussitôt en
+// passant d'un onglet au voisin) ; retiré dès qu'on quitte l'onglet, qu'on clique ou que la barre se redessine.
+let tabTipTimer = 0, tabTipAt = 0, tabTipMute = false;   // muet après un clic sur un onglet, jusqu'à ce que la souris quitte la barre
+function tabTipHide() { clearTimeout(tabTipTimer); const t = $('tabtip'); if (t) { t.remove(); tabTipAt = Date.now(); } }
+function tabTipShow(b, url) {
+  clearTimeout(tabTipTimer); if (tabTipMute) return;
+  tabTipTimer = setTimeout(() => {
+    const old = $('tabtip'); if (old) old.remove();
+    const i = tabs.list.indexOf(url); if (i < 0 || !b.isConnected || $('tabmenu') || tabDrag >= 0) return;
+    const all = new Map(allItems().map(it => [it.key, it])), v = tabView(url, all), k = routeParse(url).sel, it = k && all.get(k);
+    const c = el('div', 'tabtip'); c.id = 'tabtip'; c.setAttribute('role', 'tooltip');
+    const line = (cls, ...a) => { const t = a.filter(Boolean).join(' · '); if (t) c.append(el('div', cls, t)); };
+    c.append(el('div', 'tt', v.text));
+    if (it) {
+      const st = el('div', 'ts'); st.append(el('span', 'paldot ' + it.state), (LABEL[it.state] || it.state || '') + (it.since && data && data.now ? T(' · depuis ', ' · for ') + ago(data.now - it.since) : '')); c.append(st);
+      line('tl', short(it.cwd), it.git && it.git.branch, it.pr ? 'PR #' + it.pr : '');
+      if (it.lastPrompt) line('tl tq', deskBrief(it.lastPrompt));
+    }
+    line('tl', i < tabs.pins && T('épinglé', 'pinned'), v.fresh && T('du nouveau, pas encore lu', 'something new, not read yet'));
+    document.body.append(c);
+    const r = b.getBoundingClientRect(), w = c.getBoundingClientRect().width;
+    c.style.left = Math.max(4, Math.min(r.left, innerWidth - w - 4)) + 'px'; c.style.top = (r.bottom + 6) + 'px';
+  }, Date.now() - tabTipAt < 400 ? 60 : 450);
+}
 function tabNew() {
   const i = tabs.list.indexOf('');   // une vue d'ensemble suffit : on y retourne
   if (i >= 0) { tabGo(i); return; }
@@ -9009,11 +9070,12 @@ function renderTabs() {
   navButtons();   // ← → suivent l'historique de l'onglet affiché
   if (sig === tabsSig) return;
   tabsSig = sig;
+  tabTipHide();
   bar.replaceChildren();
   views.forEach((v, i) => {
     const pin = i < tabs.pins;
     const b = el('div', 'tab' + (i === tabs.active ? ' on' : '') + (v.state ? ' ' + v.state : '') + (v.fresh ? ' fresh' : '') + (pin ? ' pin' : '') + (pin && i === tabs.pins - 1 ? ' pinend' : ''));
-    b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(i === tabs.active)); b.tabIndex = 0; b.title = v.text + (pin ? T(' — épinglé', ' — pinned') : '') + (v.fresh ? T(' — du nouveau, pas encore lu', ' — something new, not read yet') : '');
+    b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(i === tabs.active)); b.tabIndex = 0; const u = tabs.list[i]; b.onmouseenter = () => tabTipShow(b, u); b.onmouseleave = tabTipHide; b.setAttribute('aria-label', v.text + (pin ? T(' — épinglé', ' — pinned') : '') + (v.fresh ? T(' — du nouveau, pas encore lu', ' — something new, not read yet') : ''));
     if (pin) b.append(el('span', 'tpin', '📌'));
     if (v.state) b.append(el('span', 'dot'));
     b.append(el('span', 't', v.text));
@@ -9022,11 +9084,11 @@ function renderTabs() {
     if (!pin) b.append(x);   // un onglet épinglé ne se ferme pas d'un clic à côté : son menu, le clic molette ou Alt+W
     b.onclick = () => tabGo(i);
     b.onkeydown = e => { if (e.target === b && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); tabGo(i); } };
-    b.onmousedown = e => { if (e.button === 1) e.preventDefault(); };
+    b.onmousedown = e => { tabTipHide(); tabTipMute = true; if (e.button === 1) e.preventDefault(); };
     b.onauxclick = e => { if (e.button === 1) { e.preventDefault(); tabClose(i); } };
     b.oncontextmenu = e => { e.preventDefault(); const r = b.getBoundingClientRect(); tabMenu(tabs.list[i], e.clientX || r.left, e.clientY || r.bottom); };
     b.draggable = true;
-    b.ondragstart = e => { tabDrag = i; e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', v.text); } catch {} };
+    b.ondragstart = e => { tabTipHide(); tabDrag = i; e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', v.text); } catch {} };
     b.ondragover = e => { if (tabDrag >= 0 && tabDrag !== i) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } };
     b.ondrop = e => { if (tabDrag < 0) return; e.preventDefault(); e.stopPropagation(); const from = tabDrag; tabDrag = -1; tabsSet(tabsMove(tabs, from, i)); renderTabs(); };
     b.ondragend = () => { tabDrag = -1; renderTabs(); };
@@ -12969,7 +13031,7 @@ function notifPanel() {
 function keysHelp() {
   const keys = el('div', 'keys');
   for (const [k, d] of [['/', T('rechercher (titre, prompt, numéro de PR, dossier, identifiant) — le début d’un filtre (« ta », « do », « et »…) propose les filtres tag:, domaine:, etat:…, puis leurs valeurs ; Tab complète', 'search (title, prompt, PR number, folder, id) — the start of a filter ("ta", "do", "st"…) suggests the filters tag:, domaine:, state:…, then their values; Tab completes')], ['↑ ↓', T('parcourir les sessions — menu ouvert dans le terminal (pavé de touches affiché) : les flèches, Entrée, Espace et ⌫ vont au menu', 'move through the sessions — menu open in the terminal (key pad shown): the arrows, Enter, Space and ⌫ go to the menu')], [T('Entrée', 'Enter'), T('afficher l\'onglet de la session (ou rouvrir une session fermée)', 'show the session tab (or reopen a closed session)')],
-                        ['Alt+1…9', T('onglets : aller à l’onglet de ce rang (Alt+9 : le dernier) — Alt+Page suiv. / Page préc. : l’onglet voisin, Alt+W : fermer l’onglet, Alt+T : nouvel onglet, Alt+Maj+T : rouvrir l’onglet fermé, Alt+Maj+W : fermer tous les onglets (sauf les épinglés), Alt+Maj+A : chercher dans les onglets, Alt+← / → : l’écran précédent / suivant de l’onglet ; clic droit sur un onglet : son menu (épingler, fermer les autres…)', 'tabs: go to the tab at that rank (Alt+9: the last one) — Alt+PageDown / PageUp: the neighbouring tab, Alt+W: close the tab, Alt+T: new tab, Alt+Shift+T: reopen the closed tab, Alt+Shift+W: close all tabs (but the pinned ones), Alt+Shift+A: search the tabs, Alt+← / →: the previous / next screen of the tab; right click on a tab: its menu (pin, close the others…)')],
+                        ['Alt+1…9', T('onglets : aller à l’onglet de ce rang (Alt+9 : le dernier) — Alt+Page suiv. / Page préc. : l’onglet voisin, Alt+W : fermer l’onglet, Alt+T : nouvel onglet, Alt+Maj+T : rouvrir l’onglet fermé, Alt+Maj+W : fermer tous les onglets (sauf les épinglés), Alt+Maj+A : chercher dans les onglets, Alt+← / → : l’écran précédent / suivant de l’onglet (clic droit ou clic long sur ← → : son historique) ; clic droit sur un onglet : son menu (épingler, fermer les autres…)', 'tabs: go to the tab at that rank (Alt+9: the last one) — Alt+PageDown / PageUp: the neighbouring tab, Alt+W: close the tab, Alt+T: new tab, Alt+Shift+T: reopen the closed tab, Alt+Shift+W: close all tabs (but the pinned ones), Alt+Shift+A: search the tabs, Alt+← / →: the previous / next screen of the tab (right click or long press on ← →: its history); right click on a tab: its menu (pin, close the others…)')],
                         ['n', T('aller à la prochaine session à traiter et afficher son onglet', 'go to the next session to handle and show its tab')], ['r', T('répondre à la session sélectionnée (Entrée envoie)', 'reply to the selected session (Enter sends)')], ['/', T('zone de réponse : menu des commandes de la session — ↑ ↓ choisir, Tab ou Entrée compléter, Échap fermer', 'reply box: the session’s command menu — ↑ ↓ choose, Tab or Enter complete, Esc close')], ['p', T('reprendre la proposition de prompt de Claude Code dans la zone de réponse (Entrée l’envoie) — aussi Tab dans la zone vide', 'take the Claude Code prompt suggestion into the reply box (Enter sends it) — also Tab in the empty box')], [T('Maj+P', 'Shift+P'), T('passer la session sélectionnée en mode plan (/plan) ; déjà en mode plan : en sortir, vers le mode d’avant (session inactive) — dans la zone de réponse : Alt+Entrée envoie le message en mode plan', 'switch the selected session to plan mode (/plan); already in plan mode: leave it, back to the mode before it (idle session) — in the reply box: Alt+Enter sends the message in plan mode')],['f', T('mettre la session en favori, ou la retirer (★ à côté de la recherche : favoris seulement)', 'add the session to favourites, or remove it (★ next to the search: favourites only)')], ['c', T('copier la commande de reprise', 'copy the resume command')], ['1 – 9', T('session bloquée sur un dialogue : choisir l’option correspondante (tapée dans son terminal)', 'session waiting on a dialog: pick the matching option (typed into its terminal)')], ['+', T('lancer une nouvelle session (dossier, premier message, modèle)', 'start a new session (folder, first message, model)')], ['d', T('nouvelle session à partir de la session sélectionnée : elle reprend toute sa conversation (fork), l’originale n’est pas touchée', 'new session from the selected session: it carries over its whole conversation (fork), the original is not touched')],['h', T('basculer entre l’écran du terminal et la conversation complète (tout l’historique, relu dans le transcript)', 'switch between the terminal screen and the full conversation (the whole history, read from the transcript)')], ['z', T('mode lecture : l’en-tête de la session tient sur une ligne et la colonne de contexte est masquée — de nouveau z, ou un clic sur le nom, pour en sortir', 'reading mode: the session header fits on one line and the context column is hidden — z again, or a click on the name, to leave it')], ['b', T('revenir à la session consultée juste avant (liste « Consultées récemment » en tête)', 'go back to the session viewed just before ("Recently viewed" list at the top)')], ['x', T('fermer la session sélectionnée (avec confirmation ; elle reste reprenable) — sur une session déjà fermée : la masquer / ré-afficher', 'close the selected session (with confirmation; it can still be reopened) — on a session already closed: hide / show it again')], [T('Échap', 'Esc'), T('vider la recherche, puis revenir à cette vue', 'clear the search, then come back to this view')],
                         [T('sélection', 'selection'), T('tout texte sélectionné à la souris est copié dans le presse-papier au relâchement', 'any text selected with the mouse is copied to the clipboard on release')], ['Ctrl+R', T('zone de réponse : chercher dans les prompts déjà tapés — Ctrl+R de nouveau : plus ancien, Entrée : le reprendre', 'reply box: search the prompts already typed — Ctrl+R again: older, Enter: use it')], ['↑ ↓', T('zone de réponse : rappeler les prompts déjà tapés (ceux de la session, puis ceux du même dossier), comme dans le terminal', 'reply box: recall the prompts already typed (the session’s, then those of the same folder), as in the terminal')], ['Échap', T('zone de réponse vide, session au travail : interrompre le tour en cours, comme dans le terminal (sinon : sortir de la zone)', 'empty reply box, session working: interrupt the current turn, as in the terminal (otherwise: leave the box)')], ['Maj+Tab', T('zone de réponse : passer au mode de permission suivant (normal → modifications acceptées → plan…), comme dans le terminal', 'reply box: switch to the next permission mode (normal → edits accepted → plan…), as in the terminal')], ['Ctrl+K Ctrl+U', T('zone de saisie : couper jusqu’à la fin / au début de la ligne', 'text box: cut to the end / start of the line')], ['Ctrl+Y', T('zone de saisie : recoller le dernier texte coupé', 'text box: paste back the last cut text')], ['Ctrl+E', T('zone de saisie : aller en fin de ligne', 'text box: go to the end of the line')], ['Alt+B Alt+F', T('zone de saisie : reculer / avancer d’un mot', 'text box: move back / forward one word')], ['Ctrl+_', T('zone de saisie : annuler (comme Ctrl+Z)', 'text box: undo (like Ctrl+Z)')]]) {
     const kk = el('span'); k.split(' ').forEach((x, i) => { if (i) kk.append(' '); kk.append(el('kbd', null, x)); }); keys.append(kk, el('span', null, d));
