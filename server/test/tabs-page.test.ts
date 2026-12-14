@@ -397,3 +397,82 @@ describe('tabsHistList : ce que liste le menu d’historique de ← →', () => 
     expect(tabsHistList({ b: [], f: [] }, '', 1, () => true)).toEqual([]);
   });
 });
+
+const tabsCloseMany = extract('tabsCloseMany', 't, idxs');
+const tabsMoveMany = extract('tabsMoveMany', 't, idxs, to');
+const tabsGroupFix = extract('tabsGroupFix', 'list, pins, g');
+const tabsGroupAt = extract('tabsGroupAt', 'list, of, a, b, mine');
+const tabsGroupsRead = extract('tabsGroupsRead', 'raw');
+const D = '?sel=ddd', E = '?sel=eee';
+
+describe('tabsCloseMany : fermer les onglets sélectionnés', () => {
+  test('les onglets fermés partent, l’actif reste le même onglet', () => {
+    expect(tabsCloseMany({ list: [A, B, C, D], active: 3, pins: 0 }, [0, 2])).toEqual({ list: [B, D], active: 1, pins: 0 });
+  });
+  test('l’actif fermé laisse la place au plus proche restant, à droite d’abord', () => {
+    expect(tabsCloseMany({ list: [A, B, C, D], active: 1, pins: 0 }, [1, 2])).toEqual({ list: [A, D], active: 1, pins: 0 });
+    expect(tabsCloseMany({ list: [A, B, C, D], active: 3, pins: 0 }, [2, 3])).toEqual({ list: [A, B], active: 1, pins: 0 });
+  });
+  test('tout fermé : la vue d’ensemble ; les épinglés fermés ne comptent plus', () => {
+    expect(tabsCloseMany({ list: [A, B], active: 0, pins: 1 }, [0, 1])).toEqual({ list: [''], active: 0, pins: 0 });
+    expect(tabsCloseMany({ list: [A, B, C], active: 2, pins: 2 }, [0])).toEqual({ list: [B, C], active: 1, pins: 1 });
+  });
+  test('rien à fermer : le même état', () => {
+    const t = { list: [A, B], active: 0, pins: 0 }, o = { list: [''], active: 0, pins: 0 };
+    expect(tabsCloseMany(t, [])).toBe(t); expect(tabsCloseMany(t, [7, -1])).toBe(t); expect(tabsCloseMany(o, [0])).toBe(o);
+  });
+});
+
+describe('tabsMoveMany : déplacer plusieurs onglets d’un bloc', () => {
+  test('vers la droite : après l’onglet visé, dans leur ordre', () => {
+    expect(tabsMoveMany({ list: [A, B, C, D, E], active: 0, pins: 0 }, [0, 2], 3)).toEqual({ list: [B, D, A, C, E], active: 2, pins: 0 });
+  });
+  test('vers la gauche : avant l’onglet visé', () => {
+    expect(tabsMoveMany({ list: [A, B, C, D, E], active: 4, pins: 0 }, [2, 4], 0)).toEqual({ list: [C, E, A, B, D], active: 1, pins: 0 });
+  });
+  test('lâchés sur l’un d’eux : ils se rassemblent là où il est', () => {
+    expect(tabsMoveMany({ list: [A, B, C, D, E], active: 1, pins: 0 }, [0, 2, 4], 2)).toEqual({ list: [B, A, C, E, D], active: 0, pins: 0 });
+  });
+  test('les épinglés ne bougent pas, et le bloc reste après eux', () => {
+    expect(tabsMoveMany({ list: [A, B, C, D], active: 0, pins: 1 }, [0, 3], 0)).toEqual({ list: [A, D, B, C], active: 0, pins: 1 });
+  });
+  test('rien ne bouge : le même état', () => {
+    const t = { list: [A, B, C], active: 0, pins: 0 };
+    expect(tabsMoveMany(t, [0, 1], 1)).toBe(t); expect(tabsMoveMany(t, [], 2)).toBe(t); expect(tabsMoveMany(t, [0], 9)).toBe(t);
+  });
+});
+
+describe('groupes d’onglets', () => {
+  const defs = [{ id: 'g1', name: 'Factures', color: 'blue', shut: false }, { id: 'g2', name: '', color: 'red', shut: true }];
+  test('tabsGroupFix garde les groupes d’onglets voisins', () => {
+    const g = { defs, of: { [A]: 'g1', [B]: 'g1', [D]: 'g2' } };
+    expect(tabsGroupFix([A, B, C, D], 0, g)).toEqual(g);
+  });
+  test('un onglet séparé du début de son groupe en sort', () => {
+    expect(tabsGroupFix([A, C, B], 0, { defs, of: { [A]: 'g1', [B]: 'g1' } }).of).toEqual({ [A]: 'g1' });
+  });
+  test('un onglet épinglé, disparu ou d’un groupe inconnu n’est d’aucun groupe ; un groupe vide disparaît', () => {
+    const g = tabsGroupFix([A, B, C], 1, { defs, of: { [A]: 'g1', [B]: 'g1', [C]: 'zz', [D]: 'g2' } });
+    expect(g.of).toEqual({ [B]: 'g1' }); expect(g.defs.map((d: any) => d.id)).toEqual(['g1']);
+  });
+  test('tabsGroupAt : entre deux onglets du même groupe, on y entre', () => {
+    expect(tabsGroupAt([A, C, B], { [A]: 'g1', [B]: 'g1' }, 1, 1, '')).toBe('g1');
+    expect(tabsGroupAt([A, C, D, B], { [A]: 'g1', [B]: 'g1' }, 1, 2, '')).toBe('g1');
+  });
+  test('tabsGroupAt : au bord de son groupe on y reste, plus loin on en sort', () => {
+    expect(tabsGroupAt([A, B, C], { [A]: 'g1', [B]: 'g1', [C]: 'g1' }, 2, 2, 'g1')).toBe('g1');
+    expect(tabsGroupAt([A, D, C], { [A]: 'g1', [C]: 'g1' }, 2, 2, 'g1')).toBe('');
+    expect(tabsGroupAt([A, C], { [A]: 'g1' }, 1, 1, '')).toBe('');   // au bord d'un groupe qui n'est pas le sien : dehors
+    expect(tabsGroupAt([A, C, B], { [A]: 'g1', [B]: 'g2' }, 1, 1, '')).toBe('');
+  });
+  test('tabsGroupAt : un onglet ouvert contre celui d’où il vient entre dans son groupe', () => {
+    expect(tabsGroupAt([A, C, B], { [A]: 'g1' }, 1, 1, 'g1')).toBe('g1');
+  });
+  test('tabsGroupsRead : rien, ou n’importe quoi : aucun groupe', () => {
+    for (const raw of [null, undefined, '', '{pas du json', '42', '[]', { defs: 'x' }, { defs: [null, { id: 3 }, { id: 'A B' }] }]) expect(tabsGroupsRead(raw)).toEqual({ defs: [], of: {} });
+  });
+  test('tabsGroupsRead : ce qui est gardé est repris, le reste écarté', () => {
+    const raw = JSON.stringify({ defs: [{ id: 'g1', name: 'Factures', color: 'blue', shut: true }, { id: 'g1', name: 'double' }, { id: 'g2', name: 7, color: 'mauve' }], of: { [A]: 'g1', [B]: 'zz', 'http://example.com': 'g1', [C]: 'g2' } });
+    expect(tabsGroupsRead(raw)).toEqual({ defs: [{ id: 'g1', name: 'Factures', color: 'blue', shut: true }, { id: 'g2', name: '', color: 'grey', shut: false }], of: { [A]: 'g1', [C]: 'g2' } });
+  });
+});
