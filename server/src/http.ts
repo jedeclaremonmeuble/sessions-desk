@@ -1544,9 +1544,9 @@ export class Server {
           status = r.status; body = JSON.stringify(r.body);
           break;
         }
-        case '/api/automations/history': {               // passes gardées d'un automate, par pages (ou une seule : run)
+        case '/api/automations/history': {               // passes gardées d'un automate, par pages (ou une seule : run ; d'un genre : kind)
           const num = (k: string): number | null => { const v = Number(q.get(k)); return Number.isFinite(v) && v > 0 ? v : null; };
-          const r = this.automations.history(q.get('id') ?? '', num('n'), num('before'), q.get('run'));
+          const r = this.automations.history(q.get('id') ?? '', num('n'), num('before'), q.get('run'), q.get('kind'));
           status = r.status; body = JSON.stringify(r.body);
           break;
         }

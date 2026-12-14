@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { automationView, Automations, historyPage, HISTORY_MAX, HISTORY_PAGE, HistoryTail, nextPass, passAlerts, passOf, passView, runningPasses, weekDays, type Pass } from '../src/automations.ts';
+import { automationView, Automations, historyPage, HISTORY_MAX, HISTORY_PAGE, HistoryTail, nextPass, passAlerts, passKind, passOf, passView, runningPasses, weekDays, type Pass } from '../src/automations.ts';
 import { modulesView, parseAutomations, parseModules, type AutomationDef } from '../src/modules.ts';
 import type { Dashboard } from '../src/state.ts';
 
@@ -178,6 +178,21 @@ describe('vue d\'un automate', () => {
   });
 });
 
+describe('historique par genre de passe', () => {
+  const mk = (i: number, o: Record<string, unknown>) => passOf(JSON.parse(line(NOW - (20 - i) * H, { summary: 'p' + i, ...o })))!;
+  const list = [mk(0, { status: 'nothing', quiet: true }), mk(1, { status: 'ok' }), mk(2, { status: 'failed', level: 'error' }), mk(3, { status: 'conflict', level: 'warn' }), mk(4, { status: 'nothing', quiet: true }), mk(5, { status: 'rejected', level: 'error' }), mk(6, { status: 'dry-run' })];
+  test('compte de chaque genre parmi les passes gardées ; `kind` ne rend que ce genre, par pages', () => {
+    expect(list.map(passKind)).toEqual(['quiet', 'acted', 'error', 'warn', 'quiet', 'error', 'quiet']);
+    const all = historyPage(list, null, null);
+    expect(all.counts).toEqual({ quiet: 3, acted: 1, warn: 1, error: 2 }); expect(all.passes.length).toBe(7);
+    const err = historyPage(list, 1, null, null, 'error');
+    expect(err).toMatchObject({ total: 7, more: true, counts: { error: 2 } }); expect(err.passes.map((p) => p.summary)).toEqual(['p5']);
+    expect(historyPage(list, 1, err.passes[0]!.at, null, 'error')).toMatchObject({ more: false, passes: [{ summary: 'p2' }] });
+    expect(historyPage(list, null, null, null, 'quiet').passes.map((p) => p.summary)).toEqual(['p6', 'p4', 'p0']);
+    expect(historyPage(list, null, null, null, 'nimporte').passes.length).toBe(7);   // genre inconnu : pas de filtre
+  });
+});
+
 describe('historique par pages', () => {
   const passes = Array.from({ length: 150 }, (_, i) => passOf(JSON.parse(line(NOW - (150 - i) * H / 6, { summary: 'p' + i, quiet: i % 2 === 0, runDir: 'C:\\r\\runs\\r' + i })))!);
   test('de la plus récente à la plus ancienne, silencieuses comprises, sans chemin ; la suite par `before`', () => {
@@ -193,11 +208,11 @@ describe('historique par pages', () => {
     expect(historyPage(many, 5000, null).passes.length).toBe(HISTORY_MAX);
     expect(historyPage(many, -3, null).passes.length).toBe(HISTORY_PAGE);
     expect(historyPage(many, 2.9, null).passes.length).toBe(2);
-    expect(historyPage([], null, null)).toEqual({ total: 0, passes: [], more: false });
+    expect(historyPage([], null, null)).toEqual({ total: 0, counts: { quiet: 0, acted: 0, warn: 0, error: 0 }, passes: [], more: false });
   });
   test('une passe nommée : elle seule, ou aucune', () => {
     expect(historyPage(passes, null, null, 'r7').passes.map((p) => p.summary)).toEqual(['p7']);
-    expect(historyPage(passes, null, null, 'absente')).toEqual({ total: 150, passes: [], more: false });
+    expect(historyPage(passes, null, null, 'absente')).toEqual({ total: 150, counts: { quiet: 75, acted: 75, warn: 0, error: 0 }, passes: [], more: false });
   });
 });
 

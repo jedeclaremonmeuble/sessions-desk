@@ -14,6 +14,8 @@ function extract(name: string, sig: string): (...a: unknown[]) => any {
 const automationGroups = extract('automationGroups', 'autos, open, keep');
 const automationCard = extract('automationCard', 'a, now');
 const automationRow = extract('automationRow', 'a, now');
+const automationFiche = extract('automationFiche', 'a, now');
+const passHistoryChips = extract('passHistoryChips', 'counts, total, kind');
 const automationRows = new Function(`${/\nfunction automationRow\(a, now\) \{[\s\S]*?\n\}\n/.exec(js)![0]}${/\nfunction automationRows\(autos, now\) \{[\s\S]*?\n\}\n/.exec(js)![0]}; return automationRows;`)() as (...a: unknown[]) => any;
 const farAutomations = extract('farAutomations', 'machine, list, at, down');
 
@@ -101,6 +103,27 @@ describe('automationRow', () => {
     const rows = automationRows([auto({ id: 'a', last: pass({}) }), auto({ id: 'b', last: pass({ level: 'warn' }) }), auto({ id: 'c', last: pass({}) }), auto({ id: 'd', last: pass({ level: 'error' }) })], NOW);
     expect(rows.map((r: any) => [r.a.id, r.v.rank])).toEqual([['d', 0], ['b', 1], ['a', 2], ['c', 2]]);
     expect(automationRows(null, NOW)).toEqual([]);
+  });
+});
+
+describe('fiche d’un automate', () => {
+  test('chiffres clés : dernière passe, prochaine, passes, échecs et alertes, coût', () => {
+    const k = automationFiche(auto({ last: pass({ status: 'nothing' }), next: NOW + 20 * M, week: { count: 12, failures: 1, warnings: 3, costUsd: 4.5, costAvg: 0.75, lastFailure: null } }), NOW);
+    expect(k.map((x: any) => x[0])).toEqual([expect.stringMatching(/1 h 00/), expect.stringMatching(/20 min/), '12', '1 · 3', expect.stringMatching(/4[,.]5/)]);
+    expect(k[0][1]).toMatch(/rien à faire|nothing/); expect(k[4][1]).toMatch(/0[,.]75/);
+  });
+  test('en cours, en retard, sans passe', () => {
+    expect(automationFiche(auto({ running: { at: NOW - 3 * M }, last: pass({}), next: NOW + M }), NOW).map((x: any) => x[0])).toEqual(['3 min']);
+    const late = automationFiche(auto({ last: pass({}), late: true, next: NOW + M }), NOW);
+    expect(late).toHaveLength(2); expect(late[1][1]).toMatch(/60 min/);
+    expect(automationFiche(auto({}), NOW)).toEqual([]);
+  });
+  test('filtres de l’historique : un par genre avec son compte ; aucun sans comptes', () => {
+    const c = passHistoryChips({ quiet: 40, acted: 3, warn: 0, error: 2 }, 45, 'error');
+    expect(c.map((x: any) => [x.kind, x.on, x.none])).toEqual([[null, false, false], ['error', true, false], ['warn', false, true], ['acted', false, false], ['quiet', false, false]]);
+    expect(c[0].label).toMatch(/45$/); expect(c[1].label).toMatch(/2$/);
+    expect(passHistoryChips({ quiet: 1 }, 1, null)[0].on).toBe(true);
+    expect(passHistoryChips(null, 9, null)).toEqual([]);
   });
 });
 
