@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
-  appendValEvent, buildValEvent, clarifyNext, exportTarget, foldValidations, nameTicket, parseHd, runExports, ticketOverrides, validationNoteHtml, validationSummaries, injectionText, inboundPrompt, linkedWait, loadValEvents, mailInjectionText, normDecision, openQuestions, parseFlags, reminderQuestions, samePerson, sameQuestion, saveEvidence, saveWait,
+  appendValEvent, buildValEvent, clarifyNext, exportTarget, foldValidations, questionStates, runStateExports, nameTicket, parseHd, runExports, ticketOverrides, validationNoteHtml, validationSummaries, injectionText, inboundPrompt, linkedWait, loadValEvents, mailInjectionText, normDecision, openQuestions, parseFlags, reminderQuestions, samePerson, sameQuestion, saveEvidence, saveWait,
   setOwner, validationCommand, validationHint, validationsDir, waitFromHook, TOOL, type Evidence, type Reply, type ValDecision, type ValEvent, type Wait,
 } from '../src/teams-watcher.ts';
 
@@ -536,5 +536,92 @@ describe('un identifiant, plusieurs questions ; une question, plusieurs personne
       expect(nameTicket(dir, SID, 'Q1', 'TCK-333333', NOW + 3001, 't4', PAT, 'owner', { chat: A })).toBeNull();
       expect(loadValEvents(validationsDir(dir), SID).find((e) => e.evt === 't4')!.refs).toHaveLength(1);
     });
+  });
+});
+
+describe('état des questions poussé vers l’outil de tickets', () => {
+  const PAT = 'TCK-(\\d{6})', DAY = 86_400_000;
+  const cfg = { command: [], ticketPattern: PAT, stateCommand: ['tool', 'sync'] };
+  const ask = (evt: string, at: number, hd: string | null = 'TCK-111111', extra: Partial<ValEvent> = {}): ValEvent => ({ v: 1, evt, kind: 'expect', at, sessionId: SID, q: 'Q1', question: 'On sort le client ?', to: 'Camille Martin', chat: null, scope: { hd }, recordedBy: 'session', ...extra });
+  const yes = (evt: string, at: number, extra: Partial<ValEvent> = {}): ValEvent => ({ v: 1, evt, kind: 'answer', at, sessionId: SID, q: 'Q1', question: 'On sort le client ?', decision: 'valide-reserve', reserve: 'pas avant lundi', validator: 'Camille Martin', channel: 'teams', evidence: { chatId: '19:abc', messageId: R1.id, at }, quote: 'oui', scope: {}, recordedBy: 'session', ...extra });
+  let root = '', dir = '';
+  beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'ts-')); dir = join(root, 'teams-waits'); mkdirSync(dir, { recursive: true }); });
+  afterEach(() => { rmSync(root, { recursive: true, force: true }); });
+  const recorder = () => { const docs: { argv: string[]; doc: Record<string, unknown> }[] = []; return { docs, exec: (a: string[]) => { docs.push({ argv: a, doc: JSON.parse(readFileSync(a[3]!, 'utf8')) }); return { code: 0, out: 'POSTED\n' }; } }; };
+
+  test('clé : l’événement qui a ouvert la question, la même après une passation', () => {
+    const before = questionStates([ask('x1', NOW), yes('e1', NOW + 10)], [], NOW + 20);
+    const after = questionStates([ask('x1', NOW), yes('e1', NOW + 10)].map((e) => ({ ...e, sessionId: 'sess-2' })), [], NOW + 20);
+    expect(before).toHaveLength(1);
+    expect(before[0]).toMatchObject({ key: 'x1', hd: 'TCK-111111', doc: { state: 'tranchee', decision: 'valide-reserve', reserve: 'pas avant lundi', to: 'Camille Martin', askedAt: NOW, decidedAt: NOW + 10, sessionId: SID } });
+    expect(before[0]!.doc.messageUrl).toContain('teams.microsoft.com/l/message/19%3Aabc/' + R1.id);
+    expect(after[0]).toMatchObject({ key: 'x1', doc: { sessionId: 'sess-2' } });
+  });
+  test('déclarée : poussée « attendue » ; rejouée : rien ; tranchée : la même clé réécrite', () => {
+    appendValEvent(validationsDir(dir), ask('x1', NOW));
+    const r = recorder();
+    expect(runStateExports(dir, cfg, NOW + 1000, false, r.exec)).toMatchObject({ posted: 1, failed: 0 });
+    expect(r.docs[0]!.argv.slice(0, 3)).toEqual(['tool', 'sync', '111111']);
+    expect(r.docs[0]!.argv.slice(4)).toEqual(['--key', 'x1']);
+    expect(r.docs[0]!.doc).toMatchObject({ v: 1, key: 'x1', ticket: 'TCK-111111', state: 'attendue', decision: null, to: 'Camille Martin', tos: ['Camille Martin'] });
+    expect(runStateExports(dir, cfg, NOW + 2000, false, r.exec).posted).toBe(0);
+    expect(r.docs).toHaveLength(1);
+    expect(validationSummaries(validationsDir(dir), [], NOW + 2000)[SID]!.items[0]!.exported).toBe('ok');
+    appendValEvent(validationsDir(dir), yes('e1', NOW + 3000));
+    expect(runStateExports(dir, cfg, NOW + 4000, false, r.exec).posted).toBe(1);
+    expect(r.docs[1]!.doc).toMatchObject({ key: 'x1', ticket: 'TCK-111111', state: 'tranchee', decision: 'valide-reserve', validator: 'Camille Martin' });
+  });
+  test('retirée après avoir été poussée : l’outil l’apprend ; jamais poussée : rien', () => {
+    appendValEvent(validationsDir(dir), ask('x1', NOW));
+    const r = recorder();
+    runStateExports(dir, cfg, NOW + 1000, false, r.exec);
+    appendValEvent(validationsDir(dir), { v: 1, evt: 'w1', kind: 'withdraw', at: NOW + 2000, sessionId: SID, q: 'Q1', recordedBy: 'session' });
+    runStateExports(dir, cfg, NOW + 3000, false, r.exec);
+    expect(r.docs[1]!.doc).toMatchObject({ key: 'x1', state: 'retiree' });
+    const other = join(root, 'b', 'teams-waits'); mkdirSync(other, { recursive: true });
+    appendValEvent(validationsDir(other), ask('x1', NOW));
+    appendValEvent(validationsDir(other), { v: 1, evt: 'w1', kind: 'withdraw', at: NOW + 2000, sessionId: SID, q: 'Q1', recordedBy: 'session' });
+    const r2 = recorder();
+    expect(runStateExports(other, cfg, NOW + 3000, false, r2.exec).posted).toBe(0);
+    expect(r2.docs).toHaveLength(0);
+  });
+  test('ticket changé après coup : retirée de l’ancien, puis poussée sur le nouveau', () => {
+    appendValEvent(validationsDir(dir), ask('x1', NOW)); appendValEvent(validationsDir(dir), yes('e1', NOW + 10));
+    const r = recorder();
+    runStateExports(dir, cfg, NOW + 1000, false, r.exec);
+    appendValEvent(validationsDir(dir), { v: 1, evt: 't1', kind: 'ticket', at: NOW + 2000, sessionId: SID, q: 'Q1', scope: { hd: 'TCK-222222' }, refs: ['e1'], recordedBy: 'owner' });
+    expect(runStateExports(dir, cfg, NOW + 3000, false, r.exec)).toMatchObject({ posted: 1, failed: 0 });
+    expect(r.docs.slice(1).map((d) => [d.argv[2], d.doc.ticket, d.doc.state])).toEqual([['111111', 'TCK-111111', 'retiree'], ['222222', 'TCK-222222', 'tranchee']]);
+    expect(runStateExports(dir, cfg, NOW + 4000, false, r.exec).posted).toBe(0);
+  });
+  test('sans ticket : rien ne part ; une décision le dit à la page, une question attendue non', () => {
+    appendValEvent(validationsDir(dir), ask('x1', NOW, null));
+    const r = recorder();
+    expect(runStateExports(dir, cfg, NOW + 1000, false, r.exec)).toMatchObject({ posted: 0, skipped: 1 });
+    expect(validationSummaries(validationsDir(dir), [], NOW + 1000)[SID]!.items[0]!.exported).toBeUndefined();
+    appendValEvent(validationsDir(dir), yes('e1', NOW + 2000));
+    runStateExports(dir, cfg, NOW + 3000, false, r.exec);
+    expect(r.docs).toHaveLength(0);
+    expect(validationSummaries(validationsDir(dir), [], NOW + 3000)[SID]!.items[0]!.exported).toBe('skip:sans --hd');
+  });
+  test('allumé tard : ce qui est en cours part, une décision de plus de 7 jours non', () => {
+    appendValEvent(validationsDir(dir), ask('x1', NOW - 20 * DAY));
+    appendValEvent(validationsDir(dir), { ...ask('x2', NOW - 20 * DAY), q: 'Q2', question: 'Autre question ?' });
+    appendValEvent(validationsDir(dir), { ...yes('e2', NOW - 9 * DAY), q: 'Q2', question: 'Autre question ?' });
+    const r = recorder();
+    expect(runStateExports(dir, cfg, NOW, false, r.exec).posted).toBe(1);
+    expect(r.docs.map((d) => d.doc.key)).toEqual(['x1']);
+  });
+  test('échec : réessayé après 10 min, abandonné après 3 essais ; essai à blanc sans trace', () => {
+    appendValEvent(validationsDir(dir), ask('x1', NOW));
+    let n = 0; const exec = () => { n++; return { code: 1, out: 'boom\n[outil] refusé' }; };
+    expect(runStateExports(dir, cfg, NOW, true, exec)).toMatchObject({ posted: 0, failed: 0 });
+    expect(n).toBe(1);
+    expect(validationSummaries(validationsDir(dir), [], NOW)[SID]!.items[0]!.exported).toBeUndefined();
+    expect(runStateExports(dir, cfg, NOW, false, exec)).toMatchObject({ failed: 1, errors: ['état TCK-111111 : [outil] refusé'] });
+    runStateExports(dir, cfg, NOW + 60_000, false, exec); expect(n).toBe(2);
+    runStateExports(dir, cfg, NOW + 11 * 60_000, false, exec); runStateExports(dir, cfg, NOW + 22 * 60_000, false, exec); runStateExports(dir, cfg, NOW + 33 * 60_000, false, exec);
+    expect(n).toBe(4);
+    expect(validationSummaries(validationsDir(dir), [], NOW)[SID]!.items[0]!.exported).toBe('echec');
   });
 });
