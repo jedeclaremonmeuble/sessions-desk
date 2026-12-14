@@ -2272,8 +2272,9 @@ the time that passed between them. The request, what was developed and the run s
 [`peers`](#several-machines), the page of any of your machines shows them all: one group and one card per automation,
 its label followed by the name of its machine, with the pass history, the report, the files and the conversation of a
 pass read from that machine. Nothing to configure: a machine that has automations says so in its state. It is a
-reading only — "Run now", the other orders and "Open a session" stay on the page of the machine that runs the
-automation. When that machine stops answering, its cards turn grey and say how old the last reading is. An automation
+reading, with one exception: "Open a session on <machine>", on an action a pass proposes, opens the session on the
+machine that ran the pass, and that session joins your list like any session of that machine. "Run now" and the other
+orders stay on the page of the machine that runs the automation. When that machine stops answering, its cards turn grey and say how old the last reading is. An automation
 is shown under the machine that declares it: if you move a scheduled task to another machine, move its entry of
 `modules.automations` too, or the old machine keeps showing it as late.
 
@@ -2355,7 +2356,8 @@ requests, whatever a session can read and report on.
   shown in the detail of the pass (same limits as above). `proposals` (up to 10; a title of 120 characters, `why`
   and `gain` of 300, a prompt of 8 KB; one without a title or a prompt is dropped) are listed under "Proposed
   actions", each with an "Open a session" button: it opens an interactive session in the automation's `cwd` with
-  that prompt (`POST /api/automations/propose`, write allowed, never remotely). Nothing runs before that click.
+  that prompt (`POST /api/automations/propose`, write allowed). For an automation of another machine, the button
+  names that machine and the session opens there, through the relay. Nothing runs before that click.
   A block that is not a JSON object leaves the pass as it is and adds a section saying so.
 - You are notified of a failed pass, of every pass whose value is in `error`, and of a pass whose value is in `warn`
   when the previous one said something else. The signals line carries the latest value.

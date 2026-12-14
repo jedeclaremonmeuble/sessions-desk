@@ -137,7 +137,7 @@ export const PEER_LOCAL = new Set(['state', 'ping', 'push', 'peer', 'upload', 'a
  *  lecture de REMOTE_OK, une écriture hors de REMOTE_NEVER —, moins PEER_LOCAL et la configuration du poste. Pas de
  *  liste tenue ici route par route : le pair applique de toute façon ses propres refus (lecture seule, module éteint,
  *  route inconnue de sa version). `op` est un seul segment (peerRoute) : les routes à plusieurs segments (équipe,
- *  comptes, configuration) ne se relaient pas, hormis la liste fermée `PEER_DEEP` (peers.ts : les lectures des automates et le lanceur d'un autre
+ *  comptes, configuration) ne se relaient pas, hormis la liste fermée `PEER_DEEP` (peers.ts : les lectures des automates, la session d'un geste proposé et le lanceur d'un autre
  *  poste). PURE. */
 export function peerRelayed(method: string, op: string): boolean {
   const path = `/api/${op}`;
