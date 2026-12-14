@@ -445,7 +445,11 @@ longer explanations.
   click opens a session — the board, the search results, the links to a session in the other screens — and
   `Ctrl+Enter` does it in the `Ctrl+K` palette. Tabs are kept per browser window; when the last window of the page is
   closed, the next one opened in the same browser takes its tabs back, with their history (a window opened while
-  another one is still open starts with the pinned tabs only). "Tabs" in "Display" hides the bar.
+  another one is still open starts with the pinned tabs only). Tabs shrink to fit the bar, as in a browser: first
+  without their `×`, then down to their status dot (the name stays in the tooltip); the shown tab keeps its name. If
+  they still do not fit, the mouse wheel scrolls the bar. The `▾` button at the end of the bar (`Alt+Shift+A`)
+  searches the tabs: type a few letters of a name, a branch or a folder, `Enter` shows the tab, `Alt+W` or its `×`
+  closes it from the list, and the tabs closed recently are listed below, to reopen. "Tabs" in "Display" hides the bar.
 - **Display** — "Display" in the `⋯` menu of the sidebar sets the text size, the size of the small grey text, the theme (system, light,
   dark), the density and the shape of the list: "simple" (the default) keeps each session to three lines at most —
   its title, its status, then its signals as pictograms with their detail on hover, and the suggestion (a Teams reply that has arrived stays written in full) — while
@@ -2963,7 +2967,7 @@ transcript keeps what was known of it, until the read ends in the background (`l
 
 ## Keyboard shortcuts
 
-`Ctrl+K` go to a session, a pull request, a worktree or a screen by name · `Alt+1`…`Alt+8` go to the tab at that rank, `Alt+9` to the last one · `Alt+PageDown` / `Alt+PageUp` next / previous tab · `Alt+W` close the tab · `Alt+T` new tab · `Alt+Shift+T` reopen the closed tab · `Alt+Shift+W` close all tabs but the pinned ones · `Alt+←` / `Alt+→` previous / next screen of the tab · `/` search · `n` next session that needs you · `r` reply · `p` take the suggested prompt · `Shift+P` switch the selected session to plan mode, or leave it · `h` screen /
+`Ctrl+K` go to a session, a pull request, a worktree or a screen by name · `Alt+1`…`Alt+8` go to the tab at that rank, `Alt+9` to the last one · `Alt+PageDown` / `Alt+PageUp` next / previous tab · `Alt+W` close the tab · `Alt+T` new tab · `Alt+Shift+T` reopen the closed tab · `Alt+Shift+W` close all tabs but the pinned ones · `Alt+Shift+A` search the tabs · `Alt+←` / `Alt+→` previous / next screen of the tab · `/` search · `n` next session that needs you · `r` reply · `p` take the suggested prompt · `Shift+P` switch the selected session to plan mode, or leave it · `h` screen /
 conversation · `z` reading mode (header on one line, context column hidden) · `d` fork the selected session · `f` favourite · `x` close the session (or hide a closed one) ·
 `c` copy the command that resumes it · `s` seen, next (chaining on) · `b` back · `t` board · `g` mosaic · `u` queue (`j` / `k` move, `Enter` opens, `v` seen) · `l` launcher view · `y` deployments view · `q` quick prompt · `w` worktrees · `a` all sessions · `e` memories · `o` machines ·
 `v` review the diff of the selected session.
