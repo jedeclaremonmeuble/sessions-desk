@@ -441,7 +441,15 @@ longer explanations.
   page and the browser's Back / Forward (button, mouse, `Alt+←` / `Alt+→`) walk the screens the tab has shown, without
   leaving it, and do nothing when it has none; a right click or a long press on ← or → lists those screens, to jump
   straight to one; a reopened tab comes back with its history. Hovering a tab shows a preview under it: its full
-  name and, for a session, its state, folder, branch, pull request and last prompt. A pinned tab sits on the
+  name and, for a session, its state, folder, branch, pull request and last prompt. `Ctrl`+click on a tab adds it
+  to a selection (or takes it out), `Shift`+click selects up to it from the shown tab: the menu (close, pin, group),
+  `Alt+W` and dragging then apply to all of them; a plain click on a tab drops the selection. Tabs go into groups
+  (menu of a tab: "add to a new group", or to an existing one): a coloured label sits before the tabs of a group,
+  with a line of that colour under each. A click on the label collapses the group to its label and expands it
+  again, a right click opens its menu (name, colour, ungroup, close the group), dragging it moves the whole
+  group, dropping a tab on it adds the tab. A tab opened from a tab of a group joins it, a tab dragged between two
+  tabs of a group too, and a tab dragged away leaves it. Groups last as long as the tabs: they come back with them
+  when the window is reopened, and a reopened tab finds its group again. A pinned tab sits on the
   left, shorter and without `×`; it keeps its screen (opening something else from it takes another tab), "close the
   other tabs" and "close all tabs" leave it, and a new browser window starts with the pinned tabs. `Ctrl`+click and middle click open a background tab wherever a
   click opens a session — the board, the search results, the links to a session in the other screens — and
@@ -1088,7 +1096,7 @@ machine itself, never remotely.
 | `notion` | Tasks that come from Notion pages: the rows of the databases you name that are assigned to you and still to do, on a screen of their own (📄); a page handed over to a session, new or open, which shows on that session's line, header and sheet. Read with the token of an internal Notion integration; nothing is written to Notion. See [Tasks from Notion pages](#tasks-from-notion-pages) | `enabled` · `me` · `bases` (`id`, `label`, `person`, `people`, `status`, `todo`, `tag`, `tags`, `cwd`, `model`) · `everyMinutes` · `logo` |
 | `tickets` | The ticket a session is about, on its card, as a link to your ticket tool; its "current subject" when the prompts move on to another ticket. Nothing in sessions-desk knows a ticket tool: this module says how a reference looks, where a ticket lives and how to read one, and the launcher and the tagger go through it | `pattern`: a regular expression for a reference as you write it, whose first group is the ticket id (`"ABC-(\\d{4,10})"`) · `ref`: how a reference is written from its id (`"ABC-{id}"`; default: the literal start of `pattern`) · `url`: the address of a ticket (`"https://tickets.example.com/t/{id}"`) · `label`: the tool name shown in the page · `lookup`: a read-only command that prints one ticket as JSON (`["python", "C:/tools/tickets.py", "ticket", "{id}"]`; `{id}` is appended when absent), in the shape described under [Reading a ticket](#reading-a-ticket); protected · `done`: the status labels that mean a ticket is finished in your tool (`["Resolved", "Closed"]`, compared without case): a point a session left open while waiting for a ticket is announced when that ticket gets there; without it the status is shown and nothing is announced · `fromTools`: tools whose result names a ticket the session takes on, such as the one that creates a ticket (`[{ "tool": "mcp__tickets__create_ticket", "field": "reference" }]`): the session then carries that ticket like one cited in its first message. `field` is a key of the JSON object the tool returns as text, holding a reference or an id; a result without it (a dry run), an error or a call made by a subagent counts for nothing |
 | `quota` | An account usage banner: 5-hour window, week (all models) and week per model, with a projection to the weekly reset | `source`: `"usage-probe"` (built in, see below) · or `file`: a usage file written by a collector of your own |
-| `automations` | Your scheduled scripts (cleanups, reports…), and prompts the server plays itself at set times (`run`, see "An automation that is a prompt"): one group per script in the list, a card in the overview, the detail of a pass (summary, files, live conversation of its `claude -p` session, with a « ＋ » on each entry of a list it wrote that opens the new-session form prefilled with that entry), failure notifications and « run now » buttons | A list: `id`, `label`, `icon`, `history` (its JSONL history) · `runs` (folder of its passes) · `everyMinutes` · `cli` + `python` + `orders` (`id`, `label`, `args`, `confirm`; or, instead of `args`, `session`: `cwd` + `prompt`, which opens an interactive Claude session in that folder — one the new-session form offers — to follow a job live, such as a guided run of what the script leaves to a human) · `health` (what the script watches, see below) |
+| `automations` | Your scheduled scripts (cleanups, reports…), and prompts the server plays itself at set times (`run`, see "An automation that is a prompt"): one group per script in the list, a row in the overview (state, the last 7 days as a strip of one cell per day, last and next pass, its orders in a ▶ menu; the automations to look at come first, a click unfolds the figures), the detail of a pass (summary, files, live conversation of its `claude -p` session, with a « ＋ » on each entry of a list it wrote that opens the new-session form prefilled with that entry), failure notifications and « run now » buttons | A list: `id`, `label`, `icon`, `history` (its JSONL history) · `runs` (folder of its passes) · `everyMinutes` · `cli` + `python` + `orders` (`id`, `label`, `args`, `confirm`; or, instead of `args`, `session`: `cwd` + `prompt`, which opens an interactive Claude session in that folder — one the new-session form offers — to follow a job live, such as a guided run of what the script leaves to a human) · `health` (what the script watches, see below) |
 | `deployments` | A deployment view (🚀) of one application: what each component runs in production, the commits of the main branch not deployed yet, the latest arrivals; a « in production » / « awaiting deployment » tag on the sessions whose pull request is merged, a "Deployment" section in the session's sheet (pull request not merged yet, awaiting deployment and by which components, rolling out, in production and since when), and a notification when it reaches production (for the open session that carries the pull request, otherwise for the last closed one that did: the click opens it in the page) | `file`: the JSON reading a collector of yours keeps up to date (format below) |
 | `gestures` | On a session's card, the engaging gestures it made in the last 24 hours (merge, deploy, send a message…) that you did not ask for, and those a tool of yours refused — see [Gestures journal](#gestures-journal) | `file`: the journal a tool of yours writes, one JSON line per gesture |
 | `team` | Hand a subject over to a colleague who runs Sessions Desk on their own machine, and receive theirs in an inbox — see [Team handover](#team-handover) | `members`: `[{ "name", "login", "machine" }]`, 30 at most; `receive` (default `true`) |
@@ -1977,6 +1985,13 @@ the Ctrl+K palette) that opens a box instead:
 
 Nothing is sent without that last click.
 
+**A voice call instead.** Once the recipient is named, **📞 Call** (Ctrl+Shift+Enter in the recipient field) starts a
+Teams voice call to them, with nothing to draft: the page opens a `msteams:/l/call/0/0?users=…` link, which the Teams
+app of the device you are on picks up and asks you to confirm — the server takes no part, and no Graph right is
+needed. The link names the person by their sign-in address: a typed address, someone from the organization's
+directory (below), or a 1:1 chat whose other member the directory knows. Without the directory, a 1:1 chat cannot be
+called from the box: type the address instead.
+
 **No session is opened, and none is kept.** Each draft is one `claude -p` call with no tool and no MCP server, on a
 small model: it lasts a few seconds, then nothing runs and nothing stays in memory. A resident session would hold a
 process for good and would mix one message with the next; a new interactive session per message would load a
@@ -2269,12 +2284,12 @@ one stands out), then a single timeline, newest first: its runs, what you answer
 the time that passed between them. The request, what was developed and the run shown (files, conversation) follow.
 
 **The automations of your other machines.** Each machine declares and runs its own automations. With
-[`peers`](#several-machines), the page of any of your machines shows them all: one group and one card per automation,
+[`peers`](#several-machines), the page of any of your machines shows them all: one group and one row per automation,
 its label followed by the name of its machine, with the pass history, the report, the files and the conversation of a
 pass read from that machine. Nothing to configure: a machine that has automations says so in its state. It is a
 reading, with one exception: "Open a session on <machine>", on an action a pass proposes, opens the session on the
 machine that ran the pass, and that session joins your list like any session of that machine. "Run now" and the other
-orders stay on the page of the machine that runs the automation. When that machine stops answering, its cards turn grey and say how old the last reading is. An automation
+orders stay on the page of the machine that runs the automation. When that machine stops answering, its rows turn grey and say how old the last reading is. An automation
 is shown under the machine that declares it: if you move a scheduled task to another machine, move its entry of
 `modules.automations` too, or the old machine keeps showing it as late.
 

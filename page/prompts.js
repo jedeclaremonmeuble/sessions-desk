@@ -5,6 +5,8 @@
 // quelqu'un de l'annuaire de l'organisation quand le poste qui lit Teams le lit (réglage « directory » du module teams),
 // ou à une adresse de connexion tapée en entier (le chat 1:1 est ouvert à l'envoi). L'envoi passe par le poste qui lit
 // Teams (teamsApi). Une recette « texte » se copie. Rien n'est gardé d'une demande à l'autre, rien ne part sans le clic.
+// « 📞 Appeler » lance un appel vocal Teams au même destinataire, sans rien rédiger : un lien msteams: que l'application
+// Teams de l'appareil ouvre (elle demande de confirmer l'appel) ; le serveur n'y est pour rien.
 const promptsOff = () => !(data && data.modules && data.modules.prompts);
 let promptsOpen = false;
 
@@ -54,6 +56,28 @@ function promptTarget(typed, people) {
   return near.length === 1 ? pick(near[0]) : near.length ? { ambiguous: near.length } : null;
 }
 
+// promptCallLink est PURE (testée par server/test/prompts-page.test.ts) : le lien qui ouvre un appel vocal Teams vers le
+// destinataire résolu par promptTarget, ou '' s'il n'est pas joignable ainsi. Quelqu'un de l'annuaire : son adresse de
+// connexion (à défaut son id Entra) ; une adresse tapée : elle-même ; un chat 1:1 connu : la personne de l'annuaire de
+// même nom, sinon celle des deux ids du chat (19:<id>_<id>@unq.gbl.spaces) que l'annuaire connaît — l'autre est soi.
+function promptCallLink(target, users) {
+  const key = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim();
+  const t = target && typeof target === 'object' ? target : null; if (!t || t.ambiguous) return '';
+  const list = (Array.isArray(users) ? users : []).filter(u => u && typeof u.id === 'string' && u.id);
+  const who = u => (typeof u.upn === 'string' && u.upn ? u.upn : '8:orgid:' + u.id);
+  let user = '';
+  if (t.chatId) {
+    const byName = list.filter(u => key(u.name) === key(t.label));
+    const m = /^19:([0-9a-f-]{36})_([0-9a-f-]{36})@unq\.gbl\.spaces$/i.exec(String(t.chatId));
+    const byId = m ? list.filter(u => [m[1], m[2]].some(x => x.toLowerCase() === u.id.toLowerCase())) : [];
+    const one = byId.length === 1 ? byId[0] : byName.length === 1 ? byName[0] : null;
+    if (one) user = who(one);
+  } else if (typeof t.to === 'string' && t.to) {
+    user = t.upn !== undefined ? (t.upn || '8:orgid:' + t.to) : t.to;
+  }
+  return user ? 'msteams:/l/call/0/0?users=' + encodeURIComponent(user) : '';
+}
+
 // promptToHint est PURE (testée par server/test/prompts-page.test.ts) : ce que la boîte dit du destinataire tapé.
 // `dir` : le nombre de personnes lues dans l'annuaire de l'organisation (0 : annuaire non lu).
 function promptToHint(typed, target, fr, dir) {
@@ -92,8 +116,8 @@ async function openPrompts() {
       inBox.append(input, bar);
       const out = el('textarea', 'promptout'); out.rows = 6; out.maxLength = 8000; out.hidden = true; out.setAttribute('aria-label', T('Texte rédigé, à relire', 'Drafted text, to review'));
       const err = el('div', 'hint prompterr');
-      const no = el('button', '', T('Fermer', 'Close')), draftB = el('button', '', ''), sendB = el('button', 'primary', '');
-      no.type = draftB.type = sendB.type = 'button';
+      const no = el('button', '', T('Fermer', 'Close')), callB = el('button', 'promptcall', ''), draftB = el('button', '', ''), sendB = el('button', 'primary', '');
+      no.type = callB.type = draftB.type = sendB.type = 'button';
       const target = () => promptTarget(to.value, people);
       const toTeams = () => cur.output === 'teams' && teamsOn;
       const paint = () => {
@@ -110,6 +134,18 @@ async function openPrompts() {
         sendB.textContent = busy === 'send' ? T('Envoi…', 'Sending…') : toTeams() ? T('Envoyer' + (ready ? ' à ' + t.label : ' dans Teams'), 'Send' + (ready ? ' to ' + t.label : ' in Teams')) : T('Copier', 'Copy');
         sendB.disabled = !!busy || !out.value.trim() || (toTeams() && !ready);
         sendB.title = toTeams() ? T('Poste ce texte dans le chat 1:1, en ton nom  ( Ctrl+Entrée dans le texte )', 'Posts this text in the 1:1 chat, in your name  ( Ctrl+Enter in the text )') : '';
+        const link = toTeams() ? promptCallLink(t, users) : '';
+        callB.hidden = !toTeams();
+        callB.textContent = '📞 ' + (link ? T('Appeler ' + t.label, 'Call ' + t.label) : T('Appeler', 'Call'));
+        callB.disabled = !!busy || !link;
+        callB.title = link ? T('Ouvre un appel vocal Teams vers cette personne, dans l’application Teams de cet appareil  ( Ctrl+Maj+Entrée )', 'Opens a Teams voice call to this person, in the Teams app of this device  ( Ctrl+Shift+Enter )')
+          : t && !t.ambiguous ? T('Adresse de cette personne inconnue (absente de l’annuaire lu) : tape son adresse de connexion pour l’appeler', 'This person’s address is unknown (not in the directory read): type their sign-in address to call them')
+          : T('Choisis d’abord à qui', 'Choose who first');
+      };
+      const call = () => {
+        const t = target(), link = toTeams() ? promptCallLink(t, users) : ''; if (!link || busy) return;
+        const a = el('a'); a.href = link; a.rel = 'noopener'; a.hidden = true; d.append(a); a.click(); a.remove();
+        say(T('appel Teams ouvert vers ', 'Teams call opened to ') + t.label); end(true);
       };
       const draft = async () => {
         const text = input.value.trim(); if (!text || busy) return;
@@ -143,9 +179,12 @@ async function openPrompts() {
       to.oninput = paint; input.oninput = paint; out.oninput = paint;
       const ctrlEnter = fn => e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void fn(); } };
       input.onkeydown = ctrlEnter(draft); out.onkeydown = ctrlEnter(send);
-      to.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); input.focus(); } };
-      no.onclick = () => end(null); draftB.onclick = () => void draft(); sendB.onclick = () => void send();
-      const btns = el('div', 'askbtns'); btns.append(no, draftB, sendB);
+      to.onkeydown = e => {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && e.shiftKey) { e.preventDefault(); call(); return; }
+        if (e.key === 'Enter') { e.preventDefault(); input.focus(); }
+      };
+      no.onclick = () => end(null); callB.onclick = call; draftB.onclick = () => void draft(); sendB.onclick = () => void send();
+      const btns = el('div', 'askbtns'); btns.append(no, callB, draftB, sendB);
       d.append(tabs, toBox, inBox, out, err, btns);
       paint();
       setTimeout(() => (cur.output === 'teams' ? to : input).focus(), 0);

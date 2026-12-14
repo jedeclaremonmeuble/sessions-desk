@@ -13,6 +13,8 @@ function extract(name: string, sig: string): (...a: unknown[]) => any {
 }
 const automationGroups = extract('automationGroups', 'autos, open, keep');
 const automationCard = extract('automationCard', 'a, now');
+const automationRow = extract('automationRow', 'a, now');
+const automationRows = new Function(`${/\nfunction automationRow\(a, now\) \{[\s\S]*?\n\}\n/.exec(js)![0]}${/\nfunction automationRows\(autos, now\) \{[\s\S]*?\n\}\n/.exec(js)![0]}; return automationRows;`)() as (...a: unknown[]) => any;
 const farAutomations = extract('farAutomations', 'machine, list, at, down');
 
 const NOW = Date.UTC(2026, 10, 20, 14, 0); const M = 60000;
@@ -65,6 +67,40 @@ describe('automates d’un autre poste', () => {
     expect(c.title).toBe('🧹 Ménage · fixe');
     expect(c.lines[0]).toEqual(['poste', '« fixe » ne répond pas — relevé d’il y a 20 min']);
     expect(automationCard(farAutomations('fixe', [auto({ last: pass({}) })], NOW, false)[0], NOW).look).toBe('done');
+  });
+});
+
+describe('automationRow', () => {
+  const week = (o: Record<string, unknown>) => ({ count: 9, failures: 0, warnings: 0, costUsd: null, costAvg: null, lastFailure: null, ...o });
+  test('ligne calme : couleur de la dernière passe, heures, frise', () => {
+    const quiet = automationRow(auto({ last: pass({ status: 'nothing', quiet: true, summary: 'rien à faire' }), next: NOW + 5 * M,
+      days: [{ at: NOW - 24 * 60 * M, level: 'none', count: 0, pass: null }, { at: NOW - 14 * 60 * M, level: 'acted', count: 3, pass: pass({ run: 'j' }) }] }), NOW);
+    expect(quiet).toMatchObject({ look: 'idle', rank: 2, alert: null, title: '🧹 Ménage', summary: 'rien à faire', health: null });
+    expect(quiet.when).toMatch(/1 h 00.*→.*5 min/);
+    expect(quiet.days.map((d: any) => [d.look, !!d.pass])).toEqual([['none', false], ['done', true]]);
+    expect(quiet.days[1].title).toMatch(/3 passes/);
+    expect(automationRow(auto({ last: pass({}) }), NOW)).toMatchObject({ look: 'done', rank: 2, days: [] });   // poste dont le serveur ne donne pas la frise
+    expect(automationRow(auto({}), NOW)).toMatchObject({ look: 'idle', rank: 2, when: '' });
+  });
+  test('à regarder : un échec des 7 jours passe devant une alerte ; la passe en cours garde son rang', () => {
+    const failed = automationRow(auto({ last: pass({}), week: week({ failures: 2, lastFailure: pass({ at: NOW - 3 * 1440 * M }) }) }), NOW);
+    expect(failed).toMatchObject({ look: 'waiting', rank: 0 }); expect(failed.alert).toMatch(/2 .*7 .*3 /);
+    expect(automationRow(auto({ last: pass({ level: 'error', status: 'failed' }) }), NOW)).toMatchObject({ look: 'waiting', rank: 0 });
+    expect(automationRow(auto({ last: pass({ level: 'warn' }) }), NOW)).toMatchObject({ look: 'ask', rank: 1 });
+    expect(automationRow(auto({ last: pass({}), late: true, next: NOW + M }), NOW)).toMatchObject({ look: 'ask', rank: 1 });
+    expect(automationRow(auto({ last: pass({}), week: week({ warnings: 40 }) }), NOW)).toMatchObject({ look: 'done', rank: 2, alert: null });   // des alertes passées ne suffisent pas
+    const watch = automationRow(auto({ last: pass({}), health: { level: 'warn', label: 'tendu' } }), NOW);
+    expect(watch).toMatchObject({ look: 'ask', rank: 1, health: { label: 'tendu', look: 'ask' } }); expect(watch.alert).toMatch(/tendu/);
+    expect(automationRow(auto({ last: pass({}), health: { level: 'error', label: 'rouge' } }), NOW)).toMatchObject({ look: 'waiting', rank: 0 });
+    const run = automationRow(auto({ running: { at: NOW - 2 * M }, last: pass({ level: 'error' }) }), NOW);
+    expect(run).toMatchObject({ look: 'busy', rank: 0 }); expect(run.when).toMatch(/2 min/);
+    const down = automationRow(farAutomations('fixe', [auto({ last: pass({ level: 'error' }) })], NOW - 9 * M, true)[0], NOW);
+    expect(down).toMatchObject({ look: 'idle', rank: 2 }); expect(down.alert).toMatch(/9 min/);
+  });
+  test('ordre des lignes : ce qui est à regarder d’abord, puis l’ordre de la configuration', () => {
+    const rows = automationRows([auto({ id: 'a', last: pass({}) }), auto({ id: 'b', last: pass({ level: 'warn' }) }), auto({ id: 'c', last: pass({}) }), auto({ id: 'd', last: pass({ level: 'error' }) })], NOW);
+    expect(rows.map((r: any) => [r.a.id, r.v.rank])).toEqual([['d', 0], ['b', 1], ['a', 2], ['c', 2]]);
+    expect(automationRows(null, NOW)).toEqual([]);
   });
 });
 

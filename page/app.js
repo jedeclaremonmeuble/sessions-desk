@@ -152,7 +152,7 @@ function renderDisplayPanel() {
     ['list', T('Liste', 'List'), T('Épurée : trois lignes par session au plus — le titre, l’état, puis les signaux en pictogrammes (leur détail au survol) et la proposition. Détaillée : les tags et une ligne par signal.', 'Simple: three lines per session at most — the title, the status, then the signals as pictograms (their detail on hover) and the suggestion. Detailed: the tags and one line per signal.'), v => ({ simple:T('épurée', 'simple'), full:T('détaillée', 'detailed') })[v]],
     ['sound', T('Son', 'Sound'), T('Un signal quand une session attend une réponse (deux notes qui descendent) ou finit un long tour (deux notes qui montent), aux mêmes moments que la notification. Le navigateur ne joue rien tant que tu n’as pas cliqué dans la page depuis son ouverture.', 'A signal when a session waits for an answer (two falling notes) or ends a long turn (two rising notes), at the same moments as the notification. The browser plays nothing until you have clicked in the page since it was opened.'), v => ({ off:T('coupé', 'off'), on:T('activé', 'on') })[v]],
     ['dictation', T('Dictée', 'Dictation'), T('Un bouton 🎤 à côté de « Joindre » : tu parles, le texte s’écrit dans le message (rien n’est envoyé sans toi). La transcription est celle du navigateur : sous Chrome, Edge et Safari, ta voix part chez l’éditeur du navigateur pour être transcrite. Coupée par défaut.', 'A 🎤 button next to "Attach": you speak, the text is written into the message (nothing is sent without you). The transcription is the browser’s: under Chrome, Edge and Safari, your voice goes to the browser’s vendor to be transcribed. Off by default.'), v => ({ off:T('coupée', 'off'), on:T('activée', 'on') })[v]],
-    ['tabs', T('Onglets', 'Tabs'), T('Une barre d’onglets au-dessus du détail, comme dans un navigateur : chaque onglet garde son écran (une session, le tableau, une recherche…). Ctrl+clic ou clic molette sur une session de la liste l’ouvre dans un nouvel onglet ; « + » en ouvre un sur la vue d’ensemble ; clic molette ou × le ferme ; glisser le déplace ; clic droit : son menu (épingler, fermer les autres, tout fermer). Chaque onglet a son historique : ← → y restent. Ctrl+clic et clic molette valent partout où un clic ouvre une session. Fenêtre fermée puis rouverte : les onglets reviennent. Écran large seulement.', 'A tab bar above the details, as in a browser: each tab keeps its screen (a session, the board, a search…). Ctrl+click or middle click on a session of the list opens it in a new tab; "+" opens one on the overview; middle click or × closes it; drag moves it; right click: its menu (pin, close the others, close all). Each tab has its own history: ← → stay in it. Ctrl+click and middle click work wherever a click opens a session. Window closed then opened again: the tabs come back. Wide screens only.'), v => ({ off:T('masqués', 'hidden'), on:T('affichés', 'shown') })[v]] ];
+    ['tabs', T('Onglets', 'Tabs'), T('Une barre d’onglets au-dessus du détail, comme dans un navigateur : chaque onglet garde son écran (une session, le tableau, une recherche…). Ctrl+clic ou clic molette sur une session de la liste l’ouvre dans un nouvel onglet ; « + » en ouvre un sur la vue d’ensemble ; clic molette ou × le ferme ; glisser le déplace ; clic droit : son menu (épingler, grouper, fermer les autres, tout fermer). Ctrl+clic ou Maj+clic sur des onglets en sélectionne plusieurs ; des onglets se rangent en groupes, à nommer, colorer et replier. Chaque onglet a son historique : ← → y restent. Ctrl+clic et clic molette valent partout où un clic ouvre une session. Fenêtre fermée puis rouverte : les onglets reviennent. Écran large seulement.', 'A tab bar above the details, as in a browser: each tab keeps its screen (a session, the board, a search…). Ctrl+click or middle click on a session of the list opens it in a new tab; "+" opens one on the overview; middle click or × closes it; drag moves it; right click: its menu (pin, group, close the others, close all). Ctrl+click or Shift+click on tabs selects several; tabs go into groups, to name, colour and collapse. Each tab has its own history: ← → stay in it. Ctrl+click and middle click work wherever a click opens a session. Window closed then opened again: the tabs come back. Wide screens only.'), v => ({ off:T('masqués', 'hidden'), on:T('affichés', 'shown') })[v]] ];
   const head = el('div', 'dh', T('Affichage', 'Display')); head.append(el('span', null, T('ce navigateur seulement', 'this browser only')));
   box.replaceChildren(head);
   for (const [k, label, help, fmt] of rows) {
@@ -8606,7 +8606,12 @@ for (const [id, way] of [['navback', -1], ['railback', -1], ['navfwd', 1], ['rai
 // Ce qui ouvre une session ailleurs que dans la liste porte data-opens : Ctrl+clic et clic molette y valent aussi.
 // La recherche d'onglets (▾ au bout de la barre, Alt+Maj+A) est la palette, limitée aux onglets ouverts et à ceux
 // fermés récemment (palTabs). Les onglets rétrécissent jusqu'à leur seule pastille avant que la barre ne défile.
-// tabsAlone et tabsSeek sont PURES elles aussi.
+// Plusieurs onglets se sélectionnent (Ctrl+clic : un de plus ou de moins, Maj+clic : jusqu'à lui ; tabSel, en
+// mémoire) : le menu, Alt+W et le glisser valent alors pour tous. Des onglets voisins forment un groupe (tabGroups,
+// par fenêtre) : une étiquette de couleur devant eux, qui le replie d'un clic, le déplace en la glissant et porte son
+// menu (nom, couleur, dégrouper, fermer). Un onglet ouvert depuis un onglet du groupe y entre ; glissé hors de lui,
+// il en sort. L'onglet affiché n'est jamais dans un groupe replié.
+// tabsAlone, tabsSeek, tabsCloseMany, tabsMoveMany, tabsGroupFix, tabsGroupAt et tabsGroupsRead sont PURES elles aussi.
 // tabsRead, tabsStart, tabsFollow, tabsClose, tabsKeep, tabsShutAll, tabsPin, tabsReopen, tabsMove, tabsStep, tabsPrune,
 // tabsInPlace, tabsHistPush, tabsHistGo, tabsHistList, tabsHistRead et tabFresh sont PURES (testées par server/test/tabs-page.test.ts) ;
 // un état est { list: [adresse…], active: rang, pins: nombre d'épinglés }, jamais vide.
@@ -8721,6 +8726,63 @@ function tabsPrune(t, gone) {
 function tabsAlone(alive, me, now) {
   return !Object.entries(alive && typeof alive === 'object' ? alive : {}).some(([id, at]) => id !== me && typeof at === 'number' && Math.abs(now - at) < 90000);
 }
+// ── Sélection de plusieurs onglets et groupes d'onglets ──
+// Fermer les onglets des rangs idxs : l'actif fermé laisse la place au plus proche de ceux qui restent, à droite
+// d'abord ; plus aucun onglet : la vue d'ensemble.
+function tabsCloseMany(t, idxs) {
+  const n = t.list.length, pins = t.pins || 0, out = new Set((Array.isArray(idxs) ? idxs : []).filter(i => Number.isInteger(i) && i >= 0 && i < n));
+  if (!out.size) return t;
+  if (out.size === n) return n === 1 && t.list[0] === '' && !pins ? t : { list: [''], active: 0, pins: 0 };
+  let a = t.active;
+  if (out.has(a)) { let r = a; while (r < n && out.has(r)) r++; if (r >= n) { r = a; while (out.has(r)) r--; } a = r; }
+  const kept = k => t.list.slice(0, k).filter((_, i) => !out.has(i)).length;
+  return { list: t.list.filter((_, i) => !out.has(i)), active: kept(a), pins: kept(pins) };
+}
+// Déplacer d'un bloc les onglets des rangs idxs (dans leur ordre) à la place de l'onglet to : après lui si l'un d'eux
+// vient de sa gauche, avant sinon ; to est l'un d'eux : ils se rassemblent là où il est. Les épinglés ne bougent
+// pas, et le bloc reste après eux. L'onglet actif reste le même onglet.
+function tabsMoveMany(t, idxs, to) {
+  const n = t.list.length, pins = t.pins || 0, set = new Set((Array.isArray(idxs) ? idxs : []).filter(i => Number.isInteger(i) && i >= pins && i < n));
+  if (!set.size || !Number.isInteger(to) || to < 0 || to >= n) return t;
+  to = Math.max(to, pins);
+  const block = t.list.filter((_, i) => set.has(i)), rest = t.list.filter((_, i) => !set.has(i));
+  let at = t.list.slice(0, to).filter((_, i) => !set.has(i)).length;
+  if (!set.has(to) && [...set].some(i => i < to)) at++;
+  const list = rest.slice(0, at).concat(block, rest.slice(at));
+  if (list.every((u, i) => u === t.list[i])) return t;
+  return { list, active: list.indexOf(t.list[t.active]), pins };
+}
+// Les groupes : g = { defs: [{ id, name, color, shut }], of: { adresse: id du groupe } }. Un groupe est une suite
+// d'onglets voisins, hors des épinglés : ce qui n'est plus dans la barre, épinglé ou séparé du début de son groupe en
+// sort ; un groupe sans onglet disparaît.
+function tabsGroupFix(list, pins, g) {
+  const ids = new Set(g.defs.map(d => d.id)), seen = new Set(), of = {};
+  let prev = '';
+  list.forEach((u, i) => {
+    const id = i >= pins && ids.has(g.of[u]) ? g.of[u] : '';
+    if (id && (id === prev || !seen.has(id))) { of[u] = id; seen.add(id); prev = id; } else prev = '';
+  });
+  return { defs: g.defs.filter(d => seen.has(d.id)), of };
+}
+// Le groupe des onglets posés du rang a au rang b (un onglet : a = b) : celui de leurs deux voisins s'ils ont le
+// même ; sinon le leur (mine) si un voisin en est encore ; sinon aucun ('').
+function tabsGroupAt(list, of, a, b, mine) {
+  const l = a > 0 ? of[list[a - 1]] || '' : '', r = b < list.length - 1 ? of[list[b + 1]] || '' : '';
+  if (l && l === r) return l;
+  return mine && (l === mine || r === mine) ? mine : '';
+}
+// Les groupes gardés par la fenêtre, ce qui n'en est pas écarté.
+function tabsGroupsRead(raw) {
+  let o = raw;
+  if (typeof raw === 'string') { try { o = JSON.parse(raw); } catch { o = null; } }
+  const defs = [], ids = new Set(), of = {};
+  for (const d of o && Array.isArray(o.defs) ? o.defs : []) {
+    if (!d || typeof d.id !== 'string' || !/^[a-z0-9]{1,12}$/.test(d.id) || ids.has(d.id) || defs.length >= 30) continue;
+    ids.add(d.id); defs.push({ id: d.id, name: typeof d.name === 'string' ? d.name.slice(0, 40) : '', color: /^(grey|blue|red|yellow|green|pink|purple|cyan)$/.test(d.color) ? d.color : 'grey', shut: d.shut === true });
+  }
+  for (const [u, id] of Object.entries(o && o.of && typeof o.of === 'object' ? o.of : {})) if ((u === '' || u[0] === '?') && u.length < 600 && ids.has(id)) of[u] = id;
+  return { defs, of };
+}
 // ── Historique propre à chaque onglet : h = { b: [adresses d'avant], f: [adresses d'après] } ──
 // L'onglet actif a-t-il changé d'adresse SUR PLACE entre les états a et b (même barre, même rang) ?
 // La recherche d'onglets : les onglets de la barre dans leur ordre, puis les fermés qui peuvent revenir (ok), du plus
@@ -8788,13 +8850,18 @@ const TABS_LAST_KEY = 'sd.tabs.last', TABS_ALIVE_KEY = 'sd.tabs.alive';
 const tabsBoot = (() => {
   try {
     const raw = sessionStorage.getItem(TABS_KEY); if (raw != null) return { raw };
-    if (!FILE_WIN && tabsAlone(JSON.parse(localStorage.getItem(TABS_ALIVE_KEY) || '{}'), WIN_ID, Date.now())) { const last = JSON.parse(localStorage.getItem(TABS_LAST_KEY) || 'null'); if (last && last.t) return { raw: last.t, h: last.h, back: true }; }
+    if (!FILE_WIN && tabsAlone(JSON.parse(localStorage.getItem(TABS_ALIVE_KEY) || '{}'), WIN_ID, Date.now())) { const last = JSON.parse(localStorage.getItem(TABS_LAST_KEY) || 'null'); if (last && last.t) return { raw: last.t, h: last.h, g: last.g, back: true }; }
     return { raw: tabsStart(JSON.parse(localStorage.getItem(TABS_PINS_KEY) || '[]')) };
   } catch { return { raw: null }; }
 })();
 let tabs = tabsRead(tabsBoot.raw);
 let tabsPinned = JSON.stringify(tabs.list.slice(0, tabs.pins));
 const tabHist = new Map((() => { try { return tabsHistRead(tabsBoot.back ? tabsBoot.h : sessionStorage.getItem(TABS_HIST_KEY)); } catch { return []; } })());   // adresse d'un onglet → son historique
+const TABS_GROUPS_KEY = 'sd.tabs.groups', TAB_COLORS = ['blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan', 'grey'];
+let tabGroups = (() => { try { return tabsGroupFix(tabs.list, tabs.pins, tabsGroupsRead(tabsBoot.back ? tabsBoot.g : sessionStorage.getItem(TABS_GROUPS_KEY))); } catch { return { defs: [], of: {} }; } })();
+let tabGroupsNext = null;     // les groupes que pose le prochain tabsSet (déplacement, groupement), au lieu de ceux qu'il déduit
+const tabSel = new Set();     // les onglets sélectionnés en plus de l'onglet affiché (adresses)
+let tabSelFor = null;         // l'onglet affiché quand la sélection a été faite : passer à un autre l'efface
 if (tabsBoot.back && !location.search && tabs.list[tabs.active]) pendingRoute = routeParse(tabs.list[tabs.active]);   // fenêtre reprise, ouverte sans adresse : l'écran de son onglet actif
 // Signe de vie de cette fenêtre (gone : elle se ferme), et les onglets qu'une fenêtre neuve reprendra : ceux de la
 // dernière fenêtre à avoir bougé ou à s'être fermée. Une fenêtre restée sur la seule vue d'ensemble n'écrit rien.
@@ -8811,7 +8878,7 @@ function tabsBeat(gone) {
 function tabsLastStore(t) {
   if (FILE_WIN) return;
   try {
-    if (t.list.length > 1 || t.list[0] !== '') { tabsLastMine = true; localStorage.setItem(TABS_LAST_KEY, JSON.stringify({ t, h: [...tabHist] })); }
+    if (t.list.length > 1 || t.list[0] !== '') { tabsLastMine = true; localStorage.setItem(TABS_LAST_KEY, JSON.stringify({ t, h: [...tabHist], g: tabGroups })); }
     else if (tabsLastMine) { tabsLastMine = false; localStorage.removeItem(TABS_LAST_KEY); }
   } catch {}
 }
@@ -8832,7 +8899,7 @@ function tabHistGo(way, steps) {   // steps : autant de pas d'un coup (menu d'hi
   applyRoute(routeParse(g.url));
   return true;
 }
-let tabStay = false, tabsSig = null, tabDrag = -1;
+let tabStay = false, tabsSig = null, tabDrag = -1, tabDragGroup = '';   // tabDragGroup : c'est un groupe entier qu'on glisse (tabDrag : son premier onglet)
 const tabLive = new Set();   // sessions des onglets vues ouvertes dans cette page : leur fermeture ferme l'onglet
 const tabsOn = () => display.tabs === 'on' && !FILE_WIN;
 const tabState = new Map();   // adresse d'un onglet quitté → { main, conv, top, pinned }
@@ -8875,10 +8942,99 @@ function tabsSet(t) {
   tabHistMove = null;
   for (const u of [...tabHist.keys()]) if (!t.list.includes(u)) tabHist.delete(u);
   tabHistStore();
+  { const next = tabGroupsNext, of = { ...(next ? next.of : tabGroups.of) }; tabGroupsNext = null;
+    if (!next && tabsInPlace(tabs, t)) { const g = of[was]; delete of[was]; if (g) of[now] = g; }   // l'onglet a changé d'écran : il reste dans son groupe
+    else if (!next && t.list.length === tabs.list.length + 1) {   // un onglet de plus : il entre dans le groupe de celui d'où on l'ouvre, s'il s'ouvre contre lui
+      const at = t.list.findIndex((u, i) => u !== tabs.list[i]);
+      if (at >= 0 && !of[t.list[at]]) { const g = tabsGroupAt(t.list, of, at, at, of[was] || ''); if (g) of[t.list[at]] = g; }
+    }
+    tabGroupsSync(t, of, next && next.defs); }
   const pinned = JSON.stringify(t.list.slice(0, t.pins));
   if (pinned !== tabsPinned) { tabsPinned = pinned; try { localStorage.setItem(TABS_PINS_KEY, pinned); } catch {} }
   tabs = t; try { sessionStorage.setItem(TABS_KEY, JSON.stringify(t)); } catch {}
   tabsLastStore(t);
+}
+// Les groupes de la barre t : remis d'aplomb (tabsGroupFix), et celui de l'onglet affiché déplié.
+function tabGroupsSync(t, of, defs) {
+  let g = tabsGroupFix(t.list, t.pins || 0, { defs: defs || tabGroups.defs, of });
+  const a = g.of[t.list[t.active]];
+  if (a && g.defs.some(d => d.id === a && d.shut)) g = { defs: g.defs.map(d => d.id === a ? { ...d, shut: false } : d), of: g.of };
+  tabGroups = g; try { sessionStorage.setItem(TABS_GROUPS_KEY, JSON.stringify(g)); } catch {}
+}
+// Passe à la barre t avec les groupes of (et defs) : un déplacement ou un groupement, qui dit lui-même qui est où.
+function tabGroupsPut(t, of, defs) {
+  if (t === tabs) tabGroupsSync(tabs, of, defs); else { tabGroupsNext = { of, defs }; tabsSet(t); }
+  renderTabs();
+}
+const tabGroupDef = id => tabGroups.defs.find(d => d.id === id) || null;
+const tabGroupIdxs = id => tabs.list.map((u, i) => tabGroups.of[u] === id ? i : -1).filter(i => i >= 0);
+const tabGroupName = d => d.name ? T('« ' + d.name + ' »', '"' + d.name + '"') : T('sans nom', 'with no name');
+// Les onglets sélectionnés, l'affiché compris, dans l'ordre de la barre ; aucun s'il n'y a pas de sélection.
+function tabSelUrls() {
+  const a = tabs.list[tabs.active];
+  return tabSel.size && tabSelFor === a ? tabs.list.filter(u => u === a || tabSel.has(u)) : [];
+}
+// Les onglets urls entrent dans le groupe id, rangés après son dernier onglet (groupe neuf : là où est le premier).
+function tabGroupAdd(urls, id, defs) {
+  urls = urls.filter(u => tabs.list.indexOf(u) >= tabs.pins); if (!urls.length) return;
+  const of = { ...tabGroups.of }; for (const u of urls) delete of[u];
+  const m = tabs.list.map((u, i) => of[u] === id ? i : -1).filter(i => i >= 0), last = m.length ? m[m.length - 1] : -1;
+  const idxs = urls.map(u => tabs.list.indexOf(u)).sort((a, b) => a - b);
+  for (const u of urls) of[u] = id;
+  tabGroupsPut(tabsMoveMany(tabs, idxs, last < 0 ? idxs[0] : idxs.some(i => i < last) ? last : last + 1), of, defs);
+}
+function tabGroupNew(urls) {
+  urls = urls.filter(u => tabs.list.indexOf(u) >= tabs.pins); if (!urls.length) return;
+  const id = Math.random().toString(36).slice(2, 10) || 'g', color = TAB_COLORS.find(c => !tabGroups.defs.some(d => d.color === c)) || TAB_COLORS[tabGroups.defs.length % TAB_COLORS.length];
+  tabGroupAdd(urls, id, tabGroups.defs.concat({ id, name: '', color, shut: false }));
+  const chip = [...document.querySelectorAll('#tabs .tgrp')].find(c => c.dataset.g === id);
+  if (chip) { const r = chip.getBoundingClientRect(); tabGroupMenu(id, r.left, r.bottom + 4); }   // à nommer tout de suite
+}
+// Les onglets urls quittent leur groupe : ils se rangent juste après lui.
+function tabGroupLeave(urls) {
+  const of = { ...tabGroups.of }; let t = tabs;
+  for (const id of new Set(urls.map(u => of[u]).filter(Boolean))) {
+    const out = urls.filter(u => of[u] === id), m = t.list.map((u, i) => of[u] === id ? i : -1).filter(i => i >= 0);
+    t = tabsMoveMany(t, out.map(u => t.list.indexOf(u)), m[m.length - 1]);
+    for (const u of out) delete of[u];
+  }
+  tabGroupsPut(t, of);
+}
+function tabGroupEdit(id, patch) { tabGroupsPut(tabs, tabGroups.of, tabGroups.defs.map(d => d.id === id ? { ...d, ...patch } : d)); }
+// Replier ou déplier un groupe. L'onglet affiché en est : on passe d'abord au plus proche onglet visible.
+function tabGroupFold(id) {
+  const d = tabGroupDef(id); if (!d) return;
+  if (!d.shut && tabGroups.of[tabs.list[tabs.active]] === id) {
+    const free = i => { const g = tabGroups.of[tabs.list[i]]; return g !== id && !(g && (tabGroupDef(g) || {}).shut); };
+    let j = -1;
+    for (let i = tabs.active + 1; i < tabs.list.length && j < 0; i++) if (free(i)) j = i;
+    for (let i = tabs.active - 1; i >= 0 && j < 0; i--) if (free(i)) j = i;
+    if (j < 0) { say(T('aucun autre onglet à afficher : le groupe reste déplié', 'no other tab to show: the group stays open')); return; }
+    tabGo(j);
+  }
+  tabGroupEdit(id, { shut: !d.shut });
+}
+// Épingler (on) ou désépingler plusieurs onglets, dans leur ordre.
+function tabPinMany(urls, on) {
+  let t = tabs;
+  for (const u of on ? urls : urls.slice().reverse()) { const j = t.list.indexOf(u); if (j >= 0 && (j < t.pins) !== on) t = tabsPin(t, j); }
+  tabsSet(t); renderTabs();
+}
+// Un onglet (ou la sélection dont il est), ou un groupe entier, est lâché sur l'onglet de rang i.
+function tabDropOn(i) {
+  const from = tabDrag, gid = tabDragGroup; tabDrag = -1; tabDragGroup = '';
+  const of = { ...tabGroups.of };
+  if (gid) {   // un groupe ne se pose pas au milieu d'un autre : avant ou après lui
+    const idxs = tabGroupIdxs(gid), h = of[tabs.list[i]];
+    if (h && h !== gid) { const m = tabGroupIdxs(h); i = idxs[0] < i ? m[m.length - 1] : m[0]; }
+    tabGroupsPut(tabsMoveMany(tabs, idxs, i), of); return;
+  }
+  const sel = tabSelUrls(), many = from >= tabs.pins && sel.includes(tabs.list[from]);
+  const urls = many ? sel.filter(u => tabs.list.indexOf(u) >= tabs.pins) : [tabs.list[from]];
+  const t = many ? tabsMoveMany(tabs, urls.map(u => tabs.list.indexOf(u)), i) : tabsMove(tabs, from, i);
+  const a = t.list.indexOf(urls[0]), b = t.list.indexOf(urls[urls.length - 1]);
+  for (const u of urls) { const g = tabsGroupAt(t.list, of, a, b, of[u] || ''); if (g) of[u] = g; else delete of[u]; }
+  tabGroupsPut(t, of);
 }
 // La conversation gardée par l'onglet qu'on vient de rouvrir sur la session key, ou null. Rendue une seule fois.
 function tabConvBack(key, id) {
@@ -8897,7 +9053,7 @@ function tabsShutSet(a) { tabsShut = a.slice(-25); try { sessionStorage.setItem(
 // Passe à l'état t : note les onglets qui se ferment, puis affiche l'écran de l'onglet actif s'il a changé.
 function tabsApply(t) {
   if (t === tabs) return;
-  const cur = tabs.list[tabs.active], shut = tabs.list.map((u, at) => ({ u, at, h: tabHist.get(u) })).filter(x => x.u && !t.list.includes(x.u));
+  const cur = tabs.list[tabs.active], shut = tabs.list.map((u, at) => ({ u, at, h: tabHist.get(u), g: tabGroupDef(tabGroups.of[u]) })).filter(x => x.u && !t.list.includes(x.u));
   if (shut.length) tabsShutSet(tabsShut.filter(x => !shut.some(y => y.u === x.u)).concat(shut.reverse()));   // le plus à gauche se rouvre en premier
   tabHistDrop = true; try { tabsSet(t); } finally { tabHistDrop = false; }
   if (t.list[t.active] !== cur) applyRoute(routeParse(t.list[t.active]), true); else renderTabs();
@@ -8913,6 +9069,8 @@ function tabReopen(only) {   // only : cet onglet-là (recherche d'onglets), pas
     if (tabs.list.length >= TABS_MAX) { say(T('trop d’onglets ouverts : ferme-en un d’abord', 'too many tabs open: close one first')); return; }
     tabsShutSet(rest);
     const h = tabsHistRead([[x.u, x.h]])[0]; if (h) { tabHist.set(x.u, h[1]); tabHistStore(); }   // l'onglet revient avec son historique (posé avant : tabsSet ne garde que ceux de la barre à venir… dont lui)
+    const d = tabsGroupsRead({ defs: [x.g] }).defs[0];   // il revient dans son groupe, s'il s'y rouvre contre lui (ou s'il n'en reste rien)
+    if (d) tabGroupsNext = { of: { ...tabGroups.of, [x.u]: d.id }, defs: tabGroupDef(d.id) ? tabGroups.defs : tabGroups.defs.concat({ ...d, shut: false }) };
     tabsApply(tabsReopen(tabs, x.u, x.at)); return;
   }
   tabsShutSet(rest); say(T('aucun onglet fermé à rouvrir', 'no closed tab to reopen'));
@@ -8930,15 +9088,57 @@ function tabMenu(url, x, y) {
     b.onclick = () => { tabMenuClose(); if (at() >= 0) run(at()); };
     m.append(b);
   };
-  item(i < tabs.pins ? T('Désépingler', 'Unpin') : T('Épingler', 'Pin'), '', false, j => { tabsSet(tabsPin(tabs, j)); renderTabs(); });
+  const sel = tabSelUrls(), many = sel.length > 1 && sel.includes(url), urls = many ? sel : [url], N = urls.length;
+  if (!many && tabSel.size) { tabSel.clear(); renderTabs(); }   // clic droit hors de la sélection : elle tombe
+  const live = () => urls.filter(u => tabs.list.includes(u)), idxs = () => live().map(u => tabs.list.indexOf(u));
+  const loose = urls.filter(u => tabs.list.indexOf(u) >= tabs.pins), pinned = N - loose.length;
+  if (many) item(pinned === N ? T('Désépingler les ' + N + ' onglets', 'Unpin the ' + N + ' tabs') : T('Épingler les ' + N + ' onglets', 'Pin the ' + N + ' tabs'), '', false, () => { tabSel.clear(); tabPinMany(live(), pinned !== N); });
+  else item(i < tabs.pins ? T('Désépingler', 'Unpin') : T('Épingler', 'Pin'), '', false, j => { tabsSet(tabsPin(tabs, j)); renderTabs(); });
   m.append(el('hr'));
-  item(T('Fermer', 'Close'), 'Alt+W', false, j => tabClose(j));
-  item(T('Fermer les autres onglets', 'Close the other tabs'), '', tabsKeep(tabs, i, i) === tabs, j => tabsApply(tabsKeep(tabs, j, j)));
+  item(many ? T('Ajouter les ' + N + ' onglets à un nouveau groupe', 'Add the ' + N + ' tabs to a new group') : T('Ajouter l’onglet à un nouveau groupe', 'Add the tab to a new group'), '', !loose.length, () => { tabSel.clear(); tabGroupNew(live()); });
+  for (const d of tabGroups.defs.slice(0, 8)) {
+    if (!loose.length || loose.every(u => tabGroups.of[u] === d.id)) continue;
+    item(T('Ajouter au groupe ', 'Add to the group ') + tabGroupName(d), '', false, () => { tabSel.clear(); if (tabGroupDef(d.id)) tabGroupAdd(live(), d.id); });
+    m.lastChild.prepend(el('span', 'gdot g-' + d.color)); m.lastChild.classList.add('gitem');
+  }
+  if (urls.some(u => tabGroups.of[u])) item(T('Retirer du groupe', 'Remove from the group'), '', false, () => { tabSel.clear(); tabGroupLeave(live()); });
+  m.append(el('hr'));
+  if (many) {
+    item(T('Fermer les ' + N + ' onglets', 'Close the ' + N + ' tabs'), 'Alt+W', false, () => { tabSel.clear(); tabsApply(tabsCloseMany(tabs, idxs())); });
+    item(T('Fermer les autres onglets', 'Close the other tabs'), '', tabs.list.every((u, j) => j < tabs.pins || urls.includes(u)), () => { const keep = new Set(live()); tabsApply(tabsCloseMany(tabs, tabs.list.map((u, j) => j >= tabs.pins && !keep.has(u) ? j : -1).filter(j => j >= 0))); });
+  } else {
+    item(T('Fermer', 'Close'), 'Alt+W', false, j => tabClose(j));
+    item(T('Fermer les autres onglets', 'Close the other tabs'), '', tabsKeep(tabs, i, i) === tabs, j => tabsApply(tabsKeep(tabs, j, j)));
+  }
   item(T('Fermer les onglets à droite', 'Close the tabs to the right'), '', tabsKeep(tabs, 0, i) === tabs, j => tabsApply(tabsKeep(tabs, 0, j)));
   item(T('Fermer tous les onglets', 'Close all tabs'), T('Alt+Maj+W', 'Alt+Shift+W'), tabsShutAll(tabs) === tabs, () => tabsApply(tabsShutAll(tabs)));
   m.append(el('hr'));
   item(T('Rouvrir l’onglet fermé', 'Reopen the closed tab'), T('Alt+Maj+T', 'Alt+Shift+T'), !tabsShut.length, () => tabReopen());
   tabMenuShow(m, x, y);
+}
+// Le menu d'un groupe (clic droit sur son étiquette, ou à sa création) : son nom, sa couleur, et ce qu'on en fait.
+function tabGroupMenu(id, x, y) {
+  tabMenuClose(); tabTipHide();
+  const d = tabGroupDef(id); if (!d) return;
+  const m = el('div', 'tabmenu grpmenu'); m.id = 'tabmenu'; m.setAttribute('role', 'menu');
+  const inp = el('input'); inp.type = 'text'; inp.maxLength = 40; inp.value = d.name; inp.autocomplete = 'off'; inp.spellcheck = false;
+  inp.placeholder = T('Nom du groupe', 'Name of the group'); inp.setAttribute('aria-label', inp.placeholder);
+  inp.oninput = () => { if (tabGroupDef(id)) tabGroupEdit(id, { name: inp.value.trim().slice(0, 40) }); };
+  inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); tabMenuClose(); } };
+  const sw = el('div', 'gcolors'), NAMES = { grey: T('gris', 'grey'), blue: T('bleu', 'blue'), red: T('rouge', 'red'), yellow: T('jaune', 'yellow'), green: T('vert', 'green'), pink: T('rose', 'pink'), purple: T('violet', 'purple'), cyan: T('cyan', 'cyan') };
+  for (const c of TAB_COLORS) {
+    const b = el('button', 'g-' + c + (c === d.color ? ' on' : '')); b.type = 'button'; b.title = NAMES[c]; b.setAttribute('aria-label', T('Couleur : ', 'Colour: ') + NAMES[c]);
+    b.onclick = () => { if (!tabGroupDef(id)) return; tabGroupEdit(id, { color: c }); for (const o of sw.children) o.classList.toggle('on', o === b); };
+    sw.append(b);
+  }
+  m.append(inp, sw, el('hr'));
+  const item = (text, run) => { const b = el('button', null, text); b.type = 'button'; b.setAttribute('role', 'menuitem'); b.onclick = () => { tabMenuClose(); if (tabGroupDef(id)) run(); }; m.append(b); };
+  const n = tabGroupIdxs(id).length;
+  item(d.shut ? T('Développer le groupe', 'Expand the group') : T('Réduire le groupe', 'Collapse the group'), () => tabGroupFold(id));
+  item(T('Dégrouper', 'Ungroup'), () => { const of = { ...tabGroups.of }; for (const u of Object.keys(of)) if (of[u] === id) delete of[u]; tabGroupsPut(tabs, of); });
+  item(T('Fermer le groupe (' + plural(n, 'onglet', 'onglets') + ')', 'Close the group (' + plural(n, 'tab', 'tabs') + ')'), () => tabsApply(tabsCloseMany(tabs, tabGroupIdxs(id))));
+  tabMenuShow(m, x, y);
+  inp.focus(); inp.select();
 }
 function tabMenuShow(m, x, y) {
   document.body.append(m);
@@ -8992,7 +9192,8 @@ function tabTipShow(b, url) {
       line('tl', short(it.cwd), it.git && it.git.branch, it.pr ? 'PR #' + it.pr : '');
       if (it.lastPrompt) line('tl tq', deskBrief(it.lastPrompt));
     }
-    line('tl', i < tabs.pins && T('épinglé', 'pinned'), v.fresh && T('du nouveau, pas encore lu', 'something new, not read yet'));
+    const gd = tabGroupDef(tabGroups.of[url]);
+    line('tl', gd && T('groupe ', 'group ') + tabGroupName(gd), i < tabs.pins && T('épinglé', 'pinned'), v.fresh && T('du nouveau, pas encore lu', 'something new, not read yet'));
     document.body.append(c);
     const r = b.getBoundingClientRect(), w = c.getBoundingClientRect().width;
     c.style.left = Math.max(4, Math.min(r.left, innerWidth - w - 4)) + 'px'; c.style.top = (r.bottom + 6) + 'px';
@@ -9066,15 +9267,34 @@ function renderTabs() {
     if (i === tabs.active || !tabSeen.has(k)) tabSeen.set(k, it.state + ':' + it.since);
   });
   const views = tabs.list.map(u => tabView(u, all));
-  const sig = JSON.stringify([tabs.active, tabs.pins, views, LANG]);
+  if (tabSel.size && tabSelFor !== tabs.list[tabs.active]) tabSel.clear();
+  for (const u of [...tabSel]) if (!tabs.list.includes(u)) tabSel.delete(u);
+  const sig = JSON.stringify([tabs.active, tabs.pins, views, LANG, tabGroups, [...tabSel]]);
   navButtons();   // ← → suivent l'historique de l'onglet affiché
   if (sig === tabsSig) return;
   tabsSig = sig;
   tabTipHide();
   bar.replaceChildren();
+  let curEl = null;
   views.forEach((v, i) => {
-    const pin = i < tabs.pins;
-    const b = el('div', 'tab' + (i === tabs.active ? ' on' : '') + (v.state ? ' ' + v.state : '') + (v.fresh ? ' fresh' : '') + (pin ? ' pin' : '') + (pin && i === tabs.pins - 1 ? ' pinend' : ''));
+    const pin = i < tabs.pins, gid = tabGroups.of[tabs.list[i]] || '', gd = gid ? tabGroupDef(gid) : null;
+    if (gd && tabGroups.of[tabs.list[i - 1]] !== gid) {   // l'étiquette du groupe, devant son premier onglet
+      const n = tabGroupIdxs(gid).length, c = el('button', 'tgrp g-' + gd.color + (gd.shut ? ' shut' : ''), gd.name + (gd.shut ? (gd.name ? ' · ' : '') + n : '')); c.type = 'button'; c.dataset.g = gid;
+      c.title = T('Groupe ' + tabGroupName(gd) + ', ' + plural(n, 'onglet', 'onglets') + ' — clic : le ' + (gd.shut ? 'déplier' : 'replier') + ' ; clic droit : son menu ; glisser : le déplacer ; lâcher un onglet dessus : l’y ajouter', 'Group ' + tabGroupName(gd) + ', ' + plural(n, 'tab', 'tabs') + ' — click: ' + (gd.shut ? 'expand' : 'collapse') + ' it; right click: its menu; drag: move it; drop a tab on it: add it');
+      c.setAttribute('aria-label', T('Groupe ', 'Group ') + tabGroupName(gd)); c.setAttribute('aria-expanded', String(!gd.shut));
+      c.onclick = () => tabGroupFold(gid);
+      c.oncontextmenu = e => { e.preventDefault(); const r = c.getBoundingClientRect(); tabGroupMenu(gid, e.clientX || r.left, e.clientY || r.bottom); };
+      c.draggable = true;
+      c.ondragstart = e => { tabTipHide(); tabDrag = i; tabDragGroup = gid; e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', tabGroupName(gd)); } catch {} };
+      c.ondragover = e => { if (tabDrag >= 0 && !tabDragGroup) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } };
+      c.ondrop = e => { if (tabDrag < 0 || tabDragGroup) return; e.preventDefault(); e.stopPropagation(); const u = tabs.list[tabDrag], sel = tabSelUrls(); tabDrag = -1; tabSel.clear(); tabGroupAdd(sel.includes(u) ? sel : [u], gid); };
+      c.ondragend = () => { tabDrag = -1; tabDragGroup = ''; renderTabs(); };
+      bar.append(c);
+    }
+    if (gd && gd.shut) return;   // groupe replié : son étiquette seule
+    const picked = tabSel.size && (i === tabs.active || tabSel.has(tabs.list[i]));
+    const b = el('div', 'tab' + (i === tabs.active ? ' on' : '') + (v.state ? ' ' + v.state : '') + (v.fresh ? ' fresh' : '') + (pin ? ' pin' : '') + (pin && i === tabs.pins - 1 ? ' pinend' : '') + (picked ? ' sel' : '') + (gd ? ' ingrp g-' + gd.color + (tabGroups.of[tabs.list[i + 1]] !== gid ? ' gend' : '') : ''));
+    if (i === tabs.active) curEl = b;
     b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(i === tabs.active)); b.tabIndex = 0; const u = tabs.list[i]; b.onmouseenter = () => tabTipShow(b, u); b.onmouseleave = tabTipHide; b.setAttribute('aria-label', v.text + (pin ? T(' — épinglé', ' — pinned') : '') + (v.fresh ? T(' — du nouveau, pas encore lu', ' — something new, not read yet') : ''));
     if (pin) b.append(el('span', 'tpin', '📌'));
     if (v.state) b.append(el('span', 'dot'));
@@ -9082,16 +9302,25 @@ function renderTabs() {
     const x = el('button', 'tx', '×'); x.type = 'button'; x.title = T('Fermer l’onglet  ( clic molette, Alt+W )', 'Close the tab  ( middle click, Alt+W )'); x.setAttribute('aria-label', T('Fermer l’onglet', 'Close the tab'));
     x.onclick = e => { e.stopPropagation(); tabClose(i); };
     if (!pin) b.append(x);   // un onglet épinglé ne se ferme pas d'un clic à côté : son menu, le clic molette ou Alt+W
-    b.onclick = () => tabGo(i);
+    b.onclick = e => {
+      if (e.ctrlKey || e.metaKey) { if (i !== tabs.active) { if (!tabSel.delete(u)) tabSel.add(u); tabSelFor = tabs.list[tabs.active]; renderTabs(); } return; }   // un onglet de plus, ou de moins, dans la sélection
+      if (e.shiftKey) {   // de l'onglet affiché jusqu'à celui-ci
+        tabSel.clear(); tabSelFor = tabs.list[tabs.active];
+        for (let j = Math.min(i, tabs.active); j <= Math.max(i, tabs.active); j++) { const g = tabGroupDef(tabGroups.of[tabs.list[j]]); if (j !== tabs.active && !(g && g.shut)) tabSel.add(tabs.list[j]); }
+        renderTabs(); return;
+      }
+      if (tabSel.size) { tabSel.clear(); renderTabs(); }
+      tabGo(i);
+    };
     b.onkeydown = e => { if (e.target === b && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); tabGo(i); } };
     b.onmousedown = e => { tabTipHide(); tabTipMute = true; if (e.button === 1) e.preventDefault(); };
     b.onauxclick = e => { if (e.button === 1) { e.preventDefault(); tabClose(i); } };
     b.oncontextmenu = e => { e.preventDefault(); const r = b.getBoundingClientRect(); tabMenu(tabs.list[i], e.clientX || r.left, e.clientY || r.bottom); };
     b.draggable = true;
-    b.ondragstart = e => { tabTipHide(); tabDrag = i; e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', v.text); } catch {} };
+    b.ondragstart = e => { tabTipHide(); tabDrag = i; tabDragGroup = ''; e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', v.text); } catch {} };
     b.ondragover = e => { if (tabDrag >= 0 && tabDrag !== i) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } };
-    b.ondrop = e => { if (tabDrag < 0) return; e.preventDefault(); e.stopPropagation(); const from = tabDrag; tabDrag = -1; tabsSet(tabsMove(tabs, from, i)); renderTabs(); };
-    b.ondragend = () => { tabDrag = -1; renderTabs(); };
+    b.ondrop = e => { if (tabDrag < 0) return; e.preventDefault(); e.stopPropagation(); tabDropOn(i); };
+    b.ondragend = () => { tabDrag = -1; tabDragGroup = ''; renderTabs(); };
     bar.append(b);
   });
   const plus = el('button', 'tnew', '+'); plus.type = 'button'; plus.title = T('Nouvel onglet, sur la vue d’ensemble  ( Alt+T ) — ou Ctrl+clic sur une session de la liste', 'New tab, on the overview  ( Alt+T ) — or Ctrl+click a session of the list'); plus.setAttribute('aria-label', T('Nouvel onglet', 'New tab'));
@@ -9100,7 +9329,7 @@ function renderTabs() {
   const find = el('button', 'tfind', '▾'); find.type = 'button'; find.title = T('Chercher dans les onglets  ( Alt+Maj+A )', 'Search the tabs  ( Alt+Shift+A )'); find.setAttribute('aria-label', T('Chercher dans les onglets', 'Search the tabs'));
   find.onclick = () => openPalette('tabs');
   bar.append(find);
-  const cur = bar.children[tabs.active]; if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (curEl && curEl.scrollIntoView) curEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
 function select(key, scroll) {
@@ -13031,7 +13260,7 @@ function notifPanel() {
 function keysHelp() {
   const keys = el('div', 'keys');
   for (const [k, d] of [['/', T('rechercher (titre, prompt, numéro de PR, dossier, identifiant) — le début d’un filtre (« ta », « do », « et »…) propose les filtres tag:, domaine:, etat:…, puis leurs valeurs ; Tab complète', 'search (title, prompt, PR number, folder, id) — the start of a filter ("ta", "do", "st"…) suggests the filters tag:, domaine:, state:…, then their values; Tab completes')], ['↑ ↓', T('parcourir les sessions — menu ouvert dans le terminal (pavé de touches affiché) : les flèches, Entrée, Espace et ⌫ vont au menu', 'move through the sessions — menu open in the terminal (key pad shown): the arrows, Enter, Space and ⌫ go to the menu')], [T('Entrée', 'Enter'), T('afficher l\'onglet de la session (ou rouvrir une session fermée)', 'show the session tab (or reopen a closed session)')],
-                        ['Alt+1…9', T('onglets : aller à l’onglet de ce rang (Alt+9 : le dernier) — Alt+Page suiv. / Page préc. : l’onglet voisin, Alt+W : fermer l’onglet, Alt+T : nouvel onglet, Alt+Maj+T : rouvrir l’onglet fermé, Alt+Maj+W : fermer tous les onglets (sauf les épinglés), Alt+Maj+A : chercher dans les onglets, Alt+← / → : l’écran précédent / suivant de l’onglet (clic droit ou clic long sur ← → : son historique) ; clic droit sur un onglet : son menu (épingler, fermer les autres…)', 'tabs: go to the tab at that rank (Alt+9: the last one) — Alt+PageDown / PageUp: the neighbouring tab, Alt+W: close the tab, Alt+T: new tab, Alt+Shift+T: reopen the closed tab, Alt+Shift+W: close all tabs (but the pinned ones), Alt+Shift+A: search the tabs, Alt+← / →: the previous / next screen of the tab (right click or long press on ← →: its history); right click on a tab: its menu (pin, close the others…)')],
+                        ['Alt+1…9', T('onglets : aller à l’onglet de ce rang (Alt+9 : le dernier) — Alt+Page suiv. / Page préc. : l’onglet voisin, Alt+W : fermer l’onglet, Alt+T : nouvel onglet, Alt+Maj+T : rouvrir l’onglet fermé, Alt+Maj+W : fermer tous les onglets (sauf les épinglés), Alt+Maj+A : chercher dans les onglets, Alt+← / → : l’écran précédent / suivant de l’onglet (clic droit ou clic long sur ← → : son historique) ; clic droit sur un onglet : son menu (épingler, grouper, fermer les autres…) ; Ctrl+clic ou Maj+clic sur un onglet : en sélectionner plusieurs (le menu, Alt+W et le glisser valent pour tous) ; clic sur l’étiquette d’un groupe : le replier, clic droit : son menu', 'tabs: go to the tab at that rank (Alt+9: the last one) — Alt+PageDown / PageUp: the neighbouring tab, Alt+W: close the tab, Alt+T: new tab, Alt+Shift+T: reopen the closed tab, Alt+Shift+W: close all tabs (but the pinned ones), Alt+Shift+A: search the tabs, Alt+← / →: the previous / next screen of the tab (right click or long press on ← →: its history); right click on a tab: its menu (pin, group, close the others…); Ctrl+click or Shift+click on a tab: select several (the menu, Alt+W and dragging apply to all); click on a group label: collapse it, right click: its menu')],
                         ['n', T('aller à la prochaine session à traiter et afficher son onglet', 'go to the next session to handle and show its tab')], ['r', T('répondre à la session sélectionnée (Entrée envoie)', 'reply to the selected session (Enter sends)')], ['/', T('zone de réponse : menu des commandes de la session — ↑ ↓ choisir, Tab ou Entrée compléter, Échap fermer', 'reply box: the session’s command menu — ↑ ↓ choose, Tab or Enter complete, Esc close')], ['p', T('reprendre la proposition de prompt de Claude Code dans la zone de réponse (Entrée l’envoie) — aussi Tab dans la zone vide', 'take the Claude Code prompt suggestion into the reply box (Enter sends it) — also Tab in the empty box')], [T('Maj+P', 'Shift+P'), T('passer la session sélectionnée en mode plan (/plan) ; déjà en mode plan : en sortir, vers le mode d’avant (session inactive) — dans la zone de réponse : Alt+Entrée envoie le message en mode plan', 'switch the selected session to plan mode (/plan); already in plan mode: leave it, back to the mode before it (idle session) — in the reply box: Alt+Enter sends the message in plan mode')],['f', T('mettre la session en favori, ou la retirer (★ à côté de la recherche : favoris seulement)', 'add the session to favourites, or remove it (★ next to the search: favourites only)')], ['c', T('copier la commande de reprise', 'copy the resume command')], ['1 – 9', T('session bloquée sur un dialogue : choisir l’option correspondante (tapée dans son terminal)', 'session waiting on a dialog: pick the matching option (typed into its terminal)')], ['+', T('lancer une nouvelle session (dossier, premier message, modèle)', 'start a new session (folder, first message, model)')], ['d', T('nouvelle session à partir de la session sélectionnée : elle reprend toute sa conversation (fork), l’originale n’est pas touchée', 'new session from the selected session: it carries over its whole conversation (fork), the original is not touched')],['h', T('basculer entre l’écran du terminal et la conversation complète (tout l’historique, relu dans le transcript)', 'switch between the terminal screen and the full conversation (the whole history, read from the transcript)')], ['z', T('mode lecture : l’en-tête de la session tient sur une ligne et la colonne de contexte est masquée — de nouveau z, ou un clic sur le nom, pour en sortir', 'reading mode: the session header fits on one line and the context column is hidden — z again, or a click on the name, to leave it')], ['b', T('revenir à la session consultée juste avant (liste « Consultées récemment » en tête)', 'go back to the session viewed just before ("Recently viewed" list at the top)')], ['x', T('fermer la session sélectionnée (avec confirmation ; elle reste reprenable) — sur une session déjà fermée : la masquer / ré-afficher', 'close the selected session (with confirmation; it can still be reopened) — on a session already closed: hide / show it again')], [T('Échap', 'Esc'), T('vider la recherche, puis revenir à cette vue', 'clear the search, then come back to this view')],
                         [T('sélection', 'selection'), T('tout texte sélectionné à la souris est copié dans le presse-papier au relâchement', 'any text selected with the mouse is copied to the clipboard on release')], ['Ctrl+R', T('zone de réponse : chercher dans les prompts déjà tapés — Ctrl+R de nouveau : plus ancien, Entrée : le reprendre', 'reply box: search the prompts already typed — Ctrl+R again: older, Enter: use it')], ['↑ ↓', T('zone de réponse : rappeler les prompts déjà tapés (ceux de la session, puis ceux du même dossier), comme dans le terminal', 'reply box: recall the prompts already typed (the session’s, then those of the same folder), as in the terminal')], ['Échap', T('zone de réponse vide, session au travail : interrompre le tour en cours, comme dans le terminal (sinon : sortir de la zone)', 'empty reply box, session working: interrupt the current turn, as in the terminal (otherwise: leave the box)')], ['Maj+Tab', T('zone de réponse : passer au mode de permission suivant (normal → modifications acceptées → plan…), comme dans le terminal', 'reply box: switch to the next permission mode (normal → edits accepted → plan…), as in the terminal')], ['Ctrl+K Ctrl+U', T('zone de saisie : couper jusqu’à la fin / au début de la ligne', 'text box: cut to the end / start of the line')], ['Ctrl+Y', T('zone de saisie : recoller le dernier texte coupé', 'text box: paste back the last cut text')], ['Ctrl+E', T('zone de saisie : aller en fin de ligne', 'text box: go to the end of the line')], ['Alt+B Alt+F', T('zone de saisie : reculer / avancer d’un mot', 'text box: move back / forward one word')], ['Ctrl+_', T('zone de saisie : annuler (comme Ctrl+Z)', 'text box: undo (like Ctrl+Z)')]]) {
     const kk = el('span'); k.split(' ').forEach((x, i) => { if (i) kk.append(' '); kk.append(el('kbd', null, x)); }); keys.append(kk, el('span', null, d));
@@ -15385,7 +15614,7 @@ document.addEventListener('keydown', e => {
   if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && tabsOn() && !mosaicMode) {
     const i = tabsStep(tabs, e.code);
     if (i >= 0) { e.preventDefault(); tabGo(i); return; }
-    if (e.code === 'KeyW') { e.preventDefault(); tabClose(tabs.active); return; }
+    if (e.code === 'KeyW') { e.preventDefault(); const sel = tabSelUrls(); if (sel.length > 1) { tabSel.clear(); tabsApply(tabsCloseMany(tabs, sel.map(u => tabs.list.indexOf(u)))); } else tabClose(tabs.active); return; }
     if (e.code === 'KeyT') { e.preventDefault(); tabNew(); return; }
   }
   if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#newform')) {   // dans le formulaire : Ctrl+Entrée / Échap seulement
@@ -15519,7 +15748,7 @@ function palEntries() {
   if (!hostsOff()) view('🖧', T('Postes', 'Machines'), 'o', () => openHosts(), 'postes machines peers hosts ordinateurs computers');
   if (!launcherOff()) view('🤖', T('Lanceur', 'Launcher'), 'l', () => openLauncher(), 'launcher lanceur demandes requests runs');
   if (!deploysOff()) view('🚀', T('Déploiements', 'Deployments'), 'y', () => openDeploys(), 'deployments deploiements production');
-  if (!promptsOff()) view('⚡', T('Prompt rapide', 'Quick prompt'), 'q', () => void openPrompts(), T('prompt rapide message teams ecrire rediger dicter collegue', 'quick prompt teams message write draft dictate colleague'));
+  if (!promptsOff()) view('⚡', T('Prompt rapide', 'Quick prompt'), 'q', () => void openPrompts(), T('prompt rapide message teams ecrire rediger dicter collegue appel appeler telephoner', 'quick prompt teams message write draft dictate colleague call phone'));
   if (!envsOff()) view('🧪', T('Environnements de test', 'Test environments'), '', () => openEnvs(), 'environnements environments slots emplacements recette test branche liberer release');
   if (!chatsOff()) view('💬', T('Conversations Teams', 'Teams conversations'), 'm', () => openChats(), 'teams chats conversations');
   if (!notionOff()) view('📄', T('Tâches Notion', 'Notion tasks'), '', () => openNotion(), 'notion tâches tasks pages');

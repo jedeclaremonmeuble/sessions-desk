@@ -42,7 +42,7 @@ async function loadAutomations() {
   if (own !== undefined) autoOwn = own ? own.automations || [] : [];
   hosts.forEach((p, i) => { const v = far[i]; if (v) autoFar[p.name] = { list: v.automations || [], at: Date.now(), down: false }; else if (autoFar[p.name]) autoFar[p.name].down = true; });
   autoData = { automations: autoOwn.concat(...Object.keys(autoFar).sort().map(n => farAutomations(n, autoFar[n].list, autoFar[n].at, autoFar[n].down))) };
-  if (data) { renderList(); renderDetail(); }
+  if (data) { renderList(); renderDetail(); autoRowsDraw(); }
   if (pendingPass && autoData) { const p = pendingPass; pendingPass = null; openPass(p); }
 }
 // automationGroups est PURE (testée par server/test/automations-page.test.ts) : vue du serveur → un groupe par
@@ -102,8 +102,8 @@ function autoGroupTitle(a) {
   if (a.quietToday) parts.push(T(a.quietToday + ' sans effet aujourd’hui', a.quietToday + ' with no effect today'));
   return parts.length ? parts.join(' · ') : '';
 }
-// automationCard est PURE (testée par server/test/automations-page.test.ts) : la carte d'un automate dans la vue
-// d'ensemble — couleur, résumé de la dernière passe, et les lignes « dernière passe », « prochaine », « 7 jours »,
+// automationCard est PURE (testée par server/test/automations-page.test.ts) : le détail d'un automate, sous sa ligne
+// dépliée de la vue d'ensemble — couleur, résumé de la dernière passe, et les lignes « dernière passe », « prochaine », « 7 jours »,
 // « dernier échec ».
 function automationCard(a, now) {
   const fr = { ok:T('a agi', 'acted'), nothing:T('rien à faire', 'nothing to do'), 'dry-run':T('à blanc', 'dry run'), conflict:T('conflit', 'conflict'), rejected:T('refusée', 'rejected'), failed:T('échec', 'failed'), unknown:T('issue inconnue', 'unknown outcome') };
@@ -123,23 +123,105 @@ function automationCard(a, now) {
   if (w.lastFailure) lines.push([T('dernier échec', 'last failure'), T('il y a ' + since(now - w.lastFailure.at) + ' : ' + w.lastFailure.summary, since(now - w.lastFailure.at) + ' ago: ' + w.lastFailure.summary)]);
   return { look, title:(a.icon ? a.icon + ' ' : '') + a.label, summary: l ? l.summary : a.running ? T('première passe en cours', 'first pass running') : T('aucune passe sur 8 jours', 'no pass in 8 days'), lines };
 }
+// automationRow est PURE (testée par server/test/automations-page.test.ts) : la ligne d'un automate dans la vue
+// d'ensemble. `rank` : 0 = un échec (dernière passe, 7 jours, ou ce qu'il surveille), 1 = à regarder (alerte de la
+// dernière passe, retard, ce qu'il surveille en alerte), 2 = le reste ; `alert` dit pourquoi. Couleur : en cours =
+// busy · échec = waiting · à regarder = ask · dernière passe qui a agi = done · sinon idle. `days` : la frise, une
+// case par jour (serveur : weekDays) ; un poste dont le serveur ne la donne pas n'en a pas.
+function automationRow(a, now) {
+  const since = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') : Math.floor(m / 1440) + T(' j', ' d'); };
+  const l = a.last, w = a.week || {}, h = a.health || null, down = !!(a.far && a.far.down);
+  const failed = !!(l && l.level === 'error') || !!w.failures || !!(h && h.level === 'error');
+  const warned = !!(l && l.level === 'warn') || !!a.late || !!(h && h.level === 'warn');
+  const look = down ? 'idle' : a.running ? 'busy' : failed ? 'waiting' : warned ? 'ask' : l && !l.quiet && l.status === 'ok' ? 'done' : 'idle';
+  const lf = w.lastFailure;
+  const alert = down ? T('poste injoignable — relevé d’il y a ' + since(now - a.far.at), 'machine unreachable — read ' + since(now - a.far.at) + ' ago')
+    : w.failures ? T('⚠ ' + w.failures + (w.failures > 1 ? ' échecs' : ' échec') + ' sur 7 jours' + (lf ? ' — dernier il y a ' + since(now - lf.at) : ''), '⚠ ' + w.failures + (w.failures > 1 ? ' failures' : ' failure') + ' in 7 days' + (lf ? ' — last ' + since(now - lf.at) + ' ago' : ''))
+    : l && l.level === 'error' ? T('⚠ dernière passe en échec', '⚠ last pass failed')
+    : h && (h.level === 'error' || h.level === 'warn') ? T('⚠ état surveillé : ', '⚠ watched state: ') + h.label
+    : a.late ? (l ? T('en retard — aucune passe depuis ' + since(now - l.at), 'late — no pass for ' + since(now - l.at)) : T('en retard — aucune passe', 'late — no pass'))
+    : l && l.level === 'warn' ? T('⚠ dernière passe en alerte', '⚠ last pass raised a warning') : null;
+  const when = a.running ? T('en cours depuis ' + since(now - a.running.at), 'running for ' + since(now - a.running.at))
+    : [l ? T('il y a ' + since(now - l.at), since(now - l.at) + ' ago') : null, a.next && !a.late ? T('→ dans ' + since(a.next - now), '→ in ' + since(a.next - now)) : null].filter(Boolean).join(' ');
+  const dl = { error:'waiting', warn:'ask', acted:'done', quiet:'idle', none:'none' };
+  const dw = { error:T('échec', 'failure'), warn:T('alerte', 'warning'), acted:T('a agi', 'acted'), quiet:T('sans effet', 'no effect'), none:T('aucune passe', 'no pass') };
+  const days = (a.days || []).map(d => ({ look: dl[d.level] || 'none', pass: d.pass || null,
+    title: new Date(d.at).toLocaleDateString(LOCALE, { weekday:'short', day:'2-digit', month:'2-digit' }) + ' — ' + (dw[d.level] || d.level) + (d.count ? ' · ' + d.count + (d.count > 1 ? ' passes' : T(' passe', ' pass')) : '') }));
+  return { look, rank: down ? 2 : failed ? 0 : warned ? 1 : 2, alert, when, days, title:(a.icon ? a.icon + ' ' : '') + a.label,
+    health: h ? { label: h.label, look: h.level === 'error' ? 'waiting' : h.level === 'warn' ? 'ask' : h.level === 'ok' ? 'busy' : 'idle' } : null,
+    summary: l ? l.summary : a.running ? T('première passe en cours', 'first pass running') : T('aucune passe sur 8 jours', 'no pass in 8 days') };
+}
+// automationRows est PURE (testée par server/test/automations-page.test.ts) : les lignes dans l'ordre de la vue
+// d'ensemble — ce qui est à regarder d'abord (rang), puis l'ordre de la configuration.
+function automationRows(autos, now) {
+  return (autos || []).map((a, i) => ({ a, v: automationRow(a, now), i })).sort((x, y) => x.v.rank - y.v.rank || x.i - y.i).map(x => ({ a: x.a, v: x.v }));
+}
+let autoOpenRow = null, autoMenu = null;       // ligne dépliée, menu d'ordres ouvert (identifiants d'automate)
+document.addEventListener('click', () => { if (autoMenu) { autoMenu = null; autoRowsDraw(); } });
 function automationSection() {
   const list = autoData ? autoData.automations : []; if (!list.length) return null;
-  const box = el('div', 'qcards');
-  for (const a of list) {
-    const v = automationCard(a, Date.now());
-    const c = el('div', 'qcard acard ' + v.look);
-    const h = el('div', 'qhead'); h.append(el('b', null, v.title)); c.append(h);
-    const sm = el('div', 'asum', v.summary);
-    const it = a.running ? allItems().find(x => x.kind === 'pass' && x.running && x.auto.id === a.id) : a.last && allItems().find(x => x.key === 'pass:' + a.id + ':' + a.last.run);
-    // Une dernière passe sans effet n'a pas de ligne dans la liste : elle s'ouvre quand même, avec l'historique.
-    if (it || a.last) { sm.classList.add('lnk'); sm.title = T('Ouvrir cette passe et l’historique', 'Open this pass and the history'); sm.onclick = () => it ? select(it.key, true) : openHistPass(a, a.last); }
-    c.append(sm);
-    const dl = el('dl'); for (const [k, x] of v.lines) dl.append(el('dt', null, k), el('dd', null, x)); c.append(dl);
-    const ob = automationOrders(a); if (ob) c.append(ob);
-    box.append(c);
-  }
+  const box = el('div', 'arows'); box.id = 'arows';
+  const rows = automationRows(list, Date.now()), n = rows.filter(r => r.v.rank < 2).length;
+  box.append(el('div', 'ahint' + (n ? ' att' : ''), T(list.length + (list.length > 1 ? ' automates' : ' automate'), list.length + (list.length > 1 ? ' automations' : ' automation')) + ' · ' + (n ? T(n + ' à regarder', n + ' to look at') : T('rien à signaler', 'nothing to report'))));
+  for (const r of rows) box.append(automationRowEl(r.a, r.v));
   return box;
+}
+// Redessine les lignes en place (ligne dépliée, menu, ordre en route, nouveau relevé) : le reste de la vue d'ensemble ne bouge pas.
+function autoRowsDraw() { const b = $('arows'), n = b && automationSection(); if (n) b.replaceWith(n); }
+// La dernière passe d'un automate (ou celle en cours) et son historique.
+function openLastPass(a) {
+  const it = a.running ? allItems().find(x => x.kind === 'pass' && x.running && x.auto.id === a.id) : a.last && allItems().find(x => x.key === 'pass:' + a.id + ':' + a.last.run);
+  // Une dernière passe sans effet n'a pas de ligne dans la liste : elle s'ouvre quand même, avec l'historique.
+  if (it) select(it.key, true); else if (a.last) openHistPass(a, a.last);
+}
+function automationRowEl(a, v) {
+  const r = el('div', 'arow ' + v.look + (v.rank < 2 ? ' att' : '') + (autoOpenRow === a.id ? ' open' : ''));
+  r.onclick = () => { autoOpenRow = autoOpenRow === a.id ? null : a.id; autoRowsDraw(); };
+  const l1 = el('div', 'al1'); l1.append(el('span', 'adot'), el('b', 'an', v.title));
+  if (v.health) l1.append(el('span', 'ahl ' + v.health.look, v.health.label));
+  l1.append(el('span', 'asp'));
+  if (v.days.length) {
+    const st = el('div', 'astrip');
+    for (const d of v.days) { const c = el('i', 'acell ' + d.look + (d.pass ? ' lnk' : '')); c.title = d.title; if (d.pass) c.onclick = e => { e.stopPropagation(); openHistPass(a, d.pass); }; st.append(c); }
+    l1.append(st);
+  }
+  const m = automationMenu(a); if (m) l1.append(m);
+  const l2 = el('div', 'al2'), sm = el('span', 'asm', v.summary); sm.title = v.summary; l2.append(sm, el('span', 'awh', v.when));
+  r.append(l1, l2);
+  if (v.alert) r.append(el('div', 'al3', v.alert));
+  const os = autoOrderLine(autoOrder, a, Date.now());
+  if (os && os.look !== 'sending') { const s = el('span', 'meta aorder ' + os.look, os.text); s.dataset.auto = a.id; r.append(s); }
+  if (autoOpenRow === a.id) {
+    const more = el('div', 'amore'), dl = el('dl'); more.onclick = e => e.stopPropagation();
+    for (const [k, x] of automationCard(a, Date.now()).lines) dl.append(el('dt', null, k), el('dd', null, x));
+    more.append(dl);
+    if (a.running || a.last) { const lk = el('span', 'alnk', T('Ouvrir la dernière passe et l’historique →', 'Open the last pass and the history →')); lk.onclick = () => openLastPass(a); more.append(lk); }
+    r.append(more);
+  }
+  return r;
+}
+// Menu « ▶ ▾ » d'une ligne : les ordres de l'automate, ceux qui demandent une confirmation (ils agissent) à part, en bas.
+function automationMenu(a) {
+  if (!canWrite || !a.orders || !a.orders.length) return null;
+  const st = autoOrderLine(autoOrder, a, Date.now()), sending = !!st && st.look === 'sending';
+  const m = el('div', 'amenu'), b = el('button', sending ? 'sending' : null, sending ? T('Envoi…', 'Sending…') : '▶ ▾');
+  b.title = T('Lancer…', 'Run…'); b.disabled = !!st && st.look !== 'late';
+  b.onclick = e => { e.stopPropagation(); autoMenu = autoMenu === a.id ? null : a.id; autoRowsDraw(); };
+  m.append(b);
+  if (autoMenu !== a.id) return m;
+  const p = el('div', 'apop'); p.onclick = e => e.stopPropagation();
+  const item = o => {
+    const it = el('button', 'aitem'); it.append(el('b', null, (o.session ? '💬 ' : '▶ ') + o.label));
+    const sub = o.session ? T('session interactive, à suivre en direct', 'interactive session, to follow live') : [o.confirm ? T('agit — demande une confirmation', 'acts — asks for a confirmation') : null,
+      a.week && a.week.costAvg != null ? T('coût moyen d’une passe : ', 'average cost of a pass: ') + money(a.week.costAvg) : null].filter(Boolean).join(' · ');
+    if (sub) it.append(el('small', null, sub));
+    it.onclick = () => { autoMenu = null; autoRowsDraw(); runAutomationOrder(a, o); };
+    p.append(it);
+  };
+  const soft = a.orders.filter(o => !o.confirm), hard = a.orders.filter(o => o.confirm);
+  soft.forEach(item); if (soft.length && hard.length) p.append(el('hr')); hard.forEach(item);
+  m.append(p);
+  return m;
 }
 // « Lancer maintenant » : un bouton par ordre déclaré dans la configuration ; confirmation si l'ordre en demande une.
 // Pendant l'envoi, le bouton cliqué tourne et ceux de l'automate sont grisés (un double clic lançait deux passes) ; une
@@ -174,7 +256,7 @@ function autoOrderLine(st, a, now) {
   return { look: 'waiting', text: T('Passe lancée — en attente de sa session (' + s + ' s)…', 'Pass started — waiting for its session (' + s + ' s)…') };
 }
 // Redessine ce qui montre les automates (vue d'ensemble, détail d'une passe).
-function autoOrderRedraw() { if (data) { renderList(); renderDetail(true); } }
+function autoOrderRedraw() { if (data) { renderList(); renderDetail(true); autoRowsDraw(); } }
 async function runAutomationOrder(a, o) {
   if (!canWrite || a.far || (autoOrder && autoOrder.phase === 'sending')) return;
   if (o.confirm && !await ask(o.confirm, o.label)) return;
