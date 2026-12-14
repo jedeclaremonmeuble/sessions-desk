@@ -12909,7 +12909,7 @@ function renderOverview() {
   main.append(notifPanel());
   const qs = quotaSection(), ap = accountPanel();
   if (qs || ap) { const q = ovSec('bare', qs ? T('Quota Claude de la semaine', 'Claude quota this week') : T('Compte Claude', 'Claude account')); if (qs) q.append(qs); if (ap) q.append(ap); side.append(q); }
-  const as = automationSection(); if (as) { const a = ovSec('bare', T('Automates du poste', 'Automations on this machine')); a.append(as); side.append(a); }
+  const as = automationSection(); if (as) { const a = ovSec('bare', T('Automates', 'Automations')); a.append(as); side.append(a); }
   const ro = rebootPlanOffer(); if (ro) side.append(ro);
   foot.append(usePanel());
   const cr = ccNewsNow(); if (cr) foot.append(ovFold('ccnews', ccNewsTitle(cr), ccNewsPanel));

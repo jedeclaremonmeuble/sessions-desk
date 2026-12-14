@@ -10,18 +10,45 @@
 // Les passes sans effet (quiet) n'ont pas de ligne : l'en-tête du groupe les compte et redit la dernière.
 // Les passes plus anciennes (8 jours, silencieuses comprises) se lisent dans l'HISTORIQUE du détail d'une passe
 // (/api/automations/history, demandé à l'ouverture) : chaque ligne ouvre sa passe.
+//
+// AUTRES POSTES. Chaque poste tient ses automates ; la page de n'importe lequel les montre tous. Un poste qui en a le
+// dit dans son état (`host.automations`, serveur : peers.ts) ; sa vue est lue par le relais
+// (/api/peer/<poste>/automations), comme son historique, ses comptes rendus et ses fichiers. Rien ne s'y commande d'ici :
+// pas d'ordre, pas de session ouverte. Un poste qui ne répond plus garde son dernier relevé lu par cette page, dit comme tel.
 let autoData = null, autoAsked = false;
-const automationsOff = () => !(data && data.modules && data.modules.automations);
+let autoOwn = [];         // automates de ce poste, au dernier relevé
+const autoFar = {};       // autres postes : nom → { list, at, down }
+const autoHere = () => !!(data && data.modules && data.modules.automations);
+const autoHosts = () => ((data && data.peers) || []).filter(p => p && p.name && ((p.ok && p.host && p.host.automations) || autoFar[p.name]));
+const automationsOff = () => !autoHere() && !autoHosts().length;
+// farAutomations est PURE (testée par server/test/automations-page.test.ts) : les automates d'un autre poste tels que la
+// page les range avec ceux d'ici — identifiant « <id>@<poste> » (deux postes peuvent déclarer le même automate), poste
+// dans le libellé, aucun ordre ; `far` garde le poste et l'identifiant à demander là-bas, la date du relevé, et si le
+// poste ne répond plus.
+function farAutomations(machine, list, at, down) {
+  return (list || []).filter(a => a && a.id).map(a => ({ ...a, id: a.id + '@' + machine, label: a.label + ' · ' + machine, orders: [], far: { machine, id: a.id, at, down: !!down } }));
+}
+// Adresse d'une lecture pour cet automate : le relais du serveur quand il vit sur un autre poste ; son identifiant là-bas.
+const autoApi = (a, path) => a && a.far ? '/api/peer/' + encodeURIComponent(a.far.machine) + path.slice(4) : path;
+const autoId = a => a && a.far ? a.far.id : a.id;
 async function loadAutomations() {
   if (automationsOff()) { autoData = null; return; }
   if (document.visibilityState === 'hidden' && autoData) return;
   autoAsked = true;
-  try { const r = await fetch('/api/automations?since=' + midnight(), { cache:'no-store' }); autoData = r.ok ? await r.json() : null; if (data) { renderList(); renderDetail(); } } catch {}
+  // undefined : pas de réponse (le dernier relevé reste) ; null : refus.
+  const read = async url => { try { const r = await fetch(url, { cache:'no-store' }); return r.ok ? await r.json() : null; } catch { return undefined; } };
+  const since = midnight(), hosts = autoHosts();
+  const [own, ...far] = await Promise.all([autoHere() ? read('/api/automations?since=' + since) : null, ...hosts.map(p => p.ok ? read('/api/peer/' + encodeURIComponent(p.name) + '/automations?since=' + since) : undefined)]);
+  if (own !== undefined) autoOwn = own ? own.automations || [] : [];
+  hosts.forEach((p, i) => { const v = far[i]; if (v) autoFar[p.name] = { list: v.automations || [], at: Date.now(), down: false }; else if (autoFar[p.name]) autoFar[p.name].down = true; });
+  autoData = { automations: autoOwn.concat(...Object.keys(autoFar).sort().map(n => farAutomations(n, autoFar[n].list, autoFar[n].at, autoFar[n].down))) };
+  if (data) { renderList(); renderDetail(); }
   if (pendingPass && autoData) { const p = pendingPass; pendingPass = null; openPass(p); }
 }
 // automationGroups est PURE (testée par server/test/automations-page.test.ts) : vue du serveur → un groupe par
 // automate et ses éléments de liste. La session sans terminal de la passe en cours (même sessionId, ou même pid) est
-// ABSORBÉE par la ligne de la passe : elle ne figure plus seule dans la liste.
+// ABSORBÉE par la ligne de la passe : elle ne figure plus seule dans la liste. La passe d'un automate d'un autre poste
+// porte ce poste (`machine`) : sa conversation se lit par le relais, comme celle d'une session de là-bas.
 // Une seule passe terminée par automate : la plus récente (l'historique du jour se lit dans la carte et l'en-tête).
 // `keep` : clés de passes à garder quand même (la passe sélectionnée, celle qu'un lien de notification ouvre).
 // Couleur (look) : en cours = busy · passe en erreur = waiting · alerte = ask · à blanc = idle · réussie = done.
@@ -34,14 +61,14 @@ function automationGroups(autos, open, keep) {
     if (a.running) {
       const s = (open || []).find(x => x.headless && (x.sessionId === a.running.sessionId || (a.running.pid && x.pid === a.running.pid))) || null;
       if (s) absorbed.add(s.sessionId);
-      items.push({ kind:'pass', key:'pass:' + a.id + ':' + a.running.run, auto:a, pass:null, running:true, look:'busy', sessionId:a.running.sessionId,
+      items.push({ kind:'pass', key:'pass:' + a.id + ':' + a.running.run, auto:a, pass:null, running:true, look:'busy', sessionId:a.running.sessionId, ...(a.far ? { machine:a.far.machine } : {}),
         title:name + T(' · passe en cours', ' · pass running'), at:a.running.at, since:a.running.at, model:s ? s.model || null : null, tokens:s ? s.tokens || null : null, reply:s ? s.reply || null : null });
     }
     let shown = 0;
     for (const p of a.passes || []) {
       if (a.running && p.run === a.running.run) continue;
       if (shown++ && !(keep || []).includes('pass:' + a.id + ':' + p.run)) continue;
-      items.push({ kind:'pass', key:'pass:' + a.id + ':' + p.run, auto:a, pass:p, running:false, look:look(p), sessionId:p.sessionId || null,
+      items.push({ kind:'pass', key:'pass:' + a.id + ':' + p.run, auto:a, pass:p, running:false, look:look(p), sessionId:p.sessionId || null, ...(a.far ? { machine:a.far.machine } : {}),
         title:name + ' · ' + new Date(p.at).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }), at:p.at, since:p.at + Math.round((p.minutes || 0) * 60000) });
     }
   }
@@ -68,6 +95,7 @@ function passSub(it) {
 // sans effet du jour.
 function autoGroupTitle(a) {
   const parts = [];
+  if (a.far && a.far.down) parts.push(T('poste injoignable', 'machine unreachable'));
   if (a.running) parts.push(T('en cours', 'running'));
   if (a.last) parts.push(T('dernière il y a ' + ago(Date.now() - a.last.at) + (a.last.quiet ? ' : ' + a.last.summary : ''), 'last ' + ago(Date.now() - a.last.at) + ' ago' + (a.last.quiet ? ': ' + a.last.summary : '')));
   else if (!a.present) parts.push(T('historique absent', 'no history'));
@@ -82,8 +110,9 @@ function automationCard(a, now) {
   const since = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') : Math.floor(m / 1440) + T(' j', ' d'); };
   const usd = v => (Math.round(v * 100) / 100).toLocaleString(LOCALE) + ' $';
   const l = a.last, w = a.week || {};
-  const look = a.running ? 'busy' : !a.present || !l ? 'idle' : l.level === 'error' ? 'waiting' : l.level === 'warn' || a.late ? 'ask' : 'done';
+  const look = a.far && a.far.down ? 'idle' : a.running ? 'busy' : !a.present || !l ? 'idle' : l.level === 'error' ? 'waiting' : l.level === 'warn' || a.late ? 'ask' : 'done';
   const lines = [];
+  if (a.far && a.far.down) lines.push([T('poste', 'machine'), T('« ' + a.far.machine + ' » ne répond pas — relevé d’il y a ' + since(now - a.far.at), '"' + a.far.machine + '" does not answer — read ' + since(now - a.far.at) + ' ago')]);
   if (!a.present) lines.push([T('historique', 'history'), T('introuvable — l’automate a-t-il déjà tourné ? (chemin dans la configuration du poste)', 'not found — has the automation ever run? (path in the configuration of this machine)')]);
   if (a.running) lines.push([T('en cours', 'running'), T('depuis ' + since(now - a.running.at), 'for ' + since(now - a.running.at))]);
   if (l) lines.push([T('dernière passe', 'last pass'), T('il y a ' + since(now - l.at), since(now - l.at) + ' ago') + ' · ' + (fr[l.status] || l.status) + (l.dryRun && l.status !== 'dry-run' ? T(' (à blanc)', ' (dry run)') : '')]);
@@ -147,7 +176,7 @@ function autoOrderLine(st, a, now) {
 // Redessine ce qui montre les automates (vue d'ensemble, détail d'une passe).
 function autoOrderRedraw() { if (data) { renderList(); renderDetail(true); } }
 async function runAutomationOrder(a, o) {
-  if (!canWrite || (autoOrder && autoOrder.phase === 'sending')) return;
+  if (!canWrite || a.far || (autoOrder && autoOrder.phase === 'sending')) return;
   if (o.confirm && !await ask(o.confirm, o.label)) return;
   if (o.session) {                             // session interactive : elle apparaît dans la liste, pas de passe à attendre
     say((a.icon ? a.icon + ' ' : '') + o.label + '…');
@@ -191,7 +220,7 @@ function openPass(ref) {
 async function findOlderPass(ref) {
   const a = autoData && (autoData.automations || []).find(x => ref.startsWith(x.id + ':'));
   let p = null;
-  if (a) try { const r = await fetch('/api/automations/history?id=' + encodeURIComponent(a.id) + '&run=' + encodeURIComponent(ref.slice(a.id.length + 1)), { cache:'no-store' }); if (r.ok) p = ((await r.json()).passes || [])[0] || null; } catch { /* p reste null */ }
+  if (a) try { const r = await fetch(autoApi(a, '/api/automations/history?id=' + encodeURIComponent(autoId(a)) + '&run=' + encodeURIComponent(ref.slice(a.id.length + 1))), { cache:'no-store' }); if (r.ok) p = ((await r.json()).passes || [])[0] || null; } catch { /* p reste null */ }
   if (!p) { say(T('passe introuvable (elle a plus de 8 jours ?)', 'pass not found (older than 8 days?)')); return; }
   if (launchMode) closeLauncher();
   openHistPass(a, p);
@@ -206,7 +235,7 @@ async function loadPassHistory(a, older) {
   const before = older && cur.passes.length ? cur.passes[cur.passes.length - 1].at : 0;
   if (same) passHistDraw();
   let j = null;
-  try { const r = await fetch('/api/automations/history?id=' + encodeURIComponent(a.id) + (before ? '&before=' + before : ''), { cache:'no-store' }); if (r.ok) j = await r.json(); } catch { /* j reste null */ }
+  try { const r = await fetch(autoApi(a, '/api/automations/history?id=' + encodeURIComponent(autoId(a)) + (before ? '&before=' + before : '')), { cache:'no-store' }); if (r.ok) j = await r.json(); } catch { /* j reste null */ }
   if (passHist !== cur) return;
   if (!j) cur.state = 'err';
   else {
@@ -299,7 +328,7 @@ const passOpen = new Set();                    // sections dépliées ou replié
 async function loadPassDetails(it) {
   const key = it.key; passDetails = { key, sections: null };
   let v = 'err', g = [];
-  try { const r = await fetch('/api/automations/details?id=' + encodeURIComponent(it.auto.id) + '&run=' + encodeURIComponent(it.pass.run), { cache:'no-store' }); if (r.ok) { const j = await r.json(); v = j.sections || []; g = j.proposals || []; } } catch { /* v = 'err' */ }
+  try { const r = await fetch(autoApi(it.auto, '/api/automations/details?id=' + encodeURIComponent(autoId(it.auto)) + '&run=' + encodeURIComponent(it.pass.run)), { cache:'no-store' }); if (r.ok) { const j = await r.json(); v = j.sections || []; g = j.proposals || []; } } catch { /* v = 'err' */ }
   if (passDetails && passDetails.key === key) { passDetails.sections = v; passDetails.proposals = g; if (detailKey === key) renderDetail(true); }
 }
 // Titre d'une section du compte rendu : son nombre de lignes s'il y en a plusieurs. PURE (server/test/automations-page.test.ts).
@@ -334,7 +363,7 @@ function passProposalsBox(it) {
     const l = proposalLines(g), row = el('div', 'psec');
     row.append(el('div', 'rtitle', l.title));
     if (l.sub) row.append(el('div', 'meta', l.sub));
-    if (canWrite) { const b = el('button', 'quick', T('Ouvrir une session', 'Open a session')); b.onclick = () => openProposal(it, n, l.title); row.append(b); }
+    if (canWrite && !it.auto.far) { const b = el('button', 'quick', T('Ouvrir une session', 'Open a session')); b.onclick = () => openProposal(it, n, l.title); row.append(b); }
     box.append(row);
   });
   return box;
@@ -343,7 +372,7 @@ async function openProposal(it, n, title) {
   if (!await ask(T('Ouvrir une session sur ce geste proposé par la passe ?\n\n' + title + '\n\nRien n’est fait avant que tu le lui demandes dans la session.', 'Open a session on this action proposed by the pass?\n\n' + title + '\n\nNothing is done before you ask for it in the session.'), T('Ouvrir', 'Open'))) return;
   try { const x = await postJson('/api/automations/propose', { id: it.auto.id, run: it.pass.run, n }); say(x.error ? T('refusé : ', 'refused: ') + x.error : T('session ouverte — elle apparaît dans quelques secondes', 'session opened — it shows up in a few seconds')); } catch { say(T('échec de la demande', 'request failed')); }
 }
-const passFileUrl = (it, name) => '/api/automations/file?id=' + encodeURIComponent(it.auto.id) + '&run=' + encodeURIComponent(it.pass.run) + '&name=' + encodeURIComponent(name);
+const passFileUrl = (it, name) => autoApi(it.auto, '/api/automations/file?id=' + encodeURIComponent(autoId(it.auto)) + '&run=' + encodeURIComponent(it.pass.run) + '&name=' + encodeURIComponent(name));
 // Détail d'une passe : en-tête (automate, issue, durée, coût), résumé, fichiers, conversation (en direct pendant la passe).
 function renderPassDetail(it, force) {
   const main = $('main'), a = it.auto, p = it.pass;
@@ -387,7 +416,7 @@ function renderPassDetail(it, force) {
   head.append(el('div', 'meta', [(a.icon ? a.icon + ' ' : '') + a.label, T('lancée le ', 'started ') + new Date(it.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }),
     p && p.minutes != null ? (p.minutes < 1 ? '< 1 min' : Math.round(p.minutes) + ' min') : null, p && p.costUsd != null ? money(p.costUsd) : null, it.sessionId].filter(Boolean).join(' · ')));
   const actions = el('div', 'actions');
-  if (!it.running && it.sessionId && canWrite) {
+  if (!it.running && it.sessionId && canWrite && !a.far) {   // la passe d'un autre poste se lit d'ici ; elle se reprend là-bas
     const b = el('button', 'primary', T('↻ Reprendre dans un onglet', '↻ Resume in a tab')); b.title = 'claude --resume ' + it.sessionId + T(' — pour l’inspecter ou la questionner ; l’automate ne la reprend pas', ' — to inspect or question it; the automation does not resume it');
     b.onclick = () => openPassConversation(it); actions.append(b);
   }

@@ -137,7 +137,7 @@ export const PEER_LOCAL = new Set(['state', 'ping', 'push', 'peer', 'upload', 'a
  *  lecture de REMOTE_OK, une écriture hors de REMOTE_NEVER —, moins PEER_LOCAL et la configuration du poste. Pas de
  *  liste tenue ici route par route : le pair applique de toute façon ses propres refus (lecture seule, module éteint,
  *  route inconnue de sa version). `op` est un seul segment (peerRoute) : les routes à plusieurs segments (équipe,
- *  comptes, configuration) ne se relaient pas, hormis la liste fermée `PEER_DEEP` (peers.ts : le lanceur d'un autre
+ *  comptes, configuration) ne se relaient pas, hormis la liste fermée `PEER_DEEP` (peers.ts : les lectures des automates et le lanceur d'un autre
  *  poste). PURE. */
 export function peerRelayed(method: string, op: string): boolean {
   const path = `/api/${op}`;
@@ -717,7 +717,7 @@ export class Server {
       }
       // Un fichier de la page (PAGE) : le script d'un module éteint est remplacé par son remplaçant vide.
       if (Object.hasOwn(PAGE, path)) {
-        const f = PAGE[path]!, file = pageFile(path, { ...this.cfg.modules });
+        const f = PAGE[path]!, file = pageFile(path, { ...this.cfg.modules, peers: this.peers.enabled });
         let b: Buffer;
         try { b = readFileSync(join(this.cfg.pageDir, file)); } catch (e) { reply(res, 500, 'text/plain; charset=utf-8', `${file} illisible : ${(e as Error).message}`); return; }
         reply(res, 200, f[1], b); return;

@@ -13,6 +13,7 @@ function extract(name: string, sig: string): (...a: unknown[]) => any {
 }
 const automationGroups = extract('automationGroups', 'autos, open, keep');
 const automationCard = extract('automationCard', 'a, now');
+const farAutomations = extract('farAutomations', 'machine, list, at, down');
 
 const NOW = Date.UTC(2026, 10, 20, 14, 0); const M = 60000;
 const pass = (o: Record<string, unknown>) => ({ run: 'r', at: NOW - 60 * M, status: 'ok', level: 'ok', summary: 's', minutes: 2, costUsd: null, sessionId: null, files: [], quiet: false, dryRun: false, hasDir: true, ...o });
@@ -40,6 +41,30 @@ describe('automationGroups', () => {
   });
   test('sans module : rien', () => {
     expect(automationGroups(undefined, [])).toMatchObject({ groups: [], items: [] });
+  });
+});
+
+describe('automates d’un autre poste', () => {
+  test('farAutomations : identifiant et libellé portent le poste, aucun ordre, de quoi lire là-bas', () => {
+    const list = farAutomations('fixe', [auto({ orders: [{ id: 'run', label: 'Lancer' }], last: pass({ run: 'r1' }) }), null, { label: 'sans id' }], NOW - 5 * M, false);
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ id: 'menage@fixe', label: 'Ménage · fixe', orders: [], far: { machine: 'fixe', id: 'menage', at: NOW - 5 * M, down: false }, last: { run: 'r1' } });
+    expect(farAutomations('fixe', undefined, NOW, true)).toEqual([]);
+  });
+  test('le même automate déclaré sur deux postes donne deux groupes ; les passes de l’autre poste portent ce poste', () => {
+    const here = auto({ passes: [pass({ run: 'r1' })] });
+    const far = farAutomations('fixe', [auto({ passes: [pass({ run: 'r1', sessionId: 's1' })], running: { run: 'r2', sessionId: 's2', pid: 9, at: NOW - M } })], NOW, false);
+    const g = automationGroups([here, ...far], [{ sessionId: 's2', pid: 9, headless: true }]);
+    expect(g.groups.map((x: any) => [x.key, x.title])).toEqual([['automation:menage', '🧹 Ménage'], ['automation:menage@fixe', '🧹 Ménage · fixe']]);
+    expect(g.items.map((i: any) => [i.key, i.machine])).toEqual([['pass:menage:r1', undefined], ['pass:menage@fixe:r2', 'fixe'], ['pass:menage@fixe:r1', 'fixe']]);
+  });
+  test('carte d’un poste qui ne répond plus : grise, et dit de quand date le relevé', () => {
+    const [a] = farAutomations('fixe', [auto({ last: pass({ at: NOW - 30 * M }), running: { at: NOW - 2 * M } })], NOW - 20 * M, true);
+    const c = automationCard(a, NOW);
+    expect(c.look).toBe('idle');
+    expect(c.title).toBe('🧹 Ménage · fixe');
+    expect(c.lines[0]).toEqual(['poste', '« fixe » ne répond pas — relevé d’il y a 20 min']);
+    expect(automationCard(farAutomations('fixe', [auto({ last: pass({}) })], NOW, false)[0], NOW).look).toBe('done');
   });
 });
 
