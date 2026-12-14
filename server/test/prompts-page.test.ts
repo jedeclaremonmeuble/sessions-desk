@@ -1,4 +1,5 @@
-// Page : fonctions PURES de la boîte « Prompt rapide » (promptPeople, promptDirectory, promptTarget, promptToHint), extraites de
+// Page : fonctions PURES de la boîte « Prompt rapide » (promptPeople, promptDirectory, promptTarget, promptToHint,
+// promptCallLink), extraites de
 // page/prompts.js et exécutées seules.
 import { describe, expect, test } from 'vitest';
 import { pageSource } from './page-source.ts';
@@ -13,6 +14,7 @@ const promptPeople = extract('promptPeople', 'rows');
 const promptTarget = extract('promptTarget', 'typed, people');
 const promptToHint = extract('promptToHint', 'typed, target, fr, dir');
 const promptDirectory = extract('promptDirectory', 'people, users');
+const promptCallLink = extract('promptCallLink', 'target, users');
 
 const row = (chatId: string, label: string | null, lastAt: number, type = 'oneOnOne') => ({ chatId, label, lastAt, type });
 const PEOPLE = [{ chatId: 'c1', label: 'Camille Martin' }, { chatId: 'c2', label: 'Élodie Durand' }, { chatId: 'c3', label: 'Camille Bernard' }];
@@ -92,5 +94,30 @@ describe('promptToHint', () => {
     expect(promptToHint('alex', { to: 'u1', label: 'Alex Petit', upn: 'alex.petit@example.com' }, true, 42)).toBe('→ Alex Petit (alex.petit@example.com) · le chat 1:1 sera ouvert (ou retrouvé) à l’envoi');
     expect(promptToHint('dom', { to: 'u4', label: 'Dominique Roux (d.roux@example.com)', upn: 'd.roux@example.com' }, true, 42)).toMatch(/^→ Dominique Roux \(d\.roux@example\.com\) · /);
     expect(promptToHint('sans', { to: 'u5', label: 'Sans Adresse', upn: '' }, false, 42)).toMatch(/^→ Sans Adresse · the 1:1 chat will be opened/);
+  });
+});
+
+describe('promptCallLink', () => {
+  const ME = '11111111-1111-1111-1111-111111111111', ALEX = '22222222-2222-2222-2222-222222222222', NOUPN = '33333333-3333-3333-3333-333333333333';
+  const USERS = [{ id: ALEX, name: 'Alex Petit', upn: 'alex.petit@example.com' }, { id: NOUPN, name: 'Sans Adresse', upn: '' },
+    { id: 'u4', name: 'Dominique Roux', upn: 'dominique.roux@example.com' }, { id: 'u5', name: 'Dominique Roux', upn: 'd.roux@example.com' }];
+  const link = (u: string) => 'msteams:/l/call/0/0?users=' + encodeURIComponent(u);
+  test('quelqu’un de l’annuaire : son adresse de connexion, à défaut son id Entra', () => {
+    expect(promptCallLink({ to: ALEX, label: 'Alex Petit', upn: 'alex.petit@example.com' }, USERS)).toBe(link('alex.petit@example.com'));
+    expect(promptCallLink({ to: NOUPN, label: 'Sans Adresse', upn: '' }, USERS)).toBe(link('8:orgid:' + NOUPN));
+  });
+  test('une adresse tapée : elle-même, annuaire ou non', () => {
+    expect(promptCallLink({ to: 'camille.martin@example.com', label: 'Camille Martin' }, [])).toBe(link('camille.martin@example.com'));
+  });
+  test('un chat 1:1 : l’autre membre, par les ids du chat, sinon par son nom dans l’annuaire', () => {
+    expect(promptCallLink({ chatId: `19:${ME}_${ALEX}@unq.gbl.spaces`, label: 'Nom changé' }, USERS)).toBe(link('alex.petit@example.com'));
+    expect(promptCallLink({ chatId: `19:${ALEX.toUpperCase()}_${ME}@unq.gbl.spaces`, label: 'x' }, USERS)).toBe(link('alex.petit@example.com'));
+    expect(promptCallLink({ chatId: '19:autre-forme@thread.v2', label: 'alex  PETIT' }, USERS)).toBe(link('alex.petit@example.com'));
+  });
+  test('injoignable : rien à appeler', () => {
+    for (const t of [null, undefined, 'x', { ambiguous: 2 }, {}]) expect(promptCallLink(t, USERS), String(t)).toBe('');
+    expect(promptCallLink({ chatId: `19:${ME}_${ALEX}@unq.gbl.spaces`, label: 'Alex Petit' }, null)).toBe('');
+    expect(promptCallLink({ chatId: 'c9', label: 'Dominique Roux' }, USERS)).toBe('');   // homonymes : on ne devine pas
+    expect(promptCallLink({ chatId: 'c9', label: 'Inconnu' }, USERS)).toBe('');
   });
 });
