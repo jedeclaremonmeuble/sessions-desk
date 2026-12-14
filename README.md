@@ -1507,7 +1507,7 @@ A question is an id **in a thread**, and each person has their own decision on i
   `<ticket id> <JSON file> --key <question key>`, and prints `POSTED` or `ALREADY`. The tool keeps one line per key
   and rewrites it; the key is the event that opened the question, so it stays the same when the session hands over.
   The JSON holds the question, who it is asked to (`to`, and `tos` with one entry per person), its state, the decision with its reserve and quote, each
-  person's decision when several settled it, the dates, the link to the Teams message and who saw the question.
+  person's decision when several settled it, the dates, the link to the Teams message (the reply's once there is one, until then the one the question was asked in) and who saw the question.
   A question whose ticket changes is first sent as withdrawn to the former ticket. When the setting is turned on,
   questions still open leave whatever their age, settled ones only if they are less than 7 days old. Same retries
   as `command`, which is no longer called once `stateCommand` is set:

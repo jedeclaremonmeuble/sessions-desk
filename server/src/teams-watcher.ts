@@ -3818,7 +3818,7 @@ export interface ValStateDoc {
   /** À qui la question est posée, tel que la session l'a écrit (`tos` : une entrée par personne) ; quand. */ to: string | null; tos: string[]; askedAt: number | null;
   decision: ValDecision | null; reserve: string | null; validator: string | null; channel: ValChannel | null; decidedAt: number | null; quote: string;
   /** Une décision par personne quand plusieurs ont tranché. */ answers?: ValStateAnswer[];
-  /** Le message Teams de la dernière décision, quand il y en a un. */ messageUrl?: string;
+  /** Le message Teams de la dernière décision ; sans décision, celui où la question a été posée. */ messageUrl?: string;
   /** Qui a vu la question dans son fil — une vue n'est pas une réponse. */ seenBy?: { name: string; at: number }[];
 }
 /** `pushed` : le ticket où l'outil tient la question (dernière poussée réussie) ; `hash` : l'état alors envoyé. */
@@ -3835,6 +3835,9 @@ export function questionStates(events: ValEvent[], waits: Wait[] = [], now = Dat
   return foldQuestions(events, waits, now).all.flatMap((x): QuestionState[] => {
     const i = x.item, key = [...x.evts][0], live = [...x.by.values()], by = seenOf(i, seen);
     if (!key) return [];
+    // Sans réponse encore, le lien est celui du message où la question a été posée : c'est là qu'on y répond.
+    const w = i.messageId ? null : linkedWait({ sessionId, at: i.expectedAt ?? i.at, chat: i.chatId }, waits);
+    const asked = w && w.chatId.startsWith('19:') && w.messageId ? w : null;
     const answer = (a: ValAnswer): ValStateAnswer => ({ validator: a.validator, decision: a.decision, reserve: a.reserve, channel: a.channel, at: a.at, quote: a.quote });
     return [{
       key, hd: (i.hd ?? '').trim() || null, noTicket: i.noTicket === true, touched: x.touched,
@@ -3843,7 +3846,7 @@ export function questionStates(events: ValEvent[], waits: Wait[] = [], now = Dat
         to: i.to, tos: [...x.tos], askedAt: i.expectedAt,
         decision: i.decision, reserve: i.reserve, validator: i.validator, channel: i.channel, decidedAt: live.length ? live[live.length - 1]!.at : null, quote: i.quote,
         ...(live.length > 1 ? { answers: live.map(answer) } : {}),
-        ...(i.messageId && i.chatId ? { messageUrl: teamsMessageUrl(i.chatId, i.messageId) } : {}),
+        ...(i.messageId && i.chatId ? { messageUrl: teamsMessageUrl(i.chatId, i.messageId) } : asked ? { messageUrl: teamsMessageUrl(asked.chatId, asked.messageId) } : {}),
         ...(by.length ? { seenBy: by.map((s) => ({ name: s.name, at: s.at })) } : {}),
       },
     }];
