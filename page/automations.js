@@ -125,29 +125,32 @@ function automationCard(a, now) {
 }
 // automationRow est PURE (testée par server/test/automations-page.test.ts) : la ligne d'un automate dans la vue
 // d'ensemble. `rank` : 0 = un échec (dernière passe, 7 jours, ou ce qu'il surveille), 1 = à regarder (alerte de la
-// dernière passe, retard, ce qu'il surveille en alerte), 2 = le reste ; `alert` dit pourquoi. Couleur : en cours =
+// dernière passe, retard, ce qu'il surveille en alerte), 2 = le reste ; `alert` dit pourquoi, sauf quand c'est l'état
+// surveillé : son badge le dit déjà. Ce qui date d'avant le dernier « vu » (`seenAt`) ne compte plus ; `ack` : il y a
+// quelque chose à marquer « vu » (pas un retard, ni l'automate d'un autre poste). Couleur : en cours =
 // busy · échec = waiting · à regarder = ask · dernière passe qui a agi = done · sinon idle. `days` : la frise, une
 // case par jour (serveur : weekDays) ; un poste dont le serveur ne la donne pas n'en a pas.
 function automationRow(a, now) {
   const since = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') : Math.floor(m / 1440) + T(' j', ' d'); };
   const l = a.last, w = a.week || {}, h = a.health || null, down = !!(a.far && a.far.down);
-  const failed = !!(l && l.level === 'error') || !!w.failures || !!(h && h.level === 'error');
-  const warned = !!(l && l.level === 'warn') || !!a.late || !!(h && h.level === 'warn');
+  const seen = a.seenAt || 0, unseen = w.failuresUnseen != null ? w.failuresUnseen : w.failures || 0;
+  const lastErr = !!(l && l.level === 'error' && l.at > seen), lastWarn = !!(l && l.level === 'warn' && l.at > seen);
+  const hNew = !!h && !(h.at <= seen), hErr = hNew && h.level === 'error', hWarn = hNew && h.level === 'warn';
+  const failed = lastErr || !!unseen || hErr, warned = lastWarn || !!a.late || hWarn;
   const look = down ? 'idle' : a.running ? 'busy' : failed ? 'waiting' : warned ? 'ask' : l && !l.quiet && l.status === 'ok' ? 'done' : 'idle';
   const lf = w.lastFailure;
   const alert = down ? T('poste injoignable — relevé d’il y a ' + since(now - a.far.at), 'machine unreachable — read ' + since(now - a.far.at) + ' ago')
-    : w.failures ? T('⚠ ' + w.failures + (w.failures > 1 ? ' échecs' : ' échec') + ' sur 7 jours' + (lf ? ' — dernier il y a ' + since(now - lf.at) : ''), '⚠ ' + w.failures + (w.failures > 1 ? ' failures' : ' failure') + ' in 7 days' + (lf ? ' — last ' + since(now - lf.at) + ' ago' : ''))
-    : l && l.level === 'error' ? T('⚠ dernière passe en échec', '⚠ last pass failed')
-    : h && (h.level === 'error' || h.level === 'warn') ? T('⚠ état surveillé : ', '⚠ watched state: ') + h.label
+    : unseen ? T('⚠ ' + unseen + (unseen > 1 ? ' échecs' : ' échec') + ' sur 7 jours' + (lf ? ' — dernier il y a ' + since(now - lf.at) : ''), '⚠ ' + unseen + (unseen > 1 ? ' failures' : ' failure') + ' in 7 days' + (lf ? ' — last ' + since(now - lf.at) + ' ago' : ''))
+    : lastErr ? T('⚠ dernière passe en échec', '⚠ last pass failed')
     : a.late ? (l ? T('en retard — aucune passe depuis ' + since(now - l.at), 'late — no pass for ' + since(now - l.at)) : T('en retard — aucune passe', 'late — no pass'))
-    : l && l.level === 'warn' ? T('⚠ dernière passe en alerte', '⚠ last pass raised a warning') : null;
+    : lastWarn ? T('⚠ dernière passe en alerte', '⚠ last pass raised a warning') : null;
   const when = a.running ? T('en cours depuis ' + since(now - a.running.at), 'running for ' + since(now - a.running.at))
     : [l ? T('il y a ' + since(now - l.at), since(now - l.at) + ' ago') : null, a.next && !a.late ? T('→ dans ' + since(a.next - now), '→ in ' + since(a.next - now)) : null].filter(Boolean).join(' ');
   const dl = { error:'waiting', warn:'ask', acted:'done', quiet:'idle', none:'none' };
   const dw = { error:T('échec', 'failure'), warn:T('alerte', 'warning'), acted:T('a agi', 'acted'), quiet:T('sans effet', 'no effect'), none:T('aucune passe', 'no pass') };
   const days = (a.days || []).map(d => ({ look: dl[d.level] || 'none', pass: d.pass || null,
     title: new Date(d.at).toLocaleDateString(LOCALE, { weekday:'short', day:'2-digit', month:'2-digit' }) + ' — ' + (dw[d.level] || d.level) + (d.count ? ' · ' + d.count + (d.count > 1 ? ' passes' : T(' passe', ' pass')) : '') }));
-  return { look, rank: down ? 2 : failed ? 0 : warned ? 1 : 2, alert, when, days, title:(a.icon ? a.icon + ' ' : '') + a.label,
+  return { look, rank: down ? 2 : failed ? 0 : warned ? 1 : 2, alert, when, days, ack: !down && !a.far && (lastErr || !!unseen || hErr || lastWarn || hWarn), title:(a.icon ? a.icon + ' ' : '') + a.label,
     health: h ? { label: h.label, look: h.level === 'error' ? 'waiting' : h.level === 'warn' ? 'ask' : h.level === 'ok' ? 'busy' : 'idle' } : null,
     summary: l ? l.summary : a.running ? T('première passe en cours', 'first pass running') : T('aucune passe sur 8 jours', 'no pass in 8 days') };
 }
@@ -174,6 +177,20 @@ function openLastPass(a) {
   // Une dernière passe sans effet n'a pas de ligne dans la liste : elle s'ouvre quand même, avec l'historique.
   if (it) select(it.key, true); else if (a.last) openHistPass(a, a.last);
 }
+// « ✓ » d'une ligne ou d'une fiche : marque « vu » ce que l'automate signale (échecs des 7 jours, alerte de la dernière
+// passe, état surveillé). Il n'est plus rangé « à regarder » tant qu'une passe plus récente ne le redit pas.
+function autoSeenButton(a, v) {
+  if (!canWrite || !v.ack) return null;
+  const b = el('button', 'aseen', T('✓ Vu', '✓ Seen'));
+  b.title = T('Ne plus ranger cet automate « à regarder » pour ce qu’il signale jusqu’ici ; une passe plus récente qui le redit le fera remonter', 'Stop listing this automation as needing a look for what it reports so far; a newer pass saying it again brings it back');
+  b.onclick = e => { e.stopPropagation(); autoSeen(a); };
+  return b;
+}
+async function autoSeen(a) {
+  if (!canWrite || a.far) return;
+  try { const x = await postJson('/api/automations/seen', { id: a.id }); if (x.error) { say(T('refusé : ', 'refused: ') + x.error); return; } } catch { say(T('échec de la demande', 'request failed')); return; }
+  await loadAutomations();
+}
 // Frise d'un automate : une case par jour, qui ouvre la passe du jour. `big` : celle de la fiche, sur toute la largeur.
 function autoStrip(a, days, big) {
   const st = el('div', 'astrip' + (big ? ' big' : ''));
@@ -187,6 +204,7 @@ function automationRowEl(a, v) {
   if (v.health) l1.append(el('span', 'ahl ' + v.health.look, v.health.label));
   l1.append(el('span', 'asp'));
   if (v.days.length) l1.append(autoStrip(a, v.days, false));
+  const ab = autoSeenButton(a, v); if (ab) l1.append(ab);
   const m = automationMenu(a); if (m) l1.append(m);
   const l2 = el('div', 'al2'), sm = el('span', 'asm', v.summary); sm.title = v.summary; l2.append(sm, el('span', 'awh', v.when));
   r.append(l1, l2);
@@ -266,7 +284,9 @@ function automationFiche(a, now) {
 // La fiche d'un automate, en tête du détail d'une de ses passes : état, chiffres clés, frise, dernier échec, ordres.
 function autoFicheBox(a) {
   const now = Date.now(), v = automationRow(a, now), box = el('div', 'afiche ' + v.look); box.id = 'afiche';
-  const h = el('div', 'afh'); h.append(el('b', null, v.title)); if (v.health) h.append(el('span', 'ahl ' + v.health.look, v.health.label)); box.append(h);
+  const h = el('div', 'afh'); h.append(el('b', null, v.title)); if (v.health) h.append(el('span', 'ahl ' + v.health.look, v.health.label));
+  const ab = autoSeenButton(a, v); if (ab) h.append(ab);
+  box.append(h);
   const k = el('div', 'akpis'); for (const [val, lab] of automationFiche(a, now)) { const d = el('div'); d.append(el('b', null, val), el('span', null, lab)); k.append(d); } box.append(k);
   if (v.days.length) box.append(autoStrip(a, v.days, true));
   if (v.alert) box.append(el('div', 'al3', v.alert));

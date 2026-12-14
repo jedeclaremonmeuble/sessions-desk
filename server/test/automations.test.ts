@@ -1,10 +1,10 @@
 // Module « automations » (src/automations.ts) : configuration, lecture de l'historique depuis la fin, passes du jour,
 // passe en cours, fichiers confinés au dossier de la passe, ordres, notifications. Sans serveur ni vraie session.
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { automationView, Automations, historyPage, HISTORY_MAX, HISTORY_PAGE, HistoryTail, nextPass, passAlerts, passKind, passOf, passView, runningPasses, weekDays, type Pass } from '../src/automations.ts';
+import { automationView, Automations, historyPage, HISTORY_MAX, HISTORY_PAGE, HistoryTail, nextPass, passAlerts, passKind, passOf, passView, runningPasses, seenOf, weekDays, type Pass } from '../src/automations.ts';
 import { modulesView, parseAutomations, parseModules, type AutomationDef } from '../src/modules.ts';
 import type { Dashboard } from '../src/state.ts';
 
@@ -359,5 +359,36 @@ describe('fichiers et ordres (module complet)', () => {
     appendFileSync(hist, line(Date.now(), { status: 'failed', level: 'error', summary: 'récap impossible' }) + '\n');
     expect(m.alerts().map((x) => x.pass.summary)).toEqual(['récap impossible']);
     expect(m.alerts()).toEqual([]);
+  });
+});
+
+describe('« vu » : ce qu\'un automate signale ne le range plus à regarder', () => {
+  test('la vue porte l\'heure du « vu » et les échecs des 7 jours plus récents que lui', () => {
+    const passes = [line(MIDNIGHT - 30 * H, { status: 'failed', level: 'error' }), line(MIDNIGHT + H, { status: 'failed', level: 'error' }), line(MIDNIGHT + 2 * H, {})].map((l) => passOf(JSON.parse(l))!);
+    expect(automationView(def(), passes, true, null, MIDNIGHT, NOW)).toMatchObject({ seenAt: 0, week: { failures: 2, failuresUnseen: 2 } });
+    expect(automationView(def(), passes, true, null, MIDNIGHT, NOW, MIDNIGHT).week).toMatchObject({ failures: 2, failuresUnseen: 1 });
+    expect(automationView(def(), passes, true, null, MIDNIGHT, NOW, NOW)).toMatchObject({ seenAt: NOW, week: { failures: 2, failuresUnseen: 0 } });
+  });
+  test('fichier des « vu » : ce qui ne se lit pas est ignoré', () => {
+    expect(seenOf('{"a":12,"b":"x","c":-1,"d":null}')).toEqual({ a: 12 });
+    expect(seenOf('pas du json')).toEqual({}); expect(seenOf('[1]')).toEqual({});
+  });
+  test('marquer « vu » : noté dans le dossier d\'état, relu par la vue ; automate inconnu refusé ; un automate retiré quitte le fichier', async () => {
+    const state = join(dir, 'state-vu'); const file = join(state, 'automations-seen.json');
+    const fake = (defs: AutomationDef[]): Automations => new Automations({
+      cfg: { modules: { automations: defs }, temp: dir }, stateDir: state, sf: (n: string) => join(state, n),
+      driver: { call: async () => [] }, openSessions: async () => [],
+    } as unknown as Dashboard);
+    const a = def({ id: 'un', history: join(dir, 'absent.jsonl') }); const b = def({ id: 'deux', history: join(dir, 'absent.jsonl') });
+    const both = fake([a, b]);
+    expect(both.seen('inconnu').status).toBe(404); expect(existsSync(file)).toBe(false);
+    const r = both.seen('un'); expect(r.status).toBe(200);
+    expect(both.seen('deux').status).toBe(200);
+    const view = await both.view(Date.now() - H) as { automations: { id: string; seenAt: number }[] };
+    expect(view.automations.map((x) => [x.id, x.seenAt > 0])).toEqual([['un', true], ['deux', true]]);
+    expect(view.automations[0]!.seenAt).toBe(r.body.seenAt);
+    const one = fake([b]);                                            // « un » n'est plus déclaré
+    one.seen('deux');
+    expect(Object.keys(seenOf(readFileSync(file, 'utf8')))).toEqual(['deux']);
   });
 });

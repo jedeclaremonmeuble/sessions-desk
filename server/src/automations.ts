@@ -30,16 +30,21 @@
 // PASSE EN COURS. Une session `claude -p` dont la ligne de commande cite un dossier sous `runs` est la passe en cours
 // de cet automate : la page l'affiche dans son groupe (conversation en direct) et la retire de la liste des sessions.
 //
+// « VU ». POST /api/automations/seen {id} note l'heure à laquelle l'utilisateur a vu ce qu'un automate signale (échecs
+// des 7 jours, alerte de la dernière passe, état surveillé) : la vue porte `seenAt` et `week.failuresUnseen`, et la page
+// ne range plus l'automate « à regarder » tant que rien de plus récent ne le redit. Gardé dans le dossier d'état
+// (automations-seen.json), donc commun aux navigateurs ; rien n'est effacé de l'historique ni des comptes.
+//
 // AUTOMATE « PROMPT ». Déclaré avec `run`, l'automate n'a pas de script : le serveur principal joue son fichier de
 // prompt en `claude -p` aux heures dites et écrit lui-même la ligne d'historique (automation-run.ts). `runTick` le
 // lance, l'ordre « run » aussi ; `healthAlerts` notifie ce que ses passes disent de ce qu'il surveille.
 import { spawn } from 'node:child_process';
-import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import type { AutomationDef, AutomationHealth } from './modules.ts';
 import type { Dashboard } from './state.ts';
 import { dueSlot, nextSlot, type PromptRunner } from './automation-run.ts';
-import { nowMs } from './util.ts';
+import { nowMs, setContentAtomic } from './util.ts';
 import { T } from './i18n.ts';
 
 const STATUSES = new Set(['ok', 'nothing', 'dry-run', 'conflict', 'rejected', 'failed']);
@@ -349,8 +354,19 @@ export function weekDays(passes: Pass[], since: number, now: number): DayView[] 
   return out;
 }
 
-/** Vue d'un automate (GET /api/automations). Pure : historique et passe en cours sont donnés. */
-export function automationView(d: AutomationDef, passes: Pass[], present: boolean, running: RunningPass | null, since: number, now: number) {
+/** Le fichier des « vu » → automate → heure (ms) ; ce qui ne se lit pas est ignoré. Pure. */
+export function seenOf(text: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  try {
+    const j: unknown = JSON.parse(text);
+    if (j && typeof j === 'object' && !Array.isArray(j)) for (const [k, v] of Object.entries(j)) if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = v;
+  } catch { /* fichier abîmé : rien de vu */ }
+  return out;
+}
+
+/** Vue d'un automate (GET /api/automations). Pure : historique et passe en cours sont donnés. `seenAt` : l'heure du
+ *  dernier « vu » (0 : jamais). */
+export function automationView(d: AutomationDef, passes: Pass[], present: boolean, running: RunningPass | null, since: number, now: number, seenAt = 0) {
   const today = passes.filter((p) => p.at >= since);
   const loud = today.filter((p) => !p.quiet && !(running && p.run === running.run));
   const week = passes.filter((p) => p.at >= now - 7 * DAY);
@@ -361,7 +377,7 @@ export function automationView(d: AutomationDef, passes: Pass[], present: boolea
   return {
     // Ce que l'automate surveille, d'après sa dernière passe qui le dit (null : automate sans `health`, ou rien dit en 8 jours).
     health: seen ? { ...seen.health!, at: seen.at, run: seen.run, summary: seen.summary, dryRun: seen.dryRun } : null,
-    id: d.id, label: d.label, icon: d.icon, everyMinutes: d.everyMinutes, present, files: !!d.runs,
+    id: d.id, label: d.label, icon: d.icon, everyMinutes: d.everyMinutes, present, files: !!d.runs, seenAt,
     orders: [...(d.run ? [{ id: 'run', label: T('Lancer maintenant', 'Run now'), confirm: '', session: false }] : []),
       ...d.orders.map((o) => ({ id: o.id, label: o.label, confirm: o.confirm, session: !!o.session }))],
     running: running ? { run: running.run, sessionId: running.sessionId, pid: running.pid, at: running.at } : null,
@@ -374,7 +390,7 @@ export function automationView(d: AutomationDef, passes: Pass[], present: boolea
     // Frise de la page : le pire état de chacun des 7 derniers jours.
     days: weekDays(passes, since, now),
     week: {
-      count: week.length, failures: fails.length, warnings: week.filter((p) => p.level === 'warn').length,
+      count: week.length, failures: fails.length, failuresUnseen: fails.filter((p) => p.at > seenAt).length, warnings: week.filter((p) => p.level === 'warn').length,
       costUsd: costs.length ? Math.round(costs.reduce((s, p) => s + p.costUsd!, 0) * 100) / 100 : null,
       costAvg: costs.length ? Math.round(costs.reduce((s, p) => s + p.costUsd!, 0) / costs.length * 100) / 100 : null,
       lastFailure: fails.length ? passView(fails[fails.length - 1]!) : null,
@@ -421,7 +437,25 @@ export class Automations {
 
   async view(since: number): Promise<unknown> {
     const now = nowMs(); const run = await this.running();
-    return { now, since, automations: this.defs.map((a) => { const t = this.#tail(a.id); return automationView(a, t.passes, t.present, run.get(a.id) ?? null, since, now); }) };
+    const seen = this.#readSeen();
+    return { now, since, automations: this.defs.map((a) => { const t = this.#tail(a.id); return automationView(a, t.passes, t.present, run.get(a.id) ?? null, since, now, seen[a.id] ?? 0); }) };
+  }
+
+  /** Les « vu », relus à chaque vue : le serveur en lecture seule du poste lit le fichier que le principal écrit. */
+  #readSeen(): Record<string, number> {
+    try { return seenOf(readFileSync(this.d.sf('automations-seen.json'), 'utf8')); } catch { return {}; }
+  }
+
+  /** « Vu » : ce que l'automate signale jusqu'à maintenant ne le range plus « à regarder ». Les automates retirés de
+   *  la configuration quittent le fichier au passage. */
+  seen(id: string): { status: number; body: Record<string, unknown> } {
+    if (!this.defs.some((x) => x.id === id)) return { status: 404, body: { error: T('automate inconnu', 'unknown automation') } };
+    const now = nowMs(); const old = this.#readSeen(); const next: Record<string, number> = {};
+    for (const a of this.defs) if (old[a.id]) next[a.id] = old[a.id]!;
+    next[id] = now;
+    try { mkdirSync(this.d.stateDir, { recursive: true }); setContentAtomic(this.d.sf('automations-seen.json'), JSON.stringify(next)); }
+    catch (e) { return { status: 500, body: { error: T(`écriture impossible : ${(e as Error).message}`, `could not write: ${(e as Error).message}`) } }; }
+    return { status: 200, body: { id, seenAt: now } };
   }
 
   /** Un fichier annoncé par une passe (`files`), dans SON dossier, lui-même sous le `runs` déclaré. */

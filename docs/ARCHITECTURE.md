@@ -901,6 +901,11 @@ signature.**
   of each day and the pass to open; a machine whose server does not give it shows none), the orders in a menu
   (`automationMenu`: those asking for a confirmation apart), and the figures of `automationCard` under an unfolded
   row. The unfolded row and the open menu are redrawn in place (`autoRowsDraw`), outside the overview's signature.
+  **Seen.** `POST /api/automations/seen {id}` (an action, never remote; `Automations.seen`) writes the time into
+  `automations-seen.json` of the state folder, read again at each view (the read-only server reads what the main one
+  writes); the view carries `seenAt` and `week.failuresUnseen`, and `automationRow` no longer counts what is older —
+  the week's failures, the last pass's warning, the watched state (`health.at`) — until a newer pass says it again
+  (`ack`: there is something to mark; a late automation and one of another machine have nothing). Nothing is erased.
   **The detail of a pass opens on the sheet of its automation** (`autoFicheBox`, redrawn in place at each reading by
   `autoFicheDraw`): state, key figures (`automationFiche`, pure), the strip, the last failure, and the orders as
   tiles saying what each does (`automationOrderTiles`); then the history, with one filter per kind of pass

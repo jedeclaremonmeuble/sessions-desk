@@ -92,12 +92,27 @@ describe('automationRow', () => {
     expect(automationRow(auto({ last: pass({}), late: true, next: NOW + M }), NOW)).toMatchObject({ look: 'ask', rank: 1 });
     expect(automationRow(auto({ last: pass({}), week: week({ warnings: 40 }) }), NOW)).toMatchObject({ look: 'done', rank: 2, alert: null });   // des alertes passées ne suffisent pas
     const watch = automationRow(auto({ last: pass({}), health: { level: 'warn', label: 'tendu' } }), NOW);
-    expect(watch).toMatchObject({ look: 'ask', rank: 1, health: { label: 'tendu', look: 'ask' } }); expect(watch.alert).toMatch(/tendu/);
+    expect(watch).toMatchObject({ look: 'ask', rank: 1, alert: null, ack: true, health: { label: 'tendu', look: 'ask' } });   // le badge le dit déjà
     expect(automationRow(auto({ last: pass({}), health: { level: 'error', label: 'rouge' } }), NOW)).toMatchObject({ look: 'waiting', rank: 0 });
     const run = automationRow(auto({ running: { at: NOW - 2 * M }, last: pass({ level: 'error' }) }), NOW);
     expect(run).toMatchObject({ look: 'busy', rank: 0 }); expect(run.when).toMatch(/2 min/);
     const down = automationRow(farAutomations('fixe', [auto({ last: pass({ level: 'error' }) })], NOW - 9 * M, true)[0], NOW);
     expect(down).toMatchObject({ look: 'idle', rank: 2 }); expect(down.alert).toMatch(/9 min/);
+  });
+  test('« vu » : ce qui date d’avant ne range plus l’automate à regarder ; une passe plus récente le fait remonter', () => {
+    const S = NOW - 30 * M;                                              // vu il y a 30 min
+    const wk = week({ failures: 2, failuresUnseen: 0, lastFailure: pass({ at: NOW - 3 * 1440 * M }) });
+    expect(automationRow(auto({ seenAt: S, last: pass({ at: NOW - 40 * M }), week: wk }), NOW)).toMatchObject({ look: 'done', rank: 2, alert: null, ack: false });
+    expect(automationRow(auto({ seenAt: S, last: pass({}), week: week({ failures: 2, failuresUnseen: 1 }) }), NOW)).toMatchObject({ rank: 0, ack: true });
+    expect(automationRow(auto({ seenAt: S, last: pass({ at: NOW - 40 * M, level: 'error' }) }), NOW)).toMatchObject({ rank: 2, ack: false });
+    expect(automationRow(auto({ seenAt: S, last: pass({ at: NOW - 10 * M, level: 'warn' }) }), NOW)).toMatchObject({ rank: 1, ack: true });
+    expect(automationRow(auto({ seenAt: S, last: pass({}), health: { level: 'error', label: 'rouge', at: NOW - 40 * M } }), NOW)).toMatchObject({ rank: 2, ack: false, health: { look: 'waiting' } });
+    expect(automationRow(auto({ seenAt: S, last: pass({}), health: { level: 'error', label: 'rouge', at: NOW - 10 * M } }), NOW)).toMatchObject({ rank: 0, ack: true });
+    // un retard ne se marque pas « vu » ; l'automate d'un autre poste non plus
+    expect(automationRow(auto({ seenAt: S, last: pass({}), late: true }), NOW)).toMatchObject({ rank: 1, ack: false });
+    expect(automationRow(farAutomations('fixe', [auto({ last: pass({ level: 'error' }) })], NOW, false)[0], NOW)).toMatchObject({ rank: 0, ack: false });
+    // serveur d'avant (sans failuresUnseen) : les échecs des 7 jours comptent tous
+    expect(automationRow(auto({ last: pass({}), week: week({ failures: 1 }) }), NOW)).toMatchObject({ rank: 0, ack: true });
   });
   test('ordre des lignes : ce qui est à regarder d’abord, puis l’ordre de la configuration', () => {
     const rows = automationRows([auto({ id: 'a', last: pass({}) }), auto({ id: 'b', last: pass({ level: 'warn' }) }), auto({ id: 'c', last: pass({}) }), auto({ id: 'd', last: pass({ level: 'error' }) })], NOW);
