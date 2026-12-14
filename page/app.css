@@ -693,24 +693,42 @@ body.mosaic main { padding-top:min(12px, var(--mp-t)); }   /* rien au-dessus des
 @media (min-width: 821px) {
   body.tabs #app { grid-template-rows:auto minmax(0, 1fr); }
   body.tabs aside { grid-column:1; grid-row:1 / span 2; }
-  body.tabs #tabs { grid-column:2; grid-row:1; display:flex; align-items:flex-end; gap:2px; min-width:0; padding:5px 8px 0; background:var(--side); border-bottom:1px solid var(--line); overflow-x:auto; scrollbar-width:none; }
+  /* Le rendu suit celui d'un navigateur : la barre est plus sombre que la page (--tabbar) ; l'onglet affiché a le fond
+     de la page et se fond dans le contenu, coins du haut arrondis et pieds évasés ; les autres sont à plat sur la
+     barre, séparés par un trait fin, et prennent une pastille arrondie au survol. */
+  body.tabs #tabs { --tabbar:light-dark(color-mix(in srgb, var(--side) 88%, #000), color-mix(in srgb, var(--side) 45%, #000)); grid-column:2; grid-row:1; display:flex; align-items:flex-end; gap:0; min-width:0; padding:6px 10px 0; background:var(--tabbar); overflow-x:auto; scrollbar-width:none; }
   body.tabs #tabs::-webkit-scrollbar { display:none; }
   body.tabs main { grid-column:2; grid-row:2; --paneh:max(320px, calc(100vh - 284px)); }
   body.tabs .rvbody { height:calc(100vh - 284px); }
-  #tabs .tab { flex:0 1 210px; min-width:30px; container-type:inline-size; display:flex; align-items:center; gap:6px; padding:5px 4px 6px 10px; margin-bottom:-1px; border:1px solid transparent; border-bottom:none; border-radius:8px 8px 0 0; color:var(--mute); font-size:13px; line-height:18px; cursor:pointer; user-select:none; }
-  #tabs .tab:hover { background:var(--sel); color:var(--ink); }
-  #tabs .tab.on { background:var(--bg); border-color:var(--line); color:var(--ink); font-weight:600; }
-  #tabs .tab.fresh { color:var(--ink); font-weight:600; box-shadow:inset 0 2px 0 var(--shell); }   /* du nouveau dans un onglet d'arrière-plan */
-  #tabs .tab.pin { flex:0 1 132px; padding-right:10px; }   /* épinglé : plus court, sans × */
+  #tabs .tab { flex:0 1 210px; min-width:30px; container-type:inline-size; position:relative; isolation:isolate; box-sizing:border-box; min-height:32px; display:flex; align-items:center; gap:6px; padding:5px 5px 9px 11px; border-radius:9px 9px 0 0; color:var(--mute); font-size:13px; line-height:18px; cursor:pointer; user-select:none; }
+  /* trait entre deux onglets à plat ; aucun à côté de l'onglet affiché ou survolé */
+  #tabs .tab + .tab::before { content:''; position:absolute; left:0; top:7px; width:1px; height:14px; background:color-mix(in srgb, var(--mute) 45%, transparent); }
+  #tabs .tab.on + .tab::before, #tabs .tab:hover::before, #tabs .tab:hover + .tab::before, #tabs .tab.pinend + .tab::before { content:none; }
+  /* survol d'un onglet d'arrière-plan : une pastille arrondie, détachée du bas de la barre */
+  #tabs .tab:not(.on)::after { content:''; position:absolute; z-index:-1; inset:0 1px 4px; border-radius:8px; }
+  #tabs .tab:not(.on):hover::after { background:color-mix(in srgb, var(--ink) 11%, transparent); }
+  #tabs .tab:hover { color:var(--ink); }
+  #tabs .tab.on { z-index:1; background:var(--bg); color:var(--ink); font-weight:600; }
+  /* pieds évasés de l'onglet affiché : deux quarts de cercle creusés dans le fond de la page */
+  #tabs .tab.on::before, #tabs .tab.on::after { content:''; position:absolute; top:auto; bottom:0; width:9px; height:9px; }
+  #tabs .tab.on::before { left:-9px; background:radial-gradient(circle at 0 0, transparent 8.5px, var(--bg) 9px); }
+  #tabs .tab.on::after { right:-9px; background:radial-gradient(circle at 100% 0, transparent 8.5px, var(--bg) 9px); }
+  /* du nouveau dans un onglet d'arrière-plan : le nom en clair et un point sur la pastille d'état, sans graisse ni
+     fond, pour ne pas ressembler à l'onglet affiché */
+  #tabs .tab.fresh { color:var(--ink); }
+  #tabs .tab.fresh .dot { position:relative; }
+  #tabs .tab.fresh .dot::after { content:''; position:absolute; top:-3px; right:-3px; width:6px; height:6px; border-radius:50%; background:var(--shell); box-shadow:0 0 0 1.5px var(--tabbar); animation:none; }
+  #tabs .tab.pin { flex:0 1 132px; padding-right:11px; }   /* épinglé : plus court, sans × */
   #tabs .tab.pinend { margin-right:8px; }
   #tabs .tab .tpin { flex:none; font-size:10px; line-height:1; opacity:.75; }
   #tabs .tab:focus-visible { outline:2px solid var(--shell); outline-offset:-2px; }
+  #tabs .tab:not(.on):focus-visible { border-radius:9px; }
   #tabs .tab .dot { flex:none; width:8px; height:8px; }
   #tabs .tab .t { flex:1 1 auto; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
   #tabs .tx { flex:none; width:18px; height:18px; padding:0; border:0; border-radius:50%; background:none; color:var(--mute); font-size:14px; line-height:16px; opacity:0; }
-  #tabs .tab:hover .tx, #tabs .tab.on .tx, #tabs .tx:focus-visible { opacity:1; } #tabs .tx:hover { background:var(--line); color:var(--ink); }
-  #tabs .tnew { flex:none; align-self:center; width:26px; height:24px; padding:0; margin:0 0 3px 2px; border:0; border-radius:6px; background:none; color:var(--mute); font-size:17px; line-height:1; }
-  #tabs .tnew:hover, #tabs .tfind:hover { background:var(--sel); color:var(--ink); }
+  #tabs .tab:hover .tx, #tabs .tab.on .tx, #tabs .tx:focus-visible { opacity:1; } #tabs .tx:hover { background:color-mix(in srgb, var(--ink) 16%, transparent); color:var(--ink); }
+  #tabs .tnew { flex:none; align-self:center; width:26px; height:24px; padding:0; margin:0 0 4px 6px; border:0; border-radius:50%; background:none; color:var(--mute); font-size:17px; line-height:1; }
+  #tabs .tnew:hover, #tabs .tfind:hover { background:color-mix(in srgb, var(--ink) 11%, var(--tabbar)); color:var(--ink); }
   /* Comme dans un navigateur, les onglets rétrécissent pour tenir tous dans la barre : d'abord sans leur ×, puis
      réduits à leur pastille (le nom reste dans l'infobulle et dans la recherche d'onglets). L'onglet affiché garde
      son nom et son ×. La largeur lue est celle du contenu de l'onglet (container). */
@@ -719,7 +737,7 @@ body.mosaic main { padding-top:min(12px, var(--mp-t)); }   /* rien au-dessus des
   @container (max-width: 62px) { #tabs .tab:not(.on) .tx { display:none; } }
   @container (max-width: 40px) { #tabs .tab .t { text-overflow:clip; } #tabs .tab .dot ~ .t { display:none; } #tabs .tab .tpin:has(~ .dot) { display:none; } }
   /* la recherche d'onglets : au bout de la barre, visible même quand elle défile */
-  #tabs .tfind { flex:none; align-self:center; position:sticky; right:0; z-index:1; width:26px; height:24px; padding:0; margin:0 0 3px auto; border:0; border-radius:6px; background:var(--side); color:var(--mute); font-size:13px; line-height:1; box-shadow:-6px 0 6px var(--side); }
+  #tabs .tfind { flex:none; align-self:center; position:sticky; right:0; z-index:2; width:26px; height:24px; padding:0; margin:0 0 4px auto; border:0; border-radius:6px; background:var(--tabbar); color:var(--mute); font-size:13px; line-height:1; box-shadow:-6px 0 6px var(--tabbar); }
   /* le menu d'un onglet (clic droit), posé à l'endroit du clic */
   .tabmenu { position:fixed; z-index:60; display:flex; flex-direction:column; gap:2px; min-width:230px; padding:4px; background:var(--card); border:1px solid var(--line); border-radius:8px; box-shadow:0 6px 18px rgba(0,0,0,.18); }
   .tabmenu button { display:flex; align-items:center; justify-content:space-between; gap:18px; text-align:left; border-color:transparent; background:none; white-space:nowrap; }
