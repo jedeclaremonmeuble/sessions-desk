@@ -23,12 +23,12 @@ const autoHosts = () => ((data && data.peers) || []).filter(p => p && p.name && 
 const automationsOff = () => !autoHere() && !autoHosts().length;
 // farAutomations est PURE (testée par server/test/automations-page.test.ts) : les automates d'un autre poste tels que la
 // page les range avec ceux d'ici — identifiant « <id>@<poste> » (deux postes peuvent déclarer le même automate), poste
-// dans le libellé, aucun ordre ; `far` garde le poste et l'identifiant à demander là-bas, la date du relevé, et si le
+// dans le libellé, aucun ordre (seul un geste proposé par une passe s'ouvre d'ici : proposalAsk) ; `far` garde le poste et l'identifiant à demander là-bas, la date du relevé, et si le
 // poste ne répond plus.
 function farAutomations(machine, list, at, down) {
   return (list || []).filter(a => a && a.id).map(a => ({ ...a, id: a.id + '@' + machine, label: a.label + ' · ' + machine, orders: [], far: { machine, id: a.id, at, down: !!down } }));
 }
-// Adresse d'une lecture pour cet automate : le relais du serveur quand il vit sur un autre poste ; son identifiant là-bas.
+// Adresse d'une lecture, ou de la session d'un geste proposé, pour cet automate : le relais du serveur quand il vit sur un autre poste ; son identifiant là-bas.
 const autoApi = (a, path) => a && a.far ? '/api/peer/' + encodeURIComponent(a.far.machine) + path.slice(4) : path;
 const autoId = a => a && a.far ? a.far.id : a.id;
 async function loadAutomations() {
@@ -445,14 +445,21 @@ function passProposalsBox(it) {
     const l = proposalLines(g), row = el('div', 'psec');
     row.append(el('div', 'rtitle', l.title));
     if (l.sub) row.append(el('div', 'meta', l.sub));
-    if (canWrite && !it.auto.far) { const b = el('button', 'quick', T('Ouvrir une session', 'Open a session')); b.onclick = () => openProposal(it, n, l.title); row.append(b); }
+    if (canWrite && !(it.auto.far && it.auto.far.down)) { const b = el('button', 'quick', it.auto.far ? T('Ouvrir une session sur ' + it.auto.far.machine, 'Open a session on ' + it.auto.far.machine) : T('Ouvrir une session', 'Open a session')); b.onclick = () => openProposal(it, n, l.title); row.append(b); }
     box.append(row);
   });
   return box;
 }
+// La demande qui ouvre la session d'un geste proposé : sur le poste de la passe — par le relais, avec l'identifiant
+// de l'automate là-bas, quand il vit sur un autre poste. PURE (server/test/automations-page.test.ts).
+function proposalAsk(a, run, n) {
+  return { path: autoApi(a, '/api/automations/propose'), body: { id: autoId(a), run, n }, machine: a && a.far ? a.far.machine : null };
+}
 async function openProposal(it, n, title) {
-  if (!await ask(T('Ouvrir une session sur ce geste proposé par la passe ?\n\n' + title + '\n\nRien n’est fait avant que tu le lui demandes dans la session.', 'Open a session on this action proposed by the pass?\n\n' + title + '\n\nNothing is done before you ask for it in the session.'), T('Ouvrir', 'Open'))) return;
-  try { const x = await postJson('/api/automations/propose', { id: it.auto.id, run: it.pass.run, n }); say(x.error ? T('refusé : ', 'refused: ') + x.error : T('session ouverte — elle apparaît dans quelques secondes', 'session opened — it shows up in a few seconds')); } catch { say(T('échec de la demande', 'request failed')); }
+  const q = proposalAsk(it.auto, it.pass.run, n);
+  const where = q.machine ? T('\n\nElle s’ouvre sur le poste de la passe, « ' + q.machine + ' », et rejoint la liste d’ici.', '\n\nIt opens on the machine of the pass, "' + q.machine + '", and joins the list here.') : '';
+  if (!await ask(T('Ouvrir une session sur ce geste proposé par la passe ?\n\n' + title + where + '\n\nRien n’est fait avant que tu le lui demandes dans la session.', 'Open a session on this action proposed by the pass?\n\n' + title + where + '\n\nNothing is done before you ask for it in the session.'), T('Ouvrir', 'Open'))) return;
+  try { const x = await postJson(q.path, q.body); say(x.error ? T('refusé : ', 'refused: ') + x.error : T('session ouverte — elle apparaît dans quelques secondes', 'session opened — it shows up in a few seconds')); } catch { say(T('échec de la demande', 'request failed')); }
 }
 const passFileUrl = (it, name) => autoApi(it.auto, '/api/automations/file?id=' + encodeURIComponent(autoId(it.auto)) + '&run=' + encodeURIComponent(it.pass.run) + '&name=' + encodeURIComponent(name));
 // Détail d'une passe : en-tête (automate, issue, durée, coût), résumé, fichiers, conversation (en direct pendant la passe).

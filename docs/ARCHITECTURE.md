@@ -881,7 +881,8 @@ signature.**
   (`readPassJson`, pure) is taken out of the report and written as `result.json`; its `details` and `proposals`
   (`proposalsOf`, pure, `automations.ts`) go into the line. `GET /api/automations/details` gives the proposals
   without their prompt; `POST /api/automations/propose {id, run, n}` (`Automations.propose`) opens a session in
-  `run.cwd` on the prompt of proposal `n` (page: `passProposalsBox`, `proposalLines` pure). The order `run` of such an automation
+  `run.cwd` on the prompt of proposal `n` (page: `passProposalsBox`, `proposalLines` pure; for an automation of another
+  machine, `proposalAsk`, pure, gives the relayed route — `automations/propose` is in `PEER_DEEP` — and the session opens on the machine of the pass). The order `run` of such an automation
   (`automationView` adds it, `Automations.order`) starts a pass on request. `healthAlerts` (pure) adds to `alerts()`
   the passes whose watched state is `error`, or a new `warn` — for these automations only: a script's own health
   never notifies. **A pass outlives the server**: `claude` is spawned detached, its input and output are files of the

@@ -191,6 +191,14 @@ describe('passSectionTitle', () => {
   });
 });
 
+describe('proposalAsk', () => {
+  const proposalAsk = new Function(`${/\nconst autoApi = [^\n]*\nconst autoId = [^\n]*\n/.exec(js)![0]}${/\nfunction proposalAsk\(a, run, n\) \{[\s\S]*?\n\}\n/.exec(js)![0]}; return proposalAsk;`)() as (a: unknown, run: string, n: number) => { path: string; body: unknown; machine: string | null };
+  test('automate d’ici : la route du poste ; d’un autre poste : son relais, avec l’identifiant de là-bas', () => {
+    expect(proposalAsk({ id: 'veille' }, 'r1', 2)).toEqual({ path: '/api/automations/propose', body: { id: 'veille', run: 'r1', n: 2 }, machine: null });
+    expect(proposalAsk({ id: 'veille@fixe', far: { machine: 'fixe', id: 'veille' } }, 'r1', 0)).toEqual({ path: '/api/peer/fixe/automations/propose', body: { id: 'veille', run: 'r1', n: 0 }, machine: 'fixe' });
+  });
+});
+
 describe('proposalLines', () => {
   const T = (fr: string) => fr;
   const proposalLines = new Function('T', `${/\nfunction proposalLines\(g\) \{[\s\S]*?\n\}\n/.exec(js)![0]}; return proposalLines;`)(T) as (g: unknown) => { title: string; sub: string };
