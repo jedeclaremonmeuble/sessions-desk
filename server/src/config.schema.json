@@ -493,10 +493,18 @@
                   "type": "string",
                   "description": "Ticket reference; group 1 is the id passed to the command.",
                   "format": "regex"
+                },
+                "stateCommand": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 400
+                  },
+                  "description": "Command that receives the state of a business question each time it changes (asked, settled, to clarify, withdrawn), e.g. [\"python\", \"C:/tools/tickets.py\", \"validationsync\"]. When set, it replaces the note per decision of command.",
+                  "maxItems": 20
                 }
               },
               "required": [
-                "command",
                 "ticketPattern"
               ]
             },

@@ -3085,6 +3085,12 @@ export function validationSummaries(vdir: string, waits: Wait[] = [], now = Date
       // Ticket nommé depuis la dernière passe : la raison gardée (« sans --hd ») est périmée, la note part à la suivante.
       d.exported = (x === 'skip:sans --hd' || x === 'skip:aucun ticket') && named!.get(d.evt ?? '')?.scope.hd ? 'a-venir' : x;
     }
+    // État poussé vers l'outil (`stateCommand`) : il parle pour la question entière, décidée ou encore attendue.
+    const pushed = readJson<StateSync>(stateFile(vdir, sid));
+    if (pushed) {
+      const keys = new Map(foldQuestions(loadValEvents(vdir, sid), waits, now).all.map((x) => [x.item.key, [...x.evts][0]]));
+      for (const i of s.items) { const x = stateStatus(pushed, keys.get(i.key)); if (x) i.exported = x; }
+    }
     const seen = loadSeen(vdir, sid);
     if (seen.length) for (const i of s.items) { const l = seenOf(i, seen); if (l.length) i.seenBy = l; }
     if (s.items.length) out[sid] = s;
@@ -3453,6 +3459,11 @@ function moveOnce(dir: string, from: string, to: string, chats?: readonly string
     writeAtomic(exNew, JSON.stringify({ ...(readJson<ExportState>(exOld) ?? {}), ...(readJson<ExportState>(exNew) ?? {}) }, null, 1));
     rmSync(exOld, { force: true });
   }
+  // L'état déjà poussé suit aussi : la clé d'une question ne change pas avec sa session, elle n'est pas renvoyée pour rien.
+  if (existsSync(stateFile(vdir, from))) {
+    writeAtomic(stateFile(vdir, to), JSON.stringify({ ...(readJson<StateSync>(stateFile(vdir, from)) ?? {}), ...(readJson<StateSync>(stateFile(vdir, to)) ?? {}) }, null, 1));
+    rmSync(stateFile(vdir, from), { force: true });
+  }
   return res;
 }
 /** Passation faite : ce qui était rattaché à la session `from` suit la session `to`. Appelée par le serveur quand la
@@ -3699,6 +3710,9 @@ export interface ExportConfig {
   command: string[];
   /** Motif d'une référence de ticket, le 1er groupe capturant étant l'id passé à la commande (ex. "ABC-(\\d+)"). */
   ticketPattern: string;
+  /** Commande qui reçoit l'ÉTAT d'une question (`<id> <fichier JSON> --key <clé>`), à chaque changement : réglée, elle
+   *  remplace la note par décision. ex. ["python", "C:/outils/tickets.py", "validationsync"] */
+  stateCommand?: string[];
 }
 export interface ExportRecord { at: number; ok: boolean; ticket?: string | null; skip?: string | null; error?: string | null; tries: number }
 export type ExportState = Record<string, ExportRecord>;
@@ -3788,6 +3802,110 @@ export function runExports(dir: string, cfg: ExportConfig, now: number, dryRun: 
 /** État de recopie d'une décision, pour la page : 'ok', 'skip:<raison>', 'echec', ou rien (module éteint, pas encore passé). */
 export function exportStatus(st: ExportState | undefined, evt: string | null): string | undefined {
   const r = evt ? st?.[evt] : undefined;
+  if (!r) return undefined;
+  return r.ok ? 'ok' : r.skip ? `skip:${r.skip}` : r.tries >= EXPORT_MAX_TRIES ? 'echec' : 'attente';
+}
+
+// ─────────────── état des questions poussé vers l'outil de tickets ───────────────
+// Avec `stateCommand`, ce n'est plus une note par décision qui part, mais l'état de chaque QUESTION qui nomme son
+// ticket, à chaque changement : déclarée, tranchée, à préciser, retirée, ticket nommé après coup. L'outil garde une
+// ligne par clé et la réécrit ; il peut donc montrer ce qui est attendu, et de qui, pas seulement ce qui est décidé.
+// La clé est l'événement qui a ouvert la question : elle suit la question quand sa session passe la main.
+export interface ValStateAnswer { validator: string; decision: ValDecision; reserve: string | null; channel: ValChannel | null; at: number; quote: string }
+export interface ValStateDoc {
+  v: 1; key: string; sessionId: string; ticket: string; q: string; question: string; state: ValState;
+  /** a-preciser : à qui est la balle (`ours` : la session doit une précision). */ ball?: 'ours' | 'theirs';
+  /** À qui la question est posée, tel que la session l'a écrit (`tos` : une entrée par personne) ; quand. */ to: string | null; tos: string[]; askedAt: number | null;
+  decision: ValDecision | null; reserve: string | null; validator: string | null; channel: ValChannel | null; decidedAt: number | null; quote: string;
+  /** Une décision par personne quand plusieurs ont tranché. */ answers?: ValStateAnswer[];
+  /** Le message Teams de la dernière décision, quand il y en a un. */ messageUrl?: string;
+  /** Qui a vu la question dans son fil — une vue n'est pas une réponse. */ seenBy?: { name: string; at: number }[];
+}
+/** `pushed` : le ticket où l'outil tient la question (dernière poussée réussie) ; `hash` : l'état alors envoyé. */
+export interface StateRecord { at: number; ok: boolean; hash: string; pushed?: string | null; skip?: string | null; error?: string | null; tries: number }
+export type StateSync = Record<string, StateRecord>;
+/** Encore en cours : poussée quel que soit son âge à l'allumage. Les autres suivent la borne de la recopie. */
+const STATE_OPEN: ReadonlySet<ValState> = new Set<ValState>(['attendue', 'a-preciser', 'divergente']);
+const stateFile = (vdir: string, sid: string) => join(vdir, `${sid}.state.json`);
+const teamsMessageUrl = (chatId: string, messageId: string) => `https://teams.microsoft.com/l/message/${encodeURIComponent(chatId)}/${messageId}?context=${encodeURIComponent('{"contextType":"chat"}')}`;
+export interface QuestionState { key: string; hd: string | null; noTicket: boolean; /** dernier événement de la question */ touched: number; doc: Omit<ValStateDoc, 'ticket'> }
+/** L'état à pousser de chaque question d'un journal, sans le ticket (que la passe reconnaît). Pur. */
+export function questionStates(events: ValEvent[], waits: Wait[] = [], now = Date.now(), seen: SeenRecord[] = []): QuestionState[] {
+  const sessionId = events[0]?.sessionId ?? '';
+  return foldQuestions(events, waits, now).all.flatMap((x): QuestionState[] => {
+    const i = x.item, key = [...x.evts][0], live = [...x.by.values()], by = seenOf(i, seen);
+    if (!key) return [];
+    const answer = (a: ValAnswer): ValStateAnswer => ({ validator: a.validator, decision: a.decision, reserve: a.reserve, channel: a.channel, at: a.at, quote: a.quote });
+    return [{
+      key, hd: (i.hd ?? '').trim() || null, noTicket: i.noTicket === true, touched: x.touched,
+      doc: {
+        v: 1, key, sessionId, q: i.q, question: i.question, state: i.state, ...(i.ball ? { ball: i.ball } : {}),
+        to: i.to, tos: [...x.tos], askedAt: i.expectedAt,
+        decision: i.decision, reserve: i.reserve, validator: i.validator, channel: i.channel, decidedAt: live.length ? live[live.length - 1]!.at : null, quote: i.quote,
+        ...(live.length > 1 ? { answers: live.map(answer) } : {}),
+        ...(i.messageId && i.chatId ? { messageUrl: teamsMessageUrl(i.chatId, i.messageId) } : {}),
+        ...(by.length ? { seenBy: by.map((s) => ({ name: s.name, at: s.at })) } : {}),
+      },
+    }];
+  });
+}
+const stateHash = (doc: ValStateDoc) => createHash('sha1').update(JSON.stringify(doc)).digest('hex');
+/** Pousse l'état des questions qui a changé depuis la dernière passe. Une question dont le ticket change est d'abord
+ *  retirée de l'ancien. La commande répond POSTED ou ALREADY ; elle réécrit la ligne de cette clé, jamais une seconde. */
+export function runStateExports(dir: string, cfg: ExportConfig, now: number, dryRun: boolean, exec: ExportExec = defaultExec): ExportResult {
+  const res: ExportResult = { posted: 0, skipped: 0, failed: 0, errors: [] };
+  const vdir = validationsDir(dir), command = cfg.stateCommand ?? [];
+  let names: string[] = []; try { names = readdirSync(vdir); } catch { return res; }
+  const waits = loadWaits(dir);
+  for (const n of names) {
+    if (!n.endsWith('.jsonl') || n.endsWith('.evidence.jsonl')) continue;
+    const sid = n.slice(0, -6), events = loadValEvents(vdir, sid);
+    if (!events.length) continue;
+    const st: StateSync = readJson<StateSync>(stateFile(vdir, sid)) ?? {};
+    let changed = false;
+    /** Envoie un état ; rend null si c'est fait, sinon l'erreur. */
+    const send = (id: string, doc: ValStateDoc): string | null => {
+      const file = join(vdir, `_state-${doc.key}.json`);
+      writeFileSync(file, JSON.stringify(doc), 'utf8');
+      const r = exec([...command, id, file, '--key', doc.key, ...(dryRun ? ['--dry-run'] : [])]);
+      rmSync(file, { force: true });
+      return r.code === 0 && /^(POSTED|ALREADY)\b/m.test(r.out) ? null : clip(r.out.trim().split('\n').pop() ?? `code ${r.code}`, 200);
+    };
+    for (const q of questionStates(events, waits, now, loadSeen(vdir, sid))) {
+      let cur = st[q.key];
+      const t = exportTarget({ scope: { hd: q.hd, none: q.noTicket } }, cfg.ticketPattern);
+      // Tenue ailleurs par l'outil (ticket changé, ou « aucun ticket » dit depuis) : retirée de là d'abord.
+      if (cur?.pushed && (('skip' in t) || t.ticket !== cur.pushed)) {
+        const old = exportTarget({ scope: { hd: cur.pushed } }, cfg.ticketPattern);
+        const err = 'skip' in old ? null : send(old.id, { ...q.doc, ticket: old.ticket, state: 'retiree' });
+        if (dryRun) continue;
+        if (err) { res.failed++; res.errors.push(`état ${cur.pushed} : ${err}`); continue; }
+        delete st[q.key]; cur = undefined; changed = true;
+      }
+      if ('skip' in t) {
+        // Comme la recopie : une décision sans ticket se voit sur la page (« aucun ticket nommé »), une question attendue non.
+        if (q.doc.decision && cur?.skip !== t.skip) { st[q.key] = { at: now, ok: false, hash: '', skip: t.skip, tries: 0 }; changed = true; }
+        res.skipped++; continue;
+      }
+      const doc: ValStateDoc = { ...q.doc, ticket: t.ticket }, hash = stateHash(doc);
+      if (cur?.ok && cur.hash === hash) continue;
+      // Jamais poussée : une question retirée n'a rien à dire, et le module allumé tard ne déverse que ce qui est en cours ou récent.
+      if (!cur?.pushed && (doc.state === 'retiree' || (!STATE_OPEN.has(doc.state) && now - q.touched >= EXPORT_MAX_AGE_MS))) continue;
+      if (cur && !cur.ok && cur.hash === hash && (cur.tries >= EXPORT_MAX_TRIES || (cur.error && now - cur.at < EXPORT_RETRY_MS))) continue;
+      const err = send(t.id, doc);
+      if (dryRun) continue;
+      const tries = (cur?.hash === hash ? cur.tries : 0) + 1;
+      if (!err) { st[q.key] = { at: now, ok: true, hash, pushed: t.ticket, tries }; res.posted++; }
+      else { st[q.key] = { at: now, ok: false, hash, pushed: cur?.pushed ?? null, error: err, tries }; res.failed++; res.errors.push(`état ${t.ticket} : ${err}`); }
+      changed = true;
+    }
+    if (changed) writeAtomic(stateFile(vdir, sid), JSON.stringify(st, null, 1));
+  }
+  return res;
+}
+/** État de la poussée d'une question, pour la page : mêmes mots que la recopie. */
+export function stateStatus(st: StateSync | undefined, key: string | undefined): string | undefined {
+  const r = key ? st?.[key] : undefined;
   if (!r) return undefined;
   return r.ok ? 'ok' : r.skip ? `skip:${r.skip}` : r.tries >= EXPORT_MAX_TRIES ? 'echec' : 'attente';
 }
@@ -6035,7 +6153,10 @@ async function main(argv: string[]): Promise<number> {
     if (!dryRun) replayMoves(dir, t0);
     const r0 = await runPass(dir, passCfg, { dryRun, selfCmd: `node "${self}"`, ...(preview ? { previewSince: t0 - hours * 3_600_000 } : {}) });
     // Recopie des validations : indépendante de Graph (elle tourne même jeton absent).
-    const ex = cfg.export && Array.isArray(cfg.export.command) && cfg.export.command.length && cfg.export.ticketPattern ? runExports(dir, cfg.export, Date.now(), dryRun) : null;
+    // Avec une commande d'état, c'est l'état des questions qui part, et plus la note par décision.
+    const ex = !cfg.export?.ticketPattern ? null
+      : Array.isArray(cfg.export.stateCommand) && cfg.export.stateCommand.length ? runStateExports(dir, cfg.export, Date.now(), dryRun)
+        : Array.isArray(cfg.export.command) && cfg.export.command.length ? runExports(dir, cfg.export, Date.now(), dryRun) : null;
     if (ex?.posted) writeSummary(dir, Date.now(), cfg.reminders, cfg.calendar);
     const r = ex && (ex.posted || ex.failed) ? { ...r0, exports: { posted: ex.posted, failed: ex.failed }, errors: [...r0.errors, ...ex.errors] } : r0;
     // Le journal ne porte ni texte de message ni nom : l'aperçu des demandes entrantes ne va qu'à la console.
