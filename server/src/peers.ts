@@ -39,6 +39,7 @@
 // Rien d'autre n'est recopié : favoris, tags, transcripts restent sur le poste qui porte la session (ses dossiers aussi,
 // lus par `peerHost` et changés par la route relayée `session-folder`). Un pair injoignable
 // (éteint, en veille) est un état normal : il est dit, il ne ralentit rien (lectures en parallèle, hors de la boucle).
+import { readMoveAccounts } from './account-moves.ts';
 import { readFile } from 'node:fs/promises';
 import { T } from './i18n.ts';
 import { readPaired } from './browser.ts';
@@ -143,6 +144,8 @@ export function peerHost(state: unknown, ids: Set<string>, now: number): Record<
   const skew = typeof st.now === 'number' && Number.isFinite(st.now) ? now - st.now : 0;
   const out: Record<string, unknown> = {};
   if (Array.isArray(st.quota)) out.quota = st.quota.filter((q) => obj(q) !== null).slice(0, MAX_ACCOUNTS);
+  const ac = readMoveAccounts(st.accounts);   // comptes vus connectés là-bas (account-moves.ts) ; absents d'un pair plus ancien
+  if (ac.length) out.accounts = ac.map(({ uuid, org, email }) => ({ uuid, org, email }));
   if (obj(st.promptSuggestion)) out.promptSuggestion = st.promptSuggestion;
   const v = obj(st.vitals);
   if (v) out.vitals = { ...v, procs: Array.isArray(v.procs) ? v.procs.slice(0, 5) : [], ...(typeof v.at === 'number' ? { at: v.at + skew } : {}) };
@@ -204,6 +207,7 @@ export function lastHost(host: unknown): Record<string, unknown> {
   const h = obj(host), out: Record<string, unknown> = {};
   if (!h) return out;
   if (Array.isArray(h.quota)) out.quota = h.quota.filter((q) => obj(q) !== null).slice(0, MAX_ACCOUNTS);
+  if (Array.isArray(h.accounts)) out.accounts = h.accounts;
   for (const k of ['vitals', 'vitalsLevels', 'server', 'claudeCode']) if (obj(h[k])) out[k] = h[k];
   return out;
 }

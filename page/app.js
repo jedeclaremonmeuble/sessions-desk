@@ -1658,6 +1658,44 @@ async function openMcpHost() {
     await new Promise(res => setTimeout(res, 2000));
   }
 }
+// ── Passages entre comptes sans question (serveur : account-moves.ts, /api/account/moves) ──
+// Les comptes cochés passent de l'un à l'autre, dans les deux sens, sans que Claude Code redemande. movesPlan est PURE
+// (testée : server/test/account-moves.test.ts) : la vue du serveur → les comptes cochés à l'ouverture. Rien d'autorisé
+// encore : tous ; sinon, ceux qui le sont déjà — un compte décoché, ou nouveau, ne se recoche pas tout seul.
+function movesPlan(v) {
+  const a = (v && v.accounts) || [], first = !a.some(x => x.approved);
+  return { checked: a.filter(x => first || x.approved).map(x => x.id), first };
+}
+async function openMoves() {
+  let v;
+  try { const r = await fetch('/api/account/moves', { cache:'no-store' }); if (!r.ok) throw 0; v = await r.json(); } catch { return say(T('échec de la demande', 'request failed')); }
+  const d = el('dialog', 'askdlg movesdlg'), q = el('div', 'askq', T('Passer d’un compte à l’autre sans question', 'Move between accounts without being asked')), list = el('div', 'moveslist');
+  const msg = el('div', 'askbody', T('Claude Code demande confirmation quand une session reprend sous un autre compte. Entre les comptes cochés, il ne demandera plus, dans les deux sens.', 'Claude Code asks for confirmation when a session resumes under another account. Between the ticked accounts, it will no longer ask, both ways.'));
+  const warn = el('div', 'askbody mcpnote', T('L’historique de la conversation, avec les fichiers que Claude a lus, passe alors dans l’autre compte ; les administrateurs d’une organisation peuvent y avoir accès. Ne vaut que pour ce poste. Un compte manque : connecte-toi dessus une fois, ici ou sur un autre de tes postes.',
+    'The conversation’s history, with the files Claude read, then goes to the other account; an organization’s admins may be able to read it. Holds for this machine only. An account is missing: sign in to it once, here or on another of your machines.'));
+  const on = new Set(movesPlan(v).checked), few = v.accounts.length < 2;
+  const ok = el('button', 'primary', T('Enregistrer', 'Save')), no = el('button', '', T('Annuler', 'Cancel')), btns = el('div', 'askbtns');
+  const err = el('div', 'askbody', v.error || (few ? T('Un seul compte connu pour l’instant : rien à autoriser.', 'Only one account known so far: nothing to allow.') : ''));
+  const sync = () => { ok.disabled = !!v.error || few || on.size === 1; ok.textContent = !few && !on.size ? T('Tout retirer', 'Remove all') : T('Enregistrer', 'Save'); };
+  for (const a of v.accounts) {
+    const l = el('label'), c = el('input'); c.type = 'checkbox'; c.checked = on.has(a.id); c.disabled = !!v.error || few;
+    c.onchange = () => { if (c.checked) on.add(a.id); else on.delete(a.id); sync(); };
+    const more = [a.active ? T('connecté', 'signed in') : '', a.on ? T('vu sur ', 'seen on ') + a.on : ''].filter(Boolean).join(' · ');
+    l.append(c, ' ', a.email ? acctFull(a.email) : a.id.slice(0, 8), more ? el('span', 'mute', ' — ' + more) : ''); list.append(l);
+  }
+  const close = () => { if (d.open) d.close(); d.remove(); };
+  no.onclick = close; d.addEventListener('cancel', e => { e.preventDefault(); close(); });
+  ok.onclick = async () => {
+    ok.disabled = true;
+    try {
+      const r = await (await fetch('/api/account/moves/save', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ accounts: [...on] }) })).json();
+      if (r.error) { err.textContent = r.error; sync(); return; }
+      close(); say(on.size ? T(on.size + ' comptes : plus de question entre eux sur ce poste', on.size + ' accounts: no more question between them on this machine') : T('Claude Code redemandera à chaque changement de compte', 'Claude Code will ask again at each account change'));
+    } catch { err.textContent = T('échec de la demande', 'request failed'); sync(); }
+  };
+  btns.append(no, ok); d.append(q, msg, list, warn, err, btns); sync();
+  document.body.append(d); d.showModal();
+}
 // Ligne « compte connecté » de la vue d'ensemble, sous les cartes de quota (ou seule, module « quota » éteint).
 // Ce qui change la ligne de connexion de la carte du compte : la connexion lue, et le jour (le compte à rebours).
 const loginSig = () => { const l = data && data.claudeCode && data.claudeCode.login; return l ? (l.loggedIn ? 1 : 0) + ':' + (l.expiresAt || 0) + ':' + Math.floor(data.now / 86400000) : ''; };
@@ -1667,6 +1705,11 @@ function accountPanel() {
   if (a && a.email && acctLook(a.email).color) wrap.append(acctDot(acctLook(a.email).color));
   const b = el('button', null, a ? T('Changer de compte…', 'Switch account…') : T('Se connecter…', 'Sign in…')); b.type = 'button';
   b.title = accountTip(''); b.onclick = () => void accountLogin(''); act.append(b);
+  if (a && !REMOTE) {
+    const m = el('button', null, T('↔ Passages sans question…', '↔ Move without asking…')); m.type = 'button';
+    m.title = T('Choisir les comptes entre lesquels Claude Code ne demande plus de confirmation quand une session reprend sous un autre compte.', 'Choose the accounts between which Claude Code no longer asks for confirmation when a session resumes under another account.');
+    m.onclick = () => void openMoves(); act.append(m);
+  }
   { // Les serveurs MCP du poste, sans passer par une session : leur état, et la connexion de ceux qui la demandent.
     const m = el('button', null, T('🔌 Serveurs MCP…', '🔌 MCP servers…')); m.type = 'button';
     m.title = T('État des serveurs MCP du poste (claude mcp list) et connexion de ceux à authentifier (claude mcp login), sans session ouverte.', 'State of the machine’s MCP servers (claude mcp list) and sign-in of those that need it (claude mcp login), with no session open.');
