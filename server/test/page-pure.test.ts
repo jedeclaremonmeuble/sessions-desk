@@ -2026,8 +2026,22 @@ describe('digestSettled : un récap envoyé en arrière-plan', () => {
 });
 
 // ───── Validations métier : la ligne dit sur quel ticket la décision est en note, ou qu'elle n'en a aucun ─────
-const valLine = load('const LOCALE = "fr-FR";\n' + grabConst('VAL_FR') + grabConst('VAL_CH') + grabConst('valAge') + grab('valCopyNote') + grab('valChanged') + grab('valMany') + grab('valAnswerLine') + grab('validationLine') + grab('valLineParts') + grab('valNeedsTicket'), ['validationLine', 'valNeedsTicket', 'valAnswerLine', 'valLineParts']);
+const valLine = load('const LOCALE = "fr-FR";\n' + grabConst('VAL_FR') + grabConst('VAL_CH') + grabConst('valAge') + grab('valCopyNote') + grab('valCanHold') + grab('valChanged') + grab('valMany') + grab('valAnswerLine') + grab('validationLine') + grab('valLineParts') + grab('valNeedsTicket'), ['validationLine', 'valNeedsTicket', 'valAnswerLine', 'valLineParts', 'valCanHold']);
 
+describe('validationLine : une question posée dans l’outil de tickets', () => {
+  const q = { q: 'Q1', state: 'attendue', to: 'Camille Martin', withdrawn: false, at: NOW, tool: { dueAt: NOW + 600_000 } };
+  test('avant l’heure : elle n’y est pas encore, et peut être retenue ; après : attendue dans l’outil', () => {
+    expect(valLine.validationLine!(q, NOW)).toMatch(/^Q1 · ⏳ sera posée dans l’outil à \d\d\/\d\d \d\d:\d\d, à Camille Martin$/);
+    expect(valLine.valCanHold!(q, NOW)).toBe(true);
+    expect(valLine.validationLine!(q, NOW + 600_000)).toBe('Q1 · ⏳ attendue de Camille Martin dans l’outil');
+    expect(valLine.valCanHold!(q, NOW + 600_000)).toBe(false);
+    expect(valLine.valCanHold!({ ...q, withdrawn: true }, NOW)).toBe(false);
+    expect(valLine.valCanHold!({ ...q, tool: undefined }, NOW)).toBe(false);
+  });
+  test('tranchée là-bas : le canal le dit', () => {
+    expect(valLine.validationLine!({ ...q, state: 'tranchee', decision: 'valide', validator: 'Camille Martin', channel: 'tool', changes: 0 }, NOW)).toContain('(dans l’outil de tickets)');
+  });
+});
 describe('validationLine : qui a vu la question', () => {
   const q = { q: 'Q1', state: 'attendue', to: 'Camille Martin', at: NOW, changes: 0, seenBy: [{ name: 'Camille Martin', at: NOW - 48 * MIN }] };
   test('dit tant que la question attend ou a expiré ; jamais comme une décision', () => {

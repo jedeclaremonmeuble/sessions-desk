@@ -2657,7 +2657,7 @@ async function openTagEdit(it, anchor) {
 // Validations métier (teams-watcher.ts) : ce que le métier a tranché, qualifié par la session, avec sa
 // preuve. Pures et autonomes. Une validation métier n'est jamais un go.
 const VAL_FR = { valide:T('validé', 'approved'), 'valide-reserve':T('validé sous réserve', 'approved with reservations'), refuse:T('refusé', 'refused'), 'a-preciser':T('à préciser', 'to clarify') };
-const VAL_CH = { teams:'Teams', mail:'email', inbound:T('demande Teams', 'Teams request'), ticket:T('note sur le ticket', 'ticket note'), relayed:T('rapportée, sans écrit', 'reported, not in writing') };
+const VAL_CH = { teams:'Teams', mail:'email', inbound:T('demande Teams', 'Teams request'), ticket:T('note sur le ticket', 'ticket note'), relayed:T('rapportée, sans écrit', 'reported, not in writing'), tool:T('dans l’outil de tickets', 'in the ticket tool') };
 function validationBadge(v) {
   if (!v || !v.total) return null;
   const ok = v.settled - v.refused, pl = (n, one, many) => n + ' ' + (n > 1 ? many : one);
@@ -2683,6 +2683,10 @@ function valCopyNote(i) {
     : i.noTicket ? T(' · sans ticket', ' · no ticket')
     : i.exported === 'skip:sans --hd' ? T(' · ⚠️ aucun ticket nommé : pas de note', ' · ⚠️ no ticket named: no note') : T(' · non recopiée (' + i.exported.slice(5) + ')', ' · not copied (' + i.exported.slice(5) + ')');
 }
+// Une question posée dans l'outil de tickets, qui n'y est pas encore arrivée : elle peut être retenue. Pure (testée : server/test/page-pure.test.ts).
+function valCanHold(i, now) {
+  return !!i && !i.withdrawn && i.state === 'attendue' && !!i.tool && i.tool.dueAt > (now || Date.now());
+}
 // « modifiée n fois » : la même personne a changé de décision (ou la question a été retirée puis reprise). Pure.
 function valChanged(n) {
   return n ? T(' · modifiée ' + n + ' fois', ' · changed ' + n + (n > 1 ? ' times' : ' time')) : '';
@@ -2702,8 +2706,11 @@ function validationLine(i, now) {
   // Qui a vu la question (trace du veilleur) : dit tant qu'elle attend. Une vue n'est pas une réponse.
   const hm = t => new Date(t).toLocaleString(LOCALE, { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   const seen = Array.isArray(i.seenBy) && i.seenBy.length ? T(' · 👁 vue par ', ' · 👁 seen by ') + i.seenBy.slice(0, 3).map(s => s.name + ' (' + hm(s.at) + ')').join(', ') + (i.seenBy.length > 3 ? ' +' + (i.seenBy.length - 3) : '') : '';
+  // Posée dans l'outil de tickets, pas encore à l'heure : elle n'y est pas, et peut encore être retenue.
+  if (valCanHold(i, now))
+    return i.q + ' · ' + T('⏳ sera posée dans l’outil à ', '⏳ will be asked in the tool at ') + hm(i.tool.dueAt) + T(', à ', ', to ') + (i.to || '?');
   if (!i.withdrawn && (i.state === 'attendue' || i.state === 'non-qualifiee' || i.state === 'sans-reponse'))
-    return i.q + ' · ' + (i.state === 'attendue' ? T('⏳ attendue de ', '⏳ expected from ') + (i.to || '?') + since + seen
+    return i.q + ' · ' + (i.state === 'attendue' ? T('⏳ attendue de ', '⏳ expected from ') + (i.to || '?') + (i.tool ? T(' dans l’outil', ' in the tool') : '') + since + seen
       : i.state === 'non-qualifiee' ? (i.repliedBy && i.repliedBy.length
         ? T('⚠️ message de ' + i.repliedBy.join(', ') + ' transmis, la session n’a rien enregistré', '⚠️ message from ' + i.repliedBy.join(', ') + ' passed on, the session recorded nothing')
         : T('⚠️ une réponse a été transmise, la session n’a rien enregistré', '⚠️ a reply was passed on, the session recorded nothing'))
@@ -2754,6 +2761,11 @@ async function nameValTicket(i, sid, a) {
   // `evt` : un identifiant peut nommer plusieurs questions d'une session, la décision n'en nomme qu'une.
   const r = await postJson('/api/teams-validation-ticket', { sessionId: i.sessionId || sid, q: i.q, hd, evt: d0.evt });
   say(r && r.error ? r.error : hd === 'aucun' ? T(i.q + ' : aucun ticket', i.q + ': no ticket') : T(i.q + ' : note à venir sur ' + hd, i.q + ': note coming on ' + hd));
+}
+// « Retenir » : la question ne sera pas posée dans l'outil ; elle est retirée des validations de la session.
+async function holdValQuestion(i, sid) {
+  const r = await postJson('/api/teams-validation-hold', { sessionId: i.sessionId || sid, key: i.key || i.q });
+  say(r && r.error ? r.error : T(i.q + ' : retenue, elle ne sera pas posée', i.q + ': held, it will not be asked'));
 }
 // Une précision que le collègue attend de nous : la balle n'est pas repartie. Pure (testée : server/test/page-pure.test.ts).
 function valOurTurn(i) {
@@ -2834,12 +2846,20 @@ function valRow(i, full, sess, sid) {
   // Une décision par personne : sa ligne, sa réserve, sa citation, sa note sur le ticket.
   for (const d of many ? i.answers : [i]) {
     if (many) { const r = el('div', 'tx vx va', valAnswerLine(d)), a = d.messageId ? teamsOpenLink(i.chatId, d.messageId) : null; if (a) r.append(' · ', a); l.append(r); }
+    if (d.option) l.append(el('div', 'tx vx', T('Option choisie : ', 'Chosen option: ') + d.option));
     if (d.reserve) l.append(el('div', 'tx vx', (d.decision === 'a-preciser' ? T('Demande : ', 'Asks: ') : T('Réserve : ', 'Reservation: ')) + d.reserve));
-    if (d.quote) l.append(el('div', 'tx vx q', T('« ' + d.quote + ' »', '"' + d.quote + '"')));
+    if (d.quote && d.channel !== 'tool') l.append(el('div', 'tx vx q', T('« ' + d.quote + ' »', '"' + d.quote + '"')));
     if (many && tkOk && valNeedsTicket(d)) l.append(tkBtn(d));
   }
   if (sess) { const s = data.sessions.find(x => x.sessionId === i.sessionId); l.append(el('div', 'tx vx', T('Session : ', 'Session: ') + (s ? label(s) : String(i.sessionId || '?').slice(0, 8)))); }
   if (!many && tkOk && valNeedsTicket(i)) l.append(tkBtn(i));
+  if (i.tool && Array.isArray(i.tool.options) && i.tool.options.length && !i.decision && !i.withdrawn) l.append(el('div', 'tx vx', T('Options : ', 'Options: ') + i.tool.options.join(' · ')));
+  if (tkOk && valCanHold(i, data.now)) {
+    const b = el('button', 'vtk', T('Retenir', 'Hold'));
+    b.title = T('Ne pas poser cette question dans l’outil de tickets : elle est retirée', 'Do not ask this question in the ticket tool: it is withdrawn');
+    b.onclick = e => { e.stopPropagation(); void holdValQuestion(i, sid); };
+    l.append(b);
+  }
   if (tkOk && valOurTurn(i)) {
     const b = el('button', 'vtk', T('Répondre', 'Reply'));
     b.title = T('Donner la précision demandée, ou laisser la session l’établir : elle prépare le message pour le fil de la question', 'Give the clarification asked for, or let the session establish it: it prepares the message for the thread of the question');

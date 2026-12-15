@@ -121,6 +121,10 @@ describe('changer de compte Claude (claude auth login)', () => {
     expect(ACTIONS.has('/api/teams-validation-ticket')).toBe(true);
     expect(REMOTE_OK.has('/api/teams-validation-ticket')).toBe(false);
   });
+  test('retenir une question posée dans l’outil de tickets : une action (écriture), jamais une lecture', () => {
+    expect(ACTIONS.has('/api/teams-validation-hold')).toBe(true);
+    expect(REMOTE_OK.has('/api/teams-validation-hold')).toBe(false);
+  });
   test('poser ou retirer le mandat d’un ticket : une action (écriture), jamais une lecture', () => {
     expect(ACTIONS.has('/api/teams-mandate')).toBe(true);
     expect(REMOTE_OK.has('/api/teams-mandate')).toBe(false);

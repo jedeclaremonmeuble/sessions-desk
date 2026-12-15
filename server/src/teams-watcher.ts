@@ -2669,7 +2669,8 @@ export function markConversationSeen(dir: string, chatId: string, action: string
 // ajouté au journal de la session (jamais modifié), avec la citation exacte et l'id du message. Le veilleur garde la
 // preuve (les messages qu'il a transmis à la session) et refuse une validation qu'aucun message connu ne porte, ou
 // prêtée à un autre que son auteur. Une validation métier n'est pas un go — sauf sur un ticket sous mandat (plus bas).
-export type ValChannel = 'teams' | 'mail' | 'inbound' | 'ticket' | 'relayed';
+/** tool : réponse donnée dans l'outil de tickets, par ses boutons — enregistrée par le veilleur, pas par la session. */
+export type ValChannel = 'teams' | 'mail' | 'inbound' | 'ticket' | 'relayed' | 'tool';
 export type ValDecision = 'valide' | 'valide-reserve' | 'refuse' | 'a-preciser';
 export const DECISION_LABEL: Record<ValDecision, string> = { valide: 'validé', 'valide-reserve': 'validé sous réserve', refuse: 'refusé', 'a-preciser': 'à préciser' };
 /** Message transmis à une session : ce qui peut faire preuve d'une validation. */
@@ -2686,6 +2687,12 @@ export interface ValEvent {
   /** withdraw, ticket : les événements visés (`evt` d'une déclaration ou d'une décision) — un identifiant peut nommer
    *  plusieurs questions, une référence n'en nomme qu'une. Absent d'un journal plus ancien : la question touchée en dernier. */
   refs?: string[];
+  /** expect : la question est posée DANS l'outil de tickets (`--desk`), pas dans un message. `dueAt` : quand elle y
+   *  devient visible (le délai laisse le temps de la retenir depuis la page) ; `login` : l'identifiant du destinataire
+   *  dans l'outil ; `options` : les réponses proposées, s'il faut en choisir une. */
+  tool?: { dueAt: number; login?: string | null; options?: string[] };
+  /** answer, canal tool : l'option choisie, et l'heure de la réponse dans l'outil — l'accusé que la poussée lui rend. */
+  option?: string | null; ack?: number;
 }
 /** attendue : posée, rien de tranché · non-qualifiee : une réponse a été transmise il y a plus de 2 h et la session n'a rien
  *  enregistré · sans-reponse : l'attente du fil a expiré · tranchee : décision enregistrée · a-preciser : le collègue a
@@ -2697,6 +2704,7 @@ export interface ValAnswer {
   validator: string; decision: ValDecision; reserve: string | null; channel: ValChannel | null; at: number; quote: string; evt: string;
   hd: string | null; noTicket: boolean; /** fois où cette personne a changé de décision */ changes: number; exported?: string;
   /** message Teams de la réponse (canal teams ou inbound), pour l'ouvrir depuis la page ; absent sinon. */ messageId?: string;
+  /** canal tool : l'option choisie. */ option?: string;
 }
 export interface ValItem {
   /** identité de la question dans la session : son identifiant, suivi de « ~2 », « ~3 »… quand il nomme plusieurs questions. */ key: string;
@@ -2712,6 +2720,8 @@ export interface ValItem {
    *  question, ou réécrit dans son fil, depuis la demande (`clarifiedAt`) — la réponse est de nouveau attendue de lui. */
   ball?: 'ours' | 'theirs'; clarifiedAt?: number;
   /** dernière décision et sa recopie sur le ticket ('ok', 'skip:<raison>', 'echec', 'attente' ; 'a-venir' : ticket nommé après coup, pas encore recopiée). */ evt: string | null; exported?: string;
+  /** posée dans l'outil de tickets : quand elle y devient visible, et les options proposées. */ tool?: { dueAt: number; options?: string[] };
+  /** l'option choisie par la dernière réponse donnée dans l'outil. */ option?: string;
 }
 /** `pending` : précisions que le collègue attend de nous · `expected` : réponses attendues de lui, précision donnée comprise. */
 export interface ValSummary { total: number; settled: number; refused: number; pending: number; expected: number; unqualified: number; unanswered: number; /** questions aux avis divergents */ diverging: number; items: ValItem[] }
@@ -2840,7 +2850,8 @@ export function sameQuestion(a: string, b: string): boolean {
 /** Une question en cours de lecture : sa ligne, les événements qu'elle a absorbés, ses destinataires, la décision en
  *  cours de chaque personne (la plus récente en dernier). `soft` : son fil n'est que deviné (le message envoyé au plus
  *  près de sa déclaration, linkedWait) — ni dit par la session (`--chat`, `--ticket`), ni prouvé par une réponse. */
-interface Quest { item: ValItem; evts: Set<string>; tos: string[]; by: Map<string, ValAnswer>; touched: number; soft: boolean; /** « à préciser », redéclarée à cette date */ again?: number }
+interface Quest { item: ValItem; evts: Set<string>; tos: string[]; by: Map<string, ValAnswer>; touched: number; soft: boolean; /** « à préciser », redéclarée à cette date */ again?: number;
+  /** posée dans l'outil : identifiants des destinataires, même rang que `tos` ('' : inconnu) ; dernière réponse de l'outil accusée. */ logins: string[]; ack?: number }
 const ACCEPTS: ReadonlySet<ValDecision> = new Set<ValDecision>(['valide', 'valide-reserve']);
 /** État d'une question d'après les décisions en cours : un accord et un refus ensemble sont des avis divergents. Pur. */
 function answersState(live: ValAnswer[]): ValState {
@@ -2871,7 +2882,7 @@ function foldQuestions(events: ValEvent[], waits: Wait[] = [], now = Date.now())
     const n = all.filter((x) => x.item.q === e.q).length;
     const x: Quest = {
       item: { key: n ? `${e.q}~${n + 1}` : e.q, q: e.q, question: e.question ?? '', decision: null, reserve: null, validator: null, channel: null, at: e.at, quote: '', withdrawn: false, changes: 0, state: 'attendue', to: null, expectedAt: null, chatId: chat, evt: null, hd: null },
-      evts: new Set(), tos: [], by: new Map(), touched: e.at, soft,
+      evts: new Set(), tos: [], by: new Map(), touched: e.at, soft, logins: [],
     };
     all.push(x);
     return x;
@@ -2879,6 +2890,13 @@ function foldQuestions(events: ValEvent[], waits: Wait[] = [], now = Date.now())
   /** La question de cet identifiant touchée en dernier : ce que visait un retrait ou un ticket écrit sans référence. */
   const latest = (q: string): Quest | undefined => all.filter((x) => x.item.q === q).reduce<Quest | undefined>((m, x) => (!m || x.touched >= m.touched ? x : m), undefined);
   const withdraw = (x: Quest, at: number) => { x.item.withdrawn = true; x.item.at = at; x.item.changes++; x.touched = at; };
+  /** La dernière déclaration dit où la question est posée : dans l'outil (`tool`), ou dans un message comme avant. */
+  const toolOf = (x: Quest, e: ValEvent) => {
+    if (!e.tool) { delete x.item.tool; return; }
+    x.item.tool = { dueAt: e.tool.dueAt, ...(e.tool.options?.length ? { options: [...e.tool.options] } : {}) };
+    const n = x.tos.findIndex((t) => samePerson(t, e.to));
+    if (n >= 0 && e.tool.login) x.logins[n] = e.tool.login;
+  };
   for (const e of [...events].sort((a, b) => a.at - b.at)) {
     if (e.kind === 'withdraw') {
       if (!e.refs?.length) { const x = latest(e.q); if (x) withdraw(x, e.at); continue; }
@@ -2906,8 +2924,8 @@ function foldQuestions(events: ValEvent[], waits: Wait[] = [], now = Date.now())
       // « À préciser », puis redéclarée : la même question, reformulée — elle reste à préciser jusqu'à sa réponse.
       const unclear = !!x && x.by.size > 0 && !x.item.withdrawn && answersState([...x.by.values()]) === 'a-preciser';
       if (x && x.by.size && (unclear || sameQuestion(x.item.question, e.question ?? ''))) {   // déjà tranchée : la déclaration tardive ne la rouvre pas
-        if (!x.tos.length && e.to) { x.tos.push(e.to); x.item.expectedAt = e.at; }
-        if (unclear) { Object.assign(x.item, { question: e.question || x.item.question, expectedAt: e.at }); x.again = e.at; }
+        if (!x.tos.length && e.to) { x.tos.push(e.to); x.logins.push(e.tool?.login ?? ''); x.item.expectedAt = e.at; }
+        if (unclear) { Object.assign(x.item, { question: e.question || x.item.question, expectedAt: e.at }); x.again = e.at; toolOf(x, e); }
         x.evts.add(e.evt);
         continue;
       }
@@ -2919,19 +2937,22 @@ function foldQuestions(events: ValEvent[], waits: Wait[] = [], now = Date.now())
         if (said) { x.item.chatId = said; x.soft = false; } else if (chat && (x.soft || !x.item.chatId)) { x.item.chatId = chat; x.soft = true; }
         Object.assign(x.item, { question: e.question ?? '', at: e.at, withdrawn: false });
       }
-      if (e.to && !x.tos.some((t) => samePerson(t, e.to))) x.tos.push(e.to);
+      if (e.to && !x.tos.some((t) => samePerson(t, e.to))) { x.tos.push(e.to); x.logins.push(e.tool?.login ?? ''); }
+      toolOf(x, e);
       Object.assign(x.item, { expectedAt: e.at, hd: hd ?? x.item.hd ?? null, noTicket: !hd && !x.item.hd && (e.scope?.none === true || x.item.noTicket === true) });
       x.evts.add(e.evt); x.touched = e.at;
       continue;
     }
     const chat = e.evidence?.chatId || null;
-    const x = find(e.q, chat, e.validator, e.question ?? '') ?? add(e, chat);
+    // Réponse donnée dans l'outil : elle désigne sa question par sa clé (`refs`), sans rien deviner.
+    const x = (e.refs?.length ? all.find((y) => e.refs!.some((r) => y.evts.has(r))) : undefined) ?? find(e.q, chat, e.validator, e.question ?? '') ?? add(e, chat);
+    if (e.channel === 'tool' && typeof e.ack === 'number') x.ack = e.ack;
     if (x.item.withdrawn) { x.by.clear(); x.item.changes++; x.item.withdrawn = false; }
     const prev = [...x.by.entries()].find(([, a]) => samePerson(a.validator, e.validator));
     const own = (e.scope?.hd ?? '').trim(), said = [...x.by.values()].pop();
     const msg = (e.channel === 'teams' || e.channel === 'inbound') && e.evidence?.messageId ? e.evidence.messageId : null;
     const a: ValAnswer = {
-      ...(msg ? { messageId: msg } : {}),
+      ...(msg ? { messageId: msg } : {}), ...(e.option ? { option: e.option } : {}),
       validator: e.validator ?? '?', decision: e.decision ?? 'valide', reserve: e.reserve ?? null, channel: e.channel ?? null, at: e.at, quote: clip(e.quote ?? '', 300), evt: e.evt,
       // Le ticket reste à la question : une décision qui n'en nomme pas reprend le dernier dit (déclaration ou décision).
       hd: own || (e.scope?.none ? null : (said ? said.hd : x.item.hd)) || null, noTicket: !own && e.scope?.none === true, changes: prev ? prev[1].changes + 1 : 0,
@@ -2946,6 +2967,7 @@ function foldQuestions(events: ValEvent[], waits: Wait[] = [], now = Date.now())
     const it = x.item, live = [...x.by.values()], last = live[live.length - 1];
     it.to = x.tos.join(', ') || null;
     if (last) { if (last.messageId) it.messageId = last.messageId; else delete it.messageId; }
+    if (last?.option) it.option = last.option; else delete it.option;
     if (last) Object.assign(it, { decision: last.decision, reserve: last.reserve, validator: last.validator, channel: last.channel, quote: last.quote, evt: last.evt, hd: last.hd, noTicket: last.noTicket });
     it.state = it.withdrawn ? 'retiree' : live.length ? answersState(live) : 'attendue';
     if (live.length > 1) it.answers = live;
@@ -3523,7 +3545,7 @@ export function sessionChats(dir: string, sid: string): SessionChat[] {
 }
 
 /** `validation record|withdraw|list` : renvoie [code de sortie, texte à afficher]. */
-export function validationCommand(dir: string, argv: string[], env: Record<string, string | undefined>, now: number, evt: string, tw: TicketWatchConfig | null = null, hdPattern: string | null = null, self = 'node teams-watcher.ts'): [number, string] {
+export function validationCommand(dir: string, argv: string[], env: Record<string, string | undefined>, now: number, evt: string, tw: TicketWatchConfig | null = null, hdPattern: string | null = null, self = 'node teams-watcher.ts', desk: DeskSetup | null = null): [number, string] {
   const sub = argv[0] ?? '';
   const f = parseFlags(argv.slice(1));
   const sid = (f.session || env.CLAUDE_CODE_SESSION_ID || '').trim();
@@ -3539,6 +3561,26 @@ export function validationCommand(dir: string, argv: string[], env: Record<strin
     if (tw && !t) return [1, `--ticket : « ${f.ticket!.trim()} » n'est pas une référence de ticket reconnue`];
     if (t && (f.question ?? '').trim() && (f.to ?? '').trim() && /^[\p{L}\p{N}._-]{1,40}$/u.test((f.q ?? '').trim())) { openTicketWait(dir, sid, t, f.question!.trim(), null, now); f.chat = ticketChat(t.id); }
     if (!tw) unwatched = ' — tickets non surveillés sur ce poste (ticketWatch de modules.teams) : la réponse sera à rapporter';
+  }
+  // Question posée DANS l'outil de tickets (`--desk`) : aucun message ne part, c'est la poussée de son état qui la pose.
+  let tool: NonNullable<ValEvent['tool']> | null = null, deskTo = '';
+  if (sub === 'expect' && f.desk !== undefined) {
+    const teams = 'pose-la dans un message, comme avant (sans --desk)';
+    if (!desk?.answers || !desk.state) return [1, `--desk : ce poste ne pose pas de question dans l'outil de tickets — ${teams}`];
+    const hd = parseHd(f.hd, hdPattern);
+    if (!hd || 'error' in hd || !hd.hd) return [1, '--desk : la question doit nommer son ticket (--hd <ticket>) — c\'est sur lui qu\'elle est posée'];
+    const who = answersPerson(desk.answers, f.to ?? '');
+    if (!who) return [1, `--desk : ${(f.to ?? '').trim() || 'cette personne'} ne répond pas dans l'outil de tickets — ${teams}`];
+    const options = parseOptions(f.options);
+    if (!Array.isArray(options)) return [1, options.error];
+    // Les questions d'une même série (même session, même ticket) arrivent ensemble : la dernière reprend l'heure des autres.
+    const waiting = foldQuestions(loadValEvents(vdir, sid), [], now).all.map((x) => x.item).find((i) => !i.withdrawn && i.state === 'attendue' && !!i.tool && i.tool.dueAt > now && i.hd === hd.hd);
+    const dueAt = waiting?.tool?.dueAt ?? outboundDue(now + desk.answers.delayMs, desk.holdWeekend, desk.calendar);
+    tool = { dueAt, login: who.login, ...(options.length ? { options } : {}) };
+    f.to = deskTo = who.name;
+    // Une note écrite sur le ticket en réponse est remise à la session, comme pour `--ticket`.
+    const t = tw ? ticketTarget(hd.hd, tw.ticketPattern) : null;
+    if (t && (f.question ?? '').trim() && /^[\p{L}\p{N}._-]{1,40}$/u.test((f.q ?? '').trim())) { openTicketWait(dir, sid, t, f.question!.trim(), null, now); f.chat = ticketChat(t.id); }
   }
   if (sub === 'ticket') {
     const q = (f.q ?? '').trim(), hd = (f.hd ?? '').trim();
@@ -3566,9 +3608,16 @@ export function validationCommand(dir: string, argv: string[], env: Record<strin
     // `--validator` sur une question que d'autres ont tranchée aussi : seule sa décision sort.
     if (hit.length && hit.length < live.length) { r.event.refs = hit.map((a) => a.evt); partial = hit[0]!.validator; } else r.event.refs = [...c[0]!.evts];
   }
+  if (tool && r.event.kind === 'expect') r.event.tool = tool;
   appendValEvent(vdir, r.event);
   mkdirSync(dir, { recursive: true }); writeSummary(dir, now);
   const e = r.event;
+  if (e.kind === 'expect' && e.tool) {
+    const late = e.tool.dueAt - now > (desk?.answers?.delayMs ?? 0) + 60_000 ? ' (le week-end, rien n\'est posé : elle attend le lundi)' : '';
+    return [0, `${e.q} POSÉE DANS L'OUTIL à ${deskTo}, sur ${e.scope?.hd} : elle y sera visible à ${hhmm(e.tool.dueAt)}${late} si ${OWNER} ne la retient pas depuis Sessions Desk.`
+      + ` N'écris pas à ${deskTo} pour cette question, ni sur Teams ni en note, et ne demande pas de go. Sa réponse (validé, sous réserve, refusé, à préciser${e.tool.options?.length ? ', ou une option' : ''}) te sera remise déjà enregistrée : tu n'auras pas à la qualifier.`
+      + ` Dis-le en tête de ton compte rendu : « Question posée à ${deskTo} dans l'outil (${hhmm(e.tool.dueAt)}) », suivi de la question.`];
+  }
   if (e.kind === 'expect') {
     const w = linkedWait(e, loadWaits(dir));
     return [0, `${e.q} attendue de ${e.to}` + (w ? ` — rattachée au fil ${w.chatLabel ?? w.chatId}` : ' — pas encore de message envoyé dans les 30 min : elle se rattachera à celui qui part') + unwatched];
@@ -3583,6 +3632,124 @@ export function validationCommand(dir: string, argv: string[], env: Record<strin
   const next = e.kind === 'answer' && e.decision === 'a-preciser' ? '\n' + clarifyNext(e, self, !!mandate) : '';
   if (mandate) return [0, `${e.q} : ${DECISION_LABEL[e.decision!]} par ${e.validator} (${e.channel}) — enregistré, sera recopiée sur ${e.scope!.hd}${inherited}` + next + mandate];
   return [0, e.kind === 'withdraw' ? (partial ? `${e.q} : décision de ${partial} retirée` : `${e.q} retirée`) :`${e.q} : ${DECISION_LABEL[e.decision!]} par ${e.validator} (${e.channel}) — enregistré` + (e.scope?.hd ? `, sera recopiée sur ${e.scope.hd}${inherited}` : `, aucun ticket${inherited} : recopiée nulle part`) + next];
+}
+
+/** La question de cette clé (l'événement qui l'a ouverte) dans les journaux du poste : elle a pu suivre une session neuve. */
+function questionByKey(vdir: string, key: string, hint: string | null, waits: Wait[], now: number): { sessionId: string; x: Quest } | null {
+  let names: string[] = []; try { names = readdirSync(vdir); } catch { return null; }
+  const sids = names.filter((n) => n.endsWith('.jsonl') && !n.endsWith('.evidence.jsonl')).map((n) => n.slice(0, -6));
+  for (const sid of [...(hint && sids.includes(hint) ? [hint] : []), ...sids.filter((s) => s !== hint)]) {
+    const x = foldQuestions(loadValEvents(vdir, sid), waits, now).all.find((y) => [...y.evts][0] === key);
+    if (x) return { sessionId: sid, x };
+  }
+  return null;
+}
+/** Plus aucune question ouverte de cette session sur ce ticket : son attente n'a plus rien à attendre, elle est fermée. */
+function closeToolWait(dir: string, sessionId: string, chatId: string | null, now: number): void {
+  if (!chatId) return;
+  const open = foldValidations(loadValEvents(validationsDir(dir), sessionId), loadWaits(dir), now).items.some((i) => !i.withdrawn && i.chatId === chatId && (i.state === 'attendue' || (i.state === 'a-preciser' && i.ball === 'theirs')));
+  if (open) return;
+  for (const w of loadWaits(dir)) if (w.sessionId === sessionId && w.chatId === chatId && w.channel === 'ticket' && w.status === 'open') saveWait(dir, { ...w, status: 'dismissed', closedAt: now });
+}
+/** « Retenir » depuis la page : une question posée dans l'outil qui n'y est pas encore arrivée n'y arrivera pas. Elle
+ *  est retirée du journal, au nom de l'utilisateur. Rend la raison du refus, ou null. */
+export function holdToolQuestion(dir: string, sessionId: string, key: string, now: number, evt: string): string | null {
+  if (!safeSid(sessionId)) return T('session invalide', 'invalid session');
+  const vdir = validationsDir(dir);
+  const x = foldQuestions(loadValEvents(vdir, sessionId), [], now).all.find((y) => y.item.key === key);
+  if (!x || x.item.withdrawn || !x.item.tool) return T('cette question n\'est pas posée dans l\'outil de tickets', 'this question is not asked in the ticket tool');
+  const first = [...x.evts][0];
+  if (x.item.tool.dueAt <= now || (first && readJson<StateSync>(stateFile(vdir, sessionId))?.[first]?.pushed)) return T('trop tard : la question est déjà dans l\'outil de tickets', 'too late: the question is already in the ticket tool');
+  appendValEvent(vdir, { v: 1, evt, kind: 'withdraw', at: now, sessionId, q: x.item.q, recordedBy: 'owner', note: 'retenue avant d\'être posée dans l\'outil', refs: [...x.evts] });
+  closeToolWait(dir, sessionId, x.item.chatId, now);
+  mkdirSync(dir, { recursive: true }); writeSummary(dir, now);
+  return null;
+}
+
+// ─────────────── réponses données dans l'outil de tickets ───────────────
+// Une question posée dans l'outil (`validation expect --desk`) reçoit sa réponse là-bas, par des boutons : la décision
+// est structurée et signée, il n'y a rien à qualifier. Le veilleur la lit (une commande du poste, une fois par passe),
+// l'inscrit dans le journal de la session, puis la lui remet. La poussée d'état qui suit en rend l'accusé à l'outil
+// (`answerAck`), qui cesse alors de la redire. Une réponse reste à remettre tant que la session n'a pas pu la lire.
+export interface ToolAnswer { ticket: string; key: string; sessionId: string | null; decision: ValDecision; reserve: string | null; option: string | null; validator: string; validatorLogin: string | null; answeredAt: number }
+/** La sortie de la commande → les réponses lisibles (les autres sont ignorées) ; ou l'erreur. Pur. */
+export function parseToolAnswers(out: string): ToolAnswer[] | { error: string } {
+  let j: unknown;
+  try { j = JSON.parse(out.slice(out.indexOf('['))); } catch { return { error: clip(out.trim().split('\n').pop() || 'sortie illisible', 200) }; }
+  if (!Array.isArray(j)) return { error: 'sortie illisible : un tableau JSON est attendu' };
+  const s = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? clip(v.trim(), max) : null);
+  return j.flatMap((x): ToolAnswer[] => {
+    const o = x as Record<string, unknown> | null, decision = normDecision(typeof o?.decision === 'string' ? o.decision : '');
+    const key = s(o?.key, 80), ticket = s(o?.ticket, 40), at = typeof o?.answeredAt === 'number' && Number.isFinite(o.answeredAt) ? o.answeredAt : 0;
+    if (!o || !decision || !key || !/^[\w-]{1,80}$/.test(key) || !ticket || at <= 0) return [];
+    return [{ ticket, key, sessionId: s(o.sessionId, 80), decision, reserve: s(o.reserve, 300), option: s(o.option, 200), validator: s(o.validator, 80) ?? '?', validatorLogin: s(o.validatorLogin, 80), answeredAt: at }];
+  });
+}
+/** Réponse inscrite, pas encore lue par sa session. */
+interface ToolDelivery { key: string; at: number; evt: string; recordedAt: number; deliveredAt?: number; reopenedAt?: number | undefined; reopens?: number; lastError?: string | null }
+const toolAnswersFile = (vdir: string) => join(vdir, '_tool-answers.json');
+const TOOL_ANSWER_KEEP_MS = 30 * 86_400_000;
+/** Ce que la session lit : la décision, déjà enregistrée, et ce qu'elle en fait. Pur. */
+export function toolAnswerText(i: Pick<ValItem, 'q' | 'question' | 'hd'>, a: Pick<ToolAnswer, 'decision' | 'reserve' | 'option' | 'validator' | 'answeredAt'>, cmd: string, mandate = ''): string {
+  const what = DECISION_LABEL[a.decision] + (a.option ? ` — option choisie : « ${a.option} »` : '') + (a.reserve ? ` — ${a.decision === 'a-preciser' ? 'sa demande' : 'sa réserve'} : « ${inline(a.reserve)} »` : '');
+  const next = a.decision === 'a-preciser'
+    ? ` ${a.validator} attend une précision : si c'est un fait que tu peux établir, écris-le en note sur ${i.hd ?? 'le ticket'}, puis repose la question — ${cmd} validation expect --desk --q ${i.q} --question "<la question, précisée>" --to "${a.validator}" --hd ${i.hd ?? '<ticket>'}. Si la précision ouvre un choix qui n'est pas le tien, rends la main à ${OWNER}.`
+    : ' Reprends là où tu en étais.';
+  return `🗳 Réponse de ${a.validator} dans l'outil de tickets (${hhmm(a.answeredAt)}), sur ${i.hd ?? 'le ticket'}, à ta question ${i.q} « ${clip(i.question, 160)} » : ${what}.`
+    + ` Elle est DÉJÀ enregistrée dans les validations de ta session : ne lance pas « validation record » pour elle.${next}`
+    + (mandate ? ` ${mandate}` : ` Une validation métier n'est pas un go.`);
+}
+export interface AnswersResult { read: number; recorded: number; delivered: number; errors: string[] }
+/** Lit les réponses données dans l'outil, inscrit les nouvelles, remet celles qui restent à lire. `deliver` : la remise
+ *  d'une passe (session prête, occupée, fermée à rouvrir). */
+export async function runToolAnswers(dir: string, ac: AnswersConfig, deliver: Deliver, opts: { dryRun: boolean; now: number; selfCmd?: string | undefined; exec?: ExportExec | undefined; newId?: () => string }): Promise<AnswersResult> {
+  const res: AnswersResult = { read: 0, recorded: 0, delivered: 0, errors: [] };
+  const { now } = opts, vdir = validationsDir(dir), self = opts.selfCmd ?? 'node teams-watcher.ts';
+  const file = toolAnswersFile(vdir);
+  const st: Record<string, ToolDelivery> = readJson<Record<string, ToolDelivery>>(file) ?? {};
+  const waits = loadWaits(dir);
+  // Rien d'ouvert dans l'outil, rien à remettre : la commande n'est pas lancée.
+  let names: string[] = []; try { names = readdirSync(vdir); } catch { /* aucun journal */ }
+  const asked = names.filter((n) => n.endsWith('.jsonl') && !n.endsWith('.evidence.jsonl')).some((n) => foldQuestions(loadValEvents(vdir, n.slice(0, -6)), waits, now).all.some((x) => !!x.item.tool && !x.item.withdrawn && (x.item.state === 'attendue' || x.item.state === 'sans-reponse' || x.item.state === 'a-preciser')));
+  let changed = false;
+  const got = new Map<string, ToolAnswer>();
+  if (asked) {
+    const r = (opts.exec ?? defaultExec)(ac.command);
+    const list = r.code === 0 ? parseToolAnswers(r.out) : { error: clip(r.out.trim().split('\n').pop() || `code ${r.code}`, 200) };
+    if ('error' in list) res.errors.push(`réponses de l'outil : ${list.error}`);
+    else for (const a of list) {
+      res.read++;
+      const id = `${a.key}@${a.answeredAt}`;
+      got.set(id, a);
+      if (st[id] || opts.dryRun) continue;
+      const hit = questionByKey(vdir, a.key, a.sessionId, waits, now);
+      if (!hit) continue;   // une question d'un autre poste : son veilleur la lira
+      const i = hit.x.item, evt = (opts.newId ?? randomUUID)();
+      const who = ac.people.find((x) => !!a.validatorLogin && x.login.toLowerCase() === a.validatorLogin.toLowerCase())?.name ?? a.validator;
+      const quote = a.reserve ?? (a.option ? `Option choisie : ${a.option}` : DECISION_LABEL[a.decision]);
+      appendValEvent(vdir, { v: 1, evt, kind: 'answer', at: now, sessionId: hit.sessionId, q: i.q, question: i.question, decision: a.decision, reserve: a.reserve, validator: who, channel: 'tool',
+        evidence: null, quote: clip(quote, 500), scope: { hd: i.hd ?? a.ticket }, recordedBy: 'session', refs: [a.key], ...(a.option ? { option: a.option } : {}), ack: a.answeredAt });
+      st[id] = { key: a.key, at: a.answeredAt, evt, recordedAt: now };
+      res.recorded++; changed = true;
+    }
+  }
+  for (const [id, d] of Object.entries(st)) {
+    if (d.deliveredAt) { if (now - d.deliveredAt > TOOL_ANSWER_KEEP_MS) { delete st[id]; changed = true; } continue; }
+    if (opts.dryRun) continue;
+    const hit = questionByKey(vdir, d.key, null, waits, now);
+    const ans = hit ? [...hit.x.by.values()].find((a) => a.evt === d.evt) : undefined;
+    // Question retirée, ou réponse remplacée depuis : il n'y a plus rien à remettre.
+    if (!hit || !ans || hit.x.item.withdrawn) { st[id] = { ...d, deliveredAt: now, lastError: 'plus rien à remettre' }; changed = true; continue; }
+    const i = hit.x.item, a = got.get(id) ?? { decision: ans.decision, reserve: ans.reserve, option: ans.option ?? null, validator: ans.validator, answeredAt: d.at };
+    const m = mandateOf(dir, i.hd, now);
+    const w: Wait = { v: 1, sessionId: hit.sessionId, chatId: i.chatId ?? '', messageId: `tool-${d.key}`, sentAt: i.expectedAt ?? d.at, excerpt: clip(i.question, 200), cwd: null, status: 'open', reopenedAt: d.reopenedAt, reopens: d.reopens ?? 0 };
+    const out = await deliver(w, toolAnswerText(i, { ...a, validator: ans.validator }, self, m ? mandateOutcome(m.hd, ans.decision, i.state, self) : ''));
+    st[id] = out.ok ? { ...d, deliveredAt: now, lastError: null, reopenedAt: undefined, reopens: 0 } : { ...d, reopenedAt: out.w.reopenedAt, reopens: out.w.reopens ?? 0, lastError: out.w.lastError ?? null };
+    changed = true;
+    if (out.ok) { res.delivered++; closeToolWait(dir, hit.sessionId, i.chatId, now); }
+  }
+  if (changed) { mkdirSync(vdir, { recursive: true }); writeAtomic(file, JSON.stringify(st, null, 1)); writeSummary(dir, now); }
+  return res;
 }
 
 /** Nomme après coup le ticket d'une décision déjà enregistrée (`validation ticket`, bouton de la page) : un événement
@@ -3713,7 +3880,57 @@ export interface ExportConfig {
   /** Commande qui reçoit l'ÉTAT d'une question (`<id> <fichier JSON> --key <clé>`), à chaque changement : réglée, elle
    *  remplace la note par décision. ex. ["python", "C:/outils/tickets.py", "validationsync"] */
   stateCommand?: string[];
+  /** Questions posées DANS l'outil, à des personnes nommées, et lecture de leurs réponses. Éteint sans lui. Lu par
+   *  `normAnswers` : ce que le fichier de configuration porte n'est pas encore vérifié. */
+  answers?: unknown;
 }
+/** Poser une question dans l'outil de tickets plutôt que dans un message (`validation expect --desk`), pour les
+ *  personnes de `people` seulement ; les autres gardent le message. Demande `stateCommand` : c'est la poussée de
+ *  l'état qui pose la question, avec `answerable`. */
+export interface AnswersConfig {
+  /** Commande qui rend, en JSON sur sa sortie, les réponses données dans l'outil et pas encore accusées : un tableau
+   *  de { ticket, key, sessionId, decision, reserve, option, validator, validatorLogin, answeredAt }. Lue une fois par passe.
+   *  ex. ["python", "C:/outils/tickets.py", "validationanswers"] */
+  command: string[];
+  /** Qui répond dans l'outil : son identifiant là-bas, et son nom tel que les sessions l'écrivent. */
+  people: { login: string; name: string }[];
+  /** Délai avant qu'une question posée y devienne visible : le temps de la retenir depuis la page. */
+  delayMs: number;
+  /** Commande qui prévient le destinataire, une fois les questions d'un ticket posées (`<id> --keys <clé>,<clé>`). Facultative. */
+  alertCommand: string[];
+}
+const argvOf = (v: unknown): string[] => (Array.isArray(v) && v.length <= 20 && v.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 400) ? [...v as string[]] : []);
+/** `export.answers` du fichier de configuration → réglage, ou null (absent, sans commande ou sans personne). Pur. */
+export function normAnswers(raw: unknown): AnswersConfig | null {
+  const o = raw as { command?: unknown; people?: unknown; delayMs?: unknown; alertCommand?: unknown } | null;
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+  const command = argvOf(o.command);
+  const people = (Array.isArray(o.people) ? o.people : []).flatMap((x): { login: string; name: string }[] => {
+    const q = x as { login?: unknown; name?: unknown } | null;
+    const login = typeof q?.login === 'string' ? q.login.trim() : '', name = typeof q?.name === 'string' ? q.name.trim() : '';
+    return /^[\w.@-]{1,80}$/.test(login) && name && name.length <= 80 ? [{ login, name }] : [];
+  });
+  if (!command.length || !people.length) return null;
+  const d = typeof o.delayMs === 'number' && Number.isFinite(o.delayMs) ? o.delayMs : 600_000;
+  return { command, people, delayMs: Math.min(Math.max(0, d), 24 * 3_600_000), alertCommand: argvOf(o.alertCommand) };
+}
+/** La personne de la liste que ce nom (ou cet identifiant) désigne ; null si aucune, ou plusieurs. Pur. */
+export function answersPerson(ac: Pick<AnswersConfig, 'people'>, to: string): { login: string; name: string } | null {
+  const v = to.trim(), hit = ac.people.filter((x) => x.login.toLowerCase() === v.toLowerCase());
+  const l = hit.length ? hit : ac.people.filter((x) => samePerson(x.name, v));
+  return l.length === 1 ? l[0]! : null;
+}
+/** Options d'une question (`--options "A | B | C"`) : deux à huit, 200 caractères au plus, sans doublon ; sinon la raison. Pur. */
+export function parseOptions(raw: string | undefined): string[] | { error: string } {
+  if (raw === undefined || !raw.trim()) return [];
+  const l = [...new Set(raw.split('|').map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean))];
+  if (l.length < 2) return { error: '--options : au moins deux réponses, séparées par « | »' };
+  if (l.length > 8) return { error: '--options : huit réponses au plus' };
+  if (l.some((s) => s.length > 200)) return { error: '--options : 200 caractères au plus par réponse' };
+  return l;
+}
+/** Ce que `validation expect --desk` doit savoir du poste. */
+export interface DeskSetup { answers: AnswersConfig | null; /** l'état des questions est poussé vers l'outil (`stateCommand`) */ state: boolean; holdWeekend: boolean; calendar: Pick<Calendar, 'dayStart'> }
 export interface ExportRecord { at: number; ok: boolean; ticket?: string | null; skip?: string | null; error?: string | null; tries: number }
 export type ExportState = Record<string, ExportRecord>;
 /** Au-delà, une décision n'est plus recopiée (le module allumé tard ne déverse pas l'historique). */
@@ -3742,7 +3959,7 @@ export function exportTarget(e: Pick<ValEvent, 'scope'>, pattern: string): { tic
   const m = re.exec(ref);
   return m ? { ticket: ref, id: m[1] ?? m[0] } : { skip: 'ticket non reconnu' };
 }
-const CHANNEL_NOTE: Record<ValChannel, string> = { teams: 'réponse Teams', mail: 'réponse email', inbound: 'message Teams reçu', ticket: 'note sur le ticket', relayed: 'rapportée, sans écrit' };
+const CHANNEL_NOTE: Record<ValChannel, string> = { teams: 'réponse Teams', mail: 'réponse email', inbound: 'message Teams reçu', ticket: 'note sur le ticket', relayed: 'rapportée, sans écrit', tool: 'réponse dans l\'outil de tickets' };
 /** Note interne : décision, question, qui, comment, quand, réserve, citation, référence. Sans aucune mention. Pur. */
 export function validationNoteHtml(e: ValEvent): string {
   const when = new Date(e.evidence?.at ?? e.at).toLocaleString('fr-FR', { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -3820,15 +4037,22 @@ export interface ValStateDoc {
   /** Une décision par personne quand plusieurs ont tranché. */ answers?: ValStateAnswer[];
   /** Le message Teams de la dernière décision ; sans décision, celui où la question a été posée. */ messageUrl?: string;
   /** Qui a vu la question dans son fil — une vue n'est pas une réponse. */ seenBy?: { name: string; at: number }[];
+  /** Posée dans l'outil : son destinataire y répond par des boutons. `toLogins` : son identifiant dans l'outil, même
+   *  rang que `tos` ; `options` : les réponses proposées. Absents d'une question posée dans un message. */
+  answerable?: true; toLogins?: string[]; options?: string[];
+  /** La réponse de l'outil que le poste a inscrite dans le journal (l'heure qu'elle portait) : l'outil cesse de la lui redire. */
+  answerAck?: number;
 }
 /** `pushed` : le ticket où l'outil tient la question (dernière poussée réussie) ; `hash` : l'état alors envoyé. */
-export interface StateRecord { at: number; ok: boolean; hash: string; pushed?: string | null; skip?: string | null; error?: string | null; tries: number }
+export interface StateRecord { at: number; ok: boolean; hash: string; pushed?: string | null; skip?: string | null; error?: string | null; tries: number;
+  /** question posée dans l'outil : son destinataire reste à prévenir (`due`), ou l'a été (`done`). */ alert?: 'due' | 'done' }
 export type StateSync = Record<string, StateRecord>;
 /** Encore en cours : poussée quel que soit son âge à l'allumage. Les autres suivent la borne de la recopie. */
 const STATE_OPEN: ReadonlySet<ValState> = new Set<ValState>(['attendue', 'a-preciser', 'divergente']);
 const stateFile = (vdir: string, sid: string) => join(vdir, `${sid}.state.json`);
 const teamsMessageUrl = (chatId: string, messageId: string) => `https://teams.microsoft.com/l/message/${encodeURIComponent(chatId)}/${messageId}?context=${encodeURIComponent('{"contextType":"chat"}')}`;
-export interface QuestionState { key: string; hd: string | null; noTicket: boolean; /** dernier événement de la question */ touched: number; doc: Omit<ValStateDoc, 'ticket'> }
+export interface QuestionState { key: string; hd: string | null; noTicket: boolean; /** dernier événement de la question */ touched: number; doc: Omit<ValStateDoc, 'ticket'>;
+  /** posée dans l'outil : pas avant cette heure (le temps de la retenir depuis la page). */ dueAt?: number }
 /** L'état à pousser de chaque question d'un journal, sans le ticket (que la passe reconnaît). Pur. */
 export function questionStates(events: ValEvent[], waits: Wait[] = [], now = Date.now(), seen: SeenRecord[] = []): QuestionState[] {
   const sessionId = events[0]?.sessionId ?? '';
@@ -3840,7 +4064,7 @@ export function questionStates(events: ValEvent[], waits: Wait[] = [], now = Dat
     const asked = w && w.chatId.startsWith('19:') && w.messageId ? w : null;
     const answer = (a: ValAnswer): ValStateAnswer => ({ validator: a.validator, decision: a.decision, reserve: a.reserve, channel: a.channel, at: a.at, quote: a.quote });
     return [{
-      key, hd: (i.hd ?? '').trim() || null, noTicket: i.noTicket === true, touched: x.touched,
+      key, hd: (i.hd ?? '').trim() || null, noTicket: i.noTicket === true, touched: x.touched, ...(i.tool ? { dueAt: i.tool.dueAt } : {}),
       doc: {
         v: 1, key, sessionId, q: i.q, question: i.question, state: i.state, ...(i.ball ? { ball: i.ball } : {}),
         to: i.to, tos: [...x.tos], askedAt: i.expectedAt,
@@ -3848,6 +4072,8 @@ export function questionStates(events: ValEvent[], waits: Wait[] = [], now = Dat
         ...(live.length > 1 ? { answers: live.map(answer) } : {}),
         ...(i.messageId && i.chatId ? { messageUrl: teamsMessageUrl(i.chatId, i.messageId) } : asked ? { messageUrl: teamsMessageUrl(asked.chatId, asked.messageId) } : {}),
         ...(by.length ? { seenBy: by.map((s) => ({ name: s.name, at: s.at })) } : {}),
+        ...(i.tool ? { answerable: true as const, ...(x.logins.some(Boolean) ? { toLogins: [...x.logins] } : {}), ...(i.tool.options?.length ? { options: [...i.tool.options] } : {}) } : {}),
+        ...(x.ack !== undefined ? { answerAck: x.ack } : {}),
       },
     }];
   });
@@ -3857,7 +4083,7 @@ const stateHash = (doc: ValStateDoc) => createHash('sha1').update(JSON.stringify
  *  retirée de l'ancien. La commande répond POSTED ou ALREADY ; elle réécrit la ligne de cette clé, jamais une seconde. */
 export function runStateExports(dir: string, cfg: ExportConfig, now: number, dryRun: boolean, exec: ExportExec = defaultExec): ExportResult {
   const res: ExportResult = { posted: 0, skipped: 0, failed: 0, errors: [] };
-  const vdir = validationsDir(dir), command = cfg.stateCommand ?? [];
+  const vdir = validationsDir(dir), command = cfg.stateCommand ?? [], alertCommand = normAnswers(cfg.answers)?.alertCommand ?? [];
   let names: string[] = []; try { names = readdirSync(vdir); } catch { return res; }
   const waits = loadWaits(dir);
   for (const n of names) {
@@ -3892,14 +4118,34 @@ export function runStateExports(dir: string, cfg: ExportConfig, now: number, dry
       }
       const doc: ValStateDoc = { ...q.doc, ticket: t.ticket }, hash = stateHash(doc);
       if (cur?.ok && cur.hash === hash) continue;
+      // Posée dans l'outil, pas encore à l'heure : elle n'y est pas (le temps de la retenir depuis la page).
+      if (!cur?.pushed && q.dueAt !== undefined && q.dueAt > now) continue;
       // Jamais poussée : une question retirée n'a rien à dire, et le module allumé tard ne déverse que ce qui est en cours ou récent.
       if (!cur?.pushed && (doc.state === 'retiree' || (!STATE_OPEN.has(doc.state) && now - q.touched >= EXPORT_MAX_AGE_MS))) continue;
       if (cur && !cur.ok && cur.hash === hash && (cur.tries >= EXPORT_MAX_TRIES || (cur.error && now - cur.at < EXPORT_RETRY_MS))) continue;
       const err = send(t.id, doc);
       if (dryRun) continue;
       const tries = (cur?.hash === hash ? cur.tries : 0) + 1;
-      if (!err) { st[q.key] = { at: now, ok: true, hash, pushed: t.ticket, tries }; res.posted++; }
-      else { st[q.key] = { at: now, ok: false, hash, pushed: cur?.pushed ?? null, error: err, tries }; res.failed++; res.errors.push(`état ${t.ticket} : ${err}`); }
+      // Prévenir son destinataire : une fois, quand la question arrive dans l'outil encore sans réponse.
+      const alert = cur?.alert ?? (doc.answerable && !cur?.pushed && doc.state === 'attendue' ? 'due' as const : undefined);
+      if (!err) { st[q.key] = { at: now, ok: true, hash, pushed: t.ticket, tries, ...(alert ? { alert } : {}) }; res.posted++; }
+      else { st[q.key] = { at: now, ok: false, hash, pushed: cur?.pushed ?? null, error: err, tries, ...(cur?.alert ? { alert: cur.alert } : {}) }; res.failed++; res.errors.push(`état ${t.ticket} : ${err}`); }
+      changed = true;
+    }
+    // Un appel par ticket, pour toutes les questions qui viennent d'y arriver : la commande n'envoie qu'un message.
+    const due = new Map<string, string[]>();
+    for (const [k, r] of Object.entries(st)) {
+      if (r.alert !== 'due' || !r.pushed) continue;
+      // Une alerte qui n'a pas pu partir en un jour n'en est plus une.
+      if (now - r.at > 86_400_000) { if (!dryRun) { st[k] = { ...r, alert: 'done' }; changed = true; } continue; }
+      if (r.ok) (due.get(r.pushed) ?? due.set(r.pushed, []).get(r.pushed)!).push(k);
+    }
+    for (const [ticket, keys] of dryRun ? [] : due) {
+      const id = exportTarget({ scope: { hd: ticket } }, cfg.ticketPattern);
+      // Sans commande d'alerte, rien n'est dû : l'outil prévient à sa façon, ou pas du tout.
+      const r = alertCommand.length && !('skip' in id) ? exec([...alertCommand, id.id, '--keys', keys.join(',')]) : null;
+      if (r && !(r.code === 0 && /^(POSTED|ALREADY)\b/m.test(r.out))) { res.errors.push(`alerte ${ticket} : ${clip(r.out.trim().split('\n').pop() ?? `code ${r.code}`, 200)}`); continue; }
+      for (const k of keys) st[k] = { ...st[k]!, alert: 'done' };
       changed = true;
     }
     if (changed) writeAtomic(stateFile(vdir, sid), JSON.stringify(st, null, 1));
@@ -5424,8 +5670,8 @@ export async function runTickets(dir: string, tw: TicketWatchConfig, todo: Wait[
   }
 }
 
-export interface PassResult { /** Canaux suivis lus pendant cette passe. */ channels?: number; /** Réponses corrigées ou supprimées après leur remise, redites à leur session. */ edited?: number; live: number; checked: number; replied: number; injected: number; reminded: number; alerted: number; reopened: number; takenOver: number; expired: number; errors: string[]; inbound?: Omit<InboundResult, 'errors' | 'read'>; /** Fils marqués lus dans Teams. */ read?: number; /** Réactions d'accord remises à une session. */ reacted?: number; /** Fils de sessions fermées masqués dans Teams. */ hidden?: number; /** Chats listés pour la vue par conversation. */ conversations?: number; /** Récaps groupés proposés à cette passe. */ digests?: number; /** Fils confiés : remises faites / reportées. */ links?: { delivered: number; deferred: number } }
-export interface PassOptions { dryRun: boolean; now?: number; selfCmd?: string; previewSince?: number; /** Lecture d'un ticket (tests). */ ticketExec?: ExportExec; /** Masquage des fils (tests). */ roomHide?: (chatIds: string[]) => Promise<RoomsVisible>; /** Poste veilleur et autres postes (tests). */ hubAsk?: (items: GraphItem[]) => Promise<unknown>; shareAsk?: (machine: string) => Promise<{ status: number; body: unknown }>; selfName?: () => Promise<string | null>; /** Résumé des points d'un récap (tests). */ summarize?: Summarizer; /** Répartition d'une réponse à un récap (tests). */ route?: Router }
+export interface PassResult { /** Canaux suivis lus pendant cette passe. */ channels?: number; /** Réponses corrigées ou supprimées après leur remise, redites à leur session. */ edited?: number; live: number; checked: number; replied: number; injected: number; reminded: number; alerted: number; reopened: number; takenOver: number; expired: number; errors: string[]; inbound?: Omit<InboundResult, 'errors' | 'read'>; /** Fils marqués lus dans Teams. */ read?: number; /** Réactions d'accord remises à une session. */ reacted?: number; /** Fils de sessions fermées masqués dans Teams. */ hidden?: number; /** Chats listés pour la vue par conversation. */ conversations?: number; /** Récaps groupés proposés à cette passe. */ digests?: number; /** Fils confiés : remises faites / reportées. */ links?: { delivered: number; deferred: number }; /** Réponses données dans l'outil de tickets : inscrites / remises à leur session. */ answers?: { recorded: number; delivered: number } }
+export interface PassOptions { dryRun: boolean; now?: number; selfCmd?: string; previewSince?: number; /** Lecture d'un ticket (tests). */ ticketExec?: ExportExec; /** Lecture des réponses de l'outil (tests). */ answersExec?: ExportExec; /** Masquage des fils (tests). */ roomHide?: (chatIds: string[]) => Promise<RoomsVisible>; /** Poste veilleur et autres postes (tests). */ hubAsk?: (items: GraphItem[]) => Promise<unknown>; shareAsk?: (machine: string) => Promise<{ status: number; body: unknown }>; selfName?: () => Promise<string | null>; /** Résumé des points d'un récap (tests). */ summarize?: Summarizer; /** Répartition d'une réponse à un récap (tests). */ route?: Router }
 export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions): Promise<PassResult> {
   const now = opts.now ?? Date.now(), cal = cfg.calendar;
   const res: PassResult = { live: 0, checked: 0, replied: 0, injected: 0, reminded: 0, alerted: 0, reopened: 0, takenOver: 0, expired: 0, errors: [] };
@@ -5465,6 +5711,13 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
     if (st?.kind === 'expire' && now >= st.at) { if (saveFromPass(dir, w, { ...w, status: 'expired', closedAt: now })) res.expired++; } else ticketTodo.push(w);
   }
   if (ticketTodo.length && cfg.ticketWatch) await runTickets(dir, cfg.ticketWatch, ticketTodo, all, deliver, res, { dryRun: opts.dryRun, now, cal, selfCmd: opts.selfCmd, exec: opts.ticketExec });
+  // Réponses données dans l'outil de tickets : lues par une commande du poste, sans Graph non plus.
+  const answers = cfg.export?.stateCommand?.length ? normAnswers(cfg.export.answers) : null;
+  if (answers) {
+    const a = await runToolAnswers(dir, answers, deliver, { dryRun: opts.dryRun, now, selfCmd: opts.selfCmd, exec: opts.answersExec });
+    if (a.recorded || a.delivered) res.answers = { recorded: a.recorded, delivered: a.delivered };
+    res.injected += a.delivered; res.errors.push(...a.errors);
+  }
   const graphLive = live.filter((w) => w.channel !== 'ticket');
   if (!cfg.hub) rmSync(join(dir, '_hub.json'), { force: true });
   if (!cfg.hub && ((!graphLive.length && !all.some((w) => editWatched(w, now)) && !cfg.inbound.enabled && !cfg.conversations.enabled) || !existsSync(join(dir, '_token.dpapi')))) { writeSummary(dir, now, cfg.reminders, cal); return res; }
@@ -5839,7 +6092,8 @@ async function main(argv: string[]): Promise<number> {
   }
   if (cmd === 'validation') {
     // node teams-watcher.ts validation <expect|record|ticket|withdraw|list> --session <id> … — appelé par la session elle-même.
-    const [code, out] = validationCommand(dir, argv.slice(1), process.env, Date.now(), randomUUID(), cfg.ticketWatch, cfg.export?.ticketPattern ?? null, `node "${self}"`);
+    const [code, out] = validationCommand(dir, argv.slice(1), process.env, Date.now(), randomUUID(), cfg.ticketWatch, cfg.export?.ticketPattern ?? null, `node "${self}"`,
+      { answers: normAnswers(cfg.export?.answers), state: !!cfg.export?.ticketPattern && !!cfg.export.stateCommand?.length, holdWeekend: cfg.outbound.holdWeekend !== false, calendar: cfg.calendar });
     (code ? console.error : console.log)(out); return code;
   }
   if (cmd === 'mandate') {
@@ -6167,7 +6421,7 @@ async function main(argv: string[]): Promise<number> {
     const line = JSON.stringify({ at: t0, ms: Date.now() - t0, ...r, inbound: i ? { ...i, preview: undefined } : undefined });
     console.log(line);
     for (const p of i?.preview ?? []) console.log(`  demande entrante — ${p}`);
-    if (r.live || r.read || r.reacted || r.hidden || r.links || r.errors.length || (i && (i.opened || i.followed || i.skipped || i.deferred))) appendFileSync(join(dir, '_watcher.log'), line + '\n');
+    if (r.live || r.read || r.reacted || r.hidden || r.links || r.answers || r.errors.length || (i && (i.opened || i.followed || i.skipped || i.deferred))) appendFileSync(join(dir, '_watcher.log'), line + '\n');
     return 0;
   } catch (e) {
     appendFileSync(join(dir, '_watcher.log'), JSON.stringify({ at: t0, error: String((e as Error).message) }) + '\n');

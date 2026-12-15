@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { T } from './i18n.ts';
 import { DeliveryKick, linkedPending, type KickSession, type KickSummary } from './teams-kick.ts';
-import { DIRECTORY_FRESH_MS, ROOM_ICONS, applyAction, directoryFile, type DirectoryList, followReply, repliesDue, replyFollowFile, saveReplyFollow, type ConvState, type ReplyFollow, attDir, conversationThread, conversationsView, dismissDigest, linkConversation, mandateJournal, markConversationSeen, moveSession, nameTicket, sessionChats, setMandate, setOwnMandate, holdReply, type SessionChat, readDigests, sessionRooms, shareWaits, unlinkConversation } from './teams-watcher.ts';
+import { DIRECTORY_FRESH_MS, ROOM_ICONS, applyAction, directoryFile, type DirectoryList, followReply, repliesDue, replyFollowFile, saveReplyFollow, type ConvState, type ReplyFollow, attDir, conversationThread, conversationsView, dismissDigest, linkConversation, mandateJournal, markConversationSeen, moveSession, nameTicket, holdToolQuestion, sessionChats, setMandate, setOwnMandate, holdReply, type SessionChat, readDigests, sessionRooms, shareWaits, unlinkConversation } from './teams-watcher.ts';
 import { exists, isObjBody, nowMs, pget, psArray as arr, psString, psTruthy, readJson } from './util.ts';
 
 /** Lectures Graph qu'un autre poste demande au poste veilleur : servie hors de la file (elle attend Microsoft). */
@@ -63,7 +63,7 @@ export function listPieces(root: string, sessionId: string, ids: readonly string
   return out;
 }
 /** Les routes du module : refusées par le serveur quand il est éteint (404), servies par `TeamsHttp.handle` sinon. */
-export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-mandate', '/api/teams-mandates', '/api/teams-reply-queue', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', '/api/teams-room-icon', TEAMS_GRAPH, TEAMS_ROOM, TEAMS_ATTACHMENT, TEAMS_PIECES, TEAMS_PIECES_READ, TEAMS_DIRECT, TEAMS_PEOPLE]);
+export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-validation-hold', '/api/teams-mandate', '/api/teams-mandates', '/api/teams-reply-queue', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', '/api/teams-room-icon', TEAMS_GRAPH, TEAMS_ROOM, TEAMS_ATTACHMENT, TEAMS_PIECES, TEAMS_PIECES_READ, TEAMS_DIRECT, TEAMS_PEOPLE]);
 
 /** Ce que le serveur donne au module. */
 export interface TeamsHttpDeps {
@@ -341,6 +341,15 @@ export class TeamsHttp {
       const pat = conf?.modules?.teams?.export?.ticketPattern;
       const err = /^[\w-]{1,80}$/.test(sid) && vq.length <= 40 && hd.length > 0 && hd.length <= 40 && dec.length <= 80
         ? nameTicket(this.#dir(), sid, vq, hd, nowMs(), randomUUID(), typeof pat === 'string' && pat ? pat : null, 'owner', dec ? { evt: dec } : {}) : T('demande invalide', 'invalid request');
+      this.#c.changed();
+      body = JSON.stringify({ error: err });
+      break;
+    }
+    case '/api/teams-validation-hold': {             // « Retenir » une question posée dans l'outil de tickets avant qu'elle n'y arrive : elle est retirée
+      const j = await payload();
+      if (!isObjBody(j)) { status = 400; body = '{}'; break; }
+      const sid = psString(pget(j, 'sessionId')), key = psString(pget(j, 'key')).trim();
+      const err = /^[\w-]{1,80}$/.test(sid) && key.length > 0 && key.length <= 60 ? holdToolQuestion(this.#dir(), sid, key, nowMs(), randomUUID()) : T('demande invalide', 'invalid request');
       this.#c.changed();
       body = JSON.stringify({ error: err });
       break;

@@ -502,6 +502,65 @@
                   },
                   "description": "Command that receives the state of a business question each time it changes (asked, settled, to clarify, withdrawn), e.g. [\"python\", \"C:/tools/tickets.py\", \"validationsync\"]. When set, it replaces the note per decision of command.",
                   "maxItems": 20
+                },
+                "answers": {
+                  "description": "Ask a business question IN the ticket tool instead of a message, for the listed people, and read their answers. Needs stateCommand.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "command": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "maxLength": 400
+                      },
+                      "description": "Command that prints, as a JSON array, the answers given in the ticket tool and not acknowledged yet, e.g. [\"python\", \"C:/tools/tickets.py\", \"validationanswers\"]. Run once per pass, only while a question is open there.",
+                      "maxItems": 20
+                    },
+                    "people": {
+                      "type": "array",
+                      "maxItems": 200,
+                      "description": "Who answers in the ticket tool: their login there, and their name as sessions write it.",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "login",
+                          "name"
+                        ],
+                        "properties": {
+                          "login": {
+                            "type": "string",
+                            "pattern": "^[\\w.@-]{1,80}$"
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80
+                          }
+                        }
+                      }
+                    },
+                    "delayMs": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 86400000,
+                      "description": "Delay before a question asked in the tool becomes visible there: the time to hold it from the page. 600000 (10 minutes) by default."
+                    },
+                    "alertCommand": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "maxLength": 400
+                      },
+                      "description": "Optional command that notifies the person once the questions of a ticket are in the tool: <ticket id> --keys <key>,<key>; prints POSTED or ALREADY.",
+                      "maxItems": 20
+                    }
+                  },
+                  "required": [
+                    "command",
+                    "people"
+                  ]
                 }
               },
               "required": [
