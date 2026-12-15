@@ -68,9 +68,13 @@ export function readClaudeUsage(cfg: Config): unknown[] {
  */
 export interface Account { uuid: string; email: string; org: string }
 let acctCache: { file: string; stamp: number; value: Account | null } = { file: '', stamp: -1, value: null };
-export function activeAccount(cfg: Config): Account | null {
+/** La configuration globale de Claude Code, où qu'elle soit (voir plus haut). */
+export function claudeConfigFile(cfg: Config): string {
   const inDir = join(cfg.claude, '.claude.json');
-  const f = mtimeMs(inDir) ? inDir : join(dirname(cfg.claude), '.claude.json');
+  return mtimeMs(inDir) ? inDir : join(dirname(cfg.claude), '.claude.json');
+}
+export function activeAccount(cfg: Config): Account | null {
+  const f = claudeConfigFile(cfg);
   const stamp = mtimeMs(f);
   if (f === acctCache.file && stamp === acctCache.stamp) return acctCache.value;
   let value: Account | null = null;

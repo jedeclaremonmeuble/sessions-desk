@@ -1615,6 +1615,8 @@ textarea.dflash { animation:sd-dictflash 1s ease-out; } @keyframes sd-dictflash 
 .twaits.mcp .mlogo { width:16px; height:16px; margin-right:5px; } .twaits.mcp .mlogo.mono { font-size:9px; } .twaits.mcp .mlogo.txt { font-size:12px; }
 .twaits.mcp .mname { white-space:nowrap; }
 .mcpnote { font-size:12px; }
+.moveslist { display:grid; gap:6px; overflow:auto; }
+.moveslist label { overflow-wrap:anywhere; } .moveslist .mute { color:var(--mute); font-size:12px; }
 .askdlg::backdrop { background:rgba(0,0,0,.35); }
 /* Lancement groupé des propositions : une ligne par session, son texte modifiable. */
 .askdlg.sugdlg { width:min(860px, calc(94vw / var(--zoom, 1))); }

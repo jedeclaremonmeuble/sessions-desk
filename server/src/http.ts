@@ -21,7 +21,7 @@ import { ConnectionsProbe } from './connections.ts';
 import { namedProbes } from './probes.ts';
 import { pairedOf } from './browser.ts';
 import { EventCommands } from './events.ts';
-import { activeAccountUuid, readClaudeUsage, usageFile } from './usage.ts';
+import { activeAccountUuid, claudeConfigFile, readClaudeUsage, usageFile } from './usage.ts';
 import { Consumption, consumptionReport } from './consumption.ts';
 import { PEER_ATTACH, PEER_HEADER, Peers, attachToPeer, peerRoute } from './peers.ts';
 import { relayHealth, tailscaleIdentity, tailscaleMachines, tailscaleServePort, type RelayHealth } from './relay.ts';
@@ -39,6 +39,7 @@ import { Reports } from './report-back.ts';
 import { DELEGATION_MAX, delegationNotice, delegationRefusal } from './delegation.ts';
 import { Snoozes, snoozeUntil } from './snooze.ts';
 import { AccountLogin } from './account-login.ts';
+import { accountId, moveAccounts, movesView, readClaudeConfig, readMoveAccounts, saveMoves, type MoveAccount } from './account-moves.ts';
 import { McpHost, mcpLoginScript } from './mcp-host.ts';
 import { defaultShortcuts, defaultStarters } from './commands.ts';
 import { BranchCommands } from './branch-commands.ts';
@@ -127,7 +128,7 @@ export function vendorFile(path: string): [string, string] | null {
 }
 const JSON_TYPE = 'application/json; charset=utf-8';
 export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/datadog/embed', '/api/prompts', '/api/config/claude', '/api/config/channels', '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/notion-tasks', '/api/teams-mandates', '/api/teams-thread', '/api/teams-share', '/api/teams-pieces', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/memories', '/api/memory-file', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/followup', '/api/transcript', '/api/prompt-history', '/api/mention-files', '/api/indicators', '/api/find', '/api/sessions-table', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/mcp-host', '/api/config', '/config.schema.json']);
-export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login', '/api/mcp-host/login', '/api/environments/release']);
+export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login', '/api/account/moves/save', '/api/mcp-host/login', '/api/environments/release']);
 /** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
 export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders', '/api/config/channels', '/api/config/claude', '/api/config/claude/set']);
 /** Jamais relayé vers un autre poste (`/api/peer/<poste>/<route>`), bien que ce poste-là l'admette à distance : l'état
@@ -146,7 +147,7 @@ export function peerRelayed(method: string, op: string): boolean {
   if (method === 'GET') return REMOTE_OK.has(path);
   return method === 'POST' && !REMOTE_NEVER.has(path);
 }
-export const ACTIONS = new Set(['/api/environments/release', '/api/environments/refresh', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/launcher/ask', '/api/focus', '/api/reopen', '/api/copy-follow', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/relaunch', '/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/reboot-planned', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/notion-seen', '/api/notion-link', '/api/notion-followup', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-validation-hold', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/automations/propose', '/api/automations/seen', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
+export const ACTIONS = new Set(['/api/account/moves/save', '/api/environments/release', '/api/environments/refresh', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/launcher/ask', '/api/focus', '/api/reopen', '/api/copy-follow', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/relaunch', '/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/reboot-planned', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/notion-seen', '/api/notion-link', '/api/notion-followup', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-validation-hold', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/automations/propose', '/api/automations/seen', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/detach', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher/ask', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/delivery-diff', '/api/launcher/answer', '/api/test-launcher-alerts']);
@@ -1255,6 +1256,15 @@ export class Server {
     }
   }
 
+  /** Les comptes à proposer pour les passages sans question : Claude Code, ce serveur, puis les autres postes. */
+  #moveAccounts(config: unknown): MoveAccount[] {
+    const others = readMoveAccounts(this.d.accountsList()), emails = new Map<string, string>();
+    for (const p of this.peers.view(nowMs())) {
+      const h = p.host ?? p.last?.host; others.push(...readMoveAccounts(h?.accounts, p.name));
+    }
+    try { for (const q of readClaudeUsage(this.cfg) as { uuid?: unknown; alias?: unknown }[]) if (/@/.test(psString(q.alias))) emails.set(psString(q.uuid).toLowerCase(), psString(q.alias)); } catch { /* module éteint */ }
+    return moveAccounts(config, others, emails);
+  }
   async #process({ req, res, path, query: q }: Queued): Promise<boolean> {
     const method = req.method ?? 'GET'; const origin = header(req, 'origin');
     const isAction = ACTIONS.has(path);
@@ -1437,6 +1447,14 @@ export class Server {
         case '/api/account/remote-login': body = JSON.stringify({ error: this.accountLogin.start(q.get('email') ?? '') }); break;
         case '/api/account/remote-code': { const j = await payload(); body = JSON.stringify({ error: this.accountLogin.code(isObjBody(j) ? pget(j, 'code') : null) }); break; }
         case '/api/account/remote-cancel': this.accountLogin.cancel(); body = '{"ok":true}'; break;
+        // Passages entre comptes sans question (account-moves.ts) : lus et cochés depuis la page de CE poste seulement.
+        case '/api/account/moves': { const c = readClaudeConfig(claudeConfigFile(this.cfg)); body = JSON.stringify(movesView(c, this.#moveAccounts(c))); break; }
+        case '/api/account/moves/save': {
+          const j = await payload(), file = claudeConfigFile(this.cfg);
+          const error = await saveMoves(file, this.#moveAccounts(readClaudeConfig(file)).map(accountId), isObjBody(j) ? pget(j, 'accounts') : null);
+          const c = readClaudeConfig(file); body = JSON.stringify({ ...movesView(c, this.#moveAccounts(c)), ...(error ? { error } : {}) });
+          break;
+        }
         case '/api/account/remote-state': body = JSON.stringify(this.accountLogin.view()); break;
         // Serveurs MCP du poste, sans session (mcp-host.ts) : `claude mcp list` tourne en arrière-plan, hors de cette
         // file ; la connexion d'un serveur ouvre un onglet sur `claude mcp login`, sur CE poste.

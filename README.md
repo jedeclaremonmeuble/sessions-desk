@@ -2619,6 +2619,21 @@ The overview names the signed-in account, with or without the `quota` module, an
   time; an unfinished one stops after 10 minutes. The machine's own browser may open on the sign-in page as well:
   leave it.
 
+**Moving between your accounts without being asked.** Claude Code asks for confirmation when a session resumes under
+another account than the one it started on. Its "don't ask again" answer holds for one direction between two accounts.
+**↔ Move without asking…**, beside the signed-in account, lists your accounts: tick them, and both directions between
+all of them are allowed at once; untick one to have Claude Code ask again.
+
+- Nothing is allowed without that gesture, and only from the machine's own page, never through the relay. Between
+  ticked accounts, a conversation's history, with the files Claude read, goes to the other account without a question.
+- The list holds the accounts Claude Code or this server has seen signed in, and those of the machines in `peers`. An
+  account signed in nowhere yet is missing: its organization is not known.
+- The answer is written where Claude Code keeps its own (`approvedAccountMoves` in `~/.claude.json`), under its lock,
+  with the former version kept beside (`.claude.json.bak-sessions-desk`). That format is Claude Code's and is not
+  documented: if it changes, the page says so and writes nothing.
+- It holds for this machine, and for the dialogs not yet open. `autoAccountCopy` is the other half: it answers the
+  dialog when it shows anyway.
+
 **A switch suggested by the usage.** With the `quota` module and several accounts measured: when the signed-in
 account crossed a threshold (its week in alert or full before the reset, or one model nearly used up) and another
 account has room — its reset passed since its reading, or it shows no alert and sits at least 20 points lower —

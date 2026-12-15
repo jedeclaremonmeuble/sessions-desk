@@ -136,6 +136,12 @@ describe('changer de compte Claude (claude auth login)', () => {
     expect(ACTIONS.has('/api/teams-reply-queue')).toBe(true);
     expect(REMOTE_OK.has('/api/teams-reply-queue')).toBe(false);
   });
+  test('passages entre comptes sans question : lus et écrits depuis le poste seulement', () => {
+    expect(ACTIONS.has('/api/account/moves/save')).toBe(true);
+    expect(REMOTE_NEVER.has('/api/account/moves/save')).toBe(true);
+    for (const p of ['/api/account/moves', '/api/account/moves/save']) expect(REMOTE_OK.has(p), p).toBe(false);
+    expect(ACTIONS.has('/api/account/moves')).toBe(false);
+  });
   test('la connexion menée depuis la page : des actions permises à distance (au propriétaire), son état lisible', () => {
     for (const p of ['/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel']) {
       expect(ACTIONS.has(p), p).toBe(true);
