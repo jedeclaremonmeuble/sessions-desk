@@ -27,12 +27,25 @@ type Fns = { cardDraft: (ui: { hd: string | null; drafts: Record<string, Draft>;
   decisionRefs: (d: unknown, hd: string) => string[];
   decisionElsewhere: (at: number, refs: string[], runs: unknown[] | null) => { hd: string; run: { dir: string } | null }[];
   cardsStillOpen: (cards: unknown[] | null, sent: Map<string, number>, started: number) => { hd: string; id: number }[];
-  othersOpen: (cards: unknown[] | null, now: number) => { n: number; who: string[]; answerable: boolean; head: string; go: string } | null };
+  othersOpen: (cards: unknown[] | null, now: number) => { n: number; who: string[]; answerable: boolean; head: string; go: string } | null;
+  cardsShown: (token: unknown) => boolean };
 // Les mots de la page dont `othersOpen` se sert, en français et sans horloge.
 const PAGE_WORDS = "\nconst T = (fr, en) => fr;\nconst plural = (n, one, many) => n + ' ' + (n > 1 ? many : one);\nconst ago = ms => Math.round(ms / 60000) + ' min';\n";
 const decidedFr = js.match(/\nconst DECIDED_FR = \{.*\};\n/)![0];
-const fns = new Function(PAGE_TICKETS + PAGE_WORDS + cardFr + decidedFr + ['shownRuns', 'withCards', 'cardForm', 'cardAnswers', 'cardAnsweredText', 'cardDecision', 'afterDecision', 'decisionRuns', 'decisionsShown', 'decisionSuite', 'decisionTodo', 'decidedHolds', 'decisionRefs', 'decisionElsewhere', 'cardDraft', 'cardsStillOpen', 'othersOpen'].map(grab).join('\n')
-  + '\nreturn { cardDraft, shownRuns, withCards, cardForm, cardAnswers, cardAnsweredText, cardDecision, afterDecision, decisionRuns, decisionsShown, decisionSuite, decisionTodo, decidedHolds, decisionRefs, decisionElsewhere, cardsStillOpen, othersOpen };')() as Fns;
+const fns = new Function(PAGE_TICKETS + PAGE_WORDS + cardFr + decidedFr + ['shownRuns', 'withCards', 'cardForm', 'cardAnswers', 'cardAnsweredText', 'cardDecision', 'afterDecision', 'decisionRuns', 'decisionsShown', 'decisionSuite', 'decisionTodo', 'decidedHolds', 'decisionRefs', 'decisionElsewhere', 'cardDraft', 'cardsStillOpen', 'othersOpen', 'cardsShown'].map(grab).join('\n')
+  + '\nreturn { cardDraft, shownRuns, withCards, cardForm, cardAnswers, cardAnsweredText, cardDecision, afterDecision, decisionRuns, decisionsShown, decisionSuite, decisionTodo, decidedHolds, decisionRefs, decisionElsewhere, cardsStillOpen, othersOpen, cardsShown };')() as Fns;
+
+describe('cartes du lanceur sans jeton', () => {
+  test('cardsShown : les cartes du lanceur se montrent aussi sur un poste sans jeton des cartes Tech', () => {
+    // Lanceur passé sur un poste où le jeton n'est pas rangé : la commande rend ses cartes 🚩 📊 avec `token: "absent"`.
+    expect(fns.cardsShown('ok')).toBe(true);
+    expect(fns.cardsShown('absent')).toBe(true);
+    // Canal éteint (`cardsApi` non configuré) ou pas encore lu : rien à montrer.
+    expect(fns.cardsShown('off')).toBe(false);
+    expect(fns.cardsShown('unknown')).toBe(false);
+    expect(fns.cardsShown(undefined)).toBe(false);
+  });
+});
 
 describe('cartes posées à quelqu’un d’autre', () => {
   const q = (id: string) => ({ id, header: id, question: '?', options: [{ id: 'a', label: 'A' }] });
