@@ -1515,6 +1515,38 @@ A question is an id **in a thread**, and each person has their own decision on i
   ```json
   "export": { "ticketPattern": "ABC-(\\d+)", "stateCommand": ["python", "C:/tools/tickets.py", "validationsync"] }
   ```
+- **`answers`** (optional, needs `stateCommand`) lets a session ask a question **in the ticket tool** instead of a
+  message, for the people it lists; everyone else is asked in a message as before.
+
+  ```json
+  "export": { "ticketPattern": "ABC-(\\d+)", "stateCommand": ["python", "C:/tools/tickets.py", "validationsync"],
+    "answers": { "command": ["python", "C:/tools/tickets.py", "validationanswers"],
+      "people": [{ "login": "cma", "name": "Camille Martin" }],
+      "alertCommand": ["python", "C:/tools/tickets.py", "validationalert"] } }
+  ```
+
+  - The session declares the question with `validation expect --desk --q Q1 --question "…" --to "Camille Martin"
+    --hd ABC-111111 [--options "30 days | 90 days"]` and writes to nobody. `--desk` is refused without a ticket, or
+    for someone who is not in `people` (the command then says to ask in a message).
+  - The question reaches the tool `delayMs` later (10 minutes by default; on a weekend, the next Monday, as for
+    `outbound.holdWeekend`). Until then the page shows "⏳ sera posée dans l'outil à …" with a **Retenir** button,
+    which withdraws it: it is never sent. Questions of one session on one ticket arrive together.
+  - It is the state pushed by `stateCommand` that asks it: the JSON then also holds `answerable: true`, `toLogins`
+    (the login of each person, same order as `tos`) and `options` when the person has to pick one. The tool shows
+    its own answer buttons to that person.
+  - `alertCommand` (optional) is then called once per ticket, `<ticket id> --keys <key>,<key>`, for the tool to
+    notify the person with a single message; it prints `POSTED` or `ALREADY`. A refusal is tried again at each
+    pass, for a day.
+  - `command` is run once per pass while a question is open in the tool. It prints a JSON array of the answers not
+    acknowledged yet: `{ ticket, key, sessionId, decision, reserve, option, validator, validatorLogin, answeredAt }`,
+    `decision` being `valide`, `valide-reserve`, `refuse` or `a-preciser`. The watcher records each answer in the
+    session's log itself (channel "dans l'outil de tickets") — it is structured and signed, there is nothing for
+    the session to qualify — then hands it to the session, reopening it if it was closed. The next state pushed
+    holds `answerAck` (the `answeredAt` it read), after which the tool stops listing that answer.
+  - "À préciser" gives the ball back to the session: it answers in a note on the ticket and declares the question
+    again with `--desk`; the person can then answer again in the tool.
+  - When `ticketWatch` is set, a wait also opens on the ticket, so that a note written there instead of a click is
+    still handed to the session.
 
 ### A request answered without your reading
 
