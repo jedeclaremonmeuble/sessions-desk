@@ -488,6 +488,11 @@ td.ok { color:var(--busy); } td.ko { color:var(--waiting); } .empty { color:var(
    d'élargir le tableau jusqu'à le faire défiler ; les cellules courtes (date, étape, bouton) restent sur une ligne. */
 .tablewrap td.w { white-space:normal; overflow-wrap:anywhere; min-width:14ch; } .tablewrap td { vertical-align:top; }
 /* Compteurs par état : une rangée de pastilles (chiffre, libellé), pas des cartes ; celles à zéro s'effacent. */
+/* Vue « Postes », module « datadog » : choix liste / tableau de bord, et le tableau intégré. */
+.ddbar { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:6px 0; } .ddbar a { margin-left:6px; }
+.ddbar button.on { font-weight:600; box-shadow:inset 0 0 0 1px currentColor; }
+.ddframe { display:block; width:100%; height:max(420px, calc(100vh - 230px)); margin-top:8px; border:1px solid var(--line); border-radius:8px; background:var(--card); } .ddframe[hidden] { display:none; }
+.meta.ddbad { color:light-dark(#b45309, #fbbf24); }
 .tiles { display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; } .tile { display:inline-flex; align-items:baseline; gap:7px; background:var(--card); border:1px solid var(--line); border-left:3px solid var(--c); border-radius:8px; padding:5px 12px 5px 10px; }
 .tile b { font-size:16px; font-variant-numeric:tabular-nums; } .tile span { color:var(--mute); font-size:calc(12px * var(--subk, 1)); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 /* Tuile cliquable : filtre la liste sur cet état ; « on » = filtre actif, « zero » = rien dans cet état. */

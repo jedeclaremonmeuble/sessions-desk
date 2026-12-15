@@ -177,6 +177,10 @@
 //   ou tapée, rédigée par un petit modèle sans ouvrir de session, puis relue ; la recette intégrée écrit un message Teams
 //   1:1 (module « teams »). Rechargé à chaud.
 //
+// - datadog : `{ "site": "datadoghq.eu", "apiKeyFile": "~\\.datadog\\api-key", "dashboard": { "url": "…", "embedUrl": "…",
+//   "credentialFile": "…" } }` — les mesures de ce poste envoyées à Datadog, et un tableau de bord Datadog à la place de
+//   la liste dans la vue « Postes » (datadog.ts). Rechargé à chaud.
+//
 // Fichier absent, illisible ou module mal décrit ⇒ module éteint : jamais une erreur au démarrage.
 import { readFileSync } from 'node:fs';
 import { PEER_NAME, parsePeers } from './peers.ts';
@@ -201,6 +205,7 @@ import { parseSearch, type SearchModule } from './search-remote.ts';
 import { parseConnections, type ConnectionDef } from './connections.ts';
 import { parseTickets, type TicketsModule } from './tickets.ts';
 import { parsePrompts, type PromptsModule } from './prompts.ts';
+import { parseDatadog, type DatadogModule } from './datadog.ts';
 
 export interface LauncherModule { root: string; cli: string; python: string; cardsApi: string; abandonReasons: string[]; takeoverNote: string }
 /** Motifs d'abandon : textes non vides, sans doublon, 500 caractères et 20 motifs au plus. */
@@ -316,13 +321,15 @@ export interface Modules {
   connections: ConnectionDef[];
   /** Demandes courtes rédigées par un modèle, sans session (prompts.ts) ; null : module éteint. */
   prompts: PromptsModule | null;
+  /** Mesures du poste envoyées à Datadog, et tableau de bord de la vue « Postes » (datadog.ts) ; null : module éteint. */
+  datadog: DatadogModule | null;
 }
-export const NO_MODULES: Modules = { launcher: null, launcherHost: null, teams: false, notion: false, logos: {}, tickets: null, quota: null, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: null, flags: null, risk: null, tracking: null, events: [], push: null, connections: [], search: null, prompts: null };
+export const NO_MODULES: Modules = { launcher: null, launcherHost: null, teams: false, notion: false, logos: {}, tickets: null, quota: null, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: null, flags: null, risk: null, tracking: null, events: [], push: null, connections: [], search: null, prompts: null, datadog: null };
 
 /** Ce que la page reçoit (`/api/state.modules`) : allumé ou non, jamais un chemin. `launcher` : ici, ou sur le poste
  *  que `launcherHost` nomme (l'état le dit à part : `launcherHost`). */
 export const modulesView = (m: Modules): Record<string, boolean> =>
-  ({ launcher: !!m.launcher || !!m.launcherHost, teams: m.teams, notion: m.notion, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, gestures: !!m.gestures, workflows: !!m.workflows, team: !!m.team, environments: !!m.environments, aidlc: !!m.aidlc, flags: !!m.flags, risk: !!m.risk, tracking: !!m.tracking, events: m.events.length > 0, push: !!m.push, connections: m.connections.length > 0, search: !!m.search, prompts: !!m.prompts });
+  ({ launcher: !!m.launcher || !!m.launcherHost, teams: m.teams, notion: m.notion, tickets: !!m.tickets, quota: !!m.quota, automations: m.automations.length > 0, deployments: !!m.deployments, gestures: !!m.gestures, workflows: !!m.workflows, team: !!m.team, environments: !!m.environments, aidlc: !!m.aidlc, flags: !!m.flags, risk: !!m.risk, tracking: !!m.tracking, events: m.events.length > 0, push: !!m.push, connections: m.connections.length > 0, search: !!m.search, prompts: !!m.prompts, datadog: !!m.datadog });
 
 export interface PathEnv { home: string; localAppData: string; temp: string }
 
@@ -448,6 +455,7 @@ export function parseModules(raw: unknown, env: PathEnv): Modules {
   out.connections = parseConnections(m.connections);
   out.search = parseSearch(m.search, absPath(obj(m.search)?.keyFile, env));
   out.prompts = parsePrompts(m.prompts);
+  out.datadog = parseDatadog(m.datadog, (v) => absPath(v, env));
   return out;
 }
 

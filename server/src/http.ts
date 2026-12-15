@@ -16,6 +16,7 @@ import { EnvironmentsProbe } from './environments.ts';
 import { AidlcMilestones, AidlcProbe, ticketIn, type AidlcMilestone, type AidlcWork } from './aidlc.ts';
 import { FlagsProbe, type FlagsSession } from './flags.ts';
 import { TrackingProbe } from './tracking.ts';
+import { Datadog, embedAnswer } from './datadog.ts';
 import { ConnectionsProbe } from './connections.ts';
 import { namedProbes } from './probes.ts';
 import { pairedOf } from './browser.ts';
@@ -125,7 +126,7 @@ export function vendorFile(path: string): [string, string] | null {
   return m ? [`vendor/monaco/${m[1]}`, m[2] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8'] : null;
 }
 const JSON_TYPE = 'application/json; charset=utf-8';
-export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/prompts', '/api/config/claude', '/api/config/channels', '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/notion-tasks', '/api/teams-mandates', '/api/teams-thread', '/api/teams-share', '/api/teams-pieces', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/memories', '/api/memory-file', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/followup', '/api/transcript', '/api/prompt-history', '/api/mention-files', '/api/indicators', '/api/find', '/api/sessions-table', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/mcp-host', '/api/config', '/config.schema.json']);
+export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/datadog/embed', '/api/prompts', '/api/config/claude', '/api/config/channels', '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/notion-tasks', '/api/teams-mandates', '/api/teams-thread', '/api/teams-share', '/api/teams-pieces', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/memories', '/api/memory-file', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/followup', '/api/transcript', '/api/prompt-history', '/api/mention-files', '/api/indicators', '/api/find', '/api/sessions-table', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/mcp-host', '/api/config', '/config.schema.json']);
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login', '/api/mcp-host/login', '/api/environments/release']);
 /** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
 export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders', '/api/config/channels', '/api/config/claude', '/api/config/claude/set']);
@@ -162,6 +163,8 @@ export const PROMPT_ROUTES = new Set(['/api/prompts', PROMPTS_DRAFT]);
 /** Classe d'une tâche devinée par un petit modèle (task-class.ts), pour le formulaire « Nouvelle session » : hors de
  *  la file des actions, comme la rédaction d'un prompt rapide (elle attend `claude -p`). */
 export const TASK_CLASS = '/api/task-class';
+/** Module « datadog » (datadog.ts) : l'adresse d'intégration du tableau, signée à la demande (une lecture). */
+export const DATADOG_ROUTES = new Set(['/api/datadog/embed']);
 /** Module « push » (push.ts) : la clé publique du serveur, l'abonnement d'un navigateur, son retrait, un essai. */
 export const PUSH_ROUTES = new Set(['/api/push', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test']);
 /** Module « team » (team.ts). Le dépôt d'un collègue, `/api/team/offer`, est traité à part, avant la règle du propriétaire. */
@@ -284,6 +287,8 @@ export class Server {
   readonly flags = new FlagsProbe();
   /** Tableaux de suivi des sessions (module « tracking », lu à chaud dans la configuration) : une commande du poste, lecture seule. */
   readonly tracking = new TrackingProbe();
+  /** Mesures du poste envoyées à Datadog (module « datadog », lu à chaud) : serveur principal, tâches de fond permises. */
+  readonly datadog = new Datadog();
   /** Connexion des outils en ligne de commande (module « connections », relu à chaud) : tâches de fond permises. */
   readonly connections: ConnectionsProbe | null;
   /** Autres postes du propriétaire (peers.ts) : serveur principal seulement. */
@@ -938,7 +943,7 @@ export class Server {
       ...(paired ? { pairedBrowser: paired } : {}), ...(launcherVersion ? { launcherVersion } : {}), ...(this.cfg.modules.launcherHost ? { launcherHost: this.cfg.modules.launcherHost } : {}),
       // Sonde d'usage présente : la page offre « Remesurer » (/api/quota-refresh) et dit qu'une mesure tourne.
       ...(this.usageProbe ? { quotaProbe: { running: this.usageProbe.running, halted: this.usageProbe.halted } } : {}),
-      ...(this.peers.enabled ? { peers: this.peers.view(now) } : {}), ...(this.cfg.modules.team ? { team: { members: membersView(this.cfg.modules.team), receive: this.cfg.modules.team.receive, inbox: this.inbox.view(), out: this.transfers.view() } } : {}), ...(this.vitals?.view() ? { vitals: this.vitals.view() } : {}), ...(this.claudeCode?.view() ? { claudeCode: this.claudeCode.view() } : {}), ...(this.workflows ? { workflows: this.workflows.view((repo) => this.worktrees.mainOf(repo)) } : {}), ...(this.environments ? { environments: this.environments.view() } : {}), ...(this.connections && this.cfg.modules.connections.length ? { connections: this.connections.view(this.cfg.modules.connections) } : {}) });
+      ...(this.peers.enabled ? { peers: this.peers.view(now) } : {}), ...(this.cfg.modules.team ? { team: { members: membersView(this.cfg.modules.team), receive: this.cfg.modules.team.receive, inbox: this.inbox.view(), out: this.transfers.view() } } : {}), ...(this.vitals?.view() ? { vitals: this.vitals.view() } : {}), ...(this.claudeCode?.view() ? { claudeCode: this.claudeCode.view() } : {}), ...(this.workflows ? { workflows: this.workflows.view((repo) => this.worktrees.mainOf(repo)) } : {}), ...(this.environments ? { environments: this.environments.view() } : {}), ...(this.cfg.modules.datadog ? { datadog: this.datadog.view(this.cfg.modules.datadog, this.cfg.primary && !this.cfg.noBackground) } : {}), ...(this.connections && this.cfg.modules.connections.length ? { connections: this.connections.view(this.cfg.modules.connections) } : {}) });
   }
 
   /** Empreinte des fichiers de la page (date + taille) : la page ouverte la compare à la sienne et se recharge, après
@@ -1222,6 +1227,8 @@ export class Server {
             if (this.cfg.primary) { this.search.maybeIndex(); const rs = this.cfg.modules.search; if (rs && !this.search.indexing) this.remoteSearch.maybePush(rs); }
             this.usageProbe?.maybeRun(now, this.usageProbe ? activeAccountUuid(this.cfg) : null);
             this.vitals?.maybeRun(now);
+            const dd = this.cfg.modules.datadog;
+            if (dd && this.cfg.primary) void this.datadog.maybeSend(dd, /^https:\/\/([^./]+)\./.exec(this.remoteOrigin ?? '')?.[1] ?? '', () => ({ ...(st as { sessions?: unknown; quota?: unknown }), vitals: this.vitals?.view(), version: VERSION()?.version ?? null, claude: this.claudeCode?.view()?.version ?? null, accounts: this.cfg.ui.accounts }), now);
             void this.claudeCode?.maybeRun(now);
             this.workflows?.maybeRun(now);
             this.environments?.maybeRun(now);
@@ -1270,7 +1277,7 @@ export class Server {
       const held = isAction && this.rebootPlan.active ? rebootGate(path, byHandOf({ site: header(req, 'sec-fetch-site'), peer: header(req, PEER_HEADER) !== undefined, hand: header(req, HAND_HEADER) })) : null;
       if (headless) { status = 409; body = JSON.stringify({ code: 4, error: T('automate sans terminal (claude -p) : il se pilote depuis son lanceur', 'automation without a terminal (claude -p): drive it from its launcher') }); }
       else if (held) { req.resume(); status = 409; body = JSON.stringify({ error: held, rebootPlanned: true }); }
-      else if ((!this.launcher.enabled && LAUNCHER_ROUTES.has(path)) || (!this.cfg.modules.teams && TEAMS_ROUTES.has(path)) || (!this.cfg.modules.notion && NOTION_ROUTES.has(path)) || (!this.automations.enabled && AUTOMATION_ROUTES.has(path)) || (!this.deployments.enabled && DEPLOYMENT_ROUTES.has(path)) || (!this.gestures.enabled && GESTURE_ROUTES.has(path)) || (!this.cfg.modules.team && TEAM_ROUTES.has(path)) || (!this.cfg.modules.connections.length && CONNECTION_ROUTES.has(path)) || (!this.environments && ENVIRONMENT_ROUTES.has(path)) || (!this.cfg.modules.push && PUSH_ROUTES.has(path)) || (!this.prompts.enabled && PROMPT_ROUTES.has(path))) { req.resume(); status = 404; body = '{}'; }
+      else if ((!this.launcher.enabled && LAUNCHER_ROUTES.has(path)) || (!this.cfg.modules.teams && TEAMS_ROUTES.has(path)) || (!this.cfg.modules.notion && NOTION_ROUTES.has(path)) || (!this.automations.enabled && AUTOMATION_ROUTES.has(path)) || (!this.deployments.enabled && DEPLOYMENT_ROUTES.has(path)) || (!this.gestures.enabled && GESTURE_ROUTES.has(path)) || (!this.cfg.modules.team && TEAM_ROUTES.has(path)) || (!this.cfg.modules.connections.length && CONNECTION_ROUTES.has(path)) || (!this.environments && ENVIRONMENT_ROUTES.has(path)) || (!this.cfg.modules.push && PUSH_ROUTES.has(path)) || (!this.prompts.enabled && PROMPT_ROUTES.has(path)) || (!this.cfg.modules.datadog && DATADOG_ROUTES.has(path))) { req.resume(); status = 404; body = '{}'; }
       else if (TEAMS_ROUTES.has(path)) { const r = await this.teams.handle(path, q, payload); status = r.status; body = r.body; }
       else if (NOTION_ROUTES.has(path)) { const r = await this.notion.handle(path, payload); status = r.status; body = r.body; }
       else switch (path) {
@@ -1523,6 +1530,7 @@ export class Server {
         }
         case '/api/gestures': body = JSON.stringify(this.gestures.view()); break;   // journal des gestes des sessions (module « gestures »)
         case '/api/prompts': body = JSON.stringify(this.prompts.view()); break;   // recettes de la boîte « Prompt rapide » (module « prompts »)
+        case '/api/datadog/embed': body = JSON.stringify(await embedAnswer(this.cfg.modules.datadog!, Date.now())); break;   // tableau de la vue « Postes » (module « datadog »)
         case '/api/deployments': body = JSON.stringify(this.deployments.view()); break;   // relevé de déploiement (module « deployments »)
         case '/api/worktrees': body = JSON.stringify(this.worktrees.view()); break;        // worktrees du poste (worktrees.ts)
         case '/api/worktree-remove': {                    // « Supprimer » un worktree livré : revérifié, puis git worktree remove sans --force
