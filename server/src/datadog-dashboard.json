@@ -27,13 +27,13 @@
               {
                 "data_source": "metrics",
                 "name": "q",
-                "query": "sum:__PREFIX__.up{$machine}",
+                "query": "max:__PREFIX__.up{$machine} by {machine}",
                 "aggregator": "last"
               }
             ],
             "formulas": [
               {
-                "formula": "q"
+                "formula": "count_nonzero(q)"
               }
             ]
           }
