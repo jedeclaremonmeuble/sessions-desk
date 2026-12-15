@@ -1928,7 +1928,14 @@ function cardAnswers(card, picks, others) {
   }
   return { answers, missing };
 }
-const cardsOn = () => !!(runData && runData.cardsToken === 'ok');
+// Le jeton des cartes Tech ne sert qu'aux cartes du TICKET. Celles du LANCEUR (🚩 flag, 📊 KPI, 📜 script, ⚙️ réglage)
+// vivent dans son `state.json` : la commande les rend aussi sans jeton (`token: "absent"`, HD-1019449) et y répond sans
+// lui. Ne les montrer qu'avec « ok » les a fait disparaître quand le lanceur a changé de poste — le jeton, lui, n'a pas
+// suivi : la carte « allumer le flag en production » ne se proposait plus. PURE (testée : server/test/page-cards.test.ts).
+function cardsShown(token) { return token === 'ok' || token === 'absent'; }
+const cardsOn = () => !!(runData && cardsShown(runData.cardsToken));
+// Les cartes du ticket sont lues : le formulaire de décision de repli ne sert plus (la carte porte la décision).
+const ticketCardsOn = () => !!(runData && runData.cardsToken === 'ok');
 const cardsFor = hd => cardsOn() ? (runData.cards || []).filter(c => String(c.hd) === String(hd)) : [];
 // Ce que l'opérateur a coché et écrit, PAR CARTE de la demande ouverte : une demande porte souvent plusieurs cartes, et
 // un seul brouillon pour toutes était remis à zéro par le dessin de la carte suivante — un clic sur une option de la
@@ -2627,7 +2634,7 @@ function renderOrders(it) {
   }
   // Cartes de questions (jeton rangé) : elles portent AUSSI la décision ✅ — l'ancien formulaire ne sert plus que sans elles.
   const cards = cardsFor(hd), theirs = othersFor(hd), open3 = othersOpen(theirs, Date.now());
-  const dec = cardsOn() || view.held ? null : decisionOf(hd);
+  const dec = ticketCardsOn() || view.held ? null : decisionOf(hd);
   // Une décision en attente remplace le go nu : « Lancer » de la carte part avec ses choix et laisse la trace.
   // Réponse à une carte que le lanceur n'a pas encore lue : un go donné maintenant partirait sans elle.
   const answerPending = (decidedTodo(it.picked && byKey(it.key) || it) || {}).state === 'pending';
