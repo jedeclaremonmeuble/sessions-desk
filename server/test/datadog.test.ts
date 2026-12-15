@@ -37,7 +37,7 @@ describe('mesures', () => {
   const quota = [{ active: true, uuid: 'aaaaaaaa-1111', alias: 'Moi@example.com', weeklyPct: 61, fiveHourPct: null, limits: [{ model: 'Fable', pct: 50 }, { model: null, pct: 61 }] }, { active: false, uuid: 'b', weeklyPct: 10 }];
   const get = (s: object): Record<string, number> => Object.fromEntries(points(s).map((p) => [[p.name, ...p.tags].join(' '), p.value]));
   test('sessions par état, zéros compris ; un automate sans terminal ne compte pas', () => {
-    expect(get({ sessions: [{ status: 'waiting' }, { status: 'idle', done: true }, { status: 'idle' }, { status: 'busy', headless: true }, { status: 'busy' }, null] })).toEqual({ up: 1, 'sessions state:waiting': 1, 'sessions state:ask': 0, 'sessions state:done': 1, 'sessions state:busy': 1, 'sessions state:shell': 0, 'sessions state:idle': 1 });
+    expect(get({ sessions: [{ status: 'waiting' }, { status: 'idle', done: true }, { status: 'idle' }, { status: 'busy', headless: true }, { status: 'busy' }, null] })).toEqual({ up: 1, 'sessions state:waiting': 1, 'sessions state:ask': 0, 'sessions state:done': 1, 'sessions state:teams': 0, 'sessions state:busy': 1, 'sessions state:shell': 0, 'sessions state:idle': 1 });
   });
   test('« attend ta décision » : au texte ou selon le juge, pas déjà vue, remise à plus tard ni arrêtée par une erreur', () => {
     const q = 'Je merge ?';
@@ -52,8 +52,17 @@ describe('mesures', () => {
     expect(get({ sessions, now: NOW, snoozed: { a: { until: NOW + 1 } } })).toMatchObject({ 'sessions state:ask': 0, 'sessions state:done': 1 });
     expect(get({ sessions, now: NOW, snoozed: { a: { until: NOW - 1 } } })).toMatchObject({ 'sessions state:ask': 1, 'sessions state:done': 0 });
   });
+  test('« attend un retour Teams » : au repos avec une attente ouverte, relue ou non ; une question pour toi passe avant', () => {
+    const open = [{ status: 'open' }], idle = { status: 'idle', reply: 'Fini.' };
+    expect(countedState({ ...idle, done: true }, false, open)).toBe('teams'); expect(countedState({ ...idle, done: false }, false, open)).toBe('teams');
+    expect(countedState({ ...idle, done: true, reply: 'Je merge ?' }, false, open)).toBe('ask');
+    expect(countedState({ status: 'busy' }, false, open)).toBe('busy'); expect(countedState({ ...idle, done: true, apiError: 'rate_limit' }, false, open)).toBe('done');
+    expect(countedState({ ...idle, done: true }, true, open)).toBe('done');
+    for (const w of [null, [], [{ status: 'replied' }], [{ status: 'open', pendingSend: true }, { status: 'open' }]]) expect(countedState({ ...idle, done: true }, false, w), JSON.stringify(w)).toBe('done');
+    expect(get({ sessions: [{ ...idle, sessionId: 'a', done: true }, { ...idle, sessionId: 'b', done: true }], teams: { sessions: { a: open } } })).toMatchObject({ 'sessions state:teams': 1, 'sessions state:done': 1 });
+  });
   test('signes vitaux : ce qui n’est pas relevé n’est pas envoyé', () => {
-    expect(get({ vitals: { ram: { freeGb: 8, totalGb: 32 }, cpu: null, disk: { freeGb: 48.1 }, commit: null, self: { rssMb: 400, commitMb: null, lagMs: 3900 } } })).toEqual({ up: 1, 'vitals.disk_free_gb': 48.1, 'vitals.ram_used_pct': 75, 'server.memory_mb': 400, 'server.lag_ms': 3900 });
+    expect(get({ vitals: { ram: { freeGb: 8, totalGb: 32 }, cpu: null, disk: { freeGb: 48.1 }, commit: null, self: { rssMb: 400, commitMb: null, lagMs: 3900 } } })).toEqual({ up: 1, 'vitals.disk_free_gb': 48.1, 'vitals.ram_free_gb': 8, 'vitals.ram_total_gb': 32, 'vitals.ram_used_pct': 75, 'server.memory_mb': 400, 'server.lag_ms': 3900 });
   });
   test('quota du compte connecté, jamais son adresse', () => {
     expect(get({ quota })).toEqual({ up: 1, 'quota.week_pct account:aaaaaaaa': 61, 'quota.model_pct account:aaaaaaaa model:fable': 50 });
