@@ -115,6 +115,7 @@ describe('commande du tableau', () => {
     expect(names.length).toBeGreaterThan(10);
     for (const n of names) expect(METRICS, n).toContain(n);
   });
+  test('la définition livrée est dans src/ : ce que le déploiement copie', () => expect(DEFAULT_DEFINITION.replaceAll('\\', '/')).toMatch(/\/server\/src\/[^/]+\.json$/));
   test('print : le préfixe remplacé, aucun appel', async () => {
     const r = await run('print', { prefix: 'bureau' });
     expect(r.code).toBe(0); expect(r.calls).toEqual([]); expect(r.text).toContain('bureau.sessions{'); expect(r.text).not.toContain('__PREFIX__');

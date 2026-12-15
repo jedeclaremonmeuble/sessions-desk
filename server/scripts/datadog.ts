@@ -14,7 +14,8 @@ import { readKey, type DatadogModule } from '../src/datadog.ts';
 import { stripBom } from '../src/util.ts';
 
 const USAGE = 'usage : npm run datadog -- print|push|embed [--config <fichier>]';
-export const DEFAULT_DEFINITION = fileURLToPath(new URL('../dashboards/datadog.json', import.meta.url));
+/** Sous src/ : le déploiement ne copie du serveur que src/, scripts/ et quelques fichiers nommés. */
+export const DEFAULT_DEFINITION = fileURLToPath(new URL('../src/datadog-dashboard.json', import.meta.url));
 
 /** La définition du tableau : celle de la configuration (objet ou fichier), sinon celle livrée. `__PREFIX__` y vaut le
  *  préfixe des mesures. */
