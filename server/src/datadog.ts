@@ -47,10 +47,10 @@ export interface DatadogModule {
 }
 
 /** Tout ce que le module sait envoyer, sans le préfixe. */
-export const METRICS = ['up', 'sessions', 'vitals.commit_free_gb', 'vitals.disk_free_gb', 'vitals.ram_used_pct', 'vitals.cpu_pct',
+export const METRICS = ['up', 'sessions', 'vitals.commit_free_gb', 'vitals.disk_free_gb', 'vitals.ram_free_gb', 'vitals.ram_total_gb', 'vitals.ram_used_pct', 'vitals.cpu_pct',
   'server.memory_mb', 'server.lag_ms', 'quota.week_pct', 'quota.five_hour_pct', 'quota.model_pct'] as const;
 /** États comptés par `sessions` : chacun part toujours, à zéro s'il le faut (une courbe qui s'arrête ne dit pas zéro). */
-export const STATES = ['waiting', 'ask', 'done', 'busy', 'shell', 'idle'] as const;
+export const STATES = ['waiting', 'ask', 'done', 'teams', 'busy', 'shell', 'idle'] as const;
 
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null);
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -83,15 +83,20 @@ export function parseDatadog(raw: unknown, path: (v: unknown) => string): Datado
 }
 
 /** Ce que le module lit de l'état du serveur. */
-export interface Sample { now?: number; snoozed?: Record<string, { until: number }>; sessions?: unknown; quota?: unknown; vitals?: unknown; version?: string | null; claude?: string | null; accounts?: { account: string; name: string }[] }
+export interface Sample { now?: number; teams?: unknown; snoozed?: Record<string, { until: number }>; sessions?: unknown; quota?: unknown; vitals?: unknown; version?: string | null; claude?: string | null; accounts?: { account: string; name: string }[] }
 export interface Point { name: string; value: number; tags: string[] }
 
 /** État compté pour une session ; `ask` : « attend ta décision », comme la page (`stateOf`) — tour fini pas encore vu dont
  *  la fin demande quelque chose, au texte ou selon le juge. Pas une session remise à plus tard, ni arrêtée par une
- *  erreur de l'API : elle garde son état d'avant. PURE. */
-export function countedState(r: Record<string, unknown>, later = false): string {
+ *  erreur de l'API : elle garde son état d'avant. `teams` : au repos, relue ou non, avec une attente ouverte chez quelqu'un
+ *  (`teamsHeld` de la page) ; un message préparé mais pas envoyé (`pendingSend`) la laisse où elle est. PURE. */
+export function countedState(r: Record<string, unknown>, later = false, waits: unknown = null): string {
   const st = typeof r.status === 'string' ? r.status.toLowerCase() : '', fresh = st === 'idle' ? !!r.done : st === 'shell' && !r.shellSeen;
   if (fresh && !later && !(st === 'idle' && r.apiError) && (asksText(typeof r.reply === 'string' ? r.reply : '') || obj(r.askVerdict)?.v === true)) return 'ask';
+  if (st === 'idle' && !later && !r.apiError) {
+    const open = (Array.isArray(waits) ? waits : []).map(obj).filter((w) => w?.status === 'open');
+    if (open.length && !open.some((w) => w!.pendingSend)) return 'teams';
+  }
   return st === 'idle' && r.done ? 'done' : st;
 }
 
@@ -101,10 +106,11 @@ export function points(s: Sample): Point[] {
   const add = (name: typeof METRICS[number], value: unknown, tags: string[] = []): void => { const v = num(value); if (v !== null) out.push({ name, value: v, tags }); };
   add('up', 1, [...(s.version ? [`version:${tagValue(s.version)}`] : []), ...(s.claude ? [`claude_code:${tagValue(s.claude)}`] : [])]);
   if (Array.isArray(s.sessions)) {
+    const waits = obj(obj(s.teams)?.sessions);
     const by = new Map<string, number>(STATES.map((x) => [x, 0]));
     for (const x of s.sessions) {
       const r = obj(x); if (!r || r.headless) continue;   // un automate sans terminal n'est pas une session à suivre
-      const k = countedState(r, (s.snoozed?.[String(r.sessionId)]?.until ?? 0) > (s.now ?? 0));
+      const k = countedState(r, (s.snoozed?.[String(r.sessionId)]?.until ?? 0) > (s.now ?? 0), waits?.[String(r.sessionId)]);
       if (by.has(k)) by.set(k, by.get(k)! + 1);
     }
     for (const [k, n] of by) add('sessions', n, [`state:${k}`]);
@@ -113,6 +119,7 @@ export function points(s: Sample): Point[] {
   if (v) {
     const ram = obj(v.ram), free = num(ram?.freeGb), total = num(ram?.totalGb), self = obj(v.self);
     add('vitals.commit_free_gb', obj(v.commit)?.freeGb); add('vitals.disk_free_gb', obj(v.disk)?.freeGb);
+    add('vitals.ram_free_gb', free); add('vitals.ram_total_gb', total);
     if (free !== null && total) add('vitals.ram_used_pct', Math.round((1 - free / total) * 1000) / 10);
     add('vitals.cpu_pct', v.cpu); add('server.memory_mb', self?.commitMb ?? self?.rssMb); add('server.lag_ms', self?.lagMs);
   }
