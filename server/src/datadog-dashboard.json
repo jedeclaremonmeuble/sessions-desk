@@ -447,6 +447,201 @@
     },
     {
       "definition": {
+        "title": "Replies you still owe",
+        "type": "query_value",
+        "autoscale": false,
+        "precision": 0,
+        "requests": [
+          {
+            "response_format": "scalar",
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "q",
+                "query": "sum:__PREFIX__.sessions.owed{$machine}",
+                "aggregator": "last"
+              }
+            ],
+            "formulas": [
+              {
+                "formula": "q"
+              }
+            ]
+          }
+        ],
+        "time": {
+          "live_span": "10m"
+        }
+      },
+      "layout": {
+        "x": 0,
+        "y": 4,
+        "width": 3,
+        "height": 2
+      }
+    },
+    {
+      "definition": {
+        "title": "Weekly quota expected at reset (highest account)",
+        "type": "query_value",
+        "autoscale": false,
+        "precision": 0,
+        "custom_unit": "%",
+        "requests": [
+          {
+            "response_format": "scalar",
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "q",
+                "query": "max:__PREFIX__.quota.projected_pct{$machine}",
+                "aggregator": "last"
+              }
+            ],
+            "formulas": [
+              {
+                "formula": "q"
+              }
+            ],
+            "conditional_formats": [
+              {
+                "comparator": ">=",
+                "value": 100,
+                "palette": "white_on_red"
+              },
+              {
+                "comparator": ">=",
+                "value": 90,
+                "palette": "white_on_yellow"
+              },
+              {
+                "comparator": "<",
+                "value": 90,
+                "palette": "white_on_green"
+              }
+            ]
+          }
+        ],
+        "time": {
+          "live_span": "10m"
+        }
+      },
+      "layout": {
+        "x": 3,
+        "y": 4,
+        "width": 3,
+        "height": 2
+      }
+    },
+    {
+      "definition": {
+        "title": "Memory held by Claude Code",
+        "type": "query_value",
+        "autoscale": false,
+        "precision": 0,
+        "custom_unit": "GB",
+        "requests": [
+          {
+            "response_format": "scalar",
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "q",
+                "query": "sum:__PREFIX__.claude.memory_gb{$machine}",
+                "aggregator": "last"
+              }
+            ],
+            "formulas": [
+              {
+                "formula": "q"
+              }
+            ]
+          }
+        ],
+        "time": {
+          "live_span": "10m"
+        }
+      },
+      "layout": {
+        "x": 6,
+        "y": 4,
+        "width": 2,
+        "height": 2
+      }
+    },
+    {
+      "definition": {
+        "title": "Sessions with a heavy context",
+        "type": "query_value",
+        "autoscale": false,
+        "precision": 0,
+        "requests": [
+          {
+            "response_format": "scalar",
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "q",
+                "query": "sum:__PREFIX__.sessions.heavy_context{$machine}",
+                "aggregator": "last"
+              }
+            ],
+            "formulas": [
+              {
+                "formula": "q"
+              }
+            ]
+          }
+        ],
+        "time": {
+          "live_span": "10m"
+        }
+      },
+      "layout": {
+        "x": 8,
+        "y": 4,
+        "width": 2,
+        "height": 2
+      }
+    },
+    {
+      "definition": {
+        "title": "Oldest wait on someone",
+        "type": "query_value",
+        "autoscale": false,
+        "precision": 1,
+        "custom_unit": "days",
+        "requests": [
+          {
+            "response_format": "scalar",
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "q",
+                "query": "max:__PREFIX__.teams.oldest_wait_days{$machine}",
+                "aggregator": "last"
+              }
+            ],
+            "formulas": [
+              {
+                "formula": "q"
+              }
+            ]
+          }
+        ],
+        "time": {
+          "live_span": "10m"
+        }
+      },
+      "layout": {
+        "x": 10,
+        "y": 4,
+        "width": 2,
+        "height": 2
+      }
+    },
+    {
+      "definition": {
         "title": "Sessions by state",
         "type": "timeseries",
         "show_legend": true,
@@ -477,7 +672,7 @@
       },
       "layout": {
         "x": 0,
-        "y": 4,
+        "y": 6,
         "width": 6,
         "height": 3
       }
@@ -514,7 +709,7 @@
       },
       "layout": {
         "x": 6,
-        "y": 4,
+        "y": 6,
         "width": 6,
         "height": 3
       }
@@ -561,7 +756,7 @@
       },
       "layout": {
         "x": 0,
-        "y": 7,
+        "y": 9,
         "width": 6,
         "height": 3
       }
@@ -608,7 +803,7 @@
       },
       "layout": {
         "x": 6,
-        "y": 7,
+        "y": 9,
         "width": 6,
         "height": 3
       }
@@ -645,7 +840,7 @@
       },
       "layout": {
         "x": 0,
-        "y": 10,
+        "y": 12,
         "width": 6,
         "height": 3
       }
@@ -682,7 +877,7 @@
       },
       "layout": {
         "x": 6,
-        "y": 10,
+        "y": 12,
         "width": 6,
         "height": 3
       }
@@ -729,7 +924,7 @@
       },
       "layout": {
         "x": 0,
-        "y": 13,
+        "y": 15,
         "width": 6,
         "height": 3
       }
@@ -766,7 +961,7 @@
       },
       "layout": {
         "x": 6,
-        "y": 13,
+        "y": 15,
         "width": 6,
         "height": 3
       }
@@ -803,7 +998,7 @@
       },
       "layout": {
         "x": 0,
-        "y": 16,
+        "y": 18,
         "width": 6,
         "height": 3
       }
@@ -840,7 +1035,81 @@
       },
       "layout": {
         "x": 6,
-        "y": 16,
+        "y": 18,
+        "width": 6,
+        "height": 3
+      }
+    },
+    {
+      "definition": {
+        "title": "Memory held by Claude Code (GB)",
+        "type": "timeseries",
+        "show_legend": true,
+        "legend_layout": "auto",
+        "legend_columns": [
+          "avg",
+          "max",
+          "value"
+        ],
+        "requests": [
+          {
+            "response_format": "timeseries",
+            "display_type": "line",
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "q",
+                "query": "sum:__PREFIX__.claude.memory_gb{$machine} by {machine}"
+              }
+            ],
+            "formulas": [
+              {
+                "formula": "q"
+              }
+            ]
+          }
+        ]
+      },
+      "layout": {
+        "x": 0,
+        "y": 21,
+        "width": 6,
+        "height": 3
+      }
+    },
+    {
+      "definition": {
+        "title": "Replies you still owe, by machine",
+        "type": "timeseries",
+        "show_legend": true,
+        "legend_layout": "auto",
+        "legend_columns": [
+          "avg",
+          "max",
+          "value"
+        ],
+        "requests": [
+          {
+            "response_format": "timeseries",
+            "display_type": "line",
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "q",
+                "query": "sum:__PREFIX__.sessions.owed{$machine} by {machine}"
+              }
+            ],
+            "formulas": [
+              {
+                "formula": "q"
+              }
+            ]
+          }
+        ]
+      },
+      "layout": {
+        "x": 6,
+        "y": 21,
         "width": 6,
         "height": 3
       }

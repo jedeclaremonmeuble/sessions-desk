@@ -1229,7 +1229,7 @@ export class Server {
             this.usageProbe?.maybeRun(now, this.usageProbe ? activeAccountUuid(this.cfg) : null);
             this.vitals?.maybeRun(now);
             const dd = this.cfg.modules.datadog;
-            if (dd && this.cfg.primary) void this.datadog.maybeSend(dd, /^https:\/\/([^./]+)\./.exec(this.remoteOrigin ?? '')?.[1] ?? '', () => ({ ...(st as { sessions?: unknown; quota?: unknown }), now, snoozed: this.snoozes.view(), vitals: this.vitals?.view(), version: VERSION()?.version ?? null, claude: this.claudeCode?.view()?.version ?? null, accounts: this.cfg.ui.accounts }), now);
+            if (dd && this.cfg.primary) void this.datadog.maybeSend(dd, /^https:\/\/([^./]+)\./.exec(this.remoteOrigin ?? '')?.[1] ?? '', () => ({ ...(st as { sessions?: unknown; quota?: unknown }), now, snoozed: this.snoozes.view(), context: this.cfg.ui.context, vitals: this.vitals?.view(), version: VERSION()?.version ?? null, claude: this.claudeCode?.view()?.version ?? null, accounts: this.cfg.ui.accounts }), now);
             void this.claudeCode?.maybeRun(now);
             this.workflows?.maybeRun(now);
             this.environments?.maybeRun(now);

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { appHost, DEFAULT_DEFINITION, dashboardId, main } from '../scripts/datadog.ts';
+import { OWED_OFF_KEY, owedSig } from '../src/owed-off.ts';
 import { PROTECTED } from '../src/config-edit.ts';
 import { Datadog, embedAnswer, countedState, METRICS, parseDatadog, points, seriesBody, signedEmbed, type DatadogModule } from '../src/datadog.ts';
 import { buildFixture, call, startServer, type Fixture, type Srv } from './parity/harness.ts';
@@ -37,7 +38,7 @@ describe('mesures', () => {
   const quota = [{ active: true, uuid: 'aaaaaaaa-1111', alias: 'Moi@example.com', weeklyPct: 61, fiveHourPct: null, limits: [{ model: 'Fable', pct: 50 }, { model: null, pct: 61 }] }, { active: false, uuid: 'b', weeklyPct: 10 }];
   const get = (s: object): Record<string, number> => Object.fromEntries(points(s).map((p) => [[p.name, ...p.tags].join(' '), p.value]));
   test('sessions par état, zéros compris ; un automate sans terminal ne compte pas', () => {
-    expect(get({ sessions: [{ status: 'waiting' }, { status: 'idle', done: true }, { status: 'idle' }, { status: 'busy', headless: true }, { status: 'busy' }, null] })).toEqual({ up: 1, 'sessions state:waiting': 1, 'sessions state:ask': 0, 'sessions state:done': 1, 'sessions state:teams': 0, 'sessions state:busy': 1, 'sessions state:shell': 0, 'sessions state:idle': 1 });
+    expect(get({ sessions: [{ status: 'waiting' }, { status: 'idle', done: true }, { status: 'idle' }, { status: 'busy', headless: true }, { status: 'busy' }, null] })).toEqual({ up: 1, 'sessions state:waiting': 1, 'sessions state:ask': 0, 'sessions state:done': 1, 'sessions state:teams': 0, 'sessions state:busy': 1, 'sessions state:shell': 0, 'sessions state:idle': 1, 'sessions.owed': 0 });
   });
   test('« attend ta décision » : au texte ou selon le juge, pas déjà vue, remise à plus tard ni arrêtée par une erreur', () => {
     const q = 'Je merge ?';
@@ -60,6 +61,28 @@ describe('mesures', () => {
     expect(countedState({ ...idle, done: true }, true, open)).toBe('done');
     for (const w of [null, [], [{ status: 'replied' }], [{ status: 'open', pendingSend: true }, { status: 'open' }]]) expect(countedState({ ...idle, done: true }, false, w), JSON.stringify(w)).toBe('done');
     expect(get({ sessions: [{ ...idle, sessionId: 'a', done: true }, { ...idle, sessionId: 'b', done: true }], teams: { sessions: { a: open } } })).toMatchObject({ 'sessions state:teams': 1, 'sessions state:done': 1 });
+  });
+  test('réponses dues : déjà vues et sans suite ; ni écartées, ni remises à plus tard, ni en attente de quelqu’un', () => {
+    const q = 'Je merge ?', s = (sessionId: string, o: object = {}) => ({ sessionId, status: 'idle', done: false, reply: q, ...o });
+    const sessions = [s('due'), s('jugee', { reply: 'Fini.', askVerdict: { v: true } }), s('ecartee'), s('plus-tard'), s('teams'), s('neuve', { done: true }), s('finie', { reply: 'Fini.' }), s('erreur', { apiError: 'rate_limit' })];
+    const memory = { [OWED_OFF_KEY]: { v: JSON.stringify({ ecartee: { s: owedSig(q), at: 1 }, due: { s: owedSig('un autre message'), at: 1 } }), at: 1 } };
+    expect(get({ sessions, now: NOW, memory, snoozed: { 'plus-tard': { until: NOW + 1 } }, teams: { sessions: { teams: [{ status: 'open', sentAt: NOW }] } } })).toMatchObject({ 'sessions.owed': 2, 'sessions state:ask': 1, 'sessions state:teams': 1 });
+  });
+  test('contextes lourds : chaque session comptée une fois, au-delà des seuils de la page', () => {
+    const sessions = [149_999, 150_000, 299_999, 300_000, null].map((tokens) => ({ status: 'idle', tokens }));
+    expect(get({ sessions, context: { warn: 150_000, alert: 300_000 } })).toMatchObject({ 'sessions.heavy_context level:warn': 2, 'sessions.heavy_context level:alert': 1 });
+    expect(Object.keys(get({ sessions })).join()).not.toContain('heavy_context');
+  });
+  test('plus vieille attente : la première question encore ouverte d’une session ouverte ; zéro sans attente, rien sans le module', () => {
+    const sessions = [{ sessionId: 'a', status: 'idle' }], day = 864e5, age = (l: object[], id = 'a') => get({ sessions, now: NOW, teams: { sessions: { [id]: l } } })['teams.oldest_wait_days'];
+    expect(age([{ status: 'open', sentAt: NOW - day, firstSentAt: NOW - 2.5 * day }, { status: 'replied', sentAt: NOW - 9 * day }, { status: 'open', pendingSend: true, sentAt: NOW - 9 * day }])).toBe(2.5);
+    expect(age([])).toBe(0); expect(age([{ status: 'open', sentAt: NOW - day }], 'fermee')).toBe(0);
+    expect(get({ sessions, now: NOW, teams: null })).not.toHaveProperty('teams.oldest_wait_days');
+  });
+  test('mémoire de Claude Code et quota prévu : absents, ils ne sont pas envoyés', () => {
+    expect(get({ vitals: { procs: [{ name: 'chrome', count: 9, gb: 20 }, { name: 'claude', count: 12, gb: 7.2 }] } })).toEqual({ up: 1, 'claude.memory_gb': 7.2, 'claude.processes': 12 });
+    expect(get({ vitals: { procs: [{ name: 'chrome', count: 9, gb: 20 }] } })).toEqual({ up: 1 });
+    expect(get({ quota: [{ active: true, uuid: 'aaaaaaaa-1', weeklyPct: 76, weeklyProjectedPct: 127 }] })).toMatchObject({ 'quota.projected_pct account:aaaaaaaa': 127 });
   });
   test('signes vitaux : ce qui n’est pas relevé n’est pas envoyé', () => {
     expect(get({ vitals: { ram: { freeGb: 8, totalGb: 32 }, cpu: null, disk: { freeGb: 48.1 }, commit: null, self: { rssMb: 400, commitMb: null, lagMs: 3900 } } })).toEqual({ up: 1, 'vitals.disk_free_gb': 48.1, 'vitals.ram_free_gb': 8, 'vitals.ram_total_gb': 32, 'vitals.ram_used_pct': 75, 'server.memory_mb': 400, 'server.lag_ms': 3900 });

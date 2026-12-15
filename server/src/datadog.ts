@@ -17,6 +17,8 @@ import { readFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { asksText } from './asks-judge.ts';
 import { T } from './i18n.ts';
+import { owedDismissed } from './owed-off.ts';
+import type { PageMemory } from './page-memory.ts';
 import { stripBom } from './util.ts';
 
 export interface DatadogDashboard {
@@ -47,8 +49,9 @@ export interface DatadogModule {
 }
 
 /** Tout ce que le module sait envoyer, sans le préfixe. */
-export const METRICS = ['up', 'sessions', 'vitals.commit_free_gb', 'vitals.disk_free_gb', 'vitals.ram_free_gb', 'vitals.ram_total_gb', 'vitals.ram_used_pct', 'vitals.cpu_pct',
-  'server.memory_mb', 'server.lag_ms', 'quota.week_pct', 'quota.five_hour_pct', 'quota.model_pct'] as const;
+export const METRICS = ['up', 'sessions', 'sessions.owed', 'sessions.heavy_context', 'teams.oldest_wait_days', 'claude.memory_gb', 'claude.processes',
+  'vitals.commit_free_gb', 'vitals.disk_free_gb', 'vitals.ram_free_gb', 'vitals.ram_total_gb', 'vitals.ram_used_pct', 'vitals.cpu_pct',
+  'server.memory_mb', 'server.lag_ms', 'quota.week_pct', 'quota.projected_pct', 'quota.five_hour_pct', 'quota.model_pct'] as const;
 /** États comptés par `sessions` : chacun part toujours, à zéro s'il le faut (une courbe qui s'arrête ne dit pas zéro). */
 export const STATES = ['waiting', 'ask', 'done', 'teams', 'busy', 'shell', 'idle'] as const;
 
@@ -83,8 +86,11 @@ export function parseDatadog(raw: unknown, path: (v: unknown) => string): Datado
 }
 
 /** Ce que le module lit de l'état du serveur. */
-export interface Sample { now?: number; teams?: unknown; snoozed?: Record<string, { until: number }>; sessions?: unknown; quota?: unknown; vitals?: unknown; version?: string | null; claude?: string | null; accounts?: { account: string; name: string }[] }
+export interface Sample { now?: number; memory?: PageMemory; context?: { warn: number; alert: number }; teams?: unknown; snoozed?: Record<string, { until: number }>; sessions?: unknown; quota?: unknown; vitals?: unknown; version?: string | null; claude?: string | null; accounts?: { account: string; name: string }[] }
 export interface Point { name: string; value: number; tags: string[] }
+
+/** Son dernier message te demande quelque chose, au texte ou selon le juge (`asksOf` de la page). */
+const asking = (r: Record<string, unknown>): boolean => asksText(typeof r.reply === 'string' ? r.reply : '') || obj(r.askVerdict)?.v === true;
 
 /** État compté pour une session ; `ask` : « attend ta décision », comme la page (`stateOf`) — tour fini pas encore vu dont
  *  la fin demande quelque chose, au texte ou selon le juge. Pas une session remise à plus tard, ni arrêtée par une
@@ -92,7 +98,7 @@ export interface Point { name: string; value: number; tags: string[] }
  *  (`teamsHeld` de la page) ; un message préparé mais pas envoyé (`pendingSend`) la laisse où elle est. PURE. */
 export function countedState(r: Record<string, unknown>, later = false, waits: unknown = null): string {
   const st = typeof r.status === 'string' ? r.status.toLowerCase() : '', fresh = st === 'idle' ? !!r.done : st === 'shell' && !r.shellSeen;
-  if (fresh && !later && !(st === 'idle' && r.apiError) && (asksText(typeof r.reply === 'string' ? r.reply : '') || obj(r.askVerdict)?.v === true)) return 'ask';
+  if (fresh && !later && !(st === 'idle' && r.apiError) && asking(r)) return 'ask';
   if (st === 'idle' && !later && !r.apiError) {
     const open = (Array.isArray(waits) ? waits : []).map(obj).filter((w) => w?.status === 'open');
     if (open.length && !open.some((w) => w!.pendingSend)) return 'teams';
@@ -107,13 +113,23 @@ export function points(s: Sample): Point[] {
   add('up', 1, [...(s.version ? [`version:${tagValue(s.version)}`] : []), ...(s.claude ? [`claude_code:${tagValue(s.claude)}`] : [])]);
   if (Array.isArray(s.sessions)) {
     const waits = obj(obj(s.teams)?.sessions);
-    const by = new Map<string, number>(STATES.map((x) => [x, 0]));
+    const by = new Map<string, number>(STATES.map((x) => [x, 0])), now = s.now ?? 0;
+    const off = owedDismissed(s.memory ?? {}, s.sessions.filter((x) => obj(x)?.sessionId) as { sessionId: string; reply: string | null }[]);
+    let owed = 0, warn = 0, alert = 0, oldest = now;
     for (const x of s.sessions) {
       const r = obj(x); if (!r || r.headless) continue;   // un automate sans terminal n'est pas une session à suivre
-      const k = countedState(r, (s.snoozed?.[String(r.sessionId)]?.until ?? 0) > (s.now ?? 0), waits?.[String(r.sessionId)]);
+      const id = String(r.sessionId), later = (s.snoozed?.[id]?.until ?? 0) > now, mine = waits?.[id], k = countedState(r, later, mine);
+      // Réponse que tu dois encore : déjà vue, sans suite, et pas écartée (« rien à répondre ») — la pastille de la page.
+      if (k === 'idle' && !later && !r.apiError && asking(r) && !off.has(id)) owed++;
+      const tokens = num(r.tokens) ?? 0;
+      if (s.context && tokens >= s.context.alert) alert++; else if (s.context && tokens >= s.context.warn) warn++;
+      for (const w of Array.isArray(mine) ? mine.map(obj) : []) if (w?.status === 'open' && !w.pendingSend) oldest = Math.min(oldest, num(w.firstSentAt) ?? num(w.sentAt) ?? now);
       if (by.has(k)) by.set(k, by.get(k)! + 1);
     }
     for (const [k, n] of by) add('sessions', n, [`state:${k}`]);
+    add('sessions.owed', owed);
+    if (s.context) { add('sessions.heavy_context', warn, ['level:warn']); add('sessions.heavy_context', alert, ['level:alert']); }
+    if (waits && now) add('teams.oldest_wait_days', Math.round((now - oldest) / 864e4) / 10);
   }
   const v = obj(s.vitals);
   if (v) {
@@ -121,6 +137,9 @@ export function points(s: Sample): Point[] {
     add('vitals.commit_free_gb', obj(v.commit)?.freeGb); add('vitals.disk_free_gb', obj(v.disk)?.freeGb);
     add('vitals.ram_free_gb', free); add('vitals.ram_total_gb', total);
     if (free !== null && total) add('vitals.ram_used_pct', Math.round((1 - free / total) * 1000) / 10);
+    // Seulement les plus gros processus sont relevés : « claude » absent de la liste, on ne sait pas, on n'envoie rien.
+    const claude = (Array.isArray(v.procs) ? v.procs : []).map(obj).find((p) => typeof p?.name === 'string' && p.name.toLowerCase() === 'claude');
+    add('claude.memory_gb', claude?.gb); add('claude.processes', claude?.count);
     add('vitals.cpu_pct', v.cpu); add('server.memory_mb', self?.commitMb ?? self?.rssMb); add('server.lag_ms', self?.lagMs);
   }
   for (const x of Array.isArray(s.quota) ? s.quota : []) {
@@ -128,7 +147,7 @@ export function points(s: Sample): Point[] {
     // Le nom court choisi dans `ui.accounts`, sinon le début de l'identifiant : jamais l'adresse du compte.
     const mail = typeof q.alias === 'string' ? q.alias.toLowerCase() : '', name = s.accounts?.find((a) => a.account === mail)?.name;
     const t = [`account:${tagValue(name || (typeof q.uuid === 'string' ? q.uuid.slice(0, 8) : '')) || 'inconnu'}`];
-    add('quota.week_pct', q.weeklyPct, t); add('quota.five_hour_pct', q.fiveHourPct, t);
+    add('quota.week_pct', q.weeklyPct, t); add('quota.projected_pct', q.weeklyProjectedPct, t); add('quota.five_hour_pct', q.fiveHourPct, t);
     for (const l of Array.isArray(q.limits) ? q.limits : []) { const m = obj(l); if (m && typeof m.model === 'string' && tagValue(m.model)) add('quota.model_pct', m.pct, [...t, `model:${tagValue(m.model)}`]); }
   }
   return out;
