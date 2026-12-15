@@ -28,8 +28,11 @@ import { ieq, psString } from './util.ts';
 export const FRESH_MS = 15 * 60_000;
 /** Délai minimal entre deux relectures d'une même session. */
 export const READ_EVERY_MS = 3000;
-/** Relectures par passe, au plus. */
-export const READS_PER_PASS = 8;
+/** Relectures par passe, au plus : la moins récemment relue d'abord, pour que chaque session ait son tour. */
+export const READS_PER_PASS = 20;
+/** Après « Continue » à la confirmation : la copie s'écrit, l'écran reste le même un moment (une minute sur un poste
+ *  chargé). Délai avant de relire la session, plutôt que d'y retaper Entrée à chaque passe. */
+export const COPYING_MS = 15_000;
 
 export interface AccountCopyStep {
   /** Écran reconnu : le choix du compte, ou la confirmation de la copie. */
@@ -115,24 +118,27 @@ export interface CopyIo {
 
 /** La passe : relit l'écran des sessions candidates et y tape la touche suivante du dialogue, une par session. */
 export class AccountCopy {
-  #readAt = new Map<number, number>();
+  /** pid → prochaine relecture permise (0 : dès que possible). */
+  #nextAt = new Map<number, number>();
   readonly io: CopyIo;
   constructor(io: CopyIo) { this.io = io; }
 
   async tick(sessions: readonly CopySession[], now: number): Promise<void> {
     const cands = copyCandidates(sessions, now);
     const live = new Set(cands.map((s) => s.pid));
-    for (const pid of [...this.#readAt.keys()]) if (!live.has(pid)) this.#readAt.delete(pid);
-    let reads = 0;
-    for (const s of cands) {
-      if (reads >= READS_PER_PASS) break;
-      if (now - (this.#readAt.get(s.pid) ?? 0) < READ_EVERY_MS) continue;
-      this.#readAt.set(s.pid, now); reads++;
+    for (const pid of [...this.#nextAt.keys()]) if (!live.has(pid)) this.#nextAt.delete(pid);
+    // À tour de rôle : dans l'ordre de la liste, les premières — déjà reprises, mais encore « fraîches » 15 min —
+    // prenaient toutes les places de chaque passe, et les suivantes restaient au dialogue.
+    const next = (s: CopySession): number => this.#nextAt.get(s.pid) ?? 0;
+    const due = cands.filter((s) => next(s) <= now).sort((a, b) => next(a) - next(b)).slice(0, READS_PER_PASS);
+    for (const s of due) {
+      this.#nextAt.set(s.pid, now + READ_EVERY_MS);
       const step = accountCopyStep(await this.io.read(s.pid));
       if (!step) continue;
       const ok = await this.io.press(s.pid, step.key);
       this.io.log({ pid: s.pid, sessionId: s.sessionId, title: psString(s.title) || null, code: ok ? 0 : 2, keys: ['#' + step.key], accountCopy: step.card, account: step.account });
-      this.#readAt.set(s.pid, 0);   // la touche suivante dès la prochaine passe
+      // La touche suivante dès la prochaine passe ; la copie lancée, on lui laisse le temps de s'écrire.
+      this.#nextAt.set(s.pid, ok && step.card === 'confirm' && step.key === 'Enter' ? now + COPYING_MS : 0);
     }
   }
 }
