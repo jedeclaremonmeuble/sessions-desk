@@ -2188,15 +2188,16 @@ function memGroups(rows) {
 }
 // « Sessions liées » d'un bloc : les dépôts sous lesquels l'écran « Toutes les sessions » range les sessions de ces
 // dossiers (histRepo : le nom du dossier, celui qui porte `.claude/worktrees` pour un worktree). Un dépôt git ouvert
-// depuis plusieurs dossiers en donne plusieurs. PURE (testée) : (chemins de travail) → noms, sans doublon.
+// depuis plusieurs dossiers en donne plusieurs : le bouton du bloc les demande tous ensemble (filtre « a,b »).
+// PURE (testée) : (chemins de travail) → noms, sans doublon.
 function memSessionRepos(cwds) {
   const out = [];
   for (const c of cwds || []) { const s = histRepo(c); if (s && !out.includes(s)) out.push(s); }
   return out;
 }
-// Ouvre « Toutes les sessions » sur un de ces dépôts : tous les postes, ouvertes et fermées, sans autre filtre ; le tri
-// choisi là-bas est gardé.
-function memSessions(repo) { histQ = { ...HIST_DEFAULT, sort: histQ.sort, dir: histQ.dir, repo }; histSave(); openHist(); }
+// Ouvre « Toutes les sessions » sur ces dépôts réunis : tous les postes, ouvertes et fermées, sans autre filtre ; le
+// tri choisi là-bas est gardé.
+function memSessions(repos) { histQ = { ...HIST_DEFAULT, sort: histQ.sort, dir: histQ.dir, repo: repos.join(',') }; histSave(); openHist(); }
 const MEM_FLIGHT = 6;
 const memMore = new Set(), memRest = new Set();   // blocs dont « en cours » est montré en entier, dont « le reste » est déplié
 // L'écran par projet : un bloc par projet, ses mémoires de sorte « projet » d'abord (les `MEM_FLIGHT` plus récentes),
@@ -2221,10 +2222,9 @@ function memCards(main, V, several, now) {
     const parts = ['project', 'feedback', 'user', 'reference', 'other'].filter(k => g.counts[k]).map(k => g.counts[k] + ' ' + memTypeLabel(k));
     h.append(el('span', 'hc', parts.join(' · ') + (g.last ? T(' · modifié il y a ', ' · changed ') + ago(now - g.last) + T('', ' ago') : '')));
     const linked = memSessionRepos(g.cwds);
-    if (linked.length) { const s = el('span', 'memlinked'); s.append(el('span', 'hc', T('📚 Sessions : ', '📚 Sessions: ')));
-      for (const repo of linked) { const b = el('button', 'quick', repo); b.type = 'button'; b.title = T('Ouvre « Toutes les sessions » filtré sur le dépôt « ' + repo + ' » : ouvertes et fermées, tous postes. Les autres filtres de cet écran sont remis à zéro.', 'Opens "All sessions" filtered on the repository "' + repo + '": open and closed, every machine. The other filters of that screen are reset.');
-        b.onclick = () => memSessions(repo); s.append(b); }
-      h.append(s); }
+    if (linked.length) { const b = el('button', 'quick memlinked', '📚 Sessions'); b.type = 'button'; const names = linked.map(v => '« ' + v + ' »').join(', '), namesEn = linked.map(v => '"' + v + '"').join(', ');
+      b.title = T('Ouvre « Toutes les sessions » sur ' + (linked.length > 1 ? 'les dossiers ' + names + ' réunis' : 'le dépôt ' + names) + ' : ouvertes et fermées, tous postes. Les autres filtres de cet écran sont remis à zéro.', 'Opens "All sessions" on ' + (linked.length > 1 ? 'the folders ' + namesEn + ' together' : 'the repository ' + namesEn) + ': open and closed, every machine. The other filters of that screen are reset.');
+      b.onclick = () => memSessions(linked); h.append(b); }
     c.append(h);
     const all = memMore.has(g.id), shown = all ? g.flight : g.flight.slice(0, MEM_FLIGHT);
     if (!g.flight.length) c.append(el('div', 'hc memnone', T('Aucune mémoire de sorte « projet » : rien n’est noté comme en cours.', 'No memory of kind "project": nothing is noted as in flight.')));
@@ -7070,6 +7070,9 @@ function histRepo(cwd) {
   const leaf = (i > 0 ? segs[i - 1] : segs[segs.length - 1]) || '';
   return /^[a-z]:$/i.test(leaf) ? '' : tagSlug(leaf);
 }
+// Le filtre de dépôt en liste : un nom, ou plusieurs séparés par des virgules (un dépôt git ouvert depuis plusieurs
+// dossiers, demandé par l'écran « Mémoires »). PURE.
+function histRepos(v) { return [...new Set(String(v || '').split(',').map(s => s.trim()).filter(Boolean))]; }
 // Sans Typesense : le tableau dressé avec les sessions de la page, filtré, trié et découpé comme le serveur le ferait,
 // avec les mêmes comptes par valeur. La recherche porte sur le titre, le dossier et les tags. PURE.
 function histLocal(items, h, now) {
@@ -7085,7 +7088,8 @@ function histLocal(items, h, now) {
   const base = rows.filter(r => (h.state === 'all' || (h.state === 'open') === r.open) && (!since || r.last >= since)
     && (!words.length || words.every(w => norm([r.title, r.cwd, r.tags.join(' '), r.prs.map(p => '#' + p.n).join(' ')].join(' ')).includes(w))));
   // Sans Typesense, aucune ligne n'a de relevé (modèle, tokens) : un filtre de modèle n'en garde aucune.
-  const keep = (r, skip) => (skip === 'repo' || !h.repo || r.repo === h.repo) && (skip === 'machine' || !h.machine || r.machine === h.machine) && (skip === 'tags' || !h.tag || r.tags.includes(h.tag)) && (!h.model || (r.stats && r.stats.model) === h.model) && (!h.active || !!r.stats);
+  const repos = histRepos(h.repo);
+  const keep = (r, skip) => (skip === 'repo' || !repos.length || repos.includes(r.repo)) && (skip === 'machine' || !h.machine || r.machine === h.machine) && (skip === 'tags' || !h.tag || r.tags.includes(h.tag)) && (!h.model || (r.stats && r.stats.model) === h.model) && (!h.active || !!r.stats);
   const count = (k, of) => { const m = new Map(); for (const r of base) if (keep(r, k)) for (const v of of(r)) if (v) m.set(v, (m.get(v) || 0) + 1); return [...m].map(([v, n]) => ({ v, n })).sort((a, b) => b.n - a.n || (a.v < b.v ? -1 : 1)); };
   const facets = { repo: count('repo', r => [r.repo]), machine: count('machine', r => [r.machine]), tags: count('tags', r => r.tags), model: [] };
   const key = h.sort === 'first' ? 'first' : 'last', sign = h.dir === 'asc' ? 1 : -1;
@@ -7202,7 +7206,7 @@ function renderHist() {
     return sel(name, h[key], opts, v => histSet({ [key]: v }));
   };
   const fc = (r && r.facets) || { repo: [], machine: [], tags: [] };
-  bar.append(facet(T('Dépôt', 'Repository'), T('Tous les dépôts', 'Every repository'), 'repo', fc.repo, v => v));
+  bar.append(facet(T('Dépôt', 'Repository'), T('Tous les dépôts', 'Every repository'), 'repo', fc.repo, v => histRepos(v).join(' + ')));
   const self = r && r.self;
   if ((fc.machine || []).length > 1 || h.machine) bar.append(facet(T('Poste', 'Machine'), T('Tous les postes', 'Every machine'), 'machine', fc.machine, v => !v || v === self ? T('ce poste', 'this machine') : v));
   bar.append(facet('Tag', T('Tous les tags', 'Every tag'), 'tag', fc.tags, histTagLabel));

@@ -11,13 +11,14 @@ const cut = (sig: string): string => {
 };
 const line = (re: RegExp): string => { const m = re.exec(js); if (!m) throw new Error(`${re} introuvable dans la page`); return m[0] + '\n'; };
 const src = line(/\nconst norm = [^\n]*/) + line(/\nconst tagSlug = [^\n]*/) + line(/\nconst HIST_PER_PAGE = [^\n]*/)
-  + ['histOpenIds(items)', 'histParams(h, open)', 'histRepo(cwd)', 'histLocal(items, h, now)', 'histTagLabel(t)', 'histNum(n, sep)', 'histModel(m)', 'indicDur(ms)', 'histSpan(ms)', 'histShare(worked, span)'].map(cut).join('');
+  + ['histOpenIds(items)', 'histParams(h, open)', 'histRepo(cwd)', 'histRepos(v)', 'histLocal(items, h, now)', 'histTagLabel(t)', 'histNum(n, sep)', 'histModel(m)', 'indicDur(ms)', 'histSpan(ms)', 'histShare(worked, span)'].map(cut).join('');
 type Row = { sessionId: string; machine: string; repo: string; tags: string[]; first: number; last: number; open: boolean; prs: { n: number; url: string }[] };
 type Res = { rows: Row[]; found: number; pages: number; facets: Record<string, { v: string; n: number }[]> };
-const f = new Function('T', `${src}; return { histOpenIds, histParams, histRepo, histLocal, histTagLabel, histNum, histModel, histSpan, histShare };`)((fr: string) => fr) as {
+const f = new Function('T', `${src}; return { histOpenIds, histParams, histRepo, histRepos, histLocal, histTagLabel, histNum, histModel, histSpan, histShare };`)((fr: string) => fr) as {
   histOpenIds: (items: unknown[]) => string[];
   histParams: (h: Record<string, unknown>, open: string[]) => string;
   histRepo: (cwd: string) => string;
+  histRepos: (v: string) => string[];
   histLocal: (items: unknown[], h: Record<string, unknown>, now: number) => Res;
   histTagLabel: (t: string) => string;
   histNum: (n: number, sep: string) => string;
@@ -71,6 +72,12 @@ describe('tableau dressé par la page (sans Typesense)', () => {
     expect(ids(r)).toEqual(['o1', 'c1']);
     expect(r.facets.repo).toEqual([{ v: 'depot', n: 2 }, { v: 'autre', n: 1 }]);
     expect(r.facets.tags).toEqual([{ v: 'hd:hd-111111', n: 2 }]);
+    // Plusieurs dépôts séparés par des virgules : l'un d'eux suffit.
+    expect(f.histRepos(' depot, autre,,depot ')).toEqual(['depot', 'autre']);
+    expect(f.histRepos('')).toEqual([]);
+    expect(ids(f.histLocal(items, { ...H, repo: 'depot,autre' }, now)).sort()).toEqual(['c1', 'o1', 'p1']);
+    expect(ids(f.histLocal(items, { ...H, repo: 'absent,depot' }, now))).toEqual(['o1', 'c1']);
+    expect(f.histParams({ ...H, repo: 'depot,autre' }, [])).toBe('repo=depot%2Cautre');
     expect(ids(f.histLocal(items, { ...H, machine: 'poste-2' }, now))).toEqual(['p1']);
     expect(ids(f.histLocal(items, { ...H, tag: 'hd:hd-111111', state: 'closed' }, now))).toEqual(['c1']);
   });

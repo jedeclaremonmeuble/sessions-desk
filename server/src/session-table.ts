@@ -23,7 +23,9 @@ export interface TableQuery {
   state: 'all' | 'open' | 'closed';
   /** Dernière activité dans les N derniers jours ; 0 : sans limite. */
   days: number;
-  repo: string; machine: string; tag: string; model: string;
+  /** Un dépôt, ou plusieurs séparés par des virgules (l'un d'eux suffit). */
+  repo: string;
+  machine: string; tag: string; model: string;
   /** Durée active : 'lt5' (moins de 5 min), ou au moins N minutes ('5', '30', '120', '480') ; '' : toutes. */
   active: string;
   page: number;
@@ -35,6 +37,12 @@ export const PER_PAGE = 50;
 const SESSION_ID = /^[0-9a-z][0-9a-z-]{7,63}$/i;
 const VALUE = /^[^`\u0000-\u001f]{1,100}$/;
 export const ACTIVE_FILTERS = ['lt5', '5', '30', '120', '480'] as const;
+
+/** Le filtre de dépôt en liste : un nom, ou plusieurs séparés par des virgules ; ce qui ne se lit pas est écarté, 20
+ *  noms au plus. PURE. */
+export function repoList(v: string): string[] {
+  return [...new Set(v.split(',').map((s) => s.trim()).filter((s) => VALUE.test(s)))].slice(0, 20);
+}
 
 /** Les paramètres de l'adresse → une requête bornée. Ce qui ne se lit pas prend la valeur par défaut. PURE. */
 export function tableQuery(p: URLSearchParams): TableQuery {
@@ -50,7 +58,7 @@ export function tableQuery(p: URLSearchParams): TableQuery {
   return {
     q, sort, dir: p.get('dir') === 'asc' ? 'asc' : 'desc', state,
     days: Number.isFinite(days) && days > 0 ? Math.min(days, 3650) : 0,
-    repo: one('repo'), machine: one('machine'), tag: one('tag'), model: one('model'),
+    repo: repoList(p.get('repo') ?? '').join(','), machine: one('machine'), tag: one('tag'), model: one('model'),
     active: (ACTIVE_FILTERS as readonly string[]).includes(p.get('active') ?? '') ? p.get('active')! : '',
     page: Number.isFinite(page) && page > 1 ? Math.min(page, 1000) : 1,
     open,
@@ -65,7 +73,8 @@ const fv = (s: string): string => '`' + s.replace(/`/g, '') + '`';
 export function tableSearch(t: TableQuery, now: number): Record<string, unknown> | null {
   if (t.state === 'open' && !t.open.length) return null;
   const parts: string[] = [];
-  if (t.repo) parts.push(`repo:=${fv(t.repo)}`);
+  const repos = repoList(t.repo);
+  if (repos.length) parts.push(repos.length > 1 ? `repo:=[${repos.map(fv).join(',')}]` : `repo:=${fv(repos[0]!)}`);
   if (t.machine) parts.push(`machine:=${fv(t.machine)}`);
   if (t.tag) parts.push(`tags:=${fv(t.tag)}`);
   if (t.model) parts.push(`model:=${fv(t.model)}`);
