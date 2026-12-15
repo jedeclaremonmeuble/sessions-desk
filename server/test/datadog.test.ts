@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { appHost, DEFAULT_DEFINITION, dashboardId, main } from '../scripts/datadog.ts';
 import { PROTECTED } from '../src/config-edit.ts';
-import { Datadog, embedAnswer, METRICS, parseDatadog, points, seriesBody, signedEmbed, type DatadogModule } from '../src/datadog.ts';
+import { Datadog, embedAnswer, countedState, METRICS, parseDatadog, points, seriesBody, signedEmbed, type DatadogModule } from '../src/datadog.ts';
 import { buildFixture, call, startServer, type Fixture, type Srv } from './parity/harness.ts';
 
 const path = (v: unknown): string => (typeof v === 'string' && isAbsolute(v) ? v : '');
@@ -37,7 +37,20 @@ describe('mesures', () => {
   const quota = [{ active: true, uuid: 'aaaaaaaa-1111', alias: 'Moi@example.com', weeklyPct: 61, fiveHourPct: null, limits: [{ model: 'Fable', pct: 50 }, { model: null, pct: 61 }] }, { active: false, uuid: 'b', weeklyPct: 10 }];
   const get = (s: object): Record<string, number> => Object.fromEntries(points(s).map((p) => [[p.name, ...p.tags].join(' '), p.value]));
   test('sessions par état, zéros compris ; un automate sans terminal ne compte pas', () => {
-    expect(get({ sessions: [{ status: 'waiting' }, { status: 'idle', done: true }, { status: 'idle' }, { status: 'busy', headless: true }, { status: 'busy' }, null] })).toEqual({ up: 1, 'sessions state:waiting': 1, 'sessions state:done': 1, 'sessions state:busy': 1, 'sessions state:shell': 0, 'sessions state:idle': 1 });
+    expect(get({ sessions: [{ status: 'waiting' }, { status: 'idle', done: true }, { status: 'idle' }, { status: 'busy', headless: true }, { status: 'busy' }, null] })).toEqual({ up: 1, 'sessions state:waiting': 1, 'sessions state:ask': 0, 'sessions state:done': 1, 'sessions state:busy': 1, 'sessions state:shell': 0, 'sessions state:idle': 1 });
+  });
+  test('« attend ta décision » : au texte ou selon le juge, pas déjà vue, remise à plus tard ni arrêtée par une erreur', () => {
+    const q = 'Je merge ?';
+    expect(countedState({ status: 'idle', done: true, reply: q })).toBe('ask');
+    expect(countedState({ status: 'idle', done: true, reply: 'Fini.', askVerdict: { v: true } })).toBe('ask');
+    expect(countedState({ status: 'idle', done: true, reply: 'Fini.', askVerdict: { v: false } })).toBe('done');
+    expect(countedState({ status: 'idle', done: false, reply: q })).toBe('idle');
+    expect(countedState({ status: 'idle', done: true, reply: q, apiError: 'rate_limit' })).toBe('done');
+    expect(countedState({ status: 'shell', reply: q })).toBe('ask'); expect(countedState({ status: 'shell', reply: q, shellSeen: true })).toBe('shell');
+    expect(countedState({ status: 'busy', reply: q })).toBe('busy');
+    const sessions = [{ sessionId: 'a', status: 'idle', done: true, reply: q }];
+    expect(get({ sessions, now: NOW, snoozed: { a: { until: NOW + 1 } } })).toMatchObject({ 'sessions state:ask': 0, 'sessions state:done': 1 });
+    expect(get({ sessions, now: NOW, snoozed: { a: { until: NOW - 1 } } })).toMatchObject({ 'sessions state:ask': 1, 'sessions state:done': 0 });
   });
   test('signes vitaux : ce qui n’est pas relevé n’est pas envoyé', () => {
     expect(get({ vitals: { ram: { freeGb: 8, totalGb: 32 }, cpu: null, disk: { freeGb: 48.1 }, commit: null, self: { rssMb: 400, commitMb: null, lagMs: 3900 } } })).toEqual({ up: 1, 'vitals.disk_free_gb': 48.1, 'vitals.ram_used_pct': 75, 'server.memory_mb': 400, 'server.lag_ms': 3900 });

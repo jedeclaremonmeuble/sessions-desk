@@ -15,6 +15,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
+import { asksText } from './asks-judge.ts';
 import { T } from './i18n.ts';
 import { stripBom } from './util.ts';
 
@@ -49,7 +50,7 @@ export interface DatadogModule {
 export const METRICS = ['up', 'sessions', 'vitals.commit_free_gb', 'vitals.disk_free_gb', 'vitals.ram_used_pct', 'vitals.cpu_pct',
   'server.memory_mb', 'server.lag_ms', 'quota.week_pct', 'quota.five_hour_pct', 'quota.model_pct'] as const;
 /** États comptés par `sessions` : chacun part toujours, à zéro s'il le faut (une courbe qui s'arrête ne dit pas zéro). */
-export const STATES = ['waiting', 'done', 'busy', 'shell', 'idle'] as const;
+export const STATES = ['waiting', 'ask', 'done', 'busy', 'shell', 'idle'] as const;
 
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null);
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -82,8 +83,17 @@ export function parseDatadog(raw: unknown, path: (v: unknown) => string): Datado
 }
 
 /** Ce que le module lit de l'état du serveur. */
-export interface Sample { sessions?: unknown; quota?: unknown; vitals?: unknown; version?: string | null; claude?: string | null; accounts?: { account: string; name: string }[] }
+export interface Sample { now?: number; snoozed?: Record<string, { until: number }>; sessions?: unknown; quota?: unknown; vitals?: unknown; version?: string | null; claude?: string | null; accounts?: { account: string; name: string }[] }
 export interface Point { name: string; value: number; tags: string[] }
+
+/** État compté pour une session ; `ask` : « attend ta décision », comme la page (`stateOf`) — tour fini pas encore vu dont
+ *  la fin demande quelque chose, au texte ou selon le juge. Pas une session remise à plus tard, ni arrêtée par une
+ *  erreur de l'API : elle garde son état d'avant. PURE. */
+export function countedState(r: Record<string, unknown>, later = false): string {
+  const st = typeof r.status === 'string' ? r.status.toLowerCase() : '', fresh = st === 'idle' ? !!r.done : st === 'shell' && !r.shellSeen;
+  if (fresh && !later && !(st === 'idle' && r.apiError) && (asksText(typeof r.reply === 'string' ? r.reply : '') || obj(r.askVerdict)?.v === true)) return 'ask';
+  return st === 'idle' && r.done ? 'done' : st;
+}
 
 /** Les mesures d'un relevé. Un nombre absent n'est pas envoyé : jamais un zéro inventé. PURE. */
 export function points(s: Sample): Point[] {
@@ -94,7 +104,7 @@ export function points(s: Sample): Point[] {
     const by = new Map<string, number>(STATES.map((x) => [x, 0]));
     for (const x of s.sessions) {
       const r = obj(x); if (!r || r.headless) continue;   // un automate sans terminal n'est pas une session à suivre
-      const st = typeof r.status === 'string' ? r.status.toLowerCase() : '', k = st === 'idle' && r.done ? 'done' : st;
+      const k = countedState(r, (s.snoozed?.[String(r.sessionId)]?.until ?? 0) > (s.now ?? 0));
       if (by.has(k)) by.set(k, by.get(k)! + 1);
     }
     for (const [k, n] of by) add('sessions', n, [`state:${k}`]);
