@@ -1,7 +1,7 @@
 // Reprise sous un autre compte (src/account-copy.ts) : le dialogue de Claude Code lu à l'écran, la touche à taper, et
 // la passe qui y répond seule. Comptes fictifs, à example.com.
 import { describe, expect, test } from 'vitest';
-import { AccountCopy, accountCopyStep, copyCandidates, FRESH_MS, READ_EVERY_MS, type CopySession } from '../src/account-copy.ts';
+import { AccountCopy, accountCopyStep, copyCandidates, COPYING_MS, FRESH_MS, READ_EVERY_MS, READS_PER_PASS, type CopySession } from '../src/account-copy.ts';
 
 const SEP = '─'.repeat(100);
 const confirm = (cursor: 'Continue' | 'Go Back', to = 'neuf@example.com'): string => [
@@ -122,5 +122,23 @@ describe('AccountCopy — la passe', () => {
     const ac = new AccountCopy({ read: async () => { reads++; return '❯ '; }, press: async () => true, log: () => {} });
     await ac.tick([sess(7)], NOW); await ac.tick([sess(7)], NOW + 1000); await ac.tick([sess(7)], NOW + READ_EVERY_MS);
     expect(reads).toBe(2);
+  });
+  test('beaucoup de sessions relancées à la fois : celles déjà reprises ne prennent pas la place des suivantes', async () => {
+    const pids = Array.from({ length: READS_PER_PASS * 6 }, (_, i) => i + 1), done = new Set<number>();
+    const ac = new AccountCopy({
+      read: async (pid) => (done.has(pid) ? '❯ \n  ? for shortcuts' : confirm('Continue')),
+      press: async (pid) => { done.add(pid); return true; },
+      log: () => {},
+    });
+    // Passes plus espacées que READ_EVERY_MS (poste chargé) : les premières sont de nouveau à relire à chaque passe.
+    for (let k = 0; k < 10; k++) await ac.tick(pids.map((p) => sess(p)), NOW + k * (READ_EVERY_MS + 2000));
+    expect(done.size).toBe(pids.length);
+  });
+  test('la copie s’écrit, l’écran n’a pas changé : Entrée n’est pas retapée avant COPYING_MS', async () => {
+    const { ac, pressed } = rig([confirm('Continue')]);
+    await ac.tick([sess(7)], NOW); await ac.tick([sess(7)], NOW + 5000); await ac.tick([sess(7)], NOW + COPYING_MS - 1);
+    expect(pressed).toEqual(['Enter']);
+    await ac.tick([sess(7)], NOW + COPYING_MS);
+    expect(pressed).toEqual(['Enter', 'Enter']);
   });
 });
