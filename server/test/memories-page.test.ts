@@ -10,11 +10,12 @@ const cut = (sig: string): string => {
   return m[0];
 };
 const line = (re: RegExp): string => { const m = re.exec(js); if (!m) throw new Error(`${re} introuvable dans la page`); return m[0] + '\n'; };
-const src = line(/\nconst norm = [^\n]*/) + ['memTypeLabel(t)', 'memRows(sources, h, now)', 'memBody(text)', 'memLinks(text, files)', 'memResume(r)', 'memGroups(rows)'].map(cut).join('');
+const src = line(/\nconst norm = [^\n]*/) + line(/\nconst tagSlug = [^\n]*/) + ['histRepo(cwd)', 'memSessionRepos(cwds)', 'memTypeLabel(t)', 'memRows(sources, h, now)', 'memBody(text)', 'memLinks(text, files)', 'memResume(r)', 'memGroups(rows)'].map(cut).join('');
 type Row = { key: string; machine: string; project: string; pk: string; file: string; name: string; type: string; mtime: number; listed: boolean };
 type Facet = { v: string; n: number };
 type View = { rows: Row[]; facets: { type: Facet[]; machine: Facet[]; project: Facet[] }; total: { machines: number; projects: number; files: number; recent: number } };
-const f = new Function(`${src}; return { memTypeLabel, memRows, memBody, memLinks, memGroups, memResume };`)() as {
+const f = new Function(`${src}; return { memTypeLabel, memRows, memBody, memLinks, memGroups, memResume, memSessionRepos };`)() as {
+  memSessionRepos: (cwds: string[]) => string[];
   memResume: (r: object) => { title: string; prompt: string; tags: unknown[]; note: string };
   memGroups: (rows: unknown[]) => { id: string; repo: string; project: string; cwd: string; machines: string[]; counts: Record<string, number>; n: number; last: number; flight: Row[]; rest: Row[] }[];
   memTypeLabel: (t: string) => string;
@@ -99,6 +100,19 @@ describe('synthèse par projet', () => {
       .map((x) => [x.id, x.n])).toEqual([['repo:example.com/equipe/depot', 3]]);
     expect(f.memGroups([row('a', '', 'C--code-depot', 'example.com/equipe/depot'), row('b', 'fixe', 'C--code-depot', 'example.com/autre/depot'), row('c', 'portable', 'C--code-depot', '')])
       .map((x) => [x.id, x.n])).toEqual([['c--code-depot', 1], ['repo:example.com/autre/depot', 1], ['repo:example.com/equipe/depot', 1]]);
+  });
+});
+
+describe('sessions liées à un bloc', () => {
+  test('le bloc garde tous ses chemins de travail ; chacun donne le dépôt sous lequel ses sessions sont rangées', () => {
+    const row = (key: string, machine: string, project: string, cwd: string) => ({ key, machine, project, cwd, repo: 'example.com/equipe/depot', type: 'project', mtime: 1 });
+    const g = f.memGroups([row('a', '', 'C--code-depot-serveur', 'C:\\code\\depot\\serveur'), row('b', '', 'C--code-depot--claude-worktrees-essai', 'C:\\code\\depot\\.claude\\worktrees\\essai'),
+      row('c', 'portable', '-home-moi-depot', '/home/moi/depot'), row('d', 'portable', '-home-moi-depot', '/home/moi/depot'), row('e', 'fixe', 'C--inconnu', '')]) as unknown as { cwds: string[] }[];
+    expect(g).toHaveLength(1);
+    expect(g[0]!.cwds).toEqual(['C:\\code\\depot\\serveur', 'C:\\code\\depot\\.claude\\worktrees\\essai', '/home/moi/depot']);
+    expect(f.memSessionRepos(g[0]!.cwds)).toEqual(['serveur', 'depot']);
+    expect(f.memSessionRepos(['C:\\', '', 'C:\\Mon Dépôt'])).toEqual(['mon-depot']);
+    expect(f.memSessionRepos([])).toEqual([]);
   });
 });
 

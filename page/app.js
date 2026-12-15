@@ -2165,7 +2165,8 @@ function memResume(r) {
 // poste a lu (`repo`, l'adresse de son origine) : le même dépôt cloné à deux endroits, ou sous deux noms de dossier, est
 // UN projet, et ses worktrees aussi. Un dossier dont le dépôt n'est pas connu (pas de git, pas d'origine, chemin perdu)
 // est rangé par son nom de dossier, worktree (`…--claude-worktrees-<nom>`) avec son dépôt ; il rejoint le bloc d'un
-// dépôt quand ce même dossier, ailleurs, ne mène qu'à celui-là. Un bloc : { id, repo, project, cwd, machines ('' : ce
+// dépôt quand ce même dossier, ailleurs, ne mène qu'à celui-là. Un bloc : { id, repo, project, cwd, cwds (tous les
+// chemins de travail du bloc, worktrees compris), machines ('' : ce
 // poste), counts { sorte: n }, n, last, flight (mémoires de sorte « projet » : ce qui est en cours), rest (les autres,
 // hors index) }.
 function memGroups(rows) {
@@ -2174,7 +2175,8 @@ function memGroups(rows) {
   for (const r of list) if (r.repo) { const d = dir(r), had = known.get(d); known.set(d, had === undefined || had === r.repo ? r.repo : ''); }
   for (const r of list) {
     const main = !WT.test(r.project), project = r.project.replace(WT, ''), repo = r.repo || known.get(dir(r)) || '', id = repo ? 'repo:' + repo : project.toLowerCase();
-    let g = by.get(id); if (!g) by.set(id, g = { id, repo, project, cwd: '', machines: [], counts: {}, n: 0, last: 0, flight: [], rest: [] });
+    let g = by.get(id); if (!g) by.set(id, g = { id, repo, project, cwd: '', cwds: [], machines: [], counts: {}, n: 0, last: 0, flight: [], rest: [] });
+    if (r.cwd && !g.cwds.includes(r.cwd)) g.cwds.push(r.cwd);
     if (main && r.cwd && !g.cwd) g.cwd = r.cwd;
     if (!g.machines.includes(r.machine || '')) g.machines.push(r.machine || '');
     g.counts[r.type] = (g.counts[r.type] || 0) + 1; g.n++; if (r.mtime > g.last) g.last = r.mtime;
@@ -2184,6 +2186,17 @@ function memGroups(rows) {
   for (const g of out) g.machines.sort();
   return out.sort((a, b) => b.last - a.last || a.id.localeCompare(b.id));
 }
+// « Sessions liées » d'un bloc : les dépôts sous lesquels l'écran « Toutes les sessions » range les sessions de ces
+// dossiers (histRepo : le nom du dossier, celui qui porte `.claude/worktrees` pour un worktree). Un dépôt git ouvert
+// depuis plusieurs dossiers en donne plusieurs. PURE (testée) : (chemins de travail) → noms, sans doublon.
+function memSessionRepos(cwds) {
+  const out = [];
+  for (const c of cwds || []) { const s = histRepo(c); if (s && !out.includes(s)) out.push(s); }
+  return out;
+}
+// Ouvre « Toutes les sessions » sur un de ces dépôts : tous les postes, ouvertes et fermées, sans autre filtre ; le tri
+// choisi là-bas est gardé.
+function memSessions(repo) { histQ = { ...HIST_DEFAULT, sort: histQ.sort, dir: histQ.dir, repo }; histSave(); openHist(); }
 const MEM_FLIGHT = 6;
 const memMore = new Set(), memRest = new Set();   // blocs dont « en cours » est montré en entier, dont « le reste » est déplié
 // L'écran par projet : un bloc par projet, ses mémoires de sorte « projet » d'abord (les `MEM_FLIGHT` plus récentes),
@@ -2207,6 +2220,11 @@ function memCards(main, V, several, now) {
     if (several) for (const m of g.machines) h.append(el('span', 'tag draft', m || T('ce poste', 'this machine')));
     const parts = ['project', 'feedback', 'user', 'reference', 'other'].filter(k => g.counts[k]).map(k => g.counts[k] + ' ' + memTypeLabel(k));
     h.append(el('span', 'hc', parts.join(' · ') + (g.last ? T(' · modifié il y a ', ' · changed ') + ago(now - g.last) + T('', ' ago') : '')));
+    const linked = memSessionRepos(g.cwds);
+    if (linked.length) { const s = el('span', 'memlinked'); s.append(el('span', 'hc', T('📚 Sessions : ', '📚 Sessions: ')));
+      for (const repo of linked) { const b = el('button', 'quick', repo); b.type = 'button'; b.title = T('Ouvre « Toutes les sessions » filtré sur le dépôt « ' + repo + ' » : ouvertes et fermées, tous postes. Les autres filtres de cet écran sont remis à zéro.', 'Opens "All sessions" filtered on the repository "' + repo + '": open and closed, every machine. The other filters of that screen are reset.');
+        b.onclick = () => memSessions(repo); s.append(b); }
+      h.append(s); }
     c.append(h);
     const all = memMore.has(g.id), shown = all ? g.flight : g.flight.slice(0, MEM_FLIGHT);
     if (!g.flight.length) c.append(el('div', 'hc memnone', T('Aucune mémoire de sorte « projet » : rien n’est noté comme en cours.', 'No memory of kind "project": nothing is noted as in flight.')));
