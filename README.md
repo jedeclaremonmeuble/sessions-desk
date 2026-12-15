@@ -1109,6 +1109,7 @@ machine itself, never remotely.
 | `tracking` | The tracking boards (dashboards) of what a session delivered, in its sheet: each board with its state (published, indicators proposed, being prepared, in review), since when, and the indicators that will tell whether the feature works, with their target; on its line, a 📊 link to the board once one is published, greyed until then. A command of yours reads them; nothing is written. | `command`: the program and its arguments, run by the server; it prints the boards as JSON (see [Tracking boards of a session](#tracking-boards-of-a-session)) · `everyMinutes` (default 10) |
 | `events` | Runs a command of yours when the server notifies — a session waits for an answer, a long turn is done — so that what reaches the desktop can reach a phone, with the page closed — see [Commands on events](#commands-on-events) | a list of `{ "label", "on", "command" }` |
 | `search` | Search in conversations through a Typesense server you run: typo tolerance, ranking by relevance, a ticket number found on its own. The local search stays and answers whenever that server does not — see [Search through Typesense](#search-through-typesense) | `url`: the address of the Typesense server · `keyFile`: a file that holds its API key · `machine`: the name of this machine in the index (default: its host name) |
+| `datadog` | This machine's figures (sessions by state, vitals, quota) sent to Datadog, and a Datadog dashboard in place of the list in the Machines view (🖧), with a switch between the two — see [Machines on a Datadog dashboard](#machines-on-a-datadog-dashboard) | `site`; `apiKeyFile`; `everySeconds`; `prefix`; `machine`; `tags`; `metrics`; `dashboard`: `url`, `embedUrl`, `credentialFile`, `definition`; `appKeyFile` |
 | `connections` | Whether the command-line tools your sessions rely on (a cloud, a code host, a registry…) are still signed in: one cell each in the signals line, and a notification when one loses its sign-in — see [Sign-in of command-line tools](#sign-in-of-command-line-tools) | a list of `{ "id", "label", "icon", "check", "login", "everyMinutes" }`, 12 at most |
 
 The `launcher` module is published as an example of plugging an orchestrator in; it expects that orchestrator's
@@ -2250,6 +2251,65 @@ inbox, tile) the same tag — for a delivered request, the one place where the b
 prints something else leaves the last reading in place, flagged. Module off: nothing is shown and nothing is run;
 the command is not run with `--no-background` either. `modules.tracking` is a protected setting; it applies
 without a restart.
+
+### Machines on a Datadog dashboard
+
+The Machines view (🖧) says how each machine is **now**. With `modules.datadog`, every machine sends its figures to
+Datadog, and the view can show a Datadog dashboard instead of the list: the same figures over time.
+
+```json
+"modules": { "datadog": {
+  "site": "datadoghq.eu",
+  "apiKeyFile": "~\\.datadog\\api-key",
+  "appKeyFile": "~\\.datadog\\app-key",
+  "dashboard": {
+    "url": "https://app.datadoghq.eu/dashboard/abc-def-ghi",
+    "embedUrl": "https://p.datadoghq.eu/sb/secure-embed/…",
+    "credentialFile": "~\\.datadog\\embed-credential",
+    "definition": "C:\\tools\\sessions-desk-dashboard.json" } } }
+```
+
+**Sending.** The main server of each machine posts its own figures to the Datadog API every `everySeconds` (60 by
+default), page open or not; no Datadog agent is needed. A machine never speaks for another one: turn the module on
+on each machine you want to follow. Without `apiKeyFile` a machine sends nothing and can still show the dashboard.
+
+| Metric (after `prefix`, `sessions_desk` by default) | What it is | Tags |
+|---|---|---|
+| `up` | 1 while the server runs | `version`, `claude_code` |
+| `sessions` | open sessions, one series per state, zeros included | `state`: `waiting`, `done` (to review), `busy`, `shell`, `idle` |
+| `vitals.commit_free_gb`, `vitals.disk_free_gb`, `vitals.ram_used_pct`, `vitals.cpu_pct` | the vitals of the machine | |
+| `server.memory_mb`, `server.lag_ms` | memory of this server, its worst freeze over 5 minutes | |
+| `quota.week_pct`, `quota.five_hour_pct`, `quota.model_pct` | quota used by the signed-in account (module `quota`) | `account`, `model` |
+
+Every metric carries `machine` (the `machine` setting, else the name on the tailnet, else the system name) and your
+`tags`. The list is closed: numbers only, no title, no text, no folder. `account` is the short name of `ui.accounts`,
+else the first characters of the account's id, never its address. `metrics` keeps only the ones you name. The states
+are the server's own: the finer ones of the page (waiting for a colleague, put off…) are worked out in the browser
+and count as `idle` or `done` here. These are custom metrics for Datadog's billing: about twenty series per machine.
+
+**The dashboard.** `definition` is the dashboard itself, as Datadog's JSON: an object, or the path of a file;
+`__PREFIX__` stands for the metric prefix. Without it, the one in `server/dashboards/datadog.json` is used. In
+`server/`:
+
+1. `npm run datadog -- push` creates the dashboard and prints the `url` to put in the configuration. Once `url` is
+   set, the same command **replaces** that dashboard with the definition: changes made by hand in Datadog are lost.
+   `npm run datadog -- print` shows what would be pushed.
+2. `npm run datadog -- embed` shares it as a *secure embed*, writes the credential (given only once) to
+   `credentialFile` and prints the `embedUrl`. Copy that file to the other machines that show the dashboard.
+
+Both need an application key (`appKeyFile`) allowed to write dashboards (`dashboards_write`) and, for `embed`, to
+share them (`dashboards_embed_share`), with embed sharing turned on in Datadog's organization settings. You can also
+do both by hand in Datadog and only fill in the addresses.
+
+**Showing.** With `embedUrl`, the Machines view has a "List / Dashboard" switch, remembered by the browser. With
+`credentialFile`, the server signs the address at each opening, and the credential never reaches the page; without
+it, `embedUrl` is used as is (an embed shared with a list of allowed domains: add the addresses you open the page
+from). With `url` alone, the view only gets a link to Datadog. Under the title, a line says when this machine last
+sent its figures, or why it could not.
+
+The keys are read from their files, never from `config.json`, and only go to the Datadog `site` (a closed list of
+domains). Nothing is sent by a read-only server or with `--no-background`. `modules.datadog` is a protected setting;
+it applies without a restart.
 
 ### Test environments per branch
 

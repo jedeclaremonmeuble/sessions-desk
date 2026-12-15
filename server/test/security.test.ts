@@ -8,7 +8,8 @@ import { Readable } from 'node:stream';
 import { afterAll, describe, expect, test } from 'vitest';
 import { accountLoginScript, Actions, SEMICOLON_REFUSED } from '../src/actions.ts';
 import { parseArgs } from '../src/config.ts';
-import { ACTIONS, CONFIG_ROUTES, ENVIRONMENT_ROUTES, MAX_BODY, peerRelayed, PROMPT_ROUTES, PROMPTS_DRAFT, PUSH_ROUTES, readBody, relayHostOk, REMOTE_NEVER, REMOTE_OK, TASK_CLASS, vendorFile } from '../src/http.ts';
+import { ACTIONS, CONFIG_ROUTES, DATADOG_ROUTES, ENVIRONMENT_ROUTES, MAX_BODY, peerRelayed, PROMPT_ROUTES, PROMPTS_DRAFT, PUSH_ROUTES, readBody, relayHostOk, REMOTE_NEVER, REMOTE_OK, TASK_CLASS, vendorFile } from '../src/http.ts';
+import { peerRoute } from '../src/peers.ts';
 import { claudeArgsOk, loadSettings, parseClaudeArgs } from '../src/modules.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-securite-'));
@@ -273,6 +274,15 @@ describe('notifications poussées (push.ts)', () => {
       expect(PUSH_ROUTES.has(r)).toBe(true);
     }
     expect(PUSH_ROUTES.has('/api/push')).toBe(true);
+  });
+});
+
+describe('module « datadog » (datadog.ts)', () => {
+  test('l’adresse du tableau se lit à distance ; ni action, ni relais vers un autre poste', () => {
+    expect([...DATADOG_ROUTES]).toEqual(['/api/datadog/embed']);
+    expect(REMOTE_OK.has('/api/datadog/embed')).toBe(true);
+    expect(ACTIONS.has('/api/datadog/embed')).toBe(false);
+    expect(peerRoute('/api/peer/portable/datadog/embed')).toBeNull();
   });
 });
 

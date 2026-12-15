@@ -36,6 +36,7 @@ export const PAGE_MODULES: readonly PageModule[] = [
   { name: 'automations', script: 'automations.js', off: 'automations-off.js', on: (m) => (Array.isArray(m.automations) ? m.automations.length > 0 : !!m.automations) || !!m.peers },   // ici, ou sur un autre poste du propriétaire (`peers`, posé par http.ts)
   { name: 'risk', script: 'risk.js', off: 'risk-off.js', on: (m) => !!m.risk },
   { name: 'prompts', script: 'prompts.js', off: 'prompts-off.js', on: (m) => !!m.prompts },
+  { name: 'datadog', script: 'datadog.js', off: 'datadog-off.js', on: (m) => !!m.datadog },
 ];
 
 /** Les scripts de la page dans l'ordre où index.html les charge, tous modules allumés. */

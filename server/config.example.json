@@ -140,6 +140,21 @@
         ]
       }
     ],
+    "datadog": {
+      "site": "datadoghq.eu",
+      "apiKeyFile": "~\\.datadog\\api-key",
+      "appKeyFile": "~\\.datadog\\app-key",
+      "everySeconds": 60,
+      "tags": [
+        "team:my-team"
+      ],
+      "dashboard": {
+        "url": "https://app.datadoghq.eu/dashboard/abc-def-ghi",
+        "embedUrl": "https://p.datadoghq.eu/sb/secure-embed/example",
+        "credentialFile": "~\\.datadog\\embed-credential",
+        "definition": "C:\\tools\\sessions-desk-dashboard.json"
+      }
+    },
     "prompts": {
       "model": "haiku",
       "recipes": [

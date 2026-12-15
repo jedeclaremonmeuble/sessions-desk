@@ -2360,7 +2360,7 @@ function hostsView(ms, now) {
 }
 const hostsOpen = new Set();   // postes dont la liste « au dernier relevé » est dépliée (l'écran est redessiné à chaque changement)
 let hostsMode = false, pointsMode = false, cfgMode = false, cfgTab = 'file';   // cfgMode : écran « Configuration du poste », cfgTab son onglet
-const hostsOff = () => !(data && Array.isArray(data.peers) && data.peers.length);
+const hostsOff = () => !(data && Array.isArray(data.peers) && data.peers.length) && datadogOff();   // un tableau de bord (module « datadog ») vaut l'écran, même pour un seul poste
 // Nom de ce poste sur le tailnet (relais), sinon celui de l'adresse quand la page est lue à distance ; '' : inconnu.
 const selfHostName = () => { const m = /^https:\/\/([^./]+)\./.exec((data && data.server && data.server.relay && data.server.relay.url) || ''); return m ? m[1].toLowerCase() : remoteHost(location.hostname).split('.')[0]; };
 function openHosts() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; reviewMode = false; chatsMode = false; notionMode = false; pointsMode = false; cfgMode = false; selected = null; sessionStorage.removeItem('cc.sel'); hostsMode = true; setPane(true);
@@ -2381,17 +2381,19 @@ function hostsNow() {
   return out;
 }
 function renderHosts(force) {
+  if (datadogShown()) { renderDatadog(); return; }   // module « datadog » : le tableau de bord à la place de la liste
   const main = $('main'), now = Date.now(), ms = hostsNow(), V = hostsView(ms, now);
   const mine = ((data && data.quota) || []).filter(q => q.active).map(q => q.uuid || q.alias), home = data && data.server && data.server.relay && data.server.relay.url;
   // Ce qui est dessiné par poste : quota (hostRows, sans signes vitaux ni version : ils ont leur ligne) et signes vitaux.
   const drawn = V.rows.map(r => { const m = ms.find(x => x.self === r.self && (x.name || '') === r.name), h = (m && m.host) || {};
     return { r, q: hostRows(hostQuotas(h, now), r.old ? null : suggestionMode(h.quota, h.promptSuggestion, now), null, null, null, r.self ? [] : mine), vit: vitalsView(h.vitals, h.vitalsLevels, now) }; });
-  const sig = JSON.stringify([V, drawn.map(d => [d.q, d.vit && [d.vit.cells.map(c => [c.key, c.big, c.level]), d.vit.stale]]), home || '', !!data, canWrite]);
+  const sig = JSON.stringify([V, drawn.map(d => [d.q, d.vit && [d.vit.cells.map(c => [c.key, c.big, c.level]), d.vit.stale]]), home || '', !!data, canWrite, datadogOff() || [data.datadog.url, data.datadog.embed]]);
   if (detailKey === '__hosts__' && !force && main.dataset.hosts === sig) return;
   detailKey = '__hosts__'; main.dataset.hosts = sig;
   const keepScroll = main.scrollTop; main.replaceChildren();
   main.append(el('div', 'dtitle', T('Postes', 'Machines')));
   if (!data) { main.append(loader(null, true)); return; }
+  if (!datadogOff()) main.append(datadogBar());
   main.append(el('div', 'meta', T('Ce poste et tes autres postes (clés « peers » et « peerDiscovery » de la configuration), lus toutes les 2 s tant que la page est ouverte. Tout se lit d’ici, rien ne s’y commande.', 'This machine and your other ones ("peers" and "peerDiscovery" keys of the configuration), read every 2 s while the page is open. Everything is read from here, nothing is commanded.')));
   const tiles = el('div', 'tiles'), t = V.total;
   for (const [lv, big, txt, tip] of [[t.up === t.machines ? 'busy' : 'ask', t.up + ' / ' + t.machines, T('postes joignables', 'machines reachable'), T('Ce poste compris', 'This machine included')],

@@ -1185,6 +1185,97 @@
             }
           }
         },
+        "datadog": {
+          "description": "This machine's figures sent to Datadog (sessions by state, vitals, quota: numbers only, no title, no text, no account address), and a Datadog dashboard shown instead of the list in the Machines view. Each half works alone: a machine may send without showing, or show without sending. Read hot.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "site": {
+              "type": "string",
+              "description": "Datadog site of your organization: datadoghq.com (default), datadoghq.eu, us3.datadoghq.com…",
+              "pattern": "^(?:[a-z0-9]+\\.)?(?:datadoghq\\.com|datadoghq\\.eu|ddog-gov\\.com)$"
+            },
+            "apiKeyFile": {
+              "type": "string",
+              "description": "Absolute path of a file whose first line is a Datadog API key. Absent: this machine sends nothing."
+            },
+            "appKeyFile": {
+              "type": "string",
+              "description": "Absolute path of a file whose first line is a Datadog application key. Only read by `npm run datadog`, to push the dashboard."
+            },
+            "everySeconds": {
+              "type": "number",
+              "description": "How often the figures are sent, in seconds (60 by default).",
+              "minimum": 15,
+              "maximum": 3600
+            },
+            "prefix": {
+              "type": "string",
+              "description": "First part of the metric names (sessions_desk by default).",
+              "pattern": "^[a-z][a-z0-9_]{0,39}$"
+            },
+            "machine": {
+              "type": "string",
+              "description": "Name of this machine in the `machine` tag. Default: its name on the tailnet, else its system name.",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "tags": {
+              "type": "array",
+              "description": "Tags added to every metric, as key:value.",
+              "maxItems": 20,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_./-]*:[a-z0-9_./-]{1,100}$"
+              }
+            },
+            "metrics": {
+              "type": "array",
+              "description": "The only metrics to send, named without the prefix. Absent or empty: all of them.",
+              "maxItems": 20,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "up",
+                  "sessions",
+                  "vitals.commit_free_gb",
+                  "vitals.disk_free_gb",
+                  "vitals.ram_used_pct",
+                  "vitals.cpu_pct",
+                  "server.memory_mb",
+                  "server.lag_ms",
+                  "quota.week_pct",
+                  "quota.five_hour_pct",
+                  "quota.model_pct"
+                ]
+              }
+            },
+            "dashboard": {
+              "type": "object",
+              "description": "The dashboard of the Machines view.",
+              "additionalProperties": false,
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "description": "Address of the dashboard in Datadog: the \"Open in Datadog\" link, and the dashboard `npm run datadog -- push` replaces.",
+                  "pattern": "^https://"
+                },
+                "embedUrl": {
+                  "type": "string",
+                  "description": "Embed address given by the sharing of the dashboard. Absent: the link only, no dashboard in the page.",
+                  "pattern": "^https://"
+                },
+                "credentialFile": {
+                  "type": "string",
+                  "description": "Absolute path of the file that holds the credential of a secure embed: the server signs the address at each opening. Absent: embedUrl is used as is (embed shared with a list of allowed domains)."
+                },
+                "definition": {
+                  "description": "The dashboard itself, as Datadog's JSON: the object, or the absolute path of a JSON file. __PREFIX__ stands for the metric prefix. Default: the one shipped in server/dashboards/datadog.json. Pushed by `npm run datadog -- push` only."
+                }
+              }
+            }
+          }
+        },
         "tracking": {
           "description": "The tracking boards (dashboards) of what each session delivered, read from the output of a command of this machine: the sheet of a session shows each board, its state and the indicators that will tell whether the feature works; its line carries a link to the board. Read-only: nothing creates or changes a board.",
           "type": "object",
