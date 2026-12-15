@@ -116,6 +116,10 @@ describe('commande du tableau', () => {
     for (const n of names) expect(METRICS, n).toContain(n);
   });
   test('la définition livrée est dans src/ : ce que le déploiement copie', () => expect(DEFAULT_DEFINITION.replaceAll('\\', '/')).toMatch(/\/server\/src\/[^/]+\.json$/));
+  test('« up » se compte par poste : il change d’étiquettes à chaque version, une somme compterait deux fois le poste', () => {
+    const ups = [...readFileSync(DEFAULT_DEFINITION, 'utf8').matchAll(/"([^"]*__PREFIX__\.up\{[^"]*)"/g)].map((m) => m[1]);
+    expect(ups).toEqual(['max:__PREFIX__.up{$machine} by {machine}']);
+  });
   test('print : le préfixe remplacé, aucun appel', async () => {
     const r = await run('print', { prefix: 'bureau' });
     expect(r.code).toBe(0); expect(r.calls).toEqual([]); expect(r.text).toContain('bureau.sessions{'); expect(r.text).not.toContain('__PREFIX__');
