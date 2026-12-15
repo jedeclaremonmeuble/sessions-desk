@@ -119,11 +119,13 @@ export function points(s: Sample): Point[] {
     for (const x of s.sessions) {
       const r = obj(x); if (!r || r.headless) continue;   // un automate sans terminal n'est pas une session à suivre
       const id = String(r.sessionId), later = (s.snoozed?.[id]?.until ?? 0) > now, mine = waits?.[id], k = countedState(r, later, mine);
+      const open = (Array.isArray(mine) ? mine : []).map(obj).filter((w) => w?.status === 'open');
       // Réponse que tu dois encore : déjà vue, sans suite, et pas écartée (« rien à répondre ») — la pastille de la page.
-      if (k === 'idle' && !later && !r.apiError && asking(r) && !off.has(id)) owed++;
+      // Ni un brouillon à envoyer (`pendingSend`). Écartée depuis la page d'un AUTRE poste : on ne le sait pas ici, elle compte.
+      if (k === 'idle' && !later && !open.some((w) => w!.pendingSend) && !r.apiError && asking(r) && !off.has(id)) owed++;
       const tokens = num(r.tokens) ?? 0;
       if (s.context && tokens >= s.context.alert) alert++; else if (s.context && tokens >= s.context.warn) warn++;
-      for (const w of Array.isArray(mine) ? mine.map(obj) : []) if (w?.status === 'open' && !w.pendingSend) oldest = Math.min(oldest, num(w.firstSentAt) ?? num(w.sentAt) ?? now);
+      for (const w of open) if (!w!.pendingSend) oldest = Math.min(oldest, num(w!.firstSentAt) ?? num(w!.sentAt) ?? now);
       if (by.has(k)) by.set(k, by.get(k)! + 1);
     }
     for (const [k, n] of by) add('sessions', n, [`state:${k}`]);
