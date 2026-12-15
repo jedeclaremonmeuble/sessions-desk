@@ -1270,7 +1270,7 @@
                   "description": "Absolute path of the file that holds the credential of a secure embed: the server signs the address at each opening. Absent: embedUrl is used as is (embed shared with a list of allowed domains)."
                 },
                 "definition": {
-                  "description": "The dashboard itself, as Datadog's JSON: the object, or the absolute path of a JSON file. __PREFIX__ stands for the metric prefix. Default: the one shipped in server/dashboards/datadog.json. Pushed by `npm run datadog -- push` only."
+                  "description": "The dashboard itself, as Datadog's JSON: the object, or the absolute path of a JSON file. __PREFIX__ stands for the metric prefix. Default: the one shipped in server/src/datadog-dashboard.json. Pushed by `npm run datadog -- push` only."
                 }
               }
             }

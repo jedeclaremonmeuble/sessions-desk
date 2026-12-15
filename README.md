@@ -2288,7 +2288,7 @@ are the server's own: the finer ones of the page (waiting for a colleague, put o
 and count as `idle` or `done` here. These are custom metrics for Datadog's billing: about twenty series per machine.
 
 **The dashboard.** `definition` is the dashboard itself, as Datadog's JSON: an object, or the path of a file;
-`__PREFIX__` stands for the metric prefix. Without it, the one in `server/dashboards/datadog.json` is used. In
+`__PREFIX__` stands for the metric prefix. Without it, the one in `server/src/datadog-dashboard.json` is used. In
 `server/`:
 
 1. `npm run datadog -- push` creates the dashboard and prints the `url` to put in the configuration. Once `url` is
