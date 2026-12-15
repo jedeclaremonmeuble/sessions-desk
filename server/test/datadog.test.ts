@@ -64,9 +64,9 @@ describe('mesures', () => {
   });
   test('réponses dues : déjà vues et sans suite ; ni écartées, ni remises à plus tard, ni en attente de quelqu’un', () => {
     const q = 'Je merge ?', s = (sessionId: string, o: object = {}) => ({ sessionId, status: 'idle', done: false, reply: q, ...o });
-    const sessions = [s('due'), s('jugee', { reply: 'Fini.', askVerdict: { v: true } }), s('ecartee'), s('plus-tard'), s('teams'), s('neuve', { done: true }), s('finie', { reply: 'Fini.' }), s('erreur', { apiError: 'rate_limit' })];
+    const sessions = [s('due'), s('jugee', { reply: 'Fini.', askVerdict: { v: true } }), s('ecartee'), s('plus-tard'), s('teams'), s('brouillon'), s('neuve', { done: true }), s('finie', { reply: 'Fini.' }), s('erreur', { apiError: 'rate_limit' })];
     const memory = { [OWED_OFF_KEY]: { v: JSON.stringify({ ecartee: { s: owedSig(q), at: 1 }, due: { s: owedSig('un autre message'), at: 1 } }), at: 1 } };
-    expect(get({ sessions, now: NOW, memory, snoozed: { 'plus-tard': { until: NOW + 1 } }, teams: { sessions: { teams: [{ status: 'open', sentAt: NOW }] } } })).toMatchObject({ 'sessions.owed': 2, 'sessions state:ask': 1, 'sessions state:teams': 1 });
+    expect(get({ sessions, now: NOW, memory, snoozed: { 'plus-tard': { until: NOW + 1 } }, teams: { sessions: { teams: [{ status: 'open', sentAt: NOW }], brouillon: [{ status: 'open', pendingSend: true, sentAt: NOW }] } } })).toMatchObject({ 'sessions.owed': 2, 'sessions state:ask': 1, 'sessions state:teams': 1 });
   });
   test('contextes lourds : chaque session comptée une fois, au-delà des seuils de la page', () => {
     const sessions = [149_999, 150_000, 299_999, 300_000, null].map((tokens) => ({ status: 'idle', tokens }));
