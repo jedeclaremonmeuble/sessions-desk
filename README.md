@@ -2278,7 +2278,7 @@ on each machine you want to follow. Without `apiKeyFile` a machine sends nothing
 | Metric (after `prefix`, `sessions_desk` by default) | What it is | Tags |
 |---|---|---|
 | `up` | 1 while the server runs | `version`, `claude_code` |
-| `sessions` | open sessions, one series per state, zeros included | `state`: `waiting`, `done` (to review), `busy`, `shell`, `idle` |
+| `sessions` | open sessions, one series per state, zeros included | `state`: `waiting` (blocked on a question), `ask` (waiting for your decision), `done` (to review), `busy`, `shell`, `idle` |
 | `vitals.commit_free_gb`, `vitals.disk_free_gb`, `vitals.ram_used_pct`, `vitals.cpu_pct` | the vitals of the machine | |
 | `server.memory_mb`, `server.lag_ms` | memory of this server, its worst freeze over 5 minutes | |
 | `quota.week_pct`, `quota.five_hour_pct`, `quota.model_pct` | quota used by the signed-in account (module `quota`) | `account`, `model` |
@@ -2287,7 +2287,7 @@ Every metric carries `machine` (the `machine` setting, else the name on the tail
 `tags`. The list is closed: numbers only, no title, no text, no folder. `account` is the short name of `ui.accounts`,
 else the first characters of the account's id, never its address. `metrics` keeps only the ones you name. The states
 are the server's own: the finer ones of the page (waiting for a colleague, put off…) are worked out in the browser
-and count as `idle` or `done` here. These are custom metrics for Datadog's billing: about twenty series per machine.
+and count as `idle` or `done` here. The "Sessions waiting for you" figure adds `waiting` and `ask`. These are custom metrics for Datadog's billing: about twenty series per machine.
 
 **The dashboard.** `definition` is the dashboard itself, as Datadog's JSON: an object, or the path of a file;
 `__PREFIX__` stands for the metric prefix. Without it, the one in `server/src/datadog-dashboard.json` is used. In

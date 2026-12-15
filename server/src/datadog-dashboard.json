@@ -61,14 +61,20 @@
             "queries": [
               {
                 "data_source": "metrics",
-                "name": "q",
+                "name": "waiting",
                 "query": "sum:__PREFIX__.sessions{$machine,state:waiting}",
+                "aggregator": "last"
+              },
+              {
+                "data_source": "metrics",
+                "name": "ask",
+                "query": "sum:__PREFIX__.sessions{$machine,state:ask}",
                 "aggregator": "last"
               }
             ],
             "formulas": [
               {
-                "formula": "q"
+                "formula": "default_zero(waiting) + default_zero(ask)"
               }
             ],
             "conditional_formats": [

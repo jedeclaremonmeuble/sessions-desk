@@ -81,6 +81,13 @@ export function endsWithOffer(reply: string | null | undefined): boolean {
   return /^(je peux|je pourrais|on peut|on pourrait|i can|i could|want me to|shall i)\b/i.test(last.trim())
     || /(^|[^\p{L}])(si tu veux|si vous voulez|si tu le souhaites|si vous le souhaitez|if you want|if you'd like|if you like)([^\p{L}]|$)/iu.test(last);
 }
+/** Le dernier message demande-t-il quelque chose, à sa seule lecture (question, accord sollicité, mot à taper, offre) ?
+ *  Même règle que `asks()` dans page/app.js : un test les tient identiques. Pure. */
+export function asksText(reply: string | null | undefined): boolean {
+  const t = (reply ?? '').trim().split(/\n\s*\n/).slice(-2).join('\n');
+  return /\?\s*$/m.test(t) || /\b(le go|ton go|votre go|ton accord|votre accord|feu vert|dis-moi|dites-moi|donne-moi|donnez-moi|veux-tu|voulez-vous|souhaites-tu|souhaitez-vous|à toi de|à vous de|dès que tu|j'attends ton|j'attends ta|let me know|should i)\b/i.test(t)
+    || /(^|[^\p{L}])(dis|dites|réponds|répondez|tape|tapez|écris|écrivez|say|reply|type)\s*[«"“]/iu.test(t) || endsWithOffer(reply);
+}
 export const askKey = (sessionId: string, reply: string): string =>
   sessionId + ':' + createHash('sha1').update(ASK_PROMPT_VERSION + '\n' + reply.trim()).digest('hex').slice(0, 16);
 

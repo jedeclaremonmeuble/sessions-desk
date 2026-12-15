@@ -5,13 +5,16 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { describe, expect, test } from 'vitest';
 import { PAGE_DIR } from './helpers.ts';
-import { AskJudge, askPrompt, endsWithOffer } from '../src/asks-judge.ts';
+import { AskJudge, askPrompt, asksText, endsWithOffer } from '../src/asks-judge.ts';
 import { pageSource } from './page-source.ts';
 
 const js = pageSource().replace(/\r\n/g, '\n');
 const m = /\nfunction offers\(r\) \{[\s\S]*?\n\}\n/.exec(js);
 if (!m) throw new Error('offers introuvable dans la page');
 const offers = new Function(`${m[0]}; return offers;`)() as (r: string) => boolean;
+const a = /\nconst tailOf = [^\n]+\n/.exec(js), b = /\nconst asks = r => [\s\S]*?offers\(r\); \};\n/.exec(js);
+if (!a || !b) throw new Error('asks introuvable dans la page');
+const pageAsks = new Function(`${m[0]}${a[0]}${b[0]}; return asks;`)() as (r: string) => boolean;
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 const CLOS = 'La collègue a répondu : « super merci ». Elle a aussi rédigé une page de procédure.\n\n'
@@ -26,6 +29,15 @@ describe('offre en fin de message', () => {
   test('la dernière phrase propose quelque chose : serveur et page disent pareil', () => {
     for (const t of OUI) { expect(endsWithOffer(t), t).toBe(true); expect(offers(t), t).toBe(true); }
     for (const t of NON) { expect(endsWithOffer(t), t).toBe(false); expect(offers(t), t).toBe(false); }
+  });
+  test('« attend ta décision » au texte : serveur (asksText) et page (asks) disent pareil', () => {
+    const oui = [...OUI, 'Prêt.\n\nJe merge ?', 'Dis « envoie » et je le poste.', 'Réponds "go".', 'Il me faut ton accord.', 'Tell me, should I merge it.', 'Je merge ?\n\nLa CI est verte.'];
+    const non = ['PR mergée, worktree supprimé.', '', 'Je merge ?\n\nC’est fait.\n\nTout est en ordre.', 'La question « on merge ? » est réglée.'];
+    for (const t of oui) { expect(asksText(t), t).toBe(true); expect(pageAsks(t), t).toBe(true); }
+    for (const t of non) { expect(asksText(t), t).toBe(false); expect(pageAsks(t), t).toBe(false); }
+    const rules = (src: string) => [...src.matchAll(/\/((?:[^/\\\n]|\\.)+)\/([a-z]+)\.test\(t\)/g)].map((x) => x[0]);
+    const server = /export function asksText[\s\S]*?\n\}/.exec(readFileSync(join(import.meta.dirname, '../src/asks-judge.ts'), 'utf8').replace(/\r\n/g, '\n'))![0];
+    expect(rules(b[0])).toHaveLength(3); expect(rules(server)).toEqual(rules(b[0]));   // un mot ajouté d'un côté l'est de l'autre
   });
   test('un verdict « personne » du modèle devient « utilisateur »', async () => {
     const j = new AskJudge(join(mkdtempSync(join(tmpdir(), 'askoffer-')), 'v.json'), async () => '{"raison": "accusé de réception", "qui": "personne", "reponse": ""}');
