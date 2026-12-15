@@ -331,8 +331,8 @@ longer explanations.
   file its project's `MEMORY.md` does not cite says so (it is not recalled at the start of a session). Filters:
   words, kind, machine, project and period, kept in the browser. A click unfolds the text of the file; a link to
   another memory of the same project (`[title](file.md)` or `[[name]]`) opens that one. In the "By project" layout, a block's
-  header has a **Sessions** button per folder name its memories come from: it opens the All sessions screen filtered on
-  that repository name, open and closed, every machine (the other filters of that screen are reset). Under the text of an open memory, two buttons:
+  header has a **Sessions** button: it opens the All sessions screen on every folder name its memories come from,
+  together, open and closed, every machine (the other filters of that screen are reset). Under the text of an open memory, two buttons:
   **Pick up in a session** opens the new session form on that memory's machine, in the project's folder (the folder of
   its repository when the project's own folder is gone, a removed worktree for instance), with a first message that
   names the memory file to read first — nothing is launched until you press "Launch"; **Copy the path** copies the

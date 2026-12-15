@@ -24,6 +24,8 @@ describe('la requête du tableau', () => {
     expect(q('sort=nimporte&dir=x&state=y&days=-4&page=0')).toMatchObject({ sort: 'last', dir: 'desc', state: 'all', days: 0, page: 1 });
     expect(q('days=99999&page=99999')).toMatchObject({ days: 3650, page: 1000 });
     expect(q('repo=' + encodeURIComponent('a`b')).repo).toBe('');
+    expect(q('repo=' + encodeURIComponent(' depot , autre,,depot,a`b')).repo).toBe('depot,autre');
+    expect(q('repo=' + Array.from({ length: 30 }, (_, i) => 'd' + i).join(',')).repo.split(',')).toHaveLength(20);
     expect(q('q=' + 'x'.repeat(300)).q).toHaveLength(200);
   });
   it('la pertinence ne se demande qu\'avec des mots', () => {
@@ -44,6 +46,8 @@ describe('la recherche demandée à Typesense', () => {
     expect(s.q).toBe('export');
     expect(s.filter_by).toBe(`repo:=\`depot\` && machine:=\`poste-2\` && tags:=\`hd:hd-111111\` && last:>=${now - 7 * 86400000}`);
     expect(s.sort_by).toBe('first:asc,last:desc');
+    // Plusieurs dépôts : l'un d'eux suffit.
+    expect(tableSearch(q('repo=depot,autre&machine=poste-2'), now)!.filter_by).toBe('repo:=[`depot`,`autre`] && machine:=`poste-2`');
     expect(tableSearch(q('q=export&sort=match'), now)!.sort_by).toBe('_text_match(buckets: 10):desc,last:desc');
   });
   it('tri sur le relevé (tokens, coût, messages) et filtre de modèle ; un tri inconnu revient à la dernière activité', () => {
