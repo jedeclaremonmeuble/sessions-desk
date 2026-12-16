@@ -934,7 +934,8 @@ signature.**
 **All sessions** (`📚`, `?view=sessions`, key `a`, `renderHist`) is in the core: the table works without the `search`
 module. `histParams` (pure) builds the request, with `histOpenIds` (pure: the open sessions of `allItems`, here and on
 the peers); when the answer has no rows (`engine: 'local'`), `histLocal` (pure) builds them from `allItems` with the
-same filters, sort, pages and facet counts, so both engines draw the same table. `histRepo` and `histTagLabel` are
+same filters, sort, pages and facet counts, so both engines draw the same table. `histSorts` (pure) lists the choices of
+the sort menu, the same sorts as the column headers. `histRepo` and `histTagLabel` are
 pure too (`sessions-table-page.test.ts`). The filters are kept in `sd.hist`; the search box keeps the focus while the
 screen is redrawn around it.
 

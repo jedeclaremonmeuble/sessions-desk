@@ -7132,6 +7132,19 @@ function histShare(worked, span) {
 function histModel(m) {
   return String(m || '').replace(/^claude-/i, '').replace(/-\d{8}$/, '');
 }
+// Les choix du menu de tri, « colonne|sens » : les mêmes tris que les en-têtes, sans devoir aller chercher une colonne
+// sortie de l'écran. La pertinence demande des mots ; les colonnes du relevé, Typesense (`stats`). Le tri en cours y
+// figure toujours, même choisi par un en-tête dans un sens que le menu n'offre pas. PURE.
+function histSorts(h, stats) {
+  const out = [['last|desc', T('Tri : dernière activité, récentes d’abord', 'Sort: last activity, newest first')], ['last|asc', T('Tri : dernière activité, anciennes d’abord', 'Sort: last activity, oldest first')],
+    ['first|desc', T('Tri : création, récentes d’abord', 'Sort: created, newest first')], ['first|asc', T('Tri : création, anciennes d’abord', 'Sort: created, oldest first')]];
+  if (h.q) out.unshift(['match|desc', T('Tri : pertinence', 'Sort: relevance')]);
+  for (const [k, t] of [['msgs', T('messages', 'messages')], ['worked', T('durée active', 'active time')], ['span', T('durée totale', 'total time')], ['tokens', 'tokens'], ['usd', T('coût', 'cost')]]) {
+    if (stats || h.sort === k) out.push([k + '|desc', T('Tri : ', 'Sort: ') + t + T(', du plus grand au plus petit', ', highest first')]);
+    if (h.sort === k && h.dir === 'asc') out.push([k + '|asc', T('Tri : ', 'Sort: ') + t + T(', du plus petit au plus grand', ', lowest first')]);
+  }
+  return out;
+}
 function histSave() { try { const { page, ...keep } = histQ; localStorage.setItem('sd.hist', JSON.stringify(keep)); } catch {} }
 function openHist() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); histMode = true; setPane(true);
   renderList(); renderDetail(true); loadHist(); }
@@ -7221,6 +7234,7 @@ function renderHist() {
   if ((fc.model || []).length || h.model) bar.append(facet(T('Modèle', 'Model'), T('Tous les modèles', 'Every model'), 'model', fc.model, histModel));
   // Durée active (somme des écarts de moins de 5 min entre deux lignes) : servie par Typesense, comme le relevé.
   bar.append(sel(T('Durée active', 'Active time'), h.active, [['', T('Toute durée active', 'Any active time')], ['lt5', T('Moins de 5 min', 'Under 5 min')], ['5', T('5 min ou plus', '5 min or more')], ['30', T('30 min ou plus', '30 min or more')], ['120', T('2 h ou plus', '2 h or more')], ['480', T('8 h ou plus', '8 h or more')]], v => histSet({ active: v })));
+  bar.append(sel(T('Tri', 'Sort'), h.sort === 'match' ? 'match|desc' : h.sort + '|' + h.dir, histSorts(h, !!r && r.engine === 'typesense'), v => { const [sort, dir] = v.split('|'); histSet({ sort, dir }); }));
   if (JSON.stringify({ ...h, page: 1, sort: 'last', dir: 'desc' }) !== JSON.stringify({ ...HIST_DEFAULT, sort: 'last', dir: 'desc' })) {
     const b = el('button', null, T('Effacer les filtres', 'Clear filters')); b.type = 'button'; b.onclick = () => { histQ = { ...HIST_DEFAULT, sort: histQ.sort === 'match' ? 'last' : histQ.sort, dir: histQ.dir }; histSave(); loadHist(); };
     bar.append(b);
