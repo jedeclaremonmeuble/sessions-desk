@@ -121,8 +121,9 @@ export async function cleanup(base: string, rule: CleanupRule, dryRun: boolean, 
     plan = cleanupPlan(await state(), rule);
     const pids = plan.filter((i) => i.why === null).map((i) => i.pid);
     if (dryRun || !pids.length) return cleanupPass(plan, null, dryRun, t0, io.now());
-    const r = await io.fetch(`${base}/api/close-many`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pids, rule: 'idle', async: true }) });
-    const j = await r.json() as { id?: number; error?: string };
+    const r = await io.fetch(`${base}/api/close-many`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ pids, rule: 'idle', async: true }) });
+    // Sans l'en-tête Origin, le serveur refuse une action par un 403 au corps vide (http.ts) : le corps se lit sans l'exiger.
+    const j = JSON.parse(await r.text() || '{}') as { id?: number; error?: string };
     if (!r.ok || j.id === undefined) throw new Error(j.error ?? `fermeture refusée (${r.status})`);
     for (let n = 0; n < 120; n++) {
       await io.sleep(5000);
