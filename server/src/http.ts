@@ -37,6 +37,7 @@ import { AccountCopy } from './account-copy.ts';
 import { ResumeCopies, copyFollowRefused, derivedFrom, type ResumeCopy } from './resume-copy.ts';
 import { Reports } from './report-back.ts';
 import { DELEGATION_MAX, delegationNotice, delegationRefusal } from './delegation.ts';
+import { OWED_OFF_KEY, owedOffMark, owedSig } from './owed-off.ts';
 import { Snoozes, snoozeUntil } from './snooze.ts';
 import { AccountLogin } from './account-login.ts';
 import { accountId, moveAccounts, movesView, readClaudeConfig, readMoveAccounts, saveMoves, type MoveAccount } from './account-moves.ts';
@@ -147,7 +148,7 @@ export function peerRelayed(method: string, op: string): boolean {
   if (method === 'GET') return REMOTE_OK.has(path);
   return method === 'POST' && !REMOTE_NEVER.has(path);
 }
-export const ACTIONS = new Set(['/api/account/moves/save', '/api/environments/release', '/api/environments/refresh', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/launcher/ask', '/api/focus', '/api/reopen', '/api/copy-follow', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/relaunch', '/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/reboot-planned', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/notion-seen', '/api/notion-link', '/api/notion-followup', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-validation-hold', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/automations/propose', '/api/automations/seen', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
+export const ACTIONS = new Set(['/api/account/moves/save', '/api/environments/release', '/api/environments/refresh', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/launcher/ask', '/api/focus', '/api/reopen', '/api/copy-follow', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/relaunch', '/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/reboot-planned', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/owed-off', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/notion-seen', '/api/notion-link', '/api/notion-followup', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-validation-hold', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/automations/propose', '/api/automations/seen', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/detach', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher/ask', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/delivery-diff', '/api/launcher/answer', '/api/test-launcher-alerts']);
@@ -1613,6 +1614,16 @@ export class Server {
         case '/api/relaunch-later': {                     // à relancer à la fin de leur tour (relaunch-later.ts) : `on` faux retire la demande
           const j = await payload();
           if (!isObjBody(j)) { status = 400; body = '{}'; } else body = JSON.stringify({ ok: true, pending: this.later.set(arr(pget(j, 'ids')), pget(j, 'on') !== false, nowMs()) });
+          break;
+        }
+        case '/api/owed-off': {                           // « rien à répondre » choisi sur la page d'un autre poste, pour une session d'ici (owed-off.ts)
+          const j = await payload();
+          if (!isObjBody(j)) { status = 400; body = '{}'; break; }
+          const id = psString(pget(j, 'id')), on = pget(j, 'on') !== false, s = (await this.d.openSessions()).find((x) => x.sessionId === id);
+          if (!s || s.headless) { body = JSON.stringify({ error: T('session introuvable : fermée depuis ?', 'session not found: closed since?') }); break; }
+          // Écartée pour CE message : celui que la page avait sous les yeux, pas une question posée entre-temps.
+          if (on && psString(pget(j, 'sig')) !== owedSig(s.reply)) { body = JSON.stringify({ error: T('la session a écrit un autre message depuis', 'the session has written another message since') }); break; }
+          body = this.d.setMemory(OWED_OFF_KEY, owedOffMark(this.d.memory, id, s.reply, nowMs(), on)) ? '{"ok":true}' : JSON.stringify({ error: T('choix non enregistré', 'choice not saved') });
           break;
         }
         case '/api/snooze': {                             // remettre une session à plus tard (snooze.ts) ; sans `until` : annuler

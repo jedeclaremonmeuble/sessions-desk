@@ -200,6 +200,8 @@ the search index. A new reader of transcripts does the same.
    `owedOff` instead of `owed` (`owedOffHas`) until the session writes another message; the detail then shows
    "nothing to answer", a link that puts the pill back. The verdict and the fallback suggestion ignore it; the automatic
    close reads it (`owed-off.ts`): a reply still awaited keeps the session open, a dismissed one does not.
+   For a session of another machine the choice is also told to that machine (`owedOffTell` → `POST /api/owed-off`
+   `{ id, sig, on }` through the relay, `owedOffMark`, pure): it is refused when the session has written since.
    **Blocked** — when the last reply of the transcript is an API error Claude Code wrote in the agent's place (an
    `assistant` line marked `isApiErrorMessage`; `apiErrorOf`, pure, `blocked.ts`), the session carries `apiError`
    (`rate_limit`, `authentication_failed`, `server_error`…), kept with the metadata (`meta-store.ts`). A context too

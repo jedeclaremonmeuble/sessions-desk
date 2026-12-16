@@ -59,6 +59,7 @@ describe('points d’une session (points.ts)', () => {
     expect(ACTIONS.has('/api/copy-follow')).toBe(true); expect(REMOTE_OK.has('/api/copy-follow')).toBe(false);   // déplace ce qui tient à une session : une action
     expect(REMOTE_OK.has('/api/point')).toBe(false);
     // Remettre une session à plus tard : même règle.
+    expect(ACTIONS.has('/api/owed-off')).toBe(true); expect(REMOTE_OK.has('/api/owed-off')).toBe(false); expect(REMOTE_NEVER.has('/api/owed-off')).toBe(false); expect(peerRelayed('POST', 'owed-off')).toBe(true);   // dit d'un poste à l'autre, par le propriétaire
     expect(ACTIONS.has('/api/snooze')).toBe(true);
     expect(ACTIONS.has('/api/reboot-planned')).toBe(true); expect(REMOTE_NEVER.has('/api/reboot-planned')).toBe(false);   // posé aussi depuis un autre poste
     expect(ACTIONS.has('/api/detach')).toBe(true); expect(REMOTE_OK.has('/api/detach')).toBe(false);   // ouvre une session : une action
