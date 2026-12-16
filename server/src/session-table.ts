@@ -8,12 +8,17 @@
 // Sans Typesense (module éteint, serveur injoignable, clé refusée), la réponse le dit (`fallback`) sans lignes : la
 // page dresse alors le tableau elle-même, avec les sessions qu'elle connaît (ouvertes, et fermées récentes).
 //
+// Dernière consultation (tri `seen`) : propre à ce poste, Typesense ne la connaît pas. Le serveur tient la liste
+// (recent.ts) et donne l'ordre à Typesense, session par session (`_eval`) ; les filtres, les comptes et les pages
+// restent ainsi ceux de Typesense.
+//
 // Qui est ouverte : la page le sait (ses sessions et celles des autres postes) et l'envoie (`open`) ; le serveur n'en
 // tient pas de liste à lui.
 import type { SearchModule, RemoteSearch } from './search-remote.ts';
 import { plain, SESSIONS } from './search-remote.ts';
+import type { Recent } from './recent.ts';
 
-export type TableSort = 'last' | 'first' | 'match' | 'tokens' | 'usd' | 'msgs' | 'worked' | 'span';
+export type TableSort = 'last' | 'first' | 'seen' | 'match' | 'tokens' | 'usd' | 'msgs' | 'worked' | 'span';
 /** Tris sur un champ du relevé de la session (session-stats.ts). */
 const STAT_SORTS: readonly TableSort[] = ['tokens', 'usd', 'msgs', 'worked', 'span'];
 export interface TableQuery {
@@ -49,7 +54,7 @@ export function tableQuery(p: URLSearchParams): TableQuery {
   const one = (k: string): string => { const v = (p.get(k) ?? '').trim(); return VALUE.test(v) ? v : ''; };
   const q = (p.get('q') ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
   const sortRaw = p.get('sort');
-  let sort: TableSort = sortRaw === 'first' || sortRaw === 'match' || STAT_SORTS.includes(sortRaw as TableSort) ? sortRaw as TableSort : 'last';
+  let sort: TableSort = sortRaw === 'first' || sortRaw === 'seen' || sortRaw === 'match' || STAT_SORTS.includes(sortRaw as TableSort) ? sortRaw as TableSort : 'last';
   if (sort === 'match' && !q) sort = 'last';
   const state = p.get('state') === 'open' || p.get('state') === 'closed' ? p.get('state') as 'open' | 'closed' : 'all';
   const days = Math.trunc(Number(p.get('days')));
@@ -68,9 +73,18 @@ export function tableQuery(p: URLSearchParams): TableQuery {
 /** Valeur d'un filtre Typesense, entre accents graves (VALUE les exclut déjà). */
 const fv = (s: string): string => '`' + s.replace(/`/g, '') + '`';
 
+/** L'ordre des sessions consultées, donné à Typesense : un rang par session, la première à montrer au plus haut. Les
+ *  jamais consultées viennent après, dans les deux sens, par dernière activité. Ce qui n'est pas une session (une
+ *  demande, un run) est écarté. PURE. */
+export function seenSort(seen: readonly Recent[], dir: 'asc' | 'desc'): string {
+  const list = seen.filter((r) => SESSION_ID.test(r.k)).sort((a, b) => (dir === 'asc' ? a.at - b.at : b.at - a.at));
+  if (!list.length) return 'last:desc';
+  return `_eval([${list.map((r, i) => `(session:=${fv(r.k)}):${list.length - i}`).join(',')}]):desc,last:desc`;
+}
+
 /** La recherche Typesense d'une requête du tableau. null : rien à demander (les ouvertes seulement, et aucune ne
  *  l'est). PURE. */
-export function tableSearch(t: TableQuery, now: number): Record<string, unknown> | null {
+export function tableSearch(t: TableQuery, now: number, seen: readonly Recent[] = []): Record<string, unknown> | null {
   if (t.state === 'open' && !t.open.length) return null;
   const parts: string[] = [];
   const repos = repoList(t.repo);
@@ -88,7 +102,7 @@ export function tableSearch(t: TableQuery, now: number): Record<string, unknown>
     // Tous les mots tapés sont exigés, sans faute dans les nombres : « 111111 » ne doit pas trouver « 111112 ».
     drop_tokens_threshold: 0, enable_typos_for_numerical_tokens: false,
     ...(parts.length ? { filter_by: parts.join(' && ') } : {}),
-    sort_by: t.sort === 'match' ? '_text_match(buckets: 10):desc,last:desc' : t.sort === 'first' || STAT_SORTS.includes(t.sort) ? `${t.sort}:${t.dir},last:desc` : `last:${t.dir}`,
+    sort_by: t.sort === 'match' ? '_text_match(buckets: 10):desc,last:desc' : t.sort === 'seen' ? seenSort(seen, t.dir) : t.sort === 'first' || STAT_SORTS.includes(t.sort) ? `${t.sort}:${t.dir},last:desc` : `last:${t.dir}`,
     facet_by: 'repo,machine,tags,model', max_facet_values: 60,
     per_page: PER_PAGE, page: t.page,
     include_fields: 'session,machine,repo,title,cwd,prs,tags,last,first,purged,tokens,tin,tcw,tcr,tout,model,msgs,tools,compacts,usd,added,removed,apims,worked,turns,span',
@@ -105,6 +119,8 @@ export interface TableRow {
   tags: string[];
   /** Dernière activité indexée et création (ms) ; 0 : inconnue. */
   last: number; first: number;
+  /** Dernière consultation dans une page de ce poste (ms) ; 0 : aucune connue. */
+  seen: number;
   purged: boolean;
   /** Relevé de la session (session-stats.ts) ; null : pas encore relevé. */
   stats: RowStats | null;
@@ -123,12 +139,12 @@ export interface Facet { v: string; n: number }
 export interface TableResult { rows: TableRow[]; found: number; pages: number; facets: { repo: Facet[]; machine: Facet[]; tags: Facet[]; model: Facet[] } }
 
 /** La réponse de Typesense → les lignes du tableau, le total, les valeurs de chaque filtre et leur compte. `self` :
- *  le nom de ce poste dans l'index, rendu '' sur les lignes. PURE. */
-export function readTable(body: unknown, self: string): TableResult {
+ *  le nom de ce poste dans l'index, rendu '' sur les lignes. `seen` : les consultations de ce poste. PURE. */
+export function readTable(body: unknown, self: string, seen: readonly Recent[] = []): TableResult {
   const b = (body ?? {}) as { found?: unknown; hits?: { document?: Record<string, unknown> }[]; facet_counts?: { field_name?: unknown; counts?: { value?: unknown; count?: unknown }[] }[] };
   const str = (v: unknown): string => (typeof v === 'string' ? v : '');
   const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
-  const rows: TableRow[] = [];
+  const rows: TableRow[] = [], viewed = new Map(seen.map((r) => [r.k, r.at]));
   for (const h of Array.isArray(b.hits) ? b.hits : []) {
     const d = h?.document ?? {}; const id = str(d.session); if (!id) continue;
     const machine = str(d.machine);
@@ -136,7 +152,7 @@ export function readTable(body: unknown, self: string): TableResult {
       sessionId: id, machine: machine === self ? '' : machine, title: str(d.title), cwd: str(d.cwd), repo: str(d.repo),
       prs: (Array.isArray(d.prs) ? d.prs : []).map((p) => /^#(\d+) (\S+)/.exec(str(p))).filter((m): m is RegExpExecArray => !!m).map((m) => ({ n: Number(m[1]), url: m[2]! })),
       tags: (Array.isArray(d.tags) ? d.tags : []).map(str).filter(Boolean),
-      last: num(d.last), first: num(d.first), purged: d.purged === true,
+      last: num(d.last), first: num(d.first), seen: viewed.get(id) ?? 0, purged: d.purged === true,
       stats: typeof d.tokens === 'number' ? {
         tokens: num(d.tokens), tin: num(d.tin), tcw: num(d.tcw), tcr: num(d.tcr), tout: num(d.tout), model: str(d.model),
         msgs: num(d.msgs), tools: num(d.tools), compacts: num(d.compacts),
@@ -164,15 +180,15 @@ export function withoutStats(search: Record<string, unknown>, t: TableQuery): Re
 }
 
 /** La réponse de `/api/sessions-table`. `mod` null : module « search » éteint. */
-export async function sessionTable(rs: RemoteSearch, mod: SearchModule | null, t: TableQuery): Promise<Record<string, unknown>> {
+export async function sessionTable(rs: RemoteSearch, mod: SearchModule | null, t: TableQuery, seen: readonly Recent[] = []): Promise<Record<string, unknown>> {
   if (!mod) return { engine: 'local', fallback: 'off' };
   const t0 = performance.now(), self = rs.machineOf(mod);
-  const search = tableSearch(t, Date.now());
+  const search = tableSearch(t, Date.now(), seen);
   const ms = (): number => Math.round(performance.now() - t0);
   if (!search) return { engine: 'typesense', self, page: 1, rows: [], found: 0, pages: 0, facets: { repo: [], machine: [], tags: [], model: [] }, ms: ms() };
   let r = await rs.searchOne(mod, search);
   const older = 'why' in r && r.why === 'empty' ? withoutStats(search, t) : null;
   if (older) r = await rs.searchOne(mod, older);
   if ('why' in r) return { engine: 'local', fallback: r.why };
-  return { engine: 'typesense', self, page: t.page, ...readTable(r.body, self), ...(rs.pushError ? { pushError: rs.pushError } : {}), ms: ms() };
+  return { engine: 'typesense', self, page: t.page, ...readTable(r.body, self, seen), ...(rs.pushError ? { pushError: rs.pushError } : {}), ms: ms() };
 }

@@ -5,8 +5,10 @@
 /** Une ligne de la liste : la clé de la ligne dans la page (identifiant de session, run du lanceur…) et la date de la dernière consultation. */
 export interface Recent { k: string; at: number }
 
-/** Nombre de consultations gardées (la page en montre moins). */
-export const RECENT_KEEP = 30;
+/** Nombre de consultations gardées dans le fichier : le tableau « Toutes les sessions » trie dessus (session-table.ts). */
+export const RECENT_KEEP = 1000;
+/** Nombre de consultations rendues dans l'état, relu chaque seconde par la page (elle en montre moins). */
+export const RECENT_SENT = 30;
 
 /** Clé admise : un texte court, sans caractère de contrôle. La page seule sait ce qu'elle désigne. */
 export function recentKey(k: unknown): k is string {

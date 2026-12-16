@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Search } from '../src/search.ts';
 import { RemoteSearch, SESSIONS, type SearchModule } from '../src/search-remote.ts';
-import { PER_PAGE, readTable, sessionTable, tableQuery, tableSearch } from '../src/session-table.ts';
+import { PER_PAGE, readTable, seenSort, sessionTable, tableQuery, tableSearch } from '../src/session-table.ts';
 import type { Dashboard } from '../src/state.ts';
 
 const A = '11111111-aaaa-4aaa-8aaa-111111111111', B = '22222222-bbbb-4bbb-8bbb-222222222222';
@@ -62,6 +62,12 @@ describe('la recherche demandée à Typesense', () => {
     expect(tableSearch(q('active=120&repo=depot'), now)!.filter_by).toBe('repo:=`depot` && worked:>=7200000');
     expect([q('active=7').active, q('active=lt5').active, q('active=480').active]).toEqual(['', 'lt5', '480']);
   });
+  it('dernière consultation : un rang par session, ce qui n\'est pas une session écarté ; aucune connue, la dernière activité', () => {
+    const seen = [{ k: B, at: 20 }, { k: 'hd:1', at: 15 }, { k: A, at: 10 }];
+    expect(tableSearch(q('sort=seen'), now, seen)!.sort_by).toBe(`_eval([(session:=\`${B}\`):2,(session:=\`${A}\`):1]):desc,last:desc`);
+    expect(seenSort(seen, 'asc')).toBe(`_eval([(session:=\`${A}\`):2,(session:=\`${B}\`):1]):desc,last:desc`);
+    expect(tableSearch(q('sort=seen&dir=asc'), now)!.sort_by).toBe('last:desc');
+  });
   it('ouvertes ou fermées : par la liste des ouvertes que la page envoie', () => {
     expect(tableSearch(q(`state=open&open=${A},${B}`), now)!.filter_by).toBe(`session:=[\`${A}\`,\`${B}\`]`);
     expect(tableSearch(q(`state=closed&open=${A}`), now)!.filter_by).toBe(`session:!=[\`${A}\`]`);
@@ -83,8 +89,8 @@ describe('la réponse lue', () => {
       facet_counts: [{ field_name: 'repo', counts: [{ value: 'depot', count: 3 }, { value: '', count: 1 }] }, { field_name: 'tags', counts: [{ value: 'hd:hd-111111', count: 2 }] }, { field_name: 'autre', counts: [] }],
     }, 'ici');
     expect(r.rows).toEqual([
-      { sessionId: A, machine: '', title: 'Export', cwd: 'C:/code/depot', repo: 'depot', prs: [{ n: 12, url: 'https://github.com/exemple/depot/pull/12' }], tags: ['hd:hd-111111'], last: 2000, first: 1000, purged: false, stats: null },
-      { sessionId: B, machine: 'poste-2', title: 'Autre', cwd: '', repo: '', prs: [], tags: [], last: 3000, first: 0, purged: true,
+      { sessionId: A, machine: '', title: 'Export', cwd: 'C:/code/depot', repo: 'depot', prs: [{ n: 12, url: 'https://github.com/exemple/depot/pull/12' }], tags: ['hd:hd-111111'], last: 2000, first: 1000, seen: 0, purged: false, stats: null },
+      { sessionId: B, machine: 'poste-2', title: 'Autre', cwd: '', repo: '', prs: [], tags: [], last: 3000, first: 0, seen: 0, purged: true,
         stats: { tokens: 1500, tin: 10, tcw: 100, tcr: 1300, tout: 90, model: 'claude-opus-4-5', msgs: 4, tools: 12, compacts: 1, usd: 0.42, added: 7, removed: 2, apims: 30000, worked: 120000, turns: 3, span: 7200000 } },
     ]);
     expect(r.found).toBe(120);
@@ -123,6 +129,10 @@ describe('la route contre un serveur', () => {
     expect(r).toMatchObject({ engine: 'typesense', self: 'poste', page: 1, found: 1, rows: [{ sessionId: A, machine: '', title: 'Export' }] });
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatchObject({ collection: SESSIONS, q: 'export' });
+  });
+  it('la dernière consultation de ce poste est rendue sur la ligne', async () => {
+    expect(await sessionTable(rs(), mod(), q('sort=seen'), [{ k: A, at: 42 }])).toMatchObject({ rows: [{ sessionId: A, seen: 42 }] });
+    expect(await sessionTable(rs(), mod(), q(''))).toMatchObject({ rows: [{ sessionId: A, seen: 0 }] });
   });
   it('module éteint, clé refusée, serveur en panne ou injoignable : la page dresse le tableau, la réponse dit pourquoi', async () => {
     expect(await sessionTable(rs(), null, q(''))).toEqual({ engine: 'local', fallback: 'off' });

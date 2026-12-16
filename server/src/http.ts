@@ -769,7 +769,7 @@ export class Server {
         // Toutes les sessions en tableau (session-table.ts) : une recherche Typesense, hors de la file comme `/api/find`.
         // Sans le module ou sans Typesense, la réponse le dit et la page dresse le tableau avec ce qu'elle connaît.
         case '/api/sessions-table': {
-          try { json(res, 200, await sessionTable(this.remoteSearch, this.cfg.modules.search, tableQuery(url.searchParams))); } catch (e) { json(res, 500, { error: (e as Error).message }); }
+          try { json(res, 200, await sessionTable(this.remoteSearch, this.cfg.modules.search, tableQuery(url.searchParams), this.d.recent)); } catch (e) { json(res, 500, { error: (e as Error).message }); }
           return;
         }
         case '/api/image': {
