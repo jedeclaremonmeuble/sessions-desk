@@ -309,7 +309,8 @@ longer explanations.
   state, title and folder, repository, tickets and tags, pull requests, machine, creation and last activity. A click
   on the "Created" or "Last activity" header sorts on that column, a second click reverses the order; with words in
   the search box, the "Session" header sorts by relevance. A sort menu next to the filters offers the same sorts
-  without scrolling to the column. Filters: words (title, last summary, tickets, pull
+  without scrolling to the column. "Viewed" is the last time you looked at the session in a page of this machine (the
+  last 1000 views are kept); sessions with no known view come last, in both directions. Filters: words (title, last summary, tickets, pull
   requests, folder), open or closed, period of last activity, repository, machine and tag, each listing its values
   with their count; a click on a repository or a tag of a line filters on it. The filters are kept by the browser.
   The table scrolls in its own frame: its headers stay at the top and the page buttons below it, always in view.

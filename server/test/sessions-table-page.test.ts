@@ -11,7 +11,7 @@ const cut = (sig: string): string => {
 };
 const line = (re: RegExp): string => { const m = re.exec(js); if (!m) throw new Error(`${re} introuvable dans la page`); return m[0] + '\n'; };
 const src = line(/\nconst norm = [^\n]*/) + line(/\nconst tagSlug = [^\n]*/) + line(/\nconst HIST_PER_PAGE = [^\n]*/)
-  + ['histOpenIds(items)', 'histParams(h, open)', 'histRepo(cwd)', 'histRepos(v)', 'histLocal(items, h, now)', 'histTagLabel(t)', 'histNum(n, sep)', 'histModel(m)', 'indicDur(ms)', 'histSpan(ms)', 'histShare(worked, span)', 'histSorts(h, stats)'].map(cut).join('');
+  + ['histOpenIds(items)', 'histParams(h, open)', 'histRepo(cwd)', 'histRepos(v)', 'histLocal(items, h, now, seen)', 'histTagLabel(t)', 'histNum(n, sep)', 'histModel(m)', 'indicDur(ms)', 'histSpan(ms)', 'histShare(worked, span)', 'histSorts(h, stats)'].map(cut).join('');
 type Row = { sessionId: string; machine: string; repo: string; tags: string[]; first: number; last: number; open: boolean; prs: { n: number; url: string }[] };
 type Res = { rows: Row[]; found: number; pages: number; facets: Record<string, { v: string; n: number }[]> };
 const f = new Function('T', `${src}; return { histOpenIds, histParams, histRepo, histRepos, histLocal, histTagLabel, histNum, histModel, histSpan, histShare, histSorts };`)((fr: string) => fr) as {
@@ -19,7 +19,7 @@ const f = new Function('T', `${src}; return { histOpenIds, histParams, histRepo,
   histParams: (h: Record<string, unknown>, open: string[]) => string;
   histRepo: (cwd: string) => string;
   histRepos: (v: string) => string[];
-  histLocal: (items: unknown[], h: Record<string, unknown>, now: number) => Res;
+  histLocal: (items: unknown[], h: Record<string, unknown>, now: number, seen?: { k: string; at: number }[]) => Res;
   histTagLabel: (t: string) => string;
   histNum: (n: number, sep: string) => string;
   histModel: (m: string) => string;
@@ -49,6 +49,11 @@ describe('tableau dressé par la page (sans Typesense)', () => {
     { kind: 'run', sessionId: 'r1', title: 'un run du lanceur' },
   ];
   const ids = (r: Res): string[] => r.rows.map((x) => x.sessionId);
+  test('tri par dernière consultation : les jamais consultées à la fin dans les deux sens, par dernière activité', () => {
+    const seen = [{ k: 'c1', at: 99 * DAY }, { k: 'p1', at: 98 * DAY }];
+    expect(ids(f.histLocal(items, { ...H, sort: 'seen' }, now, seen))).toEqual(['c1', 'p1', 'o1', 'c2']);
+    expect(ids(f.histLocal(items, { ...H, sort: 'seen', dir: 'asc' }, now, seen))).toEqual(['p1', 'c1', 'o1', 'c2']);
+  });
   test('par défaut : sessions et fermées, la plus récemment active d’abord ; les runs n’en sont pas', () => {
     const r = f.histLocal(items, H, now);
     expect(ids(r)).toEqual(['o1', 'p1', 'c2', 'c1']);
@@ -110,7 +115,7 @@ describe('lecture', () => {
 
 describe('menu de tri', () => {
   const keys = (h: Record<string, unknown>, stats: boolean): string[] => f.histSorts({ ...H, ...h }, stats).map((x) => x[0]);
-  const dates = ['last|desc', 'last|asc', 'first|desc', 'first|asc'];
+  const dates = ['last|desc', 'last|asc', 'seen|desc', 'seen|asc', 'first|desc', 'first|asc'];
   test('dernière activité et création dans les deux sens ; la pertinence avec des mots, le relevé avec Typesense', () => {
     expect(keys({}, false)).toEqual(dates);
     expect(keys({ q: 'export' }, false)).toEqual(['match|desc', ...dates]);

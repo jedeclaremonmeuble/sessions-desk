@@ -7083,13 +7083,13 @@ function histRepo(cwd) {
 function histRepos(v) { return [...new Set(String(v || '').split(',').map(s => s.trim()).filter(Boolean))]; }
 // Sans Typesense : le tableau dressé avec les sessions de la page, filtré, trié et découpé comme le serveur le ferait,
 // avec les mêmes comptes par valeur. La recherche porte sur le titre, le dossier et les tags. PURE.
-function histLocal(items, h, now) {
-  const rows = [];
+function histLocal(items, h, now, seen) {
+  const rows = [], viewed = new Map((seen || []).map(r => [r.k, r.at]));
   for (const it of items || []) {
     if (!it || !it.sessionId || (it.kind !== 'open' && it.kind !== 'closed' && it.kind !== 'peer')) continue;
     const prs = Array.isArray(it.prs) && it.prs.length ? it.prs.map(p => ({ n: p.pr, url: p.url })) : it.pr && it.prUrl ? [{ n: it.pr, url: it.prUrl }] : [];
     rows.push({ sessionId: it.sessionId, machine: it.machine || '', title: it.title || '', cwd: it.cwd || '', repo: histRepo(it.cwd),
-      prs, tags: (it.tags || []).map(t => t.axis + ':' + tagSlug(t.v)), last: it.lastActivity || it.statusSince || 0, first: it.createdAt || 0, purged: false, open: it.kind !== 'closed', stats: null });
+      prs, tags: (it.tags || []).map(t => t.axis + ':' + tagSlug(t.v)), last: it.lastActivity || it.statusSince || 0, first: it.createdAt || 0, seen: viewed.get(it.sessionId) || 0, purged: false, open: it.kind !== 'closed', stats: null });
   }
   const words = norm(h.q).split(/\s+/).filter(w => w.length >= 2);
   const since = h.days ? now - h.days * 86400000 : 0;
@@ -7100,8 +7100,9 @@ function histLocal(items, h, now) {
   const keep = (r, skip) => (skip === 'repo' || !repos.length || repos.includes(r.repo)) && (skip === 'machine' || !h.machine || r.machine === h.machine) && (skip === 'tags' || !h.tag || r.tags.includes(h.tag)) && (!h.model || (r.stats && r.stats.model) === h.model) && (!h.active || !!r.stats);
   const count = (k, of) => { const m = new Map(); for (const r of base) if (keep(r, k)) for (const v of of(r)) if (v) m.set(v, (m.get(v) || 0) + 1); return [...m].map(([v, n]) => ({ v, n })).sort((a, b) => b.n - a.n || (a.v < b.v ? -1 : 1)); };
   const facets = { repo: count('repo', r => [r.repo]), machine: count('machine', r => [r.machine]), tags: count('tags', r => r.tags), model: [] };
-  const key = h.sort === 'first' ? 'first' : 'last', sign = h.dir === 'asc' ? 1 : -1;
-  const found = base.filter(r => keep(r)).sort((a, b) => sign * (a[key] - b[key]) || b.last - a.last);
+  const key = h.sort === 'first' || h.sort === 'seen' ? h.sort : 'last', sign = h.dir === 'asc' ? 1 : -1;
+  // Jamais consultée : après les autres, dans les deux sens.
+  const found = base.filter(r => keep(r)).sort((a, b) => (key === 'seen' ? !a.seen - !b.seen : 0) || sign * (a[key] - b[key]) || b.last - a.last);
   const pages = Math.ceil(found.length / HIST_PER_PAGE);
   return { rows: found.slice((h.page - 1) * HIST_PER_PAGE, h.page * HIST_PER_PAGE), found: found.length, pages, facets };
 }
@@ -7134,14 +7135,16 @@ function histModel(m) {
 }
 // Les choix du menu de tri, « colonne|sens » : les mêmes tris que les en-têtes, sans devoir aller chercher une colonne
 // sortie de l'écran. La pertinence demande des mots ; les colonnes du relevé, Typesense (`stats`). Le tri en cours y
-// figure toujours, même choisi par un en-tête dans un sens que le menu n'offre pas. PURE.
+// figure toujours, même choisi par un en-tête dans un sens que le menu n'offre pas. Les flèches des en-têtes, et pas
+// des mots : le menu est borné en largeur, une phrase y perdait sa fin, donc le sens. PURE.
 function histSorts(h, stats) {
-  const out = [['last|desc', T('Tri : dernière activité, récentes d’abord', 'Sort: last activity, newest first')], ['last|asc', T('Tri : dernière activité, anciennes d’abord', 'Sort: last activity, oldest first')],
-    ['first|desc', T('Tri : création, récentes d’abord', 'Sort: created, newest first')], ['first|asc', T('Tri : création, anciennes d’abord', 'Sort: created, oldest first')]];
+  const out = [['last|desc', T('Tri : dernière activité ↓', 'Sort: last activity ↓')], ['last|asc', T('Tri : dernière activité ↑', 'Sort: last activity ↑')],
+    ['seen|desc', T('Tri : dernière consultation ↓', 'Sort: last viewed ↓')], ['seen|asc', T('Tri : dernière consultation ↑', 'Sort: last viewed ↑')],
+    ['first|desc', T('Tri : création ↓', 'Sort: created ↓')], ['first|asc', T('Tri : création ↑', 'Sort: created ↑')]];
   if (h.q) out.unshift(['match|desc', T('Tri : pertinence', 'Sort: relevance')]);
   for (const [k, t] of [['msgs', T('messages', 'messages')], ['worked', T('durée active', 'active time')], ['span', T('durée totale', 'total time')], ['tokens', 'tokens'], ['usd', T('coût', 'cost')]]) {
-    if (stats || h.sort === k) out.push([k + '|desc', T('Tri : ', 'Sort: ') + t + T(', du plus grand au plus petit', ', highest first')]);
-    if (h.sort === k && h.dir === 'asc') out.push([k + '|asc', T('Tri : ', 'Sort: ') + t + T(', du plus petit au plus grand', ', lowest first')]);
+    if (stats || h.sort === k) out.push([k + '|desc', T('Tri : ', 'Sort: ') + t + ' ↓']);
+    if (h.sort === k && h.dir === 'asc') out.push([k + '|asc', T('Tri : ', 'Sort: ') + t + ' ↑']);
   }
   return out;
 }
@@ -7157,7 +7160,7 @@ async function loadHist() {
   try { r = await (await fetch('/api/sessions-table?' + histParams(h, histOpenIds(allItems())), { cache:'no-store' })).json(); }
   catch { r = { engine: 'local', fallback: 'unreachable' }; }
   if (seq !== histSeq) return;
-  if (r.engine !== 'typesense') r = { ...r, ...histLocal(allItems(), h, data ? data.now : Date.now()), page: h.page };
+  if (r.engine !== 'typesense') r = { ...r, ...histLocal(allItems(), h, data ? data.now : Date.now(), recent), page: h.page };
   histRes = r; if (histMode) renderHist();
 }
 // Un filtre change : première page, retenu, relu.
@@ -7261,7 +7264,7 @@ function renderHist() {
     if (stats) head.append(col(T('Modèle', 'Model'), null, 'hnum'), col(T('Messages', 'Messages'), 'msgs', 'hnum'), col(T('Durée active', 'Active time'), 'worked', 'hnum'), col(T('Durée totale', 'Total time'), 'span', 'hnum'), col('Tokens', 'tokens', 'hnum'), col(T('Coût', 'Cost'), 'usd', 'hnum'));
     const machines = r.rows.some(x => x.machine);
     if (machines) head.append(col(T('Poste', 'Machine')));
-    head.append(col(T('Créée', 'Created'), 'first'), col(T('Dernière activité', 'Last activity'), 'last'));
+    head.append(col(T('Créée', 'Created'), 'first'), col(T('Dernière activité', 'Last activity'), 'last'), col(T('Consultée', 'Viewed'), 'seen'));
     const thead = el('thead'); thead.append(head); t.append(thead);
     const body = el('tbody'), now = data ? data.now : Date.now();
     for (const x of r.rows) {
@@ -7298,7 +7301,8 @@ function renderHist() {
       if (stats) tr.append(...histStatCells(x.stats));
       if (machines) tr.append(el('td', 'hmach', x.machine || T('ce poste', 'this machine')));
       const when = (ms) => { const td = el('td', 'hwhen', histDate(ms)); if (ms) td.title = T('il y a ', '') + ago(now - ms) + T('', ' ago'); return td; };
-      tr.append(when(x.first), when(x.last));
+      const seen = when(x.seen); if (!x.seen) seen.title = T('aucune consultation connue sur ce poste', 'no known view on this machine');
+      tr.append(when(x.first), when(x.last), seen);
       if (it) { tr.onclick = () => { tabTipHide(); select(it.key, true); }; tr.dataset.opens = it.key; }
       tr.onmouseenter = () => histTipShow(name, x); tr.onmouseleave = tabTipHide;   // l'aperçu, comme sur les onglets
       body.append(tr);

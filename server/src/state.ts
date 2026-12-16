@@ -47,7 +47,7 @@ import {
   readTailSoft, setContent, setContentAtomic, splitPathParent, transcriptCreatedAt,
   own,
 } from './util.ts';
-import { recentRead, recentTouch, type Recent } from './recent.ts';
+import { RECENT_SENT, recentRead, recentTouch, type Recent } from './recent.ts';
 import { memoryRead, memorySet, type PageMemory } from './page-memory.ts';
 import { apiErrorOf } from './blocked.ts';
 import { docsRead, docsSet, docsStamps, type Doc, type PageDocs } from './page-docs.ts';
@@ -1275,7 +1275,7 @@ export class Dashboard {
     // Compte Claude connecté, module « quota » ou non : la page y lit la bascule (« Changer de compte »).
     let account: (Account & { since: number }) | null = null;
     try { const a = this.accountNow(nowMs()); account = a.account ? { ...a.account, since: a.since } : null; } catch { /* idem */ }
-    return { now: nowMs(), accounts: this.accountsList(), sessions: sess, reboot: this.rebootInfo(sess), restarts: restarts.slice(-40), favs: [...this.favs], hidden: [...this.hidden], recent: this.recent, memory: this.memory, docs: docsStamps(this.docs), drafts: this.drafts.list(), lineage: this.lineage.view(nowMs()), folders: this.folders.view(nowMs(), sess.map((x) => x.sessionId)), delegations: this.delegations.view(nowMs()), notifs: this.notifs.slice(-60), launches: this.launches.view((p) => this.trusted(p)), quota, account, promptSuggestion: promptSuggestionSetting(this.cfg), teams: this.waits?.summary() ?? null, ...this.moduleStates(), modules: modulesView(this.cfg.modules), logos: this.cfg.modules.logos, ui: this.cfg.ui, tickets: ticketsView(this.cfg.modules.tickets), configError: this.cfg.configError, configWarnings: this.cfg.configWarnings, configErrorKept: this.cfg.configErrorKept, configRestart: this.cfg.configRestart };
+    return { now: nowMs(), accounts: this.accountsList(), sessions: sess, reboot: this.rebootInfo(sess), restarts: restarts.slice(-40), favs: [...this.favs], hidden: [...this.hidden], recent: this.recent.slice(0, RECENT_SENT), memory: this.memory, docs: docsStamps(this.docs), drafts: this.drafts.list(), lineage: this.lineage.view(nowMs()), folders: this.folders.view(nowMs(), sess.map((x) => x.sessionId)), delegations: this.delegations.view(nowMs()), notifs: this.notifs.slice(-60), launches: this.launches.view((p) => this.trusted(p)), quota, account, promptSuggestion: promptSuggestionSetting(this.cfg), teams: this.waits?.summary() ?? null, ...this.moduleStates(), modules: modulesView(this.cfg.modules), logos: this.cfg.modules.logos, ui: this.cfg.ui, tickets: ticketsView(this.cfg.modules.tickets), configError: this.cfg.configError, configWarnings: this.cfg.configWarnings, configErrorKept: this.cfg.configErrorKept, configRestart: this.cfg.configRestart };
   }
 
   /** Les attentes sur quelqu'un d'autre (waits.ts) : posée par le serveur HTTP quand un module en tient ; null : aucune.
