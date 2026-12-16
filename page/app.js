@@ -7134,14 +7134,15 @@ function histModel(m) {
 }
 // Les choix du menu de tri, « colonne|sens » : les mêmes tris que les en-têtes, sans devoir aller chercher une colonne
 // sortie de l'écran. La pertinence demande des mots ; les colonnes du relevé, Typesense (`stats`). Le tri en cours y
-// figure toujours, même choisi par un en-tête dans un sens que le menu n'offre pas. PURE.
+// figure toujours, même choisi par un en-tête dans un sens que le menu n'offre pas. Les flèches des en-têtes, et pas
+// des mots : le menu est borné en largeur, une phrase y perdait sa fin, donc le sens. PURE.
 function histSorts(h, stats) {
-  const out = [['last|desc', T('Tri : dernière activité, récentes d’abord', 'Sort: last activity, newest first')], ['last|asc', T('Tri : dernière activité, anciennes d’abord', 'Sort: last activity, oldest first')],
-    ['first|desc', T('Tri : création, récentes d’abord', 'Sort: created, newest first')], ['first|asc', T('Tri : création, anciennes d’abord', 'Sort: created, oldest first')]];
+  const out = [['last|desc', T('Tri : dernière activité ↓', 'Sort: last activity ↓')], ['last|asc', T('Tri : dernière activité ↑', 'Sort: last activity ↑')],
+    ['first|desc', T('Tri : création ↓', 'Sort: created ↓')], ['first|asc', T('Tri : création ↑', 'Sort: created ↑')]];
   if (h.q) out.unshift(['match|desc', T('Tri : pertinence', 'Sort: relevance')]);
   for (const [k, t] of [['msgs', T('messages', 'messages')], ['worked', T('durée active', 'active time')], ['span', T('durée totale', 'total time')], ['tokens', 'tokens'], ['usd', T('coût', 'cost')]]) {
-    if (stats || h.sort === k) out.push([k + '|desc', T('Tri : ', 'Sort: ') + t + T(', du plus grand au plus petit', ', highest first')]);
-    if (h.sort === k && h.dir === 'asc') out.push([k + '|asc', T('Tri : ', 'Sort: ') + t + T(', du plus petit au plus grand', ', lowest first')]);
+    if (stats || h.sort === k) out.push([k + '|desc', T('Tri : ', 'Sort: ') + t + ' ↓']);
+    if (h.sort === k && h.dir === 'asc') out.push([k + '|asc', T('Tri : ', 'Sort: ') + t + ' ↑']);
   }
   return out;
 }
