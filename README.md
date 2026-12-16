@@ -308,7 +308,8 @@ longer explanations.
 - **All sessions** — one table of every session, open or closed (`📚`, key `a`, address `?view=sessions`): its
   state, title and folder, repository, tickets and tags, pull requests, machine, creation and last activity. A click
   on the "Created" or "Last activity" header sorts on that column, a second click reverses the order; with words in
-  the search box, the "Session" header sorts by relevance. Filters: words (title, last summary, tickets, pull
+  the search box, the "Session" header sorts by relevance. A sort menu next to the filters offers the same sorts
+  without scrolling to the column. Filters: words (title, last summary, tickets, pull
   requests, folder), open or closed, period of last activity, repository, machine and tag, each listing its values
   with their count; a click on a repository or a tag of a line filters on it. The filters are kept by the browser.
   The table scrolls in its own frame: its headers stay at the top and the page buttons below it, always in view.

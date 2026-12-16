@@ -11,10 +11,10 @@ const cut = (sig: string): string => {
 };
 const line = (re: RegExp): string => { const m = re.exec(js); if (!m) throw new Error(`${re} introuvable dans la page`); return m[0] + '\n'; };
 const src = line(/\nconst norm = [^\n]*/) + line(/\nconst tagSlug = [^\n]*/) + line(/\nconst HIST_PER_PAGE = [^\n]*/)
-  + ['histOpenIds(items)', 'histParams(h, open)', 'histRepo(cwd)', 'histRepos(v)', 'histLocal(items, h, now)', 'histTagLabel(t)', 'histNum(n, sep)', 'histModel(m)', 'indicDur(ms)', 'histSpan(ms)', 'histShare(worked, span)'].map(cut).join('');
+  + ['histOpenIds(items)', 'histParams(h, open)', 'histRepo(cwd)', 'histRepos(v)', 'histLocal(items, h, now)', 'histTagLabel(t)', 'histNum(n, sep)', 'histModel(m)', 'indicDur(ms)', 'histSpan(ms)', 'histShare(worked, span)', 'histSorts(h, stats)'].map(cut).join('');
 type Row = { sessionId: string; machine: string; repo: string; tags: string[]; first: number; last: number; open: boolean; prs: { n: number; url: string }[] };
 type Res = { rows: Row[]; found: number; pages: number; facets: Record<string, { v: string; n: number }[]> };
-const f = new Function('T', `${src}; return { histOpenIds, histParams, histRepo, histRepos, histLocal, histTagLabel, histNum, histModel, histSpan, histShare };`)((fr: string) => fr) as {
+const f = new Function('T', `${src}; return { histOpenIds, histParams, histRepo, histRepos, histLocal, histTagLabel, histNum, histModel, histSpan, histShare, histSorts };`)((fr: string) => fr) as {
   histOpenIds: (items: unknown[]) => string[];
   histParams: (h: Record<string, unknown>, open: string[]) => string;
   histRepo: (cwd: string) => string;
@@ -25,6 +25,7 @@ const f = new Function('T', `${src}; return { histOpenIds, histParams, histRepo,
   histModel: (m: string) => string;
   histSpan: (ms: number) => string;
   histShare: (worked: number, span: number) => string;
+  histSorts: (h: Record<string, unknown>, stats: boolean) => [string, string][];
 };
 const H = { q: '', sort: 'last', dir: 'desc', state: 'all', days: 0, repo: '', machine: '', tag: '', model: '', active: '', page: 1 };
 const DAY = 86400000, now = 100 * DAY;
@@ -104,6 +105,19 @@ describe('lecture', () => {
     expect(f.histTagLabel('hd:hd-111111')).toBe('HD-111111');
     expect(f.histTagLabel('domaine:facturation')).toBe('domaine : facturation');
     expect(f.histTagLabel('seul')).toBe('seul');
+  });
+});
+
+describe('menu de tri', () => {
+  const keys = (h: Record<string, unknown>, stats: boolean): string[] => f.histSorts({ ...H, ...h }, stats).map((x) => x[0]);
+  const dates = ['last|desc', 'last|asc', 'first|desc', 'first|asc'];
+  test('dernière activité et création dans les deux sens ; la pertinence avec des mots, le relevé avec Typesense', () => {
+    expect(keys({}, false)).toEqual(dates);
+    expect(keys({ q: 'export' }, false)).toEqual(['match|desc', ...dates]);
+    expect(keys({}, true)).toEqual([...dates, 'msgs|desc', 'worked|desc', 'span|desc', 'tokens|desc', 'usd|desc']);
+  });
+  test('le tri choisi par un en-tête y figure toujours', () => {
+    expect(keys({ sort: 'usd', dir: 'asc' }, false)).toEqual([...dates, 'usd|desc', 'usd|asc']);
   });
 });
 
