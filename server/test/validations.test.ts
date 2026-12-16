@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
-  appendValEvent, buildValEvent, clarifyNext, exportTarget, foldValidations, questionStates, runStateExports, nameTicket, parseHd, runExports, ticketOverrides, validationNoteHtml, validationSummaries, injectionText, inboundPrompt, linkedWait, loadValEvents, mailInjectionText, normDecision, openQuestions, parseFlags, reminderQuestions, samePerson, sameQuestion, saveEvidence, saveWait,
+  appendValEvent, buildValEvent, clarifyNext, exportTarget, foldValidations, questionStates, runStateExports, nameTicket, parseHd, runExports, ticketOverrides, validationNoteHtml, validationSummaries, injectionText, inboundPrompt, linkedWait, loadValEvents, mailInjectionText, normDecision, elsewhereHint, openOnTicket, openQuestions, ticketInjectionText, parseFlags, reminderQuestions, samePerson, sameQuestion, saveEvidence, saveWait,
   setOwner, validationCommand, validationHint, validationsDir, waitFromHook, TOOL, type Evidence, type Reply, type ValDecision, type ValEvent, type Wait,
 } from '../src/teams-watcher.ts';
 
@@ -178,6 +178,31 @@ describe('validations attendues', () => {
   test('une déclaration tardive ne rouvre pas une question tranchée', () => {
     const s = foldValidations([answer('Q1', NOW), expectEv('Q1', NOW + H)], [], NOW + 2 * H);
     expect(s.items[0]).toMatchObject({ state: 'tranchee', to: 'Camille Martin', changes: 0 });
+  });
+  test('note sur un ticket : les questions du même ticket posées ailleurs sont présentées aussi', () => {
+    const T = 'ticket:111111', tw = { chatId: T, ticket: { id: '111111', ref: 'HD-111111' } };
+    const s = foldValidations([
+      expectEv('Q1', NOW - 60_000, { chat: T, scope: { hd: 'HD-111111' } }),          // posée sur le ticket
+      expectEv('Q3', NOW - 50_000, { chat: '19:abc', scope: { hd: 'hd-111111' } }),   // posée dans un fil, même ticket
+      expectEv('Q4', NOW - 40_000, { chat: '19:abc', scope: { hd: 'HD-222222' } }),   // même fil, autre ticket
+      expectEv('Q5', NOW - 30_000, { chat: '19:abc' }),                                // même fil, aucun ticket nommé
+    ], [], NOW);
+    expect(openQuestions(s, tw).map((i) => i.q)).toEqual(['Q1']);          // le fil seul : inchangé (relances)
+    const open = openOnTicket(s, tw);
+    expect(open.map((i) => i.q)).toEqual(['Q1', 'Q3']);
+    expect(openOnTicket(s, { chatId: '19:abc' }).map((i) => i.q)).toEqual(['Q3', 'Q4', 'Q5']);   // pas une attente de ticket : le fil
+    const w: Wait = { ...w0(), chatId: T, channel: 'ticket', chatLabel: 'ticket HD-111111', ticket: tw.ticket };
+    const text = ticketInjectionText(w, [R1], 'node tw.ts', open);
+    expect(text).toContain('Q1 « question Q1 », Q3 « question Q3 »');
+    expect(text).toContain('posée(s) ailleurs que sur ce ticket mais à son sujet : Q3.');
+    expect(text).toContain('node tw.ts validation withdraw --q <id>');
+    expect(elsewhereHint(w, openQuestions(s, tw), 'node tw.ts')).toBe('');   // rien d'ailleurs : rien d'ajouté
+    // une question tranchée ou retirée ailleurs n'est plus présentée
+    const done = foldValidations([expectEv('Q1', NOW - 60_000, { chat: T, scope: { hd: 'HD-111111' } }), expectEv('Q3', NOW - 50_000, { chat: '19:abc', scope: { hd: 'HD-111111' } }), answer('Q3', NOW - 10_000)], [], NOW);
+    expect(openOnTicket(done, tw).map((i) => i.q)).toEqual(['Q1']);
+    // le même identifiant sur le ticket et dans un fil : la consigne dit lequel
+    const same = foldValidations([expectEv('Q1', NOW - 60_000, { chat: T, scope: { hd: 'HD-111111' } }), expectEv('Q1', NOW - 50_000, { chat: '19:abc', scope: { hd: 'HD-111111' }, evt: 'xQ1b', question: 'autre question' })], [], NOW);
+    expect(elsewhereHint(w, openOnTicket(same, tw), 'node tw.ts')).toContain('Q1 (--chat 19:abc)');
   });
   test('injection et relance citent les questions ouvertes du fil', () => {
     const s = foldValidations([expectEv('Q1'), expectEv('Q2'), answer('Q1', NOW + H)], [w0()], NOW + H);
