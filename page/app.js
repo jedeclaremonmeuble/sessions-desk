@@ -7194,6 +7194,7 @@ function renderHist() {
   const had = document.activeElement && document.activeElement.id === 'histq', caret = had ? document.activeElement.selectionStart : 0;
   // Le tableau défile dans son cadre (en-têtes collés en haut, pages toujours visibles dessous) : c'est sa position
   // qui est gardée d'un dessin à l'autre, remise en haut par un changement de page.
+  if ($('tabtip')) tabTipHide();   // la ligne survolée est redessinée : son aperçu s'en va
   const was = main.querySelector('.histframe'), keepScroll = first || histTop || !was ? 0 : was.scrollTop; histTop = false; main.replaceChildren();
   main.append(el('div', 'dtitle', T('Toutes les sessions', 'All sessions')));
   const bar = el('div', 'histbar');
@@ -7284,7 +7285,8 @@ function renderHist() {
       if (machines) tr.append(el('td', 'hmach', x.machine || T('ce poste', 'this machine')));
       const when = (ms) => { const td = el('td', 'hwhen', histDate(ms)); if (ms) td.title = T('il y a ', '') + ago(now - ms) + T('', ' ago'); return td; };
       tr.append(when(x.first), when(x.last));
-      if (it) { tr.title = T('Ouvrir le détail de la session', 'Open the session details'); tr.onclick = () => select(it.key, true); tr.dataset.opens = it.key; }
+      if (it) { tr.onclick = () => { tabTipHide(); select(it.key, true); }; tr.dataset.opens = it.key; }
+      tr.onmouseenter = () => histTipShow(name, x); tr.onmouseleave = tabTipHide;   // l'aperçu, comme sur les onglets
       body.append(tr);
     }
     t.append(body); wrap.append(t); main.append(wrap); mainShape(); wrap.scrollTop = keepScroll;
@@ -9282,16 +9284,44 @@ function tabTipShow(b, url) {
     const c = el('div', 'tabtip'); c.id = 'tabtip'; c.setAttribute('role', 'tooltip');
     const line = (cls, ...a) => { const t = a.filter(Boolean).join(' · '); if (t) c.append(el('div', cls, t)); };
     c.append(el('div', 'tt', v.text));
-    if (it) {
-      const st = el('div', 'ts'); st.append(el('span', 'paldot ' + it.state), (LABEL[it.state] || it.state || '') + (it.since && data && data.now ? T(' · depuis ', ' · for ') + ago(data.now - it.since) : '')); c.append(st);
-      line('tl', short(it.cwd), it.git && it.git.branch, it.pr ? 'PR #' + it.pr : '');
-      if (it.lastPrompt) line('tl tq', deskBrief(it.lastPrompt));
-    }
+    if (it) sessTipLines(c, it);
     const gd = tabGroupDef(tabGroups.of[url]);
     line('tl', gd && T('groupe ', 'group ') + tabGroupName(gd), i < tabs.pins && T('épinglé', 'pinned'), v.fresh && T('du nouveau, pas encore lu', 'something new, not read yet'));
     document.body.append(c);
     const r = b.getBoundingClientRect(), w = c.getBoundingClientRect().width;
     c.style.left = Math.max(4, Math.min(r.left, innerWidth - w - 4)) + 'px'; c.style.top = (r.bottom + 6) + 'px';
+  }, Date.now() - tabTipAt < 400 ? 60 : 450);
+}
+// Les lignes d'un aperçu de session ouverte (onglet, tableau « Toutes les sessions ») : son état et depuis quand, son
+// dossier, sa branche, sa PR et son dernier prompt.
+function sessTipLines(c, it) {
+  const line = (cls, ...a) => { const t = a.filter(Boolean).join(' · '); if (t) c.append(el('div', cls, t)); };
+  const st = el('div', 'ts'); st.append(el('span', 'paldot ' + it.state), (LABEL[it.state] || it.state || '') + (it.since && data && data.now ? T(' · depuis ', ' · for ') + ago(data.now - it.since) : '')); c.append(st);
+  line('tl', short(it.cwd), it.git && it.git.branch, it.pr ? 'PR #' + it.pr : '');
+  if (it.lastPrompt) line('tl tq', deskBrief(it.lastPrompt));
+}
+// Le même aperçu sur une ligne du tableau « Toutes les sessions » : le titre entier et, pour une session ouverte, ce
+// que montre l'onglet ; pour une fermée, son dossier, son poste, ses PR et sa dernière activité. Posé sous le titre de
+// la ligne, avec le délai des onglets ; retiré quand la souris quitte la ligne, au clic, ou quand la ligne disparaît.
+function histTipShow(td, x) {
+  clearTimeout(tabTipTimer);
+  tabTipTimer = setTimeout(() => {
+    const old = $('tabtip'); if (old) old.remove();
+    if (!td.isConnected || $('tabmenu')) return;
+    const it = byKey(x.sessionId), c = el('div', 'tabtip'); c.id = 'tabtip'; c.setAttribute('role', 'tooltip');
+    const line = (cls, ...a) => { const t = a.filter(Boolean).join(' · '); if (t) c.append(el('div', cls, t)); };
+    c.append(el('div', 'tt', (it ? label(it) : x.title) || T('session sans titre · ', 'untitled session · ') + x.sessionId.slice(0, 8)));
+    if (it) sessTipLines(c, it);
+    else {
+      const st = el('div', 'ts'); st.append(el('span', 'paldot closed'), x.purged ? T('fermée · transcript purgé', 'closed · transcript purged') : T('fermée', 'closed')); c.append(st);
+      line('tl', short(x.cwd), x.machine, x.prs.map(p => 'PR #' + p.n).join(' '));
+      if (x.last && data && data.now) line('tl', T('dernière activité il y a ', 'last active ') + ago(data.now - x.last) + T('', ' ago'));
+    }
+    line('tl', it && T('clic : ouvrir le détail · Ctrl+clic : dans un onglet', 'click: open the details · Ctrl+click: in a tab'));
+    document.body.append(c);
+    const r = td.getBoundingClientRect(), w = c.getBoundingClientRect().width, h = c.getBoundingClientRect().height;
+    c.style.left = Math.max(4, Math.min(r.left, innerWidth - w - 4)) + 'px';
+    c.style.top = (r.bottom + 6 + h > innerHeight - 4 ? Math.max(4, r.top - h - 6) : r.bottom + 6) + 'px';
   }, Date.now() - tabTipAt < 400 ? 60 : 450);
 }
 function tabNew() {
