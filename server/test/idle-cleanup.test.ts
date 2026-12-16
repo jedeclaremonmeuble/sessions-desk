@@ -55,7 +55,10 @@ describe('une passe', () => {
   const server = (first: CleanupState, closing: CleanupState['closing'], post = { status: 200, body: { id: 7 } as object }) => {
     const sent: unknown[] = []; let posted = false;
     const io: Io = { now: () => NOW, sleep: async () => {}, fetch: async (url, init) => {
-      if (url.endsWith('/api/close-many')) { posted = true; sent.push(JSON.parse(String(init!.body))); return new Response(JSON.stringify(post.body), { status: post.status }); }
+      if (url.endsWith('/api/close-many')) {
+        // comme le serveur : une action sans l'origine de la page reçoit 403, corps vide
+        if ((init!.headers as Record<string, string>).Origin !== 'http://x') return new Response('', { status: 403 });
+        posted = true; sent.push(JSON.parse(String(init!.body))); return new Response(JSON.stringify(post.body), { status: post.status }); }
       return new Response(JSON.stringify(posted ? { ...first, closing } : first));
     } };
     return { io, sent };
@@ -76,6 +79,8 @@ describe('une passe', () => {
     expect(await cleanup('http://x', DEFAULT_RULE, false, io)).toMatchObject({ status: 'failed', level: 'warn', summary: 'Ménage interrompu : déjà en cours' });
     const down: Io = { ...io, fetch: async () => { throw new Error('muet'); } };
     expect(await cleanup('http://x', DEFAULT_RULE, false, down)).toMatchObject({ status: 'failed' });
+    const empty: Io = { ...io, fetch: async (url, init) => url.endsWith('/api/close-many') ? new Response('', { status: 403 }) : io.fetch(url, init) };
+    expect(await cleanup('http://x', DEFAULT_RULE, false, empty)).toMatchObject({ status: 'failed', summary: 'Ménage interrompu : fermeture refusée (403)' });
   });
 });
 
