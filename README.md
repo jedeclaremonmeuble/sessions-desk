@@ -2454,6 +2454,29 @@ An automation that *watches* something can say how that thing is doing: declare 
 each history line (beside `pass`, not inside it) and the lists sort its values. The latest pass that carries the key
 gives a cell of the signals line (a value no list sorts is shown as written, uncoloured).
 
+#### The idle session cleanup
+
+One automation ships with the server: `server/src/idle-cleanup.ts` closes, every hour, the sessions you are done with.
+[`autoClose`](#configuration) leaves a session open as long as it has a single point to handle; this pass also closes
+those, after a day. It is off until you declare it:
+
+```json
+{ "id": "idle-cleanup", "label": "Idle session cleanup", "icon": "🧽", "everyMinutes": 60, "python": "node",
+  "history": "%LOCALAPPDATA%\\sessions-desk\\idle-cleanup.jsonl",
+  "cli": "%LOCALAPPDATA%\\sessions-desk\\node-8765\\server\\src\\idle-cleanup.ts",
+  "orders": [{ "id": "dry", "label": "Dry run", "args": ["run", "--dry-run"] },
+             { "id": "now", "label": "Clean up now", "args": ["run"], "confirm": "Close the idle sessions now?" }] }
+```
+
+The next `Deploy.ps1` (so the next automatic update) then registers its scheduled task, and removes it once the entry
+is gone. A session is closed when it has been idle for 24 hours (`--after-hours`) and its pull request is merged with
+at most 3 points left to handle (`--max-points`), or when it has nothing left at all. It stays open when it is a
+favourite, unread or put off until later; when it awaits a reply, from you or from someone else; when it has a
+scheduled task, a background command, a queued message, an open pull request, an unfinished step or work not pushed.
+To change the two limits, add the options to the arguments of the scheduled task (and of the orders): a deployment
+leaves an existing task as it is. The report of each pass lists what it closed and, for the rest, why it stayed.
+A closed session can be reopened from "Closed", and its points stay in "Points to handle".
+
 #### An automation that is a prompt
 
 An automation does not need a script. Declare it with `run` and the server plays a prompt file itself, with

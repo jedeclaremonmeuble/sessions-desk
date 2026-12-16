@@ -105,6 +105,25 @@ if ($skill -eq 'updated') { Write-Host 'Skill « sessions-desk » mise à jour (
 elseif ($skill -like 'failed*') { Write-Warning "Skill « sessions-desk » NON mise à jour ($skill). À relancer : npm run install-skill, dans server/."; Write-DeployLog 8765 "$short : skill sessions-desk NON mise à jour ($skill)" }
 if ($SkipServer) { return }
 
+# Ménage des sessions au repos (idle-cleanup.ts) : sa tâche planifiée n'existe que si le poste le déclare dans
+# modules.automations. Le script tourne depuis la copie du serveur (il en partage le code) ; dossier de travail en
+# dehors d'elle, pour ne jamais gêner son remplacement. Une tâche déjà là est laissée telle quelle (période, options).
+$cleanupTask = 'Claude - ménage des sessions au repos'
+& $nodeExe (Join-Path $src 'idle-cleanup.ts') declared
+$cleanupOn = $LASTEXITCODE -eq 0
+$cleanupIs = [bool](Get-ScheduledTask -TaskName $cleanupTask -ErrorAction SilentlyContinue)
+if ($cleanupOn -and -not $cleanupIs) {
+    $sdDir = Join-Path $env:LOCALAPPDATA 'sessions-desk'
+    $act = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless `"$nodeExe`" `"$(Join-Path $sdDir 'node-8765\server\src\idle-cleanup.ts')`" run" -WorkingDirectory $sdDir
+    $trg = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(10) -RepetitionInterval (New-TimeSpan -Minutes 60)
+    $set = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    $null = Register-ScheduledTask -TaskName $cleanupTask -Action $act -Trigger $trg -Settings $set -Description 'Ferme les sessions Claude Code au repos depuis plus d''un jour (sessions-desk, idle-cleanup.ts)'
+    Write-Host "Tâche « $cleanupTask » créée (toutes les 60 min)." -ForegroundColor Green
+} elseif ($cleanupIs -and -not $cleanupOn) {
+    Unregister-ScheduledTask -TaskName $cleanupTask -Confirm:$false
+    Write-Host "Tâche « $cleanupTask » retirée : le ménage n'est plus déclaré." -ForegroundColor Yellow
+}
+
 # Page seule changée depuis le commit en service : on la remplace dans la copie, sans arrêter le serveur. Lu APRÈS
 # la prise du verrou : un déploiement qui a attendu repart de ce que le précédent a mis en service.
 $runDir = Join-Path $env:LOCALAPPDATA 'sessions-desk\node-8765'
