@@ -2573,9 +2573,17 @@ function owedOffSet(map, key, reply, at, on) {
 }
 const OWED_OFF_KEY = 'cc.owedOff';
 function owedOffRaw() { try { return localStorage.getItem(OWED_OFF_KEY); } catch { return null; } }
+// Session d'un autre poste : le choix est dit aussi à SON poste, qui compte ses réponses dues et ferme ses sessions
+// lui-même. Non transmis (poste éteint, version d'avant) : il reste sur cette page, et on le dit.
+async function owedOffTell(it, on) {
+  if (!it.machine) return;
+  let r = null; try { r = await postJson(sx(it, '/api/owed-off'), { id: it.sessionId, sig: owedSig(it.reply), on }); } catch {}
+  if (!r || !r.ok) say(T('choix gardé ici, mais pas transmis à ', 'choice kept here, but not passed on to ') + it.machine + (r && r.error ? T(' : ', ': ') + r.error : ''));
+}
 function owedOffToggle(it, on) {
   sharedSet(OWED_OFF_KEY, JSON.stringify(owedOffSet(owedOffRead(owedOffRaw()), it.key, it.reply, Date.now() - skew, on)));
   say(on ? T('réponse attendue écartée — elle reviendra si la session redemande quelque chose', 'reply awaited dismissed — it comes back if the session asks again') : T('réponse de nouveau attendue', 'reply awaited again'));
+  void owedOffTell(it, on);
   renderList(); renderDetail(true);
 }
 // Ce que retient un filtre d'état : l'état de la ligne, ou « owed » — les inactives dont la réponse est attendue. PURE (testée).

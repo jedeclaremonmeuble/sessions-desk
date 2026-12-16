@@ -17,6 +17,18 @@ export function owedSig(reply: string | null | undefined): string {
   return t.length + ':' + h.toString(36);
 }
 
+/** La table après un geste fait sur la page d'un AUTRE poste (`/api/owed-off`) : la session d'ici est écartée pour le message
+ *  `reply`, ou reprend sa pastille (`on` faux). Même forme et même plafond que `owedOffSet` de la page. */
+export function owedOffMark(memory: PageMemory, id: string, reply: string | null, at: number, on: boolean): string {
+  let j: unknown = null;
+  try { j = JSON.parse(memory[OWED_OFF_KEY]?.v || '{}'); } catch { /* illisible : repartie de zéro, comme la page */ }
+  const ok = (e: unknown): e is { s: string; at: number } => !!e && typeof (e as { s?: unknown }).s === 'string' && Number.isFinite((e as { at?: unknown }).at);
+  const m = new Map<string, { s: string; at: number }>();
+  if (j && typeof j === 'object' && !Array.isArray(j)) for (const [k, e] of Object.entries(j)) if (ok(e)) m.set(k, { s: e.s, at: e.at });
+  if (on) m.set(id, { s: owedSig(reply), at }); else m.delete(id);
+  return JSON.stringify(Object.fromEntries([...m].sort((a, b) => b[1].at - a[1].at).slice(0, 150)));
+}
+
 /** Sessions dont la réponse attendue par LEUR DERNIER MESSAGE ACTUEL est écartée → date du geste. Une session dont le
  *  message a changé depuis n'y est pas : sa réponse est de nouveau attendue. */
 export function owedDismissed(memory: PageMemory, sessions: readonly { sessionId: string; reply: string | null }[]): Map<string, number> {

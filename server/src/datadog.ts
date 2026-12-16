@@ -121,7 +121,7 @@ export function points(s: Sample): Point[] {
       const id = String(r.sessionId), later = (s.snoozed?.[id]?.until ?? 0) > now, mine = waits?.[id], k = countedState(r, later, mine);
       const open = (Array.isArray(mine) ? mine : []).map(obj).filter((w) => w?.status === 'open');
       // Réponse que tu dois encore : déjà vue, sans suite, et pas écartée (« rien à répondre ») — la pastille de la page.
-      // Ni un brouillon à envoyer (`pendingSend`). Écartée depuis la page d'un AUTRE poste : on ne le sait pas ici, elle compte.
+      // Ni un brouillon à envoyer (`pendingSend`).
       if (k === 'idle' && !later && !open.some((w) => w!.pendingSend) && !r.apiError && asking(r) && !off.has(id)) owed++;
       const tokens = num(r.tokens) ?? 0;
       if (s.context && tokens >= s.context.alert) alert++; else if (s.context && tokens >= s.context.warn) warn++;

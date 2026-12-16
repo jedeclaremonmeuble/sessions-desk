@@ -2279,7 +2279,7 @@ on each machine you want to follow. Without `apiKeyFile` a machine sends nothing
 |---|---|---|
 | `up` | 1 while the server runs | `version`, `claude_code` |
 | `sessions` | open sessions, one series per state, zeros included | `state`: `waiting` (blocked on a question), `ask` (waiting for your decision), `done` (to review), `teams` (waiting for someone's reply), `busy`, `shell`, `idle` |
-| `sessions.owed` | idle sessions you have already read whose last message still asks you something; one dismissed ("nothing to answer") from another machine's page still counts | |
+| `sessions.owed` | idle sessions you have already read whose last message still asks you something | |
 | `sessions.heavy_context` | sessions past the `ui.context` thresholds | `level`: `warn`, `alert` (each session counted once) |
 | `teams.oldest_wait_days` | age of the oldest question an open session still waits on (module `teams`), 0 when none | |
 | `claude.memory_gb`, `claude.processes` | memory held by the Claude Code processes, and how many there are (Windows) | |
