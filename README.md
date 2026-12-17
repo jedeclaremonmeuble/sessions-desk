@@ -872,8 +872,10 @@ request, then the one that awaits more answers, then the most recently active. T
    draft in its prompt; if it cannot be delivered, the merge fails and nothing has moved;
 3. moves the threads, awaited answers, business questions, points and child sessions of the absorbed session to the
    kept one, on top of its own. What a session holds only once (pull request, worktree, folder, declared
-   test environment, parent session) stays the kept session's; the absorbed one's fills a gap. A delegation mandate
-   is not passed on;
+   test environment, parent session) stays the kept session's; the absorbed one's fills a gap. A dedicated thread with
+   the same people, or a question with the same id, sits next to the kept session's own; a point worded the same is
+   kept once. A mandate given to the absorbed session (merge, delegation) is not passed on, and the box says so before
+   you merge; a mandate on a ticket belongs to the ticket, so it also holds in the kept session;
 4. closes the absorbed session with `/exit`, never forced. Its conversation stays reopenable from "Closed".
 
 A merge is never started automatically.

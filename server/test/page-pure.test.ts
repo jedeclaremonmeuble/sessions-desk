@@ -1735,6 +1735,16 @@ describe('handoffHeir', () => {
     expect(v.out.to).toBe('b'); expect(v.parts.map((p) => p.to)).toEqual(['s', 't']);
     expect((ctx.handoffOf!('s', h) as { in: { subject: string } }).in.subject).toBe('les exports');
   });
+  test('fusion : ce que deviennent les mandats de l’absorbée', () => {
+    const f = load(grab('mergeMandates'), ['mergeMandates']).mergeMandates as (g: object, k: object, hds: string[]) => string[];
+    const k = { name: 'Y' };
+    expect(f({ name: 'X' }, k, [])).toEqual([]);
+    const l = f({ name: 'X', own: true, deleg: true }, { ...k, deleg: true }, ['HD-111111']);
+    expect(l).toHaveLength(3);
+    expect(l[0]).toMatch(/mandat de merge : il ne passe pas à « Y »\. Si tu le veux/);
+    expect(l[1]).toMatch(/délégation : il ne passe pas à « Y »\.$/);   // elle a déjà le sien
+    expect(l[2]).toBe('⚖ Le mandat sur HD-111111 tient au ticket : il vaudra aussi dans « Y ».');
+  });
   test('boucle dans l’état : s’arrête', () => {
     expect(ctx.handoffHeir!('a', { jobs: [{ from: 'a', to: 'b', at: 1, stage: 'done' }, { from: 'b', to: 'a', at: 2, stage: 'done' }] })).toBe('b');
   });

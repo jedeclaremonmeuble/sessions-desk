@@ -440,7 +440,7 @@ export class Server {
    *  Un nouveau rangement par session a sa ligne ici.
    *  `merge` (fusion) : `to` est une session qui travaillait déjà. Ce qu'elle ne peut tenir qu'une fois (pull request et
    *  worktree, dossier, environnement, session mère) reste le sien ; les listes (points, fils, attentes, validations)
-   *  s'ajoutent aux siennes ; le mandat de délégation, donné à l'absorbée, tombe avec elle. */
+   *  s'ajoutent aux siennes ; les mandats de merge et de délégation, donnés à l'absorbée, ne passent pas (la page le dit avant). */
   #handoffFollow(from: string, to: string, merge = false): void {
     const step = (what: string, f: () => void): void => { try { f(); } catch (e) { this.logError(`passation, ${what} : ${(e as Error).message}`); } };
     step('favori', () => { this.d.reloadFavs(); if (this.d.favs.has(from)) this.d.setFav(to, true); });

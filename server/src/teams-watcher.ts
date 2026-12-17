@@ -170,7 +170,18 @@ const T = (fr: string, en: string): string => {
 
 export type WaitStatus = 'open' | 'replied' | 'injected' | 'taken-over' | 'superseded' | 'dismissed' | 'expired' | 'noreply';
 export interface Reply { id: string; at: number; from: string; text: string; files: string[]; /** Images collées dans le message (absent : aucune). */ images?: number; /** Supprimée par son auteur après sa remise, et la session le sait. */ gone?: boolean }
+/** Une étape du parcours d'un élément qui a changé de session (moveSession) : celle qu'il a quittée, et quand. */
+export interface MovedFrom { from: string; at: number }
+/** La session où vivait un élément à l'instant `t` ('' : celle où il est aujourd'hui). `moved` : dans l'ordre du temps. */
+const homeAt = (x: { moved?: MovedFrom[] }, t: number): string => (x.moved ?? []).find((m) => m.at > t)?.from ?? '';
+/** Deux éléments d'une même session y étaient-ils déjà ensemble quand le plus récent est apparu ? Faux pour ce que deux
+ *  sessions ont fait chacune de leur côté avant d'être fusionnées : leurs « Q1 » sont deux questions. Pur. */
+export const together = (a: { at: number; moved?: MovedFrom[] }, b: { at: number; moved?: MovedFrom[] }): boolean => {
+  const t = Math.max(a.at, b.at); return homeAt(a, t) === homeAt(b, t);
+};
 export interface Wait {
+  /** Sessions que l'attente a quittées (moveSession). */
+  moved?: MovedFrom[];
   v: 1; sessionId: string; chatId: string; messageId: string; sentAt: number; excerpt: string; cwd: string | null;
   /** Le message en entier, retours à la ligne gardés, quand l'extrait le coupe (`fullText`) : la page le déplie. */
   full?: string;
@@ -2736,6 +2747,8 @@ export interface ValEvent {
   tool?: { dueAt: number; login?: string | null; options?: string[] };
   /** answer, canal tool : l'option choisie, et l'heure de la réponse dans l'outil — l'accusé que la poussée lui rend. */
   option?: string | null; ack?: number;
+  /** Sessions que l'événement a quittées (moveSession) : ce qui distingue les « Q1 » de deux sessions fusionnées. */
+  moved?: MovedFrom[];
 }
 /** attendue : posée, rien de tranché · non-qualifiee : une réponse a été transmise il y a plus de 2 h et la session n'a rien
  *  enregistré · sans-reponse : l'attente du fil a expiré · tranchee : décision enregistrée · a-preciser : le collègue a
@@ -2870,8 +2883,8 @@ export function buildValEvent(kind: string, f: Record<string, string>, sessionId
 
 /** Attente où une question déclarée a été posée : même session (et même fil si précisé), envoyée au plus près de la
  *  déclaration, à EXPECT_LINK_MS au plus ; puis la plus récente du même fil (une relance remplace l'attente). Pur. */
-export function linkedWait(e: Pick<ValEvent, 'sessionId' | 'at' | 'chat'>, waits: Wait[]): Wait | null {
-  const mine = waits.filter((w) => w.sessionId === e.sessionId && w.status !== 'noreply' && (!e.chat || w.chatId === e.chat));
+export function linkedWait(e: Pick<ValEvent, 'sessionId' | 'at' | 'chat' | 'moved'>, waits: Wait[]): Wait | null {
+  const mine = waits.filter((w) => w.sessionId === e.sessionId && w.status !== 'noreply' && (!e.chat || w.chatId === e.chat) && together(e, { at: w.sentAt, ...(w.moved ? { moved: w.moved } : {}) }));
   let best: Wait | null = null;
   for (const w of mine) if (Math.abs(w.sentAt - e.at) <= EXPECT_LINK_MS && (!best || Math.abs(w.sentAt - e.at) < Math.abs(best.sentAt - e.at))) best = w;
   if (!best) return null;
@@ -2896,7 +2909,7 @@ export function sameQuestion(a: string, b: string): boolean {
 /** Une question en cours de lecture : sa ligne, les événements qu'elle a absorbés, ses destinataires, la décision en
  *  cours de chaque personne (la plus récente en dernier). `soft` : son fil n'est que deviné (le message envoyé au plus
  *  près de sa déclaration, linkedWait) — ni dit par la session (`--chat`, `--ticket`), ni prouvé par une réponse. */
-interface Quest { item: ValItem; evts: Set<string>; tos: string[]; by: Map<string, ValAnswer>; touched: number; soft: boolean; /** « à préciser », redéclarée à cette date */ again?: number;
+interface Quest { item: ValItem; /** sa première ligne : quand, et depuis quelle session */ src: Pick<ValEvent, 'at' | 'moved'>; evts: Set<string>; tos: string[]; by: Map<string, ValAnswer>; touched: number; soft: boolean; /** « à préciser », redéclarée à cette date */ again?: number;
   /** posée dans l'outil : identifiants des destinataires, même rang que `tos` ('' : inconnu) ; dernière réponse de l'outil accusée. */ logins: string[]; ack?: number }
 const ACCEPTS: ReadonlySet<ValDecision> = new Set<ValDecision>(['valide', 'valide-reserve']);
 /** État d'une question d'après les décisions en cours : un accord et un refus ensemble sont des avis divergents. Pur. */
@@ -2912,29 +2925,32 @@ function answersState(live: ValAnswer[]): ValState {
  *  même texte ; sinon la plus récente de ce fil ; sinon celle qui s'adresse à cette personne ou qu'elle a déjà
  *  tranchée. À égalité, celle de cette personne, puis la plus récente. À défaut aucune : c'est une autre question,
  *  même si elle porte le même identifiant. Une question sans décision au fil seulement deviné est retrouvée par son
- *  texte depuis un autre fil : la session la redéclare (retirée ou non) en disant le bon, ou la réponse le prouve. Pur. */
-function foldQuestions(events: ValEvent[], waits: Wait[] = [], now = Date.now()): { all: Quest[]; find: (q: string, chat: string | null, who: string | null | undefined, text: string) => Quest | null } {
+ *  texte depuis un autre fil : la session la redéclare (retirée ou non) en disant le bon, ou la réponse le prouve.
+ *  Sessions fusionnées : hors même texte, un événement (`by`) ne rejoint pas une question posée dans l'autre session
+ *  avant la fusion (`together`). Pur. */
+function foldQuestions(events: ValEvent[], waits: Wait[] = [], now = Date.now()): { all: Quest[]; find: (q: string, chat: string | null, who: string | null | undefined, text: string, by?: Pick<ValEvent, 'at' | 'moved'>) => Quest | null } {
   const all: Quest[] = [];
   const near = (x: Quest, who: string | null | undefined) => x.tos.some((t) => samePerson(t, who)) || [...x.by.values()].some((a) => samePerson(a.validator, who));
-  const find = (q: string, chat: string | null, who: string | null | undefined, text: string): Quest | null => {
+  const find = (q: string, chat: string | null, who: string | null | undefined, text: string, by?: Pick<ValEvent, 'at' | 'moved'>): Quest | null => {
     const here = (x: Quest) => !chat || !x.item.chatId || x.item.chatId === chat;
     const pool = all.filter((x) => x.item.q === q && (here(x) || (x.soft && !x.by.size)));
     const best = (l: Quest[]) => l.filter((x) => near(x, who)).pop() ?? l.pop();
+    const mates = by ? pool.filter((x) => together(x.src, by)) : pool;
     return best(pool.filter((x) => sameQuestion(x.item.question, text)))
-      ?? (chat ? best(pool.filter((x) => x.item.chatId === chat)) : undefined)
-      ?? pool.filter((x) => here(x) && near(x, who)).pop() ?? null;
+      ?? (chat ? best(mates.filter((x) => x.item.chatId === chat)) : undefined)
+      ?? mates.filter((x) => here(x) && near(x, who)).pop() ?? null;
   };
   const add = (e: ValEvent, chat: string | null, soft = false): Quest => {
     const n = all.filter((x) => x.item.q === e.q).length;
     const x: Quest = {
       item: { key: n ? `${e.q}~${n + 1}` : e.q, q: e.q, question: e.question ?? '', decision: null, reserve: null, validator: null, channel: null, at: e.at, quote: '', withdrawn: false, changes: 0, state: 'attendue', to: null, expectedAt: null, chatId: chat, evt: null, hd: null },
-      evts: new Set(), tos: [], by: new Map(), touched: e.at, soft, logins: [],
+      src: e, evts: new Set(), tos: [], by: new Map(), touched: e.at, soft, logins: [],
     };
     all.push(x);
     return x;
   };
   /** La question de cet identifiant touchée en dernier : ce que visait un retrait ou un ticket écrit sans référence. */
-  const latest = (q: string): Quest | undefined => all.filter((x) => x.item.q === q).reduce<Quest | undefined>((m, x) => (!m || x.touched >= m.touched ? x : m), undefined);
+  const latest = (q: string, by: ValEvent): Quest | undefined => all.filter((x) => x.item.q === q && together(x.src, by)).reduce<Quest | undefined>((m, x) => (!m || x.touched >= m.touched ? x : m), undefined);
   const withdraw = (x: Quest, at: number) => { x.item.withdrawn = true; x.item.at = at; x.item.changes++; x.touched = at; };
   /** La dernière déclaration dit où la question est posée : dans l'outil (`tool`), ou dans un message comme avant. */
   const toolOf = (x: Quest, e: ValEvent) => {
@@ -2945,7 +2961,7 @@ function foldQuestions(events: ValEvent[], waits: Wait[] = [], now = Date.now())
   };
   for (const e of [...events].sort((a, b) => a.at - b.at)) {
     if (e.kind === 'withdraw') {
-      if (!e.refs?.length) { const x = latest(e.q); if (x) withdraw(x, e.at); continue; }
+      if (!e.refs?.length) { const x = latest(e.q, e); if (x) withdraw(x, e.at); continue; }
       const x = all.find((y) => e.refs!.some((r) => y.evts.has(r)));
       if (!x) continue;
       const hit = [...x.by.entries()].filter(([, a]) => e.refs!.includes(a.evt));
@@ -2957,7 +2973,7 @@ function foldQuestions(events: ValEvent[], waits: Wait[] = [], now = Date.now())
       // Ticket nommé après coup : il vaut pour les décisions qu'il désigne (`refs`) ; sans référence (journal d'avant),
       // pour la décision en cours de la question (la recopie lit la même règle, ticketOverrides).
       const hd = (e.scope?.hd ?? '').trim() || null, noTicket = !hd && e.scope?.none === true;
-      const old = e.refs?.length ? undefined : latest(e.q);
+      const old = e.refs?.length ? undefined : latest(e.q, e);
       const hit = e.refs?.length ? all.filter((x) => !x.item.withdrawn).flatMap((x) => [...x.by.values()]).filter((a) => e.refs!.includes(a.evt))
         : old && !old.item.withdrawn ? [...old.by.values()].slice(-1) : [];
       for (const a of hit) { a.hd = hd; a.noTicket = noTicket; }
@@ -2966,7 +2982,7 @@ function foldQuestions(events: ValEvent[], waits: Wait[] = [], now = Date.now())
     if (e.kind === 'expect') {
       const said = (e.chat ?? '').trim() || null, chat = linkedWait(e, waits)?.chatId || said;
       const hd = (e.scope?.hd ?? '').trim() || null;
-      let x = find(e.q, chat, e.to, e.question ?? '');
+      let x = find(e.q, chat, e.to, e.question ?? '', e);
       // « À préciser », puis redéclarée : la même question, reformulée — elle reste à préciser jusqu'à sa réponse.
       const unclear = !!x && x.by.size > 0 && !x.item.withdrawn && answersState([...x.by.values()]) === 'a-preciser';
       if (x && x.by.size && (unclear || sameQuestion(x.item.question, e.question ?? ''))) {   // déjà tranchée : la déclaration tardive ne la rouvre pas
@@ -2991,7 +3007,7 @@ function foldQuestions(events: ValEvent[], waits: Wait[] = [], now = Date.now())
     }
     const chat = e.evidence?.chatId || null;
     // Réponse donnée dans l'outil : elle désigne sa question par sa clé (`refs`), sans rien deviner.
-    const x = (e.refs?.length ? all.find((y) => e.refs!.some((r) => y.evts.has(r))) : undefined) ?? find(e.q, chat, e.validator, e.question ?? '') ?? add(e, chat);
+    const x = (e.refs?.length ? all.find((y) => e.refs!.some((r) => y.evts.has(r))) : undefined) ?? find(e.q, chat, e.validator, e.question ?? '', e) ?? add(e, chat);
     if (e.channel === 'tool' && typeof e.ack === 'number') x.ack = e.ack;
     if (x.item.withdrawn) { x.by.clear(); x.item.changes++; x.item.withdrawn = false; }
     const prev = [...x.by.entries()].find(([, a]) => samePerson(a.validator, e.validator));
@@ -3027,7 +3043,7 @@ function foldQuestions(events: ValEvent[], waits: Wait[] = [], now = Date.now())
     }
     if (it.state !== 'attendue') continue;
     // Déclarée sans décision : l'attente de son fil dit si la réponse est venue, a été oubliée, ou n'est jamais venue.
-    const w = linkedWait({ sessionId: events[0]!.sessionId, at: it.expectedAt ?? it.at, chat: it.chatId }, waits);
+    const w = linkedWait({ sessionId: events[0]!.sessionId, at: it.expectedAt ?? it.at, chat: it.chatId, ...(x.src.moved ? { moved: x.src.moved } : {}) }, waits);
     if (w?.status === 'expired' || (w?.status === 'open' && w.stalledAt)) it.state = 'sans-reponse';
     else if (w?.status === 'injected' && w.injectedAt && now - w.injectedAt >= UNQUALIFIED_MS) {
       it.state = 'non-qualifiee';
@@ -3454,7 +3470,7 @@ const moved = (r: MoveResult) => r.links + r.waits + r.inbound + r.validations;
 /** Questions métier des fils `only` : leurs événements, leurs preuves et leurs vues passent de `from` à `to`. Une
  *  question suit quand tout ce qui l'ancre à un fil est dans `only` ; ancrée à deux fils dont un seul part, seuls les
  *  événements de ce fil partent. Un retrait ou un ticket nommé suit l'événement qu'il vise. Rend le nombre déplacé. */
-function moveValidationsOf(vdir: string, from: string, to: string, only: ReadonlySet<string>): number {
+function moveValidationsOf(vdir: string, from: string, to: string, only: ReadonlySet<string>, at: number): number {
   const evOld = join(vdir, `${from}.jsonl`), evNew = join(vdir, `${to}.jsonl`);
   const all = readJsonl<ValEvent>(evOld).filter((e) => e && e.v === 1);
   const anchor = (e: ValEvent): string | null => e.chat || e.evidence?.chatId || null;
@@ -3466,7 +3482,7 @@ function moveValidationsOf(vdir: string, from: string, to: string, only: Readonl
   let n = 0;
   if (take.size) {
     const cur = readJsonl<ValEvent>(evNew), known = new Set(cur.map((e) => e.evt));
-    const add = all.filter((e) => take.has(e.evt) && !known.has(e.evt)).map((e) => ({ ...e, sessionId: to }));
+    const add = all.filter((e) => take.has(e.evt) && !known.has(e.evt)).map((e) => ({ ...e, sessionId: to, moved: [...(e.moved ?? []), { from, at }] }));
     if (add.length) writeAtomic(evNew, jsonLines([...add, ...cur]));
     const rest = all.filter((e) => !take.has(e.evt));
     if (rest.length) writeAtomic(evOld, jsonLines(rest)); else rmSync(evOld, { force: true });
@@ -3485,7 +3501,7 @@ function moveValidationsOf(vdir: string, from: string, to: string, only: Readonl
   for (const e of loadSeen(vdir, from)) if (only.has(e.chatId)) saveSeen(vdir, to, e.channel, e.chatId, [{ name: e.name, at: e.at }]);
   return n;
 }
-function moveOnce(dir: string, from: string, to: string, chats?: readonly string[]): MoveResult {
+function moveOnce(dir: string, from: string, to: string, at: number, chats?: readonly string[]): MoveResult {
   const res: MoveResult = { links: 0, waits: 0, inbound: 0, validations: 0 };
   const only = chats ? new Set(chats) : null, hit = (c: string | null | undefined): boolean => !only || (!!c && only.has(c));
   const ls = readJson<LinkState>(linksFile(dir));
@@ -3503,15 +3519,21 @@ function moveOnce(dir: string, from: string, to: string, chats?: readonly string
     const w = readJson<Wait>(join(dir, n));
     if (!w || w.v !== 1 || w.sessionId !== from || !hit(w.chatId)) continue;
     const { reopenedAt: _r, reopens: _n, ...rest } = w;
-    saveWait(dir, { ...rest, sessionId: to, lastError: null });
+    saveWait(dir, { ...rest, sessionId: to, lastError: null, moved: [...(w.moved ?? []), { from, at }] });
     if (n !== basename(waitFile(dir, { sessionId: to, messageId: w.messageId }))) rmSync(join(dir, n), { force: true });
     res.waits++;
   }
   // Fils dédiés : la session neuve retrouve ceux de l'ancienne (sinon sa question suivante en ouvrirait un second).
   const rs = readJson<RoomState>(roomsFile(dir));
   if (rs?.rooms && Object.values(rs.rooms).some((r) => r.sessionId === from && hit(r.chatId))) {
-    const next: RoomState = { v: 1, rooms: {} };
-    for (const r of Object.values(rs.rooms)) { const m = r.sessionId === from && hit(r.chatId) ? { ...r, sessionId: to } : r; next.rooms[roomKey(m)] ??= m; }
+    // La session qui reçoit garde les siens sous leur clé. Elle avait déjà un fil avec les mêmes personnes : celui qui
+    // arrive se range à côté (`#` et l'id du chat), il reste à elle.
+    const next: RoomState = { v: 1, rooms: {} }, goes = (r: Room): boolean => r.sessionId === from && hit(r.chatId);
+    for (const [k, r] of Object.entries(rs.rooms)) if (!goes(r)) next.rooms[k] = r;
+    for (const r of Object.values(rs.rooms)) if (goes(r)) {
+      const m = { ...r, sessionId: to }, k = roomKey(m), held = next.rooms[k];
+      if (held?.chatId !== m.chatId) next.rooms[held ? `${k}#${m.chatId}` : k] = m;
+    }
     writeAtomic(roomsFile(dir), JSON.stringify(next));
   }
   const inFile = join(dir, '_inbound.json');
@@ -3523,12 +3545,12 @@ function moveOnce(dir: string, from: string, to: string, chats?: readonly string
   // Validations : les événements changent de session (une question attendue par l'ancienne se tranche dans la neuve) ;
   // chaque événement, chaque preuve une seule fois, pour qu'un rejeu ne double rien.
   const vdir = validationsDir(dir);
-  if (only) { res.validations += moveValidationsOf(vdir, from, to, only); return res; }
+  if (only) { res.validations += moveValidationsOf(vdir, from, to, only, at); return res; }
   const lines = jsonLines;
   const evOld = join(vdir, `${from}.jsonl`), evNew = join(vdir, `${to}.jsonl`);
   if (existsSync(evOld)) {
     const cur = readJsonl<ValEvent>(evNew), known = new Set(cur.map((e) => e.evt));
-    const add = readJsonl<ValEvent>(evOld).filter((e) => e && e.v === 1 && !known.has(e.evt)).map((e) => ({ ...e, sessionId: to }));
+    const add = readJsonl<ValEvent>(evOld).filter((e) => e && e.v === 1 && !known.has(e.evt)).map((e) => ({ ...e, sessionId: to, moved: [...(e.moved ?? []), { from, at }] }));
     if (add.length) writeAtomic(evNew, lines([...add, ...cur]));
     rmSync(evOld, { force: true }); res.validations += add.length;
   }
@@ -3567,7 +3589,7 @@ export function moveSession(dir: string, from: string, to: string, now: number, 
   const st = readJson<MoveState>(movesFile(dir));
   const moves = (st?.v === 1 && Array.isArray(st.moves) ? st.moves : []).filter((m) => now - m.at < MOVE_REPLAY_MS);
   writeAtomic(movesFile(dir), JSON.stringify({ v: 1, moves: [...moves, { from, to, at: now, ...(part ? { chats: part } : {}) }] } satisfies MoveState));
-  const res = moveOnce(dir, from, to, part);
+  const res = moveOnce(dir, from, to, now, part);
   if (moved(res)) writeSummary(dir, now);
   return res;
 }
@@ -3578,7 +3600,7 @@ export function replayMoves(dir: string, now: number): number {
   if (!st) return 0;
   const moves = (st.v === 1 && Array.isArray(st.moves) ? st.moves : []).filter((m) => m && safeSid(m.from) && safeSid(m.to) && m.from !== m.to && now - m.at < MOVE_REPLAY_MS && (m.chats === undefined || chatList(m.chats) !== null));
   let n = 0;
-  for (const m of [...moves].sort((a, b) => a.at - b.at)) n += moved(moveOnce(dir, m.from, m.to, m.chats));
+  for (const m of [...moves].sort((a, b) => a.at - b.at)) n += moved(moveOnce(dir, m.from, m.to, m.at, m.chats));
   if (!moves.length) rmSync(movesFile(dir), { force: true });
   else if (moves.length !== st.moves?.length) writeAtomic(movesFile(dir), JSON.stringify({ v: 1, moves } satisfies MoveState));
   if (n) writeSummary(dir, now);
@@ -4139,7 +4161,7 @@ export function questionStates(events: ValEvent[], waits: Wait[] = [], now = Dat
     const i = x.item, key = [...x.evts][0], live = [...x.by.values()], by = seenOf(i, seen);
     if (!key) return [];
     // Sans réponse encore, le lien est celui du message où la question a été posée : c'est là qu'on y répond.
-    const w = i.messageId ? null : linkedWait({ sessionId, at: i.expectedAt ?? i.at, chat: i.chatId }, waits);
+    const w = i.messageId ? null : linkedWait({ sessionId, at: i.expectedAt ?? i.at, chat: i.chatId, ...(x.src.moved ? { moved: x.src.moved } : {}) }, waits);
     const asked = w && w.chatId.startsWith('19:') && w.messageId ? w : null;
     const answer = (a: ValAnswer): ValStateAnswer => ({ validator: a.validator, decision: a.decision, reserve: a.reserve, channel: a.channel, at: a.at, quote: a.quote });
     return [{
@@ -5079,14 +5101,17 @@ export function saveRoom(dir: string, a: RoomAsk, chatId: string, title: string,
   mkdirSync(dir, { recursive: true });
   const st = readJson<RoomState>(roomsFile(dir));
   const rooms = st?.v === 1 && st.rooms && typeof st.rooms === 'object' ? st.rooms : {};
+  // Un second fil avec les mêmes personnes, venu d'une session fusionnée (moveOnce), garde sa clé à lui : le renommer
+  // ne prend pas la place du premier.
+  const aside = `${roomKey(a)}#${chatId}`, key = !direct && Object.hasOwn(rooms, aside) ? aside : roomKey(a);
   // Même fil, même session (renommé, redemandé) : le 1:1 qu'il remplace reste connu.
-  from ??= rooms[roomKey(a)]?.chatId === chatId ? rooms[roomKey(a)]!.from : undefined;
+  from ??= rooms[key]?.chatId === chatId ? rooms[key]!.from : undefined;
   owner ??= Object.values(rooms).find((r) => r.chatId === chatId && !r.direct)?.owner;
   // Même fil, même session : ce que les passes en ont noté reste (session vue ouverte, fil masqué).
-  const prev = rooms[roomKey(a)]?.chatId === chatId && !direct ? rooms[roomKey(a)] : undefined;
+  const prev = rooms[key]?.chatId === chatId && !direct ? rooms[key] : undefined;
   // Un fil de groupe n'a qu'une session : repris par celle-ci, il quitte celle qui l'avait.
-  if (!direct) for (const [k, r] of Object.entries(rooms)) if (r.chatId === chatId && k !== roomKey(a)) delete rooms[k];
-  writeAtomic(roomsFile(dir), JSON.stringify({ v: 1, rooms: { ...rooms, [roomKey(a)]: { chatId, sessionId: a.sessionId, members: a.members, title, at: now, ...(direct ? { direct: true } : {}), ...(from && !direct ? { from } : {}), ...(owner && !direct ? { owner } : {}), ...(prev?.seen ? { seen: prev.seen } : {}), ...(prev?.hidden ? { hidden: prev.hidden } : {}), ...(prev?.people?.length ? { people: prev.people } : {}) } } } satisfies RoomState));
+  if (!direct) for (const [k, r] of Object.entries(rooms)) if (r.chatId === chatId && k !== key) delete rooms[k];
+  writeAtomic(roomsFile(dir), JSON.stringify({ v: 1, rooms: { ...rooms, [key]: { chatId, sessionId: a.sessionId, members: a.members, title, at: now, ...(direct ? { direct: true } : {}), ...(from && !direct ? { from } : {}), ...(owner && !direct ? { owner } : {}), ...(prev?.seen ? { seen: prev.seen } : {}), ...(prev?.hidden ? { hidden: prev.hidden } : {}), ...(prev?.people?.length ? { people: prev.people } : {}) } } } satisfies RoomState));
 }
 /** Les personnes à mentionner que ce poste a gardées pour un fil de groupe (vide : jamais lues). */
 export const keptPeople = (dir: string, chatId: string): RoomPerson[] => roomPeople(Object.values(readJson<RoomState>(roomsFile(dir))?.rooms ?? {}).find((r) => r.chatId === chatId && !r.direct && r.people?.length)?.people, null);

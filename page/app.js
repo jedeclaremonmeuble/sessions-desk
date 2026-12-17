@@ -10084,6 +10084,16 @@ function mergeKeep(a, b, wa, wb) {
   if ((wa || 0) !== (wb || 0)) return r((wa || 0) > (wb || 0), T('elle attend plus de réponses', 'it awaits more answers'));
   return r((a.lastActivity || 0) >= (b.lastActivity || 0), T('c’est la plus récemment active', 'it is the most recently active'));
 }
+// Ce que deviennent les mandats de l'absorbée, dit avant la fusion. `g`, `k` : l'absorbée et la gardée, { name, own (mandat
+// de merge), deleg (mandat de délégation) } ; `hds` : les tickets sous mandat de l'absorbée. Un mandat donné à une session
+// ne passe pas à une autre ; celui d'un ticket tient au ticket. PURE (testée : server/test/page-pure.test.ts).
+function mergeMandates(g, k, hds) {
+  const out = [], give = T(' Si tu le veux pour elle, donne-le-lui après la fusion.', ' If you want it there, give it after the merge.');
+  if (g.own) out.push(T('⚖ « ' + g.name + ' » a un mandat de merge : il ne passe pas à « ' + k.name + ' ».', '⚖ "' + g.name + '" has a merge mandate: it does not go to "' + k.name + '".') + (k.own ? '' : give));
+  if (g.deleg) out.push(T('⚖ « ' + g.name + ' » a un mandat de délégation : il ne passe pas à « ' + k.name + ' ».', '⚖ "' + g.name + '" has a delegation mandate: it does not go to "' + k.name + '".') + (k.deleg ? '' : give));
+  if (hds.length) out.push(T('⚖ Le mandat sur ' + hds.join(', ') + ' tient au ticket : il vaudra aussi dans « ' + k.name + ' ».', '⚖ The mandate on ' + hds.join(', ') + ' belongs to the ticket: it will also hold in "' + k.name + '".'));
+  return out;
+}
 // Les autres sessions ouvertes du même sujet que `it`, sur tous les postes, pour le bandeau de sa fiche. Écartées : sa
 // mère, ses filles et ses sœurs (ouvertes exprès sur ce sujet), les paires déjà dites « pas le même sujet » (`off`, clés
 // twinKey) et celles en train de fusionner (`jobs`). PURE (testée) : [{ it, same }], le plus sûr d'abord.
@@ -10139,6 +10149,13 @@ async function merge(it, withId) {
     for (const c of list) { const o = el('option', null, label(c.it) + (c.same ? ' — ' + sameWhy(c.same) : '')); o.value = c.it.sessionId; (c.same ? near : rest).append(o); }
     for (const g of [near, rest]) if (g.childNodes.length) sel.append(g);
     if (withId && list.some(c => c.it.sessionId === withId)) sel.value = withId;
+    const law = el('div', 'mergelaw'), who = x => ({ name: label(x), own: !!ownMandateOf(x), deleg: !!((hostOf(x, data).delegations || {})[String(x.sessionId).toLowerCase()]) });
+    // Mandats de celle qui disparaît : le rappel suit le choix.
+    const drawLaw = () => {
+      law.replaceChildren(); if (!keep) return;
+      const g = keep.gone, v = validationsOf(g), items = v && v.items, id = sessionTicket(g, tk(), items);
+      for (const t of mergeMandates(who(g), who(keep.keep), mandateTickets(items, id ? refOf(id) : null, mandatesOf(g), g.sessionId).filter(x => x.mandate).map(x => x.hd))) law.append(el('div', 'askbody', t));
+    };
     const box = el('div', 'mergekeep'), yes = el('button', 'primary', T('Fusionner', 'Merge')), no = el('button', '', T('Annuler', 'Cancel'));
     let keep = null;
     const draw = () => {
@@ -10147,15 +10164,15 @@ async function merge(it, withId) {
       for (const k of ['a', 'b']) {
         const gone = pair[k === 'a' ? 'b' : 'a'], can = gone.status === 'idle', l = el('label', 'teamhist'), r = el('input');
         r.type = 'radio'; r.name = 'mergekeep'; r.disabled = !can; r.checked = can && best.keep === k; if (r.checked) keep = { keep: pair[k], gone };
-        r.onchange = () => { keep = { keep: pair[k], gone }; yes.disabled = false; };
+        r.onchange = () => { keep = { keep: pair[k], gone }; yes.disabled = false; drawLaw(); };
         l.append(r, ' ' + label(pair[k]) + (!can ? T(' — impossible : l’autre travaille et doit être au repos pour écrire sa note', ' — not possible: the other one is working and must be idle to write its note') : best.keep === k ? T(' — conseillée : ', ' — suggested: ') + best.why : ''));
         box.append(l);
       }
-      yes.disabled = !keep;
+      yes.disabled = !keep; drawLaw();
     };
     sel.onchange = draw; draw();
     no.onclick = () => end(null); yes.onclick = () => { if (keep) end(keep); };
-    const btns = el('div', 'askbtns'); btns.append(no, yes); d.append(sel, box, btns);
+    const btns = el('div', 'askbtns'); btns.append(no, yes); d.append(sel, box, law, btns);
   });
   if (!res) return;
   handoffAsked = { sid: res.gone.sessionId, at: Date.now() };

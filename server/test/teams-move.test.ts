@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
-  appendValEvent, defaultInbound, linkConversation, loadEvidence, loadValEvents, loadWaits, MOVE_REPLAY_MS, moveSession, replayMoves, sessionChats, runLinks, saveEvidence, saveWait,
+  appendValEvent, defaultInbound, foldValidations, knownRoom, linkedWait, saveRoom, together, linkConversation, loadEvidence, loadValEvents, loadWaits, MOVE_REPLAY_MS, moveSession, replayMoves, sessionChats, runLinks, saveEvidence, saveWait,
   setOwner, validationsDir, type ConvChat, type ConvMsg, type ConvState, type InboundState, type LinkDeps, type LinkState, type Summary, type ValEvent, type Wait,
 } from '../src/teams-watcher.ts';
 
@@ -158,6 +158,57 @@ describe('moveSession', () => {
     saveWait(dir, wait({ messageId: '1700000000005' }));   // revenue sous la première par une passe en cours
     expect(replayMoves(dir, NOW + 2 * MIN)).toBe(2);
     expect(loadWaits(dir).map((w) => w.sessionId)).toEqual([THIRD, THIRD]);
+  });
+
+  // ── Fusion : la session qui reçoit avait déjà les siens.
+  const asked = (sid: string, now = NOW) => foldValidations(loadValEvents(validationsDir(dir), sid), loadWaits(dir), now).items.map((i) => [i.q, i.question, i.state]);
+  test('fusion : deux « Q1 » de même fil ou sans fil restent deux questions, chacune avec sa décision', () => {
+    const vdir = validationsDir(dir), q = (o: Partial<ValEvent>) => appendValEvent(vdir, event(o));
+    q({ evt: 'a1', question: 'Thème sombre par défaut ?', chat: 'ticket:111111' });
+    q({ evt: 'b1', sessionId: NEW, question: 'Node 22 lundi ?', chat: 'ticket:111111', at: T0 + MIN });
+    q({ evt: 'a2', q: 'Q2', question: 'Un réglage par personne ?', at: T0 + 2 * MIN });
+    q({ evt: 'b2', sessionId: NEW, q: 'Q2', question: 'On retire l’image ?', at: T0 + 3 * MIN });
+    q({ evt: 'b3', sessionId: NEW, q: 'Q2', kind: 'answer', question: 'Image retirée', decision: 'valide', validator: 'Camille MARTIN', channel: 'relayed', at: T0 + 4 * MIN });
+    moveSession(dir, OLD, NEW, NOW);
+    expect(asked(NEW)).toEqual([['Q1', 'Thème sombre par défaut ?', 'attendue'], ['Q1', 'Node 22 lundi ?', 'attendue'], ['Q2', 'Un réglage par personne ?', 'attendue'], ['Q2', 'Image retirée', 'tranchee']]);
+    // Après la fusion, la gardée tranche la question de l'absorbée (même texte) : c'est bien celle-là.
+    q({ evt: 'b4', sessionId: NEW, kind: 'answer', question: 'Thème sombre par défaut ?', decision: 'valide', validator: 'Camille MARTIN', channel: 'relayed', at: NOW + MIN });
+    expect(asked(NEW, NOW + MIN).slice(0, 2)).toEqual([['Q1', 'Thème sombre par défaut ?', 'tranchee'], ['Q1', 'Node 22 lundi ?', 'attendue']]);
+    // Puis elle passe la main : rien ne se sépare ni ne se confond.
+    const before = asked(NEW, NOW + 2 * MIN);
+    moveSession(dir, NEW, THIRD, NOW + 2 * MIN);
+    expect(asked(THIRD, NOW + 3 * MIN)).toEqual(before);
+  });
+  test('fusion : la même question posée des deux côtés n’en fait qu’une ; une attente ne sert pas la question de l’autre session', () => {
+    const vdir = validationsDir(dir);
+    appendValEvent(vdir, event({ evt: 'a1' })); appendValEvent(vdir, event({ evt: 'b1', sessionId: NEW, at: T0 + MIN }));
+    saveWait(dir, wait());                                                       // l'attente est à l'absorbée
+    appendValEvent(vdir, event({ evt: 'b2', sessionId: NEW, q: 'Q2', question: 'Autre chose ?', at: T0 + 10_000 }));
+    moveSession(dir, OLD, NEW, NOW);
+    expect(asked(NEW).map((x) => x[0])).toEqual(['Q1', 'Q2']);
+    const ev = loadValEvents(vdir, NEW), of = (evt: string) => linkedWait(ev.find((e) => e.evt === evt)!, loadWaits(dir));
+    expect(of('a1')).toMatchObject({ chatId: 'c1' }); expect(of('b2')).toBeNull();
+  });
+  test('together : ensemble dès que le plus récent est apparu après le déplacement', () => {
+    const gone = { at: 10, moved: [{ from: OLD, at: 100 }] };
+    expect(together(gone, { at: 50 })).toBe(false); expect(together(gone, { at: 150 })).toBe(true);
+    expect(together(gone, { at: 20, moved: [{ from: OLD, at: 100 }] })).toBe(true);
+    // B (avec ce qu'elle a reçu de A) passe à C : ce que B a fait après la fusion reste avec ce qui venait de A.
+    const a = { at: 10, moved: [{ from: OLD, at: 100 }, { from: NEW, at: 200 }] };
+    expect(together(a, { at: 150, moved: [{ from: NEW, at: 200 }] })).toBe(true); expect(together(a, { at: 50, moved: [{ from: NEW, at: 200 }] })).toBe(false);
+  });
+  test('fusion : deux fils dédiés avec les mêmes personnes — la gardée garde le sien, celui de l’absorbée reste à elle', () => {
+    const CAM = 'c0000000-0000-4000-8000-000000000001', A = '19:aaa@thread.v2', B = '19:bbb@thread.v2';
+    const ask = (sessionId: string) => ({ sessionId, members: [CAM], title: 'x' });
+    const rooms = (sid: string) => Object.values((JSON.parse(readFileSync(join(dir, '_rooms.json'), 'utf8')) as { rooms: Record<string, { chatId: string; sessionId: string; title: string }> }).rooms).filter((r) => r.sessionId === sid).map((r) => [r.chatId, r.title]);
+    saveRoom(dir, ask(OLD), A, 'fil A', T0); saveRoom(dir, ask(NEW), B, 'fil B', T0);
+    moveSession(dir, OLD, NEW, NOW);
+    expect(rooms(NEW)).toEqual([[B, 'fil B'], [A, 'fil A']]); expect(rooms(OLD)).toEqual([]);
+    expect(knownRoom(dir, ask(NEW))).toMatchObject({ chatId: B });               // la prochaine question part dans le sien
+    saveRoom(dir, ask(NEW), A, 'fil A renommé', NOW + MIN);                       // renommer le second ne remplace pas le premier
+    expect(rooms(NEW)).toEqual([[B, 'fil B'], [A, 'fil A renommé']]);
+    moveSession(dir, NEW, THIRD, NOW + 2 * MIN);
+    expect(rooms(THIRD)).toEqual([[B, 'fil B'], [A, 'fil A renommé']]);
   });
 
   test('identifiant invalide : refusé ; veilleur jamais lancé sur ce poste : rien à faire, rien de créé', () => {
