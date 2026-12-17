@@ -1549,7 +1549,8 @@ A question is an id **in a thread**, and each person has their own decision on i
     its own answer buttons to that person.
   - `alertCommand` (optional) is then called once per ticket, `<ticket id> --keys <key>,<key>`, for the tool to
     notify the person with a single message; it prints `POSTED` or `ALREADY`. A refusal is tried again at each
-    pass, for a day.
+    pass, for a day. It is called again, once, each time the question is asked again (declared again with `--desk`,
+    reworded or clarified): the question is already in the tool, so only that alert waits for the delay above.
   - `command` is run once per pass while a question is open in the tool. It prints a JSON array of the answers not
     acknowledged yet: `{ ticket, key, sessionId, decision, reserve, option, validator, validatorLogin, answeredAt }`,
     `decision` being `valide`, `valide-reserve`, `refuse` or `a-preciser`. The watcher records each answer in the

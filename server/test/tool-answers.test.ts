@@ -1,7 +1,7 @@
 // Questions posées DANS l'outil de tickets (`validation expect --desk`) : la question n'y arrive qu'après le délai,
 // peut être retenue avant, et sa réponse (des boutons, là-bas) est lue, inscrite puis remise à la session.
 // Dossiers temporaires, commandes du poste simulées, aucun appel réseau.
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
@@ -113,6 +113,51 @@ describe('poser une question dans l’outil', () => {
     expect(t.docs).toHaveLength(1);
     expect(t.alerts).toHaveLength(1);
   });
+  test('reposée sans réponse : une seconde alerte, une seule, pas avant son heure', () => {
+    expectDesk(NOW, 'x1');
+    const t = tool();
+    runStateExports(dir, cfg, NOW + 10 * MIN, false, t.exec);
+    expectDesk(NOW + 60 * MIN, 'x2', ['--question', 'On sort le client des salves, dès ce soir ?']);
+    runStateExports(dir, cfg, NOW + 61 * MIN, false, t.exec);
+    expect(t.docs[1]).toMatchObject({ key: 'x1', state: 'attendue', askedAt: NOW + 60 * MIN });
+    expect(t.alerts).toHaveLength(1);
+    runStateExports(dir, cfg, NOW + 70 * MIN, false, t.exec);
+    runStateExports(dir, cfg, NOW + 72 * MIN, false, t.exec);
+    expect(t.docs).toHaveLength(2);
+    expect(t.alerts).toEqual([['111111', '--keys', 'x1'], ['111111', '--keys', 'x1']]);
+  });
+  test('reposée pendant une panne de la poussée, ou après un état d’avant ce champ : l’alerte n’est pas perdue', () => {
+    expectDesk(NOW, 'x1');
+    const t = tool(); let fail = false;
+    const exec: ExportExec = (a) => (a[1] === 'sync' && fail ? { code: 1, out: 'outil injoignable' } : t.exec(a));
+    runStateExports(dir, cfg, NOW + 10 * MIN, false, exec);
+    const file = join(validationsDir(dir), `${SID}.state.json`), st = JSON.parse(readFileSync(file, 'utf8')) as Record<string, Record<string, unknown>>;
+    delete st.x1!.asked; writeFileSync(file, JSON.stringify(st));
+    expectDesk(NOW + 60 * MIN, 'x2');
+    fail = true; runStateExports(dir, cfg, NOW + 70 * MIN, false, exec);
+    expect(t.alerts).toHaveLength(1);
+    fail = false; runStateExports(dir, cfg, NOW + 90 * MIN, false, exec);
+    expect(t.alerts).toHaveLength(2);
+  });
+  test('reposée le week-end : l’alerte attend le lundi, sans se périmer', () => {
+    expectDesk(NOW, 'x1');
+    const t = tool(), sat = Date.UTC(2026, 11, 12, 10, 0, 0), mon = Date.UTC(2026, 11, 14, 8, 0, 0);
+    runStateExports(dir, cfg, NOW + 10 * MIN, false, t.exec);
+    expectDesk(sat, 'x2');
+    runStateExports(dir, cfg, sat + MIN, false, t.exec);
+    expect(t.alerts).toHaveLength(1);
+    runStateExports(dir, cfg, mon, false, t.exec);
+    expect(t.alerts).toHaveLength(2);
+  });
+  test('une question longue part en entier ; au-delà de 2 000 caractères elle est coupée', () => {
+    const long = 'On sort le client des salves ? ' + 'a'.repeat(1500);
+    expectDesk(NOW, 'x1', ['--question', long]);
+    expectDesk(NOW, 'x2', ['--q', 'Q2', '--question', 'b'.repeat(2500)]);
+    const t = tool();
+    runStateExports(dir, cfg, NOW + 10 * MIN, false, t.exec);
+    expect(t.docs[0]!.question).toBe(long);
+    expect(t.docs[1]!.question).toHaveLength(2000);
+  });
   test('le week-end, rien n’est posé : la question attend le lundi', () => {
     const sat = Date.UTC(2026, 11, 12, 10, 0, 0);
     const [, out] = expectDesk(sat, 'x1');
@@ -215,6 +260,9 @@ describe('réponse donnée dans l’outil', () => {
     expect(items(NOW + 50 * MIN)[0]).toMatchObject({ state: 'a-preciser', ball: 'theirs' });
     runStateExports(dir, cfg, NOW + 51 * MIN, false, t.exec);
     expect(t.docs.at(-1)).toMatchObject({ key: 'x1', state: 'a-preciser', ball: 'theirs', answerable: true, answerAck: NOW + 30 * MIN });
+    // la question revient à la personne : elle en est prévenue de nouveau, une fois
+    runStateExports(dir, cfg, NOW + 70 * MIN, false, t.exec); runStateExports(dir, cfg, NOW + 72 * MIN, false, t.exec);
+    expect(t.alerts).toHaveLength(2);
     // sa seconde réponse, après la précision
     const t2 = tool([answer({ decision: 'valide', reserve: null, answeredAt: NOW + 70 * MIN })]);
     expect(await pass(t2, d, NOW + 71 * MIN, 'a2')).toMatchObject({ recorded: 1, delivered: 1 });
