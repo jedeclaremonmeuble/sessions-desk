@@ -1564,6 +1564,7 @@ textarea.dflash { animation:sd-dictflash 1s ease-out; } @keyframes sd-dictflash 
 .ctx .cbar i { display:block; height:100%; background:var(--busy); } .ctx.warn .cbar i { background:var(--ask); } .ctx.alert .cbar i { background:var(--waiting); }
 .handoff { display:flex; flex-direction:column; gap:4px; margin:8px 0 2px; }
 .handoff .hl { padding:6px 10px; border-radius:6px; border:1px solid var(--line); color:var(--mute); }
+.handoff .hl.twin { color:var(--ink); }
 .handoff .hl.run { border-color:var(--shell); color:var(--ink); } .handoff .hl.bad { border-color:var(--waiting); color:var(--waiting); }
 .hinline { display:inline-flex; align-items:center; gap:6px; }
 .hinline .hbtn { padding:1px 7px; font-size:12px; line-height:1.4; }

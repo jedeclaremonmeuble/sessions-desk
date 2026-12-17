@@ -180,6 +180,13 @@ export function topicTicket(prompts: readonly { text: string; foreign?: boolean 
   }
   return null;
 }
+/** Le ticket de DÉPART d'une session : la référence que cite son premier message, quand il n'en cite qu'une et qu'il n'a
+ *  pas été tapé par une autre session (`foreign`) ; null sinon. PURE. */
+export function openingTicket(prompts: readonly { text: string; foreign?: boolean }[], pattern: string): string | null {
+  const p = prompts[0]; if (!p || p.foreign) return null;
+  const ids = new Set([...p.text.matchAll(new RegExp('\\b(?:' + pattern + ')\\b', 'gi'))].map((m) => m[0].toUpperCase()));
+  return ids.size === 1 ? [...ids][0]! : null;
+}
 /** La référence d'un identifiant (« 123456 » → « ABC-123456 »). PURE. */
 export const ticketRef = (id: string, t: Pick<TicketsModule, 'ref'> | null): string => (t ? t.ref.split('{id}').join(id) : id);
 /** L'adresse d'un ticket ('' : pas d'adresse configurée). PURE. */
