@@ -858,9 +858,9 @@ put there reach it instead of the original session. The unticked ones stay. A qu
 stays with the original session, and so does Claude Code's task list — the fresh session builds its own from the
 note. One thread goes to one session: when two subjects share a thread, choose which session keeps it.
 
-**Merge two sessions** ("⇉ Merge with another session…", in the actions of a session) is for two open sessions of the
-same machine that turn out to work on the same subject. Two conversations cannot be joined; one session absorbs the
-other instead. You pick the other session (those on the same ticket or pull request, or with a similar title, come
+**Merge two sessions** ("⇉ Merge with another session…", in the actions of a session) is for two open sessions
+that turn out to work on the same subject, on one machine or on [two of yours](#several-machines). Two
+conversations cannot be joined; one session absorbs the other instead. You pick the other session (those on the same ticket or pull request, or with a similar title, come
 first) and which of the two to keep; the page suggests one: the one that is working, then the one with an open pull
 request, then the one that awaits more answers, then the most recently active. The server then:
 
@@ -880,11 +880,27 @@ request, then the one that awaits more answers, then the most recently active. T
 
 A merge is never started automatically.
 
+**On two machines, only the note travels.** The absorbed session writes it for a reader without access to its machine;
+its server sends it to the other one, with the repository, the branch and the commit, and the kept session receives it
+there and gives you the same report. Nothing a session holds changes machine:
+
+- its open points are copied at the end of the note;
+- if the absorbed session holds nothing any more, it closes once the note is delivered. If it still holds a thread, an
+  awaited answer, an open business question, a Notion page or a report expected from a child session, it stays open: it
+  is told to stop working on the subject and to pass on what arrives (`sd send`). The banner says what it holds;
+- a mandate on a ticket stays on the machine where you gave it, and the box says so.
+
+Before the note is written, the server checks that the kept session can receive it, and that the absorbed one has no
+work that exists only on its machine: a branch never pushed, commits not pushed or files not committed refuse the
+merge, and the box offers **Merge anyway**. The note is then sent again every 15 seconds until the other machine says
+it was delivered; a machine that went to sleep or restarts gets it once, not twice. After 30 minutes without an
+answer the merge fails and the absorbed session stays open. Both machines must run a version that knows this.
+
 **Same subject, two sessions.** The header of an open session names the other open sessions on the same ticket (module
 `tickets`) or the same pull request, on every machine, and, more cautiously ("maybe"), those with a
 similar title or that were only told about the ticket later on. A ticket is a session's subject when its title or its first
 message names it, or when it is the only ticket among its tags. From there:
-**Merge…** (same machine only) or **Not the same subject**, which stops pointing out that pair in this browser. A
+**Merge…** or **Not the same subject**, which stops pointing out that pair in this browser. A
 session and the ones it started are never reported, nor is a pull request that three sessions or more carry (it
 comes from the branch of their folder). The new-session form does the same before the launch: when the first message
 names a ticket an open session already works on, it says which one; opening that session from there takes your
@@ -1083,6 +1099,8 @@ page does, and a click opens the session there.
   several sessions) lists the sessions of the other machines with their 🖧 badge, and the
   [`sd` command](#sessions-that-talk-to-each-other) reaches them too. Attachments of such a message are copied to the
   machine that receives it.
+- **Merging two sessions** works across machines: only the handoff note is sent, from server to server
+  (see "Merge two sessions").
 - Nothing else is copied: transcripts, favourites and tags stay on the machine that runs the session.
 - No new secret and no new port: a peer answers only its owner, identified by `tailscale serve`, exactly as for a
   browser. What a machine refuses remotely it refuses through the relay too, and its configuration is never relayed.
@@ -3260,7 +3278,8 @@ Read this before you run it.
 - **With `peers` set, machines trust each other.** Whatever can call the local API of one machine can read and type
   into the sessions of your other machines through the relay, interrupt, close, restart or hand them over, change their
   model, and start a new session there in any folder that
-  machine offers, and copy to it a file already attached on this one. With the `teams` module, it can also act on the
+  machine offers, and copy to it a file already attached on this one. It can also have a note typed into one of its
+  sessions as a merge (`/api/merge-note`). With the `teams` module, it can also act on the
   waits of their sessions and, on a machine that allows replies from the page, post in Teams in your name. List only machines you would let do that.
 - **Screens and transcripts contain secrets.** Whatever a session printed is readable through the dashboard.
 - The server listens on loopback only, checks the `Origin` of every action, and serves remote requests only

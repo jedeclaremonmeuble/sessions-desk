@@ -332,7 +332,7 @@ export class Peers {
   }
 
   /** Relaie une requête vers un pair. L'appelant a déjà vérifié le nom, la route et le droit d'écrire. */
-  async forward(name: string, op: string, method: 'GET' | 'POST', query: string, body: string, lang: string | undefined, hand = false): Promise<Forwarded> {
+  async forward(name: string, op: string, method: 'GET' | 'POST', query: string, body: string, lang: string | undefined, hand = false, timeoutMs = method === 'POST' ? WRITE_TIMEOUT_MS : READ_TIMEOUT_MS): Promise<Forwarded> {
     const fail = (status: number, error: string): Forwarded => ({ status, type: 'application/json; charset=utf-8', body: Buffer.from(JSON.stringify({ error })) });
     const origin = peerOrigin(name, this.#self());
     if (!origin) return fail(502, T('poste injoignable : identité Tailscale inconnue', 'machine unreachable: Tailscale identity unknown'));
@@ -344,7 +344,7 @@ export class Peers {
     if (method === 'POST') { headers.origin = origin; headers['content-type'] = 'application/json'; }
     try {
       const r = await this.#fetch(`${origin}/api/${op}${query ? `?${query}` : ''}`, { method, headers, ...(method === 'POST' ? { body } : {}),
-        signal: AbortSignal.timeout(method === 'POST' ? WRITE_TIMEOUT_MS : READ_TIMEOUT_MS), redirect: 'error' });
+        signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
       const buf = Buffer.from(await r.arrayBuffer());
       if (buf.length > MAX_ANSWER) return fail(502, T('réponse du poste trop grosse', 'answer from the machine too large'));
       return { status: r.status, type: r.headers.get('content-type') ?? 'application/json; charset=utf-8', body: buf };

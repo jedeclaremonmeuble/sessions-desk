@@ -2,7 +2,8 @@
 
 - **Sans ticket.** Origine : la fusion de deux sessions (#912, #914) ne vaut que sur un même poste, alors que le bandeau
   « Même sujet que… » (#913) signale aussi une session d'un autre poste, sans rien proposer.
-- Date : 17/12/2026. **Rien n'est codé.**
+- Date : 17/12/2026. **Le lot 1 est codé** (même jour ; écarts avec ce cadrage en fin de § 4, lot 1). Le lot 2 n'est
+  pas décidé.
 - Voisins : `server/src/handoff.ts` (passation et fusion), `server/src/peers.ts` (autres postes du propriétaire),
   `server/src/team.ts` (transfert à un collègue), `server/src/teams-watcher.ts` (« plusieurs postes »), `page/app.js`
   (`mergeChoices`, `twinBlock`, `mergeMandates`), le README (« Several machines »).
@@ -111,6 +112,14 @@ lot est refusé à l'étape 2.
 - Sur deux vrais postes : une fusion de deux sessions ouvertes pour l'occasion, lancée par le propriétaire. Aucun test
   automatique ne traverse le vrai réseau.
 
+**Écarts à la réalisation.**
+- L'état git est relu sur le moment, dans le worktree où la session travaille : celui que la page affiche peut dater de
+  trois minutes, ou manquer. Une branche jamais poussée dont tous les commits sont déjà dans la branche de référence ne
+  fait plus refuser (le transfert à un collègue en profite aussi).
+- Le contenu du paquet et sa lecture sont dans un module à part, `merge-far.ts`.
+- Un mandat déjà posé sur le poste de la gardée pour le même ticket n'est pas rappelé.
+- Le délai d'abandon est de 30 min sans accusé de réception, puis de 25 min après lui.
+
 ### Lot 2 — les fils et les attentes suivent (non décidé)
 
 À ouvrir si l'usage montre que les absorbées restent souvent ouvertes à cause de leurs fils. Pour pouvoir le dire, le
@@ -141,5 +150,4 @@ lot 1 garde ses fusions entre postes 30 jours, avec ce qui a retenu l'absorbée.
 
 | Question | Qui répond | Ce que la réponse change |
 |---|---|---|
-| Lancer le lot 1 ? | Le propriétaire du dépôt | Rien n'est codé avant |
 | Ouvrir le lot 2 ? | Le propriétaire, après un mois d'usage du lot 1 | Les fils suivent, ou la décision 3 devient définitive |

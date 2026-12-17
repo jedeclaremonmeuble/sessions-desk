@@ -23,7 +23,9 @@ import { pairedOf } from './browser.ts';
 import { EventCommands } from './events.ts';
 import { activeAccountUuid, claudeConfigFile, readClaudeUsage, usageFile } from './usage.ts';
 import { Consumption, consumptionReport } from './consumption.ts';
-import { PEER_ATTACH, PEER_HEADER, Peers, attachToPeer, peerRoute } from './peers.ts';
+import { farAnswer, parseFar } from './merge-far.ts';
+import { openOf } from './points.ts';
+import { PEER_ATTACH, PEER_HEADER, PEER_NAME, Peers, attachToPeer, peerRoute } from './peers.ts';
 import { relayHealth, tailscaleIdentity, tailscaleMachines, tailscaleServePort, type RelayHealth } from './relay.ts';
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
 import { createServer as createTcpServer, connect, type Server as TcpServer, type Socket } from 'node:net';
@@ -58,7 +60,7 @@ import { followupDoc, readQuestionnaires, type FollowupQuestion, type FollowupSe
 import { reloadConfig, type Config } from './config.ts';
 import { channelEntries, checkConfig, editChannelList, editFolders, folderEntries, MAX_CHANNELS, openConfig, PROTECTED, saveConfig } from './config-edit.ts';
 import { readClaudeSettings, setClaudeSetting } from './claude-settings.ts';
-import { startGitRefresh } from './gitpr.ts';
+import { gitInfo, startGitRefresh } from './gitpr.ts';
 import { answerCard, lookupCards } from './cards.ts';
 import { forgetHd, Launcher, lookupDeliveryDiff, lookupHd, runLauncherAsk, runLauncherMode, runLauncherOrder } from './launcher.ts';
 import { transcriptQuestions, type Both as Questions } from './parked.ts';
@@ -76,7 +78,7 @@ export { pget } from './util.ts';
 import { addContent, exists, GUID, ieq, isObjBody, nowMs, pget, psArray, psIntZero, psString, psTruthy, readJson, setContentAtomic, sleep, tryParseInt, tryParseUInt } from './util.ts';
 import { Watch } from './watch.ts';
 import { active as handoffActive, detachSubject, Handoffs, sessionName, type Job } from './handoff.ts';
-import { acceptPrompt, fullPrompt, Inbox, installHistory, membersView, offerAccess, Transfers, type Transfer } from './team.ts';
+import { acceptPrompt, fullPrompt, gitFacts, Inbox, installHistory, membersView, offerAccess, Transfers, type Transfer } from './team.ts';
 import { versionReader } from './version.ts';
 import { perfNote, setPhase } from './stall.ts';
 import { LoopWatch } from './loop-watch.ts';
@@ -134,8 +136,9 @@ export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy',
 export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders', '/api/config/channels', '/api/config/claude', '/api/config/claude/set']);
 /** Jamais relayé vers un autre poste (`/api/peer/<poste>/<route>`), bien que ce poste-là l'admette à distance : l'état
  *  (lu par peers.ts, à son rythme), ce qui tient au navigateur qui regarde (`push`), un relais de relais, le dépôt d'un
- *  fichier (`attach` recopie ceux d'ici, traitée à part), et l'onglet mis au premier plan — un geste d'écran, fait là-bas. */
-export const PEER_LOCAL = new Set(['state', 'ping', 'push', 'peer', 'upload', 'attach', 'focus']);
+ *  fichier (`attach` recopie ceux d'ici, traitée à part), la note d'une fusion (`merge-note` : seul un serveur l'envoie,
+ *  handoff.ts), et l'onglet mis au premier plan — un geste d'écran, fait là-bas. */
+export const PEER_LOCAL = new Set(['state', 'ping', 'push', 'peer', 'upload', 'attach', 'focus', 'merge-note']);
 /** Ce qui se relaie vers un autre poste du propriétaire : ce que ce poste-là admet de son propriétaire À DISTANCE — une
  *  lecture de REMOTE_OK, une écriture hors de REMOTE_NEVER —, moins PEER_LOCAL et la configuration du poste. Pas de
  *  liste tenue ici route par route : le pair applique de toute façon ses propres refus (lecture seule, module éteint,
@@ -148,7 +151,7 @@ export function peerRelayed(method: string, op: string): boolean {
   if (method === 'GET') return REMOTE_OK.has(path);
   return method === 'POST' && !REMOTE_NEVER.has(path);
 }
-export const ACTIONS = new Set(['/api/account/moves/save', '/api/environments/release', '/api/environments/refresh', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/launcher/ask', '/api/focus', '/api/reopen', '/api/copy-follow', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/relaunch', '/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/reboot-planned', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/owed-off', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/notion-seen', '/api/notion-link', '/api/notion-followup', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-validation-hold', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/automations/propose', '/api/automations/seen', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/merge', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
+export const ACTIONS = new Set(['/api/account/moves/save', '/api/environments/release', '/api/environments/refresh', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/launcher/ask', '/api/focus', '/api/reopen', '/api/copy-follow', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/relaunch', '/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/reboot-planned', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/owed-off', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/notion-seen', '/api/notion-link', '/api/notion-followup', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-validation-hold', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/automations/propose', '/api/automations/seen', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/merge', '/api/merge-note', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/detach', '/api/merge', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher/ask', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/delivery-diff', '/api/launcher/answer', '/api/test-launcher-alerts']);
@@ -383,6 +386,16 @@ export class Server {
       copyTags: (from, to) => { for (const t of d.sessionTags(from) ?? []) d.setTag(to, t.axis, t.v, true); },
       follow: (from, to) => this.#handoffFollow(from, to),
       absorb: (from, to) => this.#handoffFollow(from, to, true), retry: sendLater,
+      far: {
+        self: () => this.#selfName(), holds: (id) => this.#heldBy(id), git: async (dir) => {
+          const [facts, g] = await Promise.all([gitFacts(dir), gitInfo(dir)]);
+          // Branche jamais poussée : git ne compte alors aucun commit d'avance ; ceux que la référence n'a pas, un au moins.
+          return { ...facts, now: g && !g.upstream && g.branch && !g.merged ? { ...g, ahead: Number(g.baseAhead) || 1 } : g };
+        },
+        points: (id) => openOf(this.d.points.of(id)).map((p) => p.text + (p.wait ? ` (${p.wait})` : '')),
+        // 5 s pour la vérification, que la file des actions attend ; l'envoi, lui, est fait hors de la boucle.
+        post: async (machine, b) => { const r = await this.peers.forward(machine, 'merge-note', 'POST', '', JSON.stringify(b), undefined, false, 'check' in b ? 5000 : undefined); return farAnswer(r.status, r.body.toString('utf8')); },
+      },
       followPart: (from, to, chats) => this.teams.followPart(from, to, chats, nowMs()),
       commands: async (cwd) => (await this.actions.commands.list(cwd)).map((c) => c.name),
       levels: () => this.cfg.ui.context, newId: () => randomUUID(), notify: (j) => this.#handoffNotify(j),
@@ -471,6 +484,23 @@ export class Server {
       T('reprise sous un autre compte — ses attentes, ses fils et ses points suivent la copie', 'resumed under another account — its waits, threads and points follow the copy'));
     this.#dirty = true;
   }
+  /** Nom de ce poste sur le tailnet, tel que les autres le connaissent ; null : identité pas encore lue. */
+  #selfName(): string | null { return /^https:\/\/([^./]+)\./.exec(this.remoteOrigin ?? '')?.[1]?.toLowerCase() ?? null; }
+  /** Ce qu'une session tient encore et qui ne change pas de poste avec elle : fermée, elle serait rouverte par la première
+   *  réponse, ou celle-ci n'arriverait à personne. Vide : elle peut se fermer. */
+  #heldBy(id: string): string[] {
+    const out: string[] = [], n = (c: number, one: string, many: string): string => `${c} ${c > 1 ? many : one}`;
+    const chats = this.teams.chatsOf(id).filter((c) => c.what.some((w) => w === 'link' || w === 'wait' || w === 'inbound'));
+    if (chats.length) out.push(`${n(chats.length, T('fil de discussion', 'discussion thread'), T('fils de discussion', 'discussion threads'))} (${chats.slice(0, 3).map((c) => c.label).join(', ')}${chats.length > 3 ? '…' : ''})`);
+    else if (this.d.waits?.holding().has(id)) out.push(T('une réponse attendue', 'an awaited answer'));
+    const v = (this.d.waits?.summary() as { validations?: Record<string, { expected?: number; unqualified?: number } | undefined> } | null | undefined)?.validations?.[id], q = (v?.expected ?? 0) + (v?.unqualified ?? 0);
+    if (q) out.push(n(q, T('question métier ouverte', 'open business question'), T('questions métier ouvertes', 'open business questions')));
+    const pages = (this.notion.summary() as { sessions?: Record<string, unknown> } | null)?.sessions?.[id];
+    if (Array.isArray(pages) && pages.length) out.push(n(pages.length, T('page Notion', 'Notion page'), T('pages Notion', 'Notion pages')));
+    const kids = this.reports.entries().filter(([, a]) => ieq(a.parent, id)).length;
+    if (kids) out.push(n(kids, T('compte rendu attendu d’une session fille', 'report awaited from a child session'), T('comptes rendus attendus de sessions filles', 'reports awaited from child sessions')));
+    return out;
+  }
   #handoffNotify(j: Job): void {
     const label = j.title ?? j.from.slice(0, 8);
     if (j.subject) {   // sujet détaché : la session d'origine reste ouverte
@@ -480,6 +510,9 @@ export class Server {
     }
     if (j.merge) {
       const keep = j.toTitle ?? j.to.slice(0, 8);
+      // Entre deux postes, chacun a sa passation : la note remise se dit là où elle est lue, un échec là d'où elle part.
+      if (j.far && j.stage === 'done') { if (j.note) this.watch.notify('handoff', { sessionId: j.from, pid: 0 }, T(`${label} : fusionnée dans « ${keep} » (${j.far})`, `${label}: merged into "${keep}" (${j.far})`), j.note); return; }
+      if (j.farFrom) { if (j.stage === 'done') this.watch.notify('handoff', { sessionId: j.to, pid: 0 }, T(`${label} (${j.farFrom}) : fusionnée`, `${label} (${j.farFrom}): merged`), T(`« ${keep} » a reçu sa note et prépare son bilan de réconciliation`, `"${keep}" received its note and is preparing its reconciliation report`)); return; }
       if (j.stage === 'done') this.watch.notify('handoff', { sessionId: j.to, pid: 0 }, T(`${label} : fusionnée`, `${label}: merged`), T(`« ${keep} » reprend tout et prépare son bilan de réconciliation`, `"${keep}" takes everything over and is preparing its reconciliation report`) + (j.note ? ` — ${j.note}` : ''));
       else this.watch.notify('handoff', { sessionId: j.from, pid: 0 }, T(`${label} : fusion ratée`, `${label}: merge failed`), j.note ?? '');
       return;
@@ -1362,11 +1395,25 @@ export class Server {
           body = JSON.stringify({ error: await this.handoffs.start(src, false, subject, chats) });
           break;
         }
-        case '/api/merge': {                             // cette session fusionne dans une autre, déjà ouverte sur ce poste (handoff.ts)
-          const j = await payload(), to = isObjBody(j) ? psString(pget(j, 'to')) : '';
-          if (!knownPid || !GUID.test(to)) { status = 400; body = '{}'; break; }
+        case '/api/merge': {                             // cette session fusionne dans une autre, déjà ouverte, ici ou sur un autre poste (handoff.ts)
+          const j = await payload(), to = isObjBody(j) ? psString(pget(j, 'to')) : '', machine = isObjBody(j) ? psString(pget(j, 'machine')).trim().toLowerCase() : '';
+          if (!knownPid || !GUID.test(to) || (machine && !PEER_NAME.test(machine))) { status = 400; body = '{}'; break; }
           const open = await this.d.openSessions();
+          if (machine && machine !== this.#selfName()) {
+            body = JSON.stringify(!this.peers.has(machine) ? { error: T(`ce poste ne connaît pas « ${machine} » (réglage peers)`, `this machine does not know "${machine}" (peers setting)`) }
+              : await this.handoffs.mergeFar(open.find((s) => Number(s.pid) === target), to, machine, isObjBody(j) && psTruthy(pget(j, 'force'))));
+            break;
+          }
           body = JSON.stringify({ error: await this.handoffs.merge(open.find((s) => Number(s.pid) === target), open.find((s) => ieq(s.sessionId, to))) });
+          break;
+        }
+        case '/api/merge-note': {                        // note d'une session d'un autre poste qui fusionne dans une d'ici (merge-far.ts) : de serveur à serveur
+          if (header(req, PEER_HEADER) === undefined || !this.cfg.primary) { status = 403; body = JSON.stringify({ error: T('appel de serveur à serveur attendu', 'a server-to-server call is expected') }); break; }
+          const p = parseFar(await payload());
+          if (typeof p === 'string') { status = 400; body = JSON.stringify({ error: p }); break; }
+          const a = this.handoffs.receiveFar(p, await this.d.openSessions());
+          if ('error' in a) status = a.retry ? 503 : 409;
+          body = JSON.stringify('error' in a ? { error: a.error } : a);
           break;
         }
         case '/api/detach-options': {                    // ce qui peut suivre un sujet détaché : les fils que la session tient

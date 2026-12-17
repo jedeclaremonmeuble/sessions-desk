@@ -334,7 +334,8 @@ export function killTabsOn(root: string): number[] {
 // ───────────── serveurs ─────────────
 export interface Srv { kind: Kind; port: number; base: string; proc: ChildProcess; stderr: string; stop(): Promise<void> }
 
-export async function startServer(kind: Kind, fx: Fixture): Promise<Srv> {
+/** `extra` : arguments de plus (serveur Node) ; `--primary` pour ce que seul le serveur principal fait (passations). */
+export async function startServer(kind: Kind, fx: Fixture, extra: string[] = []): Promise<Srv> {
   const port = portOf(kind);
   // Port (ou relais) déjà pris : le serveur lancé s'arrêterait, et le ping ci-dessous répondrait pour un AUTRE serveur —
   // tout le run testerait alors le profil d'un autre. On le dit tout de suite, avec l'occupant.
@@ -343,7 +344,7 @@ export async function startServer(kind: Kind, fx: Fixture): Promise<Srv> {
   const proc = kind === 'ps'
     ? spawn('pwsh', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', LEGACY_PS1, '-Port', String(port), '-NoBackground', '-NotifyAfterSeconds', '0', '-NotifyDoneAfterMinutes', '0', '-TailscaleExe', fx.tailscaleExe],
       { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
-    : spawn(process.execPath, [join(REPO, 'server', 'src', 'main.ts'), '--port', String(port), '--no-background', '--allow-write', '--notify-after', '0', '--notify-done-after', '0', '--driver', DRIVER_EXE, '--config', join(fx.root, 'sessions-desk-config.json'), '--tailscale', fx.tailscaleExe],
+    : spawn(process.execPath, [join(REPO, 'server', 'src', 'main.ts'), '--port', String(port), '--no-background', '--allow-write', '--notify-after', '0', '--notify-done-after', '0', '--driver', DRIVER_EXE, '--config', join(fx.root, 'sessions-desk-config.json'), '--tailscale', fx.tailscaleExe, ...extra],
       { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   const s: Srv = { kind, port, base: `http://localhost:${port}`, proc, stderr: '',
     async stop() { if (proc.exitCode === null) { await call(s, '/api/stop').catch(() => undefined); for (let i = 0; i < 50 && proc.exitCode === null; i++) await sleep(100); } if (proc.exitCode === null) proc.kill(); } };

@@ -31,7 +31,7 @@ import { join } from 'node:path';
 import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGunzip, createGzip } from 'node:zlib';
-import { handoffSkill, MIN_NOTE_BYTES, noSkill, sessionName, WRITE_MS } from './handoff.ts';
+import { handoffSkill, MIN_NOTE_BYTES, noSkill, sessionName, unpushed, WRITE_MS } from './handoff.ts';
 import { T } from './i18n.ts';
 import { PEER_HEADER, PEER_NAME, peerOrigin } from './peers.ts';
 import type { Session } from './state.ts';
@@ -286,14 +286,8 @@ export function cannotSend(s: Session | undefined, member: Member | undefined, j
   if (busyElsewhere || jobs.some((j) => j.from === s.sessionId && active(j))) return { error: T('une passation ou un transfert est déjà en cours pour cette session', 'a handoff or a transfer is already running for this session') };
   if (!psString(s.cwd)) return { error: T('dossier de la session inconnu', 'session folder unknown') };
   if (force) return null;
-  const g = obj(s.git);
-  if (g) {
-    const dirty = Number(g.nFiles) || 0, ahead = Number(g.ahead) || 0;
-    const why = !g.upstream && g.branch ? T(`la branche ${psString(g.branch)} n'est pas poussée`, `branch ${psString(g.branch)} is not pushed`)
-      : ahead ? T(`${ahead} commit(s) pas poussé(s)`, `${ahead} commit(s) not pushed`)
-        : dirty ? T(`${dirty} fichier(s) modifié(s) pas commité(s)`, `${dirty} modified file(s) not committed`) : null;
-    if (why) return { error: T(`${why} : ${member.name} n'aurait pas ce travail`, `${why}: ${member.name} would not get that work`), forceable: true };
-  }
+  const why = unpushed(s.git);
+  if (why) return { error: T(`${why} : ${member.name} n'aurait pas ce travail`, `${why}: ${member.name} would not get that work`), forceable: true };
   return null;
 }
 
