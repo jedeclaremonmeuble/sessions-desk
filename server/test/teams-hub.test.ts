@@ -269,6 +269,26 @@ describe('passe d’un poste qui lit par le veilleur', () => {
     expect(sent[0]!.text).toContain('Lecture : ta question est vue par Alex (😮 ');
     expect(sent[0]!.text).toContain('une réaction n\'est ni une réponse ni un accord');
   });
+  test('le réveil ne compte pas comme une relance ; la relance partie, si', async () => {
+    saveWait(dir, wait(ASKED));
+    const quiet = hub([msg(ASKED, ME, 'Une question')], [share()]);
+    expect((await runPass(dir, { ...cfg, reminders: true }, { dryRun: false, now: LATER, hubAsk: quiet })).reminded).toBe(1);
+    expect(loadWaits(dir)[0]).toMatchObject({ status: 'open', remindAskedAt: LATER, remindAsks: 1 }); expect(loadWaits(dir)[0]!.reminders ?? 0).toBe(0);
+    // Même passe un peu plus tard : elle n'est pas redemandée tout de suite.
+    sessions = [{ sessionId: 'sess-1', pid: 101, status: 'idle' }];
+    expect((await runPass(dir, { ...cfg, reminders: true }, { dryRun: false, now: LATER + 2 * MIN, hubAsk: quiet })).reminded).toBe(0);
+  });
+  test('fin de course : rien ne se ferme, la question revient à l’utilisateur, et une réponse tardive est encore remise', async () => {
+    const DAY = 24 * 60 * MIN;
+    saveWait(dir, wait(ASKED, { reminders: 2, lastRemindAt: ASKED + DAY, alertedAt: ASKED + 2 * DAY }));
+    const late = ASKED + 20 * DAY, quiet = hub([msg(ASKED, ME, 'Une question')], [share()]);
+    const r = await runPass(dir, { ...cfg, reminders: true }, { dryRun: false, now: late, hubAsk: quiet });
+    expect(r.stalled).toBe(1); expect(sent).toHaveLength(0);
+    expect(loadWaits(dir)[0]).toMatchObject({ status: 'open', stalledAt: late });
+    expect(readJ('_summary.json').sessions['sess-1'][0]).toMatchObject({ stalledAt: late, next: null });
+    const ok = await runPass(dir, { ...cfg, reminders: true }, { dryRun: false, now: late + DAY, hubAsk: hub([msg(ASKED, ME, 'Une question'), msg(late + 60 * MIN, 'alex', 'Oui, vas-y')], [share()]) });
+    expect(ok.injected).toBe(1); expect(loadWaits(dir)[0]).toMatchObject({ status: 'injected' });
+  });
   test('relance dans un chat de groupe : elle dit qui mentionner, lu parmi les membres du fil', async () => {
     const GROUP = '19:abc@thread.v2', CAMILLE = '33333333-aaaa-4bbb-8ccc-444444444444';
     saveWait(dir, wait(ASKED, { chatId: GROUP }));

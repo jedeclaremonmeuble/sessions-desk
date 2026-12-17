@@ -9,7 +9,7 @@
 //   node teams-watcher.ts install-hook  ajoute le hook PostToolUse à ~/.claude/settings.json (idempotent, copie .bak)
 //   node teams-watcher.ts [--dry-run]   une passe (tâche planifiée toutes les 2 min) ; --dry-run n'injecte rien
 //   node teams-watcher.ts --dry-run --since=24   aperçu des demandes entrantes des 24 dernières heures (rien d'ouvert ni d'écrit)
-//   node teams-watcher.ts act <dismiss|remind|snooze> <sessionId> <messageId>   boutons de la page
+//   node teams-watcher.ts act <dismiss|remind|snooze|voice> <sessionId> <messageId>   boutons de la page
 //   node teams-watcher.ts conversations   la vue par conversation, en texte (ne lit que les fichiers d'état)
 //   node teams-watcher.ts channels        les équipes et les canaux de l'utilisateur, avec leurs ids (pour channels.list)
 //   node teams-watcher.ts follow <chatId> [sessionId]   la session s'abonne à un fil (sessionId = CLAUDE_CODE_SESSION_ID par défaut)
@@ -180,7 +180,12 @@ export interface Wait {
   closedAt?: number; lastCheckAt?: number; lastError?: string | null;
   // Relances (, réouverture, boutons de la page)
   /** Premier message de la chaîne : une relance envoyée par la session remplace l'attente sans remettre le compteur à zéro. */
-  firstSentAt?: number; reminders?: number; lastRemindAt?: number; alertedAt?: number | undefined;
+  firstSentAt?: number; /** Relances PARTIES : le réveil de la session ne compte pas (remindAskedAt), l'envoi compte. */ reminders?: number; lastRemindAt?: number; alertedAt?: number | undefined;
+  /** La session a été réveillée pour écrire la prochaine relance, et rien n'est encore parti ; `remindAsks` : combien de fois. */
+  remindAskedAt?: number | undefined; remindAsks?: number | undefined;
+  /** FIN DE COURSE : plus rien ne partira seul, à l'utilisateur de choisir (relancer, en parler de vive voix, abandonner).
+   *  L'attente reste ouverte et lue : une réponse tardive est encore remise. */
+  stalledAt?: number | undefined;
   /** l'utilisateur a cliqué « Relancer maintenant » (hors calendrier, même relances éteintes) / « Repousser ». */
   forceRemindAt?: number | undefined; snoozeUntil?: number | undefined;
   /** Dernière action de la page : la passe en cours n'écrase pas un fichier modifié par un clic pendant qu'elle tournait. */
@@ -236,6 +241,8 @@ export interface SummaryWait {
   messageId: string; chatId: string; chatLabel: string | null; status: 'open' | 'replied'; sentAt: number; excerpt: string; /** Message entier, quand l'extrait le coupe. */ full?: string; repliedAt: number | null; replyFrom: string | null; lastError: string | null;
   firstSentAt: number; reminders: number; next: { kind: Step['kind']; at: number } | null; alertedAt: number | null; snoozeUntil: number | null;
   channel?: 'mail' | 'ticket'; pendingSend?: boolean;
+  /** Fin de course : à l'utilisateur de choisir. `unsent` : la relance demandée à la session n'est pas partie. */
+  stalledAt?: number; unsent?: boolean;
   /** Qui a vu la question — ticket : la note (absent : inconnu ; vide : personne) ; Teams : qui a réagi au message
    *  (absent : inconnu, jamais vide). */
   seen?: Seen[];
@@ -265,11 +272,13 @@ const MAX_INJECT = 3500;
 export const CHAIN_MS = 3 * 3_600_000;
 /** Une session rouverte a ce délai pour démarrer avant qu'on la rouvre à nouveau ; deux réouvertures au plus par étape. */
 const REOPEN_MS = 15 * 60_000, MAX_REOPENS = 2;
+/** Réveils au plus pour une même relance : au-delà, la session ne l'écrira pas, l'utilisateur décide. */
+const MAX_ASKS = 2;
 
 // ─────────────── calendrier (D7 : heures ouvrées Paris) ───────────────
 
 export interface Calendar { dayStart: number; dayEnd: number; laterAt: number; firstAfterHours: number; maxReminders: number; expireDays: number }
-/** 1re relance après 4 h ouvrées, 2e le jour ouvré suivant à 10 h, alerte à l'utilisateur le jour d'après à 10 h ; fermée après 5 jours ouvrés. */
+/** 1re relance après 4 h ouvrées, 2e le jour ouvré suivant à 10 h, la décision revient à l'utilisateur le jour d'après à 10 h ; au plus tard après 5 jours ouvrés (ticket, brouillon, relances éteintes). */
 export const defaultCalendar: Calendar = { dayStart: 9, dayEnd: 18, laterAt: 10, firstAfterHours: 4, maxReminders: 2, expireDays: 5 };
 
 const parisFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
@@ -318,24 +327,39 @@ export function addBusinessHours(t: number, hours: number, cal: Calendar = defau
 /** Le jour ouvré qui SUIT celui de t, à l'heure dite. */
 export const nextBusinessDayAt = (t: number, hour: number) => parisAt(nextBusinessDay(paris(t)), hour);
 
-export interface Step { kind: 'remind' | 'alert' | 'expire'; at: number; n: number }
-/** Prochaine échéance d'une attente ouverte (D6, D7, D9). Une relance forcée par l'utilisateur passe avant tout ; « Repousser » décale. */
+export interface Step { kind: 'remind' | 'alert' | 'stall'; at: number; n: number }
+/** L'échéance au plus tard : passé ce délai sans réponse, la décision revient à l'utilisateur. Un brouillon d'email compte depuis sa préparation. */
+export function lastCall(w: Wait, cal: Calendar = defaultCalendar): number {
+  let at = businessClamp(w.mail?.pendingSend ? w.mail.recordedAt : w.firstSentAt ?? w.sentAt, cal);
+  for (let i = 0; i < cal.expireDays; i++) at = nextBusinessDayAt(at, cal.dayEnd);
+  return Math.max(at, w.snoozeUntil ?? 0);
+}
+/** Prochaine échéance d'une attente ouverte (D6, D7, D9). Une relance forcée par l'utilisateur passe avant tout ; « Repousser »
+ *  décale. Jamais de fermeture : au bout, « stall » rend la main à l'utilisateur, et plus rien n'est prévu ensuite (null). */
 export function nextStep(w: Wait, cal: Calendar = defaultCalendar): Step | null {
   if (w.status !== 'open') return null;
   const first = w.firstSentAt ?? w.sentAt, n = w.reminders ?? 0;
-  let expire = businessClamp(first, cal); for (let i = 0; i < cal.expireDays; i++) expire = nextBusinessDayAt(expire, cal.dayEnd);
   // Brouillon pas encore envoyé : personne n'a encore rien reçu, rien à relancer.
-  if (w.mail?.pendingSend) return { kind: 'expire', at: expire, n };
+  if (w.mail?.pendingSend) return w.stalledAt ? null : { kind: 'stall', at: lastCall(w, cal), n };
   if (w.forceRemindAt) return { kind: 'remind', at: w.forceRemindAt, n: n + 1 };
+  if (w.stalledAt) return null;
   let s: Step;
-  if (w.alertedAt) s = { kind: 'expire', at: expire, n };
+  if (w.alertedAt) return { kind: 'stall', at: w.channel === 'ticket' ? lastCall(w, cal) : w.alertedAt, n };
   // Ticket : aucune relance autonome (ce serait une nouvelle note qui notifie) — l'alerte à l'utilisateur, le jour ouvré suivant.
-  else if (w.channel === 'ticket') s = { kind: 'alert', at: nextBusinessDayAt(Math.max(w.lastRemindAt ?? 0, first), cal.laterAt), n };
+  else if (w.channel === 'ticket') s = { kind: 'alert', at: nextBusinessDayAt(Math.max(w.lastRemindAt ?? 0, w.remindAskedAt ?? 0, first), cal.laterAt), n };
+  // Relance demandée à la session et pas partie : elle n'est pas comptée. Redemandée une fois le jour ouvré suivant, puis l'utilisateur décide.
+  else if (w.remindAskedAt) { const again = (w.remindAsks ?? 1) < MAX_ASKS; s = { kind: again ? 'remind' : 'alert', at: nextBusinessDayAt(w.remindAskedAt, cal.laterAt), n: again ? n + 1 : n }; }
   else if (n === 0) s = { kind: 'remind', at: addBusinessHours(first, cal.firstAfterHours, cal), n: 1 };
   else s = { kind: n < cal.maxReminders ? 'remind' : 'alert', at: nextBusinessDayAt(Math.max(w.lastRemindAt ?? 0, w.sentAt), cal.laterAt), n: n < cal.maxReminders ? n + 1 : n };
-  if (w.snoozeUntil && s.kind !== 'expire') s = { ...s, at: Math.max(s.at, w.snoozeUntil) };
-  return s.kind !== 'expire' && s.at > expire ? { kind: 'expire', at: expire, n } : s;
+  return w.snoozeUntil ? { ...s, at: Math.max(s.at, w.snoozeUntil) } : s;
 }
+/** La session vient d'être réveillée pour une relance : demandée, pas encore partie. Pur. */
+export const askedReminder = (w: Wait, now: number): Wait =>
+  ({ ...w, remindAskedAt: now, remindAsks: (w.remindAskedAt ? w.remindAsks ?? 1 : 0) + 1, forceRemindAt: undefined, snoozeUntil: undefined });
+/** Une relance due que rien n'a pu remettre à la session (relances éteintes, session fermée ou occupée), l'échéance au plus tard passée. Pur. */
+const undeliverable = (w: Wait, st: Step, now: number, cal: Calendar): boolean => st.kind === 'remind' && !w.forceRemindAt && !(w.remindAskedAt === now) && now >= Math.max(lastCall(w, cal), nextBusinessDayAt(st.at, cal.laterAt));
+/** Fin de course : la décision revient à l'utilisateur. Pur. */
+const stalled = (w: Wait, now: number): Wait => ({ ...w, alertedAt: w.alertedAt ?? now, stalledAt: now });
 
 // ─────────────── pur ───────────────
 
@@ -573,11 +597,17 @@ export function injectionText(w: Wait, replies: Reply[], cmd?: string, open: Val
 }
 
 /** Réveil de la session pour une relance (D6) : c'est ELLE qui écrit, avec le contexte, en envoi autonome. */
-export function reminderText(w: Wait, n: number, max: number, byOwner: boolean, dismissCmd: string): string {
+/** `sayCmd` : la commande d'envoi différé, par laquelle passe une relance au-delà de la première (absent : ce poste ne
+ *  poste pas lui-même dans Teams, la session l'envoie). */
+export function reminderText(w: Wait, n: number, max: number, byOwner: boolean, dismissCmd: string, sayCmd?: string): string {
   const who = w.chatLabel ? `« ${w.chatLabel} »` : 'ton interlocuteur';
   const why = byOwner ? `${OWNER} demande une relance maintenant` : `pas de réponse de ${who} depuis ${hhmm(w.firstSentAt ?? w.sentAt)}`;
   return `🔔 Relance Teams ${n}/${max} — ${why}, à ton message du ${hhmm(w.firstSentAt ?? w.sentAt)} « ${clip(w.excerpt, 160)} » (chatId ${w.chatId}).`
-    + ` Si la réponse t'est encore utile, envoie dans CE chat une relance courte et polie (une ou deux phrases, sans recopier ton message), avec le pied de suivi « envoi autonome · relance ${n} ».`
+    + (w.remindAskedAt ? ' Cette relance t\'a déjà été demandée et n\'est pas partie.' : '')
+    + (n > 1 && !byOwner && sayCmd
+      ? ` Si la réponse t'est encore utile, écris dans un fichier une relance courte et polie (une ou deux phrases, sans recopier ton message), avec le pied de suivi « envoi autonome · relance ${n} », et remets-la au veilleur : ${sayCmd} --chat ${w.chatId} --file <fichier>. Ne la poste pas toi-même et ne demande pas de go : ${OWNER} a quelques minutes pour la retenir. Si la commande répond « RESTE UN BROUILLON », montre-la et attends son go.`
+      : ` Si la réponse t'est encore utile, envoie dans CE chat une relance courte et polie (une ou deux phrases, sans recopier ton message), avec le pied de suivi « envoi autonome · relance ${n} ».${n > 1 && !byOwner ? ' Pas de go à demander.' : ''}`)
+    + (n > 1 ? ' Elle ne fait que relancer : ni nouvelle question, ni choix, ni engagement, ni date.' : '')
     + ` Si tu n'en as plus besoin, n'envoie rien et ferme l'attente : ${dismissCmd}`;
 }
 
@@ -976,6 +1006,7 @@ export function summarize(waits: Wait[], enabled: boolean, now: number, reminder
       ...(w.channel === 'mail' ? { channel: 'mail' as const, pendingSend: !!w.mail?.pendingSend } : {}),
       ...(w.channel === 'ticket' ? { channel: 'ticket' as const, ...(w.ticket?.seen ? { seen: w.ticket.seen } : {}) } : {}),
       ...(w.seenNote && w.alertedAt ? { seenNote: w.seenNote } : {}),
+      ...(w.stalledAt ? { stalledAt: w.stalledAt } : {}), ...(w.remindAskedAt && w.alertedAt ? { unsent: true } : {}),
       ...(w.channel === undefined && w.seen?.length ? { seen: w.seen } : {}),
       ...(w.status === 'open' && proposed.has(w.messageId) ? { digest: 'proposed' as const } : w.status === 'open' && w.digest ? { digest: 'sent' as const } : {}),
     });
@@ -1210,6 +1241,11 @@ export function holdReply(dir: string, id: string, action: 'hold' | 'now', now: 
   const items = loadReplies(dir, now), r = items.find((x) => x.id === id);
   if (!r || r.state !== 'pending') return T('cette réponse n\'attend plus : elle est déjà partie ou retenue', 'this reply is no longer waiting: already sent or held');
   saveReplies(dir, items.map((x) => (x.id !== id ? x : action === 'hold' ? { ...x, state: 'held' as const, doneAt: now } : { ...x, dueAt: now })), now);
+  // Relance retenue : elle n'est pas redemandée à la session, la décision revient à l'utilisateur à l'échéance suivante.
+  if (action === 'hold' && r.kind === 'out') {
+    for (const w of loadWaits(dir)) if (w.sessionId === r.sessionId && w.chatId === r.chatId && w.status === 'open' && w.remindAskedAt) saveWait(dir, { ...w, remindAsks: MAX_ASKS, userActionAt: now });
+    writeSummary(dir, now);
+  }
   return null;
 }
 // ─────────────── message sortant différé ───────────────
@@ -1250,7 +1286,7 @@ export function delayedTo(email: string | null | undefined, oc: Pick<OutboundCon
 export interface OutChat { chatType?: string | null; members?: ({ userId?: string | null; displayName?: string | null; email?: string | null } | null)[] | null }
 /** « say send » : la session remet un message qu'elle écrit de son propre chef ; le veilleur le met en file ou le
  *  laisse en brouillon. `chat` lit le type du chat et ses membres chez Teams. Rend [code, texte]. */
-export async function outSend(dir: string, cfg: { outbound: OutboundConfig; inbound: Pick<InboundConfig, 'domains'>; hub?: string | null | undefined; calendar?: Pick<Calendar, 'dayStart'> }, a: { chatId: string; sessionId: string; text: string; cwd?: string | null }, now: number, id: string, meId: string | null, chat: (chatId: string) => Promise<OutChat>): Promise<[number, string]> {
+export async function outSend(dir: string, cfg: { outbound: OutboundConfig; /** Relances autonomes allumées. */ reminders?: boolean; inbound: Pick<InboundConfig, 'domains'>; hub?: string | null | undefined; calendar?: Pick<Calendar, 'dayStart'> }, a: { chatId: string; sessionId: string; text: string; cwd?: string | null }, now: number, id: string, meId: string | null, chat: (chatId: string) => Promise<OutChat>): Promise<[number, string]> {
   const text = a.text.trim();
   if (!safeSid(a.sessionId)) return [1, '--session : id de la session requis (ou CLAUDE_CODE_SESSION_ID)'];
   if (!/^19:[\w@.:-]{1,200}$/.test(a.chatId)) return [1, '--chat : id du chat'];
@@ -1258,7 +1294,11 @@ export async function outSend(dir: string, cfg: { outbound: OutboundConfig; inbo
   if (text.length > 8000) return [1, 'message trop long (8 000 caractères au plus)'];
   const draft = (why: string): [number, string] => [0, `RESTE UN BROUILLON (${why}) : rien n'est parti. Montre ton message à ${OWNER} et attends son go, comme avant.`];
   if (cfg.hub) return draft('ce poste ne poste pas lui-même dans Teams');
-  if (!cfg.outbound.delayTo.length) return draft('l\'envoi différé est éteint sur ce poste');
+  // RELANCE que le veilleur vient de demander à cette session dans ce chat : l'utilisateur a allumé les relances, elle
+  // part après le délai à tout collègue interne, inscrit ou non (`outbound.except` l'emporte toujours). Une seule par demande.
+  const reminder = !!cfg.reminders && loadWaits(dir).some((w) => w.sessionId === a.sessionId && w.chatId === a.chatId && !w.channel && w.status === 'open' && !!w.remindAskedAt && !w.stalledAt);
+  const outbound = reminder ? { ...cfg.outbound, delayTo: [...cfg.outbound.delayTo, '*'] } : cfg.outbound;
+  if (!outbound.delayTo.length) return draft('l\'envoi différé est éteint sur ce poste');
   if (/^19:meeting_/i.test(a.chatId)) return draft('un chat de réunion attend le go');
   const wrote = loadWaits(dir).some((w) => w.sessionId === a.sessionId && w.chatId === a.chatId && !w.channel)
     || loadReplies(dir, now).some((r) => r.sessionId === a.sessionId && r.chatId === a.chatId && r.state === 'sent');
@@ -1268,7 +1308,7 @@ export async function outSend(dir: string, cfg: { outbound: OutboundConfig; inbo
   if (c.chatType === 'meeting') return draft('un chat de réunion attend le go');
   const me = (meId ?? '').toLowerCase(), others = (c.members ?? []).filter((m): m is NonNullable<typeof m> => !!m && (m.userId ?? '').toLowerCase() !== me);
   if (!me || !others.length) return draft('membres du chat inconnus');
-  const off = others.find((m) => !delayedTo(m.email, cfg.outbound, cfg.inbound.domains));
+  const off = others.find((m) => !delayedTo(m.email, outbound, cfg.inbound.domains));
   if (off) return draft(`${off.displayName ?? 'un membre du chat'} ne reçoit pas de message sans le go`);
   const to = others.map((m) => m.displayName).filter(Boolean).join(', ') || 'un collègue';
   // Fil de groupe : sans mention, personne n'est notifié. Un grand groupe n'est pas notifié en entier.
@@ -1600,7 +1640,7 @@ function saveFromPass(dir: string, before: Wait, w: Wait): boolean {
   if (cur && ((cur.userActionAt ?? 0) !== (before.userActionAt ?? 0) || cur.status !== before.status)) {
     // Le clic gagne — sauf sur ce que la passe a DÉJÀ remis à la session : sans trace, la passe suivante le remettait.
     // Remis = la passe a daté une remise (réponse, relance, « qui a vu ») que l'attente d'avant ne portait pas.
-    const delivered = w.injectedAt !== before.injectedAt || w.lastRemindAt !== before.lastRemindAt || w.seenToldAt !== before.seenToldAt;
+    const delivered = w.injectedAt !== before.injectedAt || w.remindAskedAt !== before.remindAskedAt || w.seenToldAt !== before.seenToldAt;
     if (delivered && cur.status === before.status) { saveWait(dir, keepDelivery(before, w, cur)); return true; }
     return false;
   }
@@ -1617,7 +1657,7 @@ export function keepDelivery(before: Wait, w: Wait, cur: Wait): Wait {
     if (k === 'userActionAt' || same(n[k], b[k]) || !same(c[k], b[k])) continue;
     if (n[k] === undefined) delete out[k]; else out[k] = n[k];
   }
-  if (!same(n.lastRemindAt, b.lastRemindAt)) delete out.forceRemindAt;
+  if (!same(n.remindAskedAt, b.remindAskedAt)) delete out.forceRemindAt;
   return out as unknown as Wait;
 }
 /** Calendrier relu d'un résumé précédent : chaque heure manquante ou mal formée reprend celle par défaut. */
@@ -2074,12 +2114,15 @@ const digestOutro = () => T('Une réponse par numéro suffit. Merci !', 'An answ
 
 /** Une attente peut entrer dans un récap : ouverte, dans un chat Teams, ni repoussée ni relancée à la main. */
 export const digestable = (w: Wait, now: number): boolean =>
-  w.status === 'open' && w.channel === undefined && !w.forceRemindAt && !(w.snoozeUntil && w.snoozeUntil > now);
+  w.status === 'open' && w.channel === undefined && !w.stalledAt && !w.forceRemindAt && !(w.snoozeUntil && w.snoozeUntil > now);
 /** L'échéance de relance est passée. Hors heures ouvrées aussi : le récap est proposé à l'utilisateur, pas envoyé. */
 const remindDue = (w: Wait, now: number, cal: Calendar): boolean => { const st = nextStep(w, cal); return !!st && st.kind === 'remind' && now >= st.at; };
 /** Le fil relève du récap : assez d'attentes qui peuvent y entrer. Leurs relances individuelles sont alors retenues. */
 export const digestChat = (waits: readonly Wait[], now: number, cfg: DigestConfig): boolean =>
   cfg.enabled && waits.filter((w) => digestable(w, now)).length >= cfg.min;
+
+/** Récap proposé depuis un jour ouvré sans que l'utilisateur l'ait envoyé ni écarté : il ne retient plus les relances de ses points. Pur. */
+export const digestOverdue = (d: Pick<Digest, 'at'> | undefined, now: number, cal: Calendar = defaultCalendar): boolean => !!d && now >= nextBusinessDayAt(d.at, cal.laterAt);
 
 /** Récap d'un fil à cette passe (pur). `pending` : ses attentes restées sans réponse. null : pas de récap — trop peu
  *  d'attentes, ou aucune à l'échéance — et celui qui était proposé tombe. Les lignes déjà écrites sont gardées ; `todo`
@@ -2336,7 +2379,7 @@ export async function sendDigest(dir: string, cfg: Pick<WatcherConfig, 'digest' 
     const w = readJson<Wait>(waitFile(dir, i));
     if (!w || w.v !== 1 || w.status !== 'open') continue;
     const k = kept.find((x) => x.messageId === i.messageId);
-    saveWait(dir, k ? { ...w, reminders: (w.reminders ?? 0) + 1, lastRemindAt: now, snoozeUntil: undefined, forceRemindAt: undefined, digest: { id, n: k.n }, userActionAt: now }
+    saveWait(dir, k ? { ...w, reminders: (w.reminders ?? 0) + 1, lastRemindAt: now, remindAskedAt: undefined, remindAsks: undefined, alertedAt: undefined, stalledAt: undefined, snoozeUntil: undefined, forceRemindAt: undefined, digest: { id, n: k.n }, userActionAt: now }
       : { ...w, snoozeUntil: later, userActionAt: now });
   }
   noteOwnMessage(dir, chatId, sent, digestPlain(intro, lines, outro), now);
@@ -2982,7 +3025,7 @@ function foldQuestions(events: ValEvent[], waits: Wait[] = [], now = Date.now())
     if (it.state !== 'attendue') continue;
     // Déclarée sans décision : l'attente de son fil dit si la réponse est venue, a été oubliée, ou n'est jamais venue.
     const w = linkedWait({ sessionId: events[0]!.sessionId, at: it.expectedAt ?? it.at, chat: it.chatId }, waits);
-    if (w?.status === 'expired') it.state = 'sans-reponse';
+    if (w?.status === 'expired' || (w?.status === 'open' && w.stalledAt)) it.state = 'sans-reponse';
     else if (w?.status === 'injected' && w.injectedAt && now - w.injectedAt >= UNQUALIFIED_MS) {
       it.state = 'non-qualifiee';
       const from = [...new Set((w.replies ?? []).map((r) => r.from).filter(Boolean))];
@@ -3799,6 +3842,11 @@ export function nameTicket(dir: string, sessionId: string, q: string, hd: string
   return null;
 }
 
+/** Le message envoyé porte le pied de suivi d'une relance (« envoi autonome · relance 2 »). Pur. */
+export function reminderFoot(hook: unknown): boolean {
+  const i = (hook as { tool_input?: { body?: unknown; content?: unknown } } | null)?.tool_input, t = typeof i?.body === 'string' ? i.body : typeof i?.content === 'string' ? i.content : '';
+  return /·\s*relance\s*\d/i.test(htmlText(t).slice(-200));
+}
 /** Hook : enregistre l'attente, remplace les attentes vivantes de la MÊME session dans le MÊME chat (D9).
  *  L'attente remplacée n'a pas remis sa réponse (pas encore calmée, session occupée, ou pas encore vue par une passe) :
  *  la nouvelle la reprend (since). Un « sans réponse attendue » ne remplace pas une attente dont la réponse reste à remettre.
@@ -3821,8 +3869,10 @@ export function record(dir: string, hook: unknown, now: number, opts: { mail?: b
       if (moved && (o.status !== 'open' || w.status !== 'open')) continue;
       saveWait(dir, { ...o, status: 'superseded', closedAt: now });
       if (w.status === 'open' && !moved) w = { ...w, since: Math.min(w.since ?? w.sentAt, o.since ?? o.sentAt), ...(o.digest ? { digest: o.digest } : {}) };
-      if (o.status === 'open' && o.lastRemindAt && now - o.lastRemindAt < CHAIN_MS && w.status === 'open') {
-        w = { ...w, firstSentAt: o.firstSentAt ?? o.sentAt, reminders: o.reminders ?? 0, lastRemindAt: o.lastRemindAt, ...(moved ? {} : { chatLabel: o.chatLabel ?? null }) };
+      // La relance demandée vient de PARTIR : c'est ici qu'elle compte. Envoyée plus tard (file, week-end, go), son pied de suivi la désigne.
+      const asked = !!o.remindAskedAt && (now - o.remindAskedAt < CHAIN_MS || reminderFoot(hook));
+      if (o.status === 'open' && w.status === 'open' && (asked || (!!o.lastRemindAt && now - o.lastRemindAt < CHAIN_MS))) {
+        w = { ...w, firstSentAt: o.firstSentAt ?? o.sentAt, reminders: (o.reminders ?? 0) + (asked ? 1 : 0), lastRemindAt: asked ? w.sentAt : o.lastRemindAt!, ...(moved ? {} : { chatLabel: o.chatLabel ?? null }) };
       }
     }
   }
@@ -3859,9 +3909,10 @@ export function supersedeMail(waits: Wait[], now: number): { keep: Wait[]; super
     for (const o of g.slice(0, -1)) {
       superseded.push({ ...o, status: 'superseded', closedAt: now });
       if (o.status === 'open' && !o.mail?.pendingSend && newest.status === 'open') {
-        const chained = !!o.lastRemindAt && newest.mail!.recordedAt - o.lastRemindAt < CHAIN_MS;
+        const asked = !!o.remindAskedAt && newest.mail!.recordedAt - o.remindAskedAt < CHAIN_MS;
+        const chained = asked || (!!o.lastRemindAt && newest.mail!.recordedAt - o.lastRemindAt < CHAIN_MS);
         newest = { ...newest, mail: { ...newest.mail!, since: newest.mail!.since ?? o.sentAt },
-          ...(chained ? { firstSentAt: o.firstSentAt ?? o.sentAt, reminders: o.reminders ?? 0, lastRemindAt: o.lastRemindAt } : {}) };
+          ...(chained ? { firstSentAt: o.firstSentAt ?? o.sentAt, reminders: (o.reminders ?? 0) + (asked ? 1 : 0), lastRemindAt: asked ? newest.mail!.recordedAt : o.lastRemindAt! } : {}) };
       }
     }
     replaced.set(newest.messageId, newest);
@@ -3870,8 +3921,9 @@ export function supersedeMail(waits: Wait[], now: number): { keep: Wait[]; super
   return { keep: waits.filter((w) => !gone.has(w.messageId)).map((w) => replaced.get(w.messageId) ?? w), superseded };
 }
 
-export type UserAction = 'dismiss' | 'remind' | 'snooze';
-/** Boutons de la page (D8) et fermeture par la session elle-même : « Ne plus attendre », « Relancer maintenant », « Repousser ». */
+export type UserAction = 'dismiss' | 'remind' | 'snooze' | 'voice';
+/** Boutons de la page (D8) et fermeture par la session elle-même : « Ne plus attendre », « Relancer maintenant », « Repousser »,
+ *  « J'en parle de vive voix » (rien ne part ; la question revient dans deux jours ouvrés si rien n'a bougé). */
 export function applyAction(dir: string, sessionId: string, messageId: string, action: string, now: number, cal: Calendar = defaultCalendar): string | null {
   if (!/^[\w-]+$/.test(sessionId) || !/^\d+$/.test(messageId)) return T('identifiant invalide', 'invalid id');
   const w = readJson<Wait>(waitFile(dir, { sessionId, messageId }));
@@ -3879,8 +3931,9 @@ export function applyAction(dir: string, sessionId: string, messageId: string, a
   if (!LIVE.has(w.status)) return T(`attente déjà close (${w.status})`, `wait already closed (${w.status})`);
   let next: Wait;
   if (action === 'dismiss') next = { ...w, status: 'dismissed', closedAt: now };
-  else if (action === 'remind') { if (w.status !== 'open') return T('une réponse est déjà arrivée', 'a reply has already arrived'); next = { ...w, forceRemindAt: now, snoozeUntil: undefined }; }
-  else if (action === 'snooze') { if (w.status !== 'open') return T('une réponse est déjà arrivée', 'a reply has already arrived'); next = { ...w, snoozeUntil: nextBusinessDayAt(now, cal.laterAt), alertedAt: undefined, forceRemindAt: undefined }; }
+  else if (action === 'remind') { if (w.status !== 'open') return T('une réponse est déjà arrivée', 'a reply has already arrived'); next = { ...w, forceRemindAt: now, snoozeUntil: undefined, alertedAt: undefined, stalledAt: undefined }; }
+  else if (action === 'snooze') { if (w.status !== 'open') return T('une réponse est déjà arrivée', 'a reply has already arrived'); next = { ...w, snoozeUntil: nextBusinessDayAt(now, cal.laterAt), alertedAt: undefined, stalledAt: undefined, forceRemindAt: undefined }; }
+  else if (action === 'voice') { if (w.status !== 'open') return T('une réponse est déjà arrivée', 'a reply has already arrived'); next = { ...w, snoozeUntil: nextBusinessDayAt(nextBusinessDayAt(now, cal.laterAt), cal.laterAt), remindAsks: w.remindAskedAt ? MAX_ASKS : undefined, alertedAt: undefined, stalledAt: undefined, forceRemindAt: undefined }; }
   else return T('action inconnue', 'unknown action');
   saveWait(dir, { ...next, userActionAt: now });
   writeSummary(dir, now);
@@ -5584,7 +5637,7 @@ async function runMail(dir: string, cfg: WatcherConfig, todo: Wait[], all: Wait[
       if ('sent' in v && v.sent) {
         // 1er envoi de la chaîne : gardé s'il vient d'une relance chaînée, sinon c'est cet envoi.
         const first = w.firstSentAt ?? (w.mail?.since === undefined ? v.sent.at : null);
-        w = { ...w, sentAt: v.sent.at, mail: { ...w.mail!, pendingSend: false, sentId: v.sent.id }, lastError: null };
+        w = { ...w, sentAt: v.sent.at, mail: { ...w.mail!, pendingSend: false, sentId: v.sent.id }, lastError: null, alertedAt: undefined, stalledAt: undefined };
         if (first !== null) w.firstSentAt = first;
         known.add(v.sent.id);
       }
@@ -5613,13 +5666,14 @@ async function runMail(dir: string, cfg: WatcherConfig, todo: Wait[], all: Wait[
         const st = nextStep(w, cal);
         const forced = !!w.forceRemindAt;
         if (st && now >= st.at && (forced || inBusinessHours(now, cal))) {
-          if (st.kind === 'alert') { w = { ...w, alertedAt: now }; res.alerted++; }
+          if (st.kind === 'alert') { w = stalled(w, now); res.alerted++; }
           else if (st.kind === 'remind' && (forced || cfg.reminders) && !opts.dryRun) {
             const cmd = `${opts.selfCmd ?? 'node teams-watcher.ts'} act dismiss ${w.sessionId} ${w.messageId}`;
             const d = await deliver(w, mailReminderText(w, st.n, Math.max(st.n, cal.maxReminders), forced, cmd, lastId) + reminderQuestions(openFor(dir, w, now)));
-            w = d.ok ? { ...d.w, reminders: st.n, lastRemindAt: now, forceRemindAt: undefined, snoozeUntil: undefined } : d.w;
+            w = d.ok ? askedReminder(d.w, now) : d.w;
             if (d.ok) res.reminded++;
           }
+          if (!opts.dryRun && undeliverable(w, st, now, cal)) { w = stalled(w, now); res.alerted++; }
         }
       }
       saveFromPass(dir, w0, w);
@@ -5673,7 +5727,7 @@ export async function runTickets(dir: string, tw: TicketWatchConfig, todo: Wait[
           }
           else if (st.kind === 'remind' && forced && !opts.dryRun) {
             const d = await deliver(w, ticketReminderText(w, `${self} act dismiss ${w.sessionId} ${w.messageId}`) + reminderQuestions(openFor(dir, w, now)));
-            w = d.ok ? { ...d.w, reminders: st.n, lastRemindAt: now, forceRemindAt: undefined, snoozeUntil: undefined } : d.w;
+            w = d.ok ? askedReminder(d.w, now) : d.w;
             if (d.ok) res.reminded++;
           }
         }
@@ -5691,11 +5745,11 @@ export async function runTickets(dir: string, tw: TicketWatchConfig, todo: Wait[
   }
 }
 
-export interface PassResult { /** Canaux suivis lus pendant cette passe. */ channels?: number; /** Réponses corrigées ou supprimées après leur remise, redites à leur session. */ edited?: number; live: number; checked: number; replied: number; injected: number; reminded: number; alerted: number; reopened: number; takenOver: number; expired: number; errors: string[]; inbound?: Omit<InboundResult, 'errors' | 'read'>; /** Fils marqués lus dans Teams. */ read?: number; /** Réactions d'accord remises à une session. */ reacted?: number; /** Fils de sessions fermées masqués dans Teams. */ hidden?: number; /** Chats listés pour la vue par conversation. */ conversations?: number; /** Récaps groupés proposés à cette passe. */ digests?: number; /** Fils confiés : remises faites / reportées. */ links?: { delivered: number; deferred: number }; /** Réponses données dans l'outil de tickets : inscrites / remises à leur session. */ answers?: { recorded: number; delivered: number } }
+export interface PassResult { /** Canaux suivis lus pendant cette passe. */ channels?: number; /** Réponses corrigées ou supprimées après leur remise, redites à leur session. */ edited?: number; live: number; checked: number; replied: number; injected: number; reminded: number; alerted: number; reopened: number; takenOver: number; /** Attentes arrivées en fin de course (rien ne se ferme seul). */ stalled: number; errors: string[]; inbound?: Omit<InboundResult, 'errors' | 'read'>; /** Fils marqués lus dans Teams. */ read?: number; /** Réactions d'accord remises à une session. */ reacted?: number; /** Fils de sessions fermées masqués dans Teams. */ hidden?: number; /** Chats listés pour la vue par conversation. */ conversations?: number; /** Récaps groupés proposés à cette passe. */ digests?: number; /** Fils confiés : remises faites / reportées. */ links?: { delivered: number; deferred: number }; /** Réponses données dans l'outil de tickets : inscrites / remises à leur session. */ answers?: { recorded: number; delivered: number } }
 export interface PassOptions { dryRun: boolean; now?: number; selfCmd?: string; previewSince?: number; /** Lecture d'un ticket (tests). */ ticketExec?: ExportExec; /** Lecture des réponses de l'outil (tests). */ answersExec?: ExportExec; /** Masquage des fils (tests). */ roomHide?: (chatIds: string[]) => Promise<RoomsVisible>; /** Poste veilleur et autres postes (tests). */ hubAsk?: (items: GraphItem[]) => Promise<unknown>; shareAsk?: (machine: string) => Promise<{ status: number; body: unknown }>; selfName?: () => Promise<string | null>; /** Résumé des points d'un récap (tests). */ summarize?: Summarizer; /** Répartition d'une réponse à un récap (tests). */ route?: Router }
 export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions): Promise<PassResult> {
   const now = opts.now ?? Date.now(), cal = cfg.calendar;
-  const res: PassResult = { live: 0, checked: 0, replied: 0, injected: 0, reminded: 0, alerted: 0, reopened: 0, takenOver: 0, expired: 0, errors: [] };
+  const res: PassResult = { live: 0, checked: 0, replied: 0, injected: 0, reminded: 0, alerted: 0, reopened: 0, takenOver: 0, stalled: 0, errors: [] };
   const all = loadWaits(dir);
   const live = all.filter((w) => LIVE.has(w.status));
   res.live = live.length;
@@ -5727,10 +5781,15 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
   };
   // Tickets : lus par une commande du poste, sans Graph — avant tout ce qui demande le jeton.
   const ticketTodo: Wait[] = [];
-  for (const w of live.filter((x) => x.channel === 'ticket')) {
+  // FIN DE COURSE : rien ne se ferme en silence. L'attente est marquée et la page demande quoi en faire ; elle reste lue.
+  const toStall = (w: Wait): Wait | null => {
     const st = nextStep(w, cal);
-    if (st?.kind === 'expire' && now >= st.at) { if (saveFromPass(dir, w, { ...w, status: 'expired', closedAt: now })) res.expired++; } else ticketTodo.push(w);
-  }
+    if (st?.kind !== 'stall' || now < st.at || opts.dryRun) return w;
+    const x = stalled(w, now);
+    if (!saveFromPass(dir, w, x)) return null;   // un clic vient de changer l'attente : à la passe suivante
+    res.stalled++; return x;
+  };
+  for (const w of live.filter((x) => x.channel === 'ticket')) { const x = toStall(w); if (x) ticketTodo.push(x); }
   if (ticketTodo.length && cfg.ticketWatch) await runTickets(dir, cfg.ticketWatch, ticketTodo, all, deliver, res, { dryRun: opts.dryRun, now, cal, selfCmd: opts.selfCmd, exec: opts.ticketExec });
   // Réponses données dans l'outil de tickets : lues par une commande du poste, sans Graph non plus.
   const answers = cfg.export?.stateCommand?.length ? normAnswers(cfg.export.answers) : null;
@@ -5797,9 +5856,8 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
   /** Fils qu'une session a lus ou auxquels elle vient d'écrire pendant cette passe (ici, ou sur un poste qui lit par celui-ci). */
   const toRead = new Set<string>(peerRead);
   const mailTodo: Wait[] = [];
-  for (const w of graphLive) {
-    const st = nextStep(w, cal);
-    if (st?.kind === 'expire' && now >= st.at) { if (saveFromPass(dir, w, { ...w, status: 'expired', closedAt: now })) res.expired++; continue; }
+  for (const w0 of graphLive) {
+    const w = toStall(w0); if (!w) continue;
     if (w.channel === 'mail') { mailTodo.push(w); continue; }
     (byChat.get(w.chatId) ?? byChat.set(w.chatId, []).get(w.chatId)!).push(w);
   }
@@ -5819,7 +5877,7 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
     // Toutes les attentes Teams de ce fil, closes comprises : une citation désigne l'envoi d'une session, même servie.
     const inChat = [...all, ...foreign].filter((x) => x.chatId === chatId && x.channel === undefined);
     // Récap groupé : assez d'attentes ouvertes dans ce fil — leurs relances individuelles sont retenues, le récap les porte.
-    const grouped = digestChat(waits, now, cfg.digest);
+    const grouped = digestChat(waits, now, cfg.digest), overdue = grouped && digestOverdue(readDigests(dir).open[chatId], now, cal);
     const pending: Wait[] = [];
     // Réponses à un récap envoyé : réparties entre ses points avant d'être remises (même module éteint depuis : le récap est parti).
     let sentDigests: Digest[] = [];
@@ -5861,8 +5919,8 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
         // un clic « Relancer maintenant » part tout de suite, relances autonomes allumées ou non.
         const st = nextStep(w, cal);
         const forced = !!w.forceRemindAt;
-        const held = grouped && digestable(w, now);
-        if (held) pending.push(w);
+        const inDigest = grouped && digestable(w, now), held = inDigest && !overdue;
+        if (inDigest) pending.push(w);
         // Réaction d'accord (👍, ❤️) d'une personne à qui la question est posée : remise à la session, une fois par
         // personne. Elle juge si cela répond ; l'attente reste ouverte tant qu'elle ne la ferme pas.
         const asked = openFor(dir, w, now);
@@ -5882,10 +5940,10 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
           // Qui a réagi sans répondre, face aux personnes à qui la question est posée. Sans réaction : rien n'est su.
           const read = (): SeenCase => seenCase(w.seen?.length ? w.seen : undefined, openFor(dir, w, now).map((i) => i.to));
           const cmd = `${opts.selfCmd ?? 'node teams-watcher.ts'} act dismiss ${w.sessionId} ${w.messageId}`;
-          if (st.kind === 'alert') { const note = seenPhrase(read()); w = { ...w, alertedAt: now, ...(note ? { seenNote: note } : {}) }; res.alerted++; }
+          if (st.kind === 'alert') { const note = seenPhrase(read()); w = { ...stalled(w, now), ...(note ? { seenNote: note } : {}) }; res.alerted++; }
           else if (st.kind === 'remind' && (forced || cfg.reminders) && !held && !opts.dryRun) {
-            const d = await deliver(w, reminderText(w, st.n, Math.max(st.n, cal.maxReminders), forced, cmd) + roomMentions(await peopleOf(w.chatId)) + reminderSeen(read()) + reminderQuestions(openFor(dir, w, now)));
-            w = d.ok ? { ...d.w, reminders: st.n, lastRemindAt: now, forceRemindAt: undefined, snoozeUntil: undefined } : d.w;
+            const d = await deliver(w, reminderText(w, st.n, Math.max(st.n, cal.maxReminders), forced, cmd, cfg.hub ? undefined : `${opts.selfCmd ?? 'node teams-watcher.ts'} say send`) + roomMentions(await peopleOf(w.chatId)) + reminderSeen(read()) + reminderQuestions(openFor(dir, w, now)));
+            w = d.ok ? askedReminder(d.w, now) : d.w;
             if (d.ok) res.reminded++;
           }
           // Relances autonomes éteintes : la session apprend une fois qui a réagi sans répondre, et n'écrit à personne.
@@ -5893,6 +5951,7 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
             const d = await deliver(w, teamsSeenText(w, read(), cmd));
             w = d.ok ? { ...d.w, seenToldAt: now } : d.w;
           }
+          if (!held && !opts.dryRun && undeliverable(w, st, now, cal)) { w = stalled(w, now); res.alerted++; }
         }
       }
       saveFromPass(dir, w0, w);
@@ -6104,7 +6163,7 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
   if (cmd === 'act') {
-    // node teams-watcher.ts act <dismiss|remind|snooze> <sessionId> <messageId> — boutons de la page, ou la session elle-même.
+    // node teams-watcher.ts act <dismiss|remind|snooze|voice> <sessionId> <messageId> — boutons de la page, ou la session elle-même.
     const err = applyAction(dir, argv[2] ?? '', argv[3] ?? '', argv[1] ?? '', Date.now(), cfg.calendar);
     if (err) { console.error(err); return 1; }
     // « Relancer maintenant » : une passe tout de suite, détachée (le serveur qui a cliqué n'attend pas Graph).

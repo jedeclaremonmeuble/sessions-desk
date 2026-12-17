@@ -92,8 +92,9 @@ describe('conversation', () => {
 });
 
 describe('calendrier et remplacement', () => {
-  test('brouillon non envoyé : ni relance ni alerte, seulement l\'expiration', () => {
-    expect(nextStep(draftWait())?.kind).toBe('expire');
+  test('brouillon non envoyé : ni relance ni alerte ; au bout, la décision revient à l\'utilisateur', () => {
+    expect(nextStep(draftWait())?.kind).toBe('stall');
+    expect(nextStep(draftWait({ stalledAt: T0 }))).toBeNull();
     expect(nextStep(sentWait())?.kind).toBe('remind');
   });
   test('même session, même conversation : la plus récente gagne et reprend la chaîne d\'une relance', () => {
@@ -103,6 +104,9 @@ describe('calendrier et remplacement', () => {
     const { keep, superseded } = supersedeMail([old, relance, other], T0 + 3_800_000);
     expect(superseded.map((w) => [w.messageId, w.status])).toEqual([['1', 'superseded']]);
     expect(keep.find((w) => w.messageId === '2')).toMatchObject({ reminders: 1, firstSentAt: T0, mail: { since: old.sentAt } });
+    // Réveil pour la 2e relance : c'est le brouillon préparé qui la compte, pas le réveil.
+    const asked = supersedeMail([{ ...old, lastRemindAt: T0 - 90 * 3_600_000, remindAskedAt: T0 + 3_600_000 }, keep.find((w) => w.messageId === '2')!].map((w) => ({ ...w, status: 'open' as const })), T0 + 2 * 3_600_000);
+    expect(asked.keep.find((w) => w.messageId === '2')).toMatchObject({ reminders: 2 });
     expect(keep.find((w) => w.messageId === '3')).toBeTruthy();
   });
   test('résumé : canal et envoi en attente transmis à la page', () => {

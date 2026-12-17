@@ -23,7 +23,8 @@ export function teamsHolding(summary: unknown): Map<string, Hold> {
   const sessions = obj(obj(summary)?.sessions); if (!sessions) return out;
   for (const [sid, list] of Object.entries(sessions)) {
     const waits = (Array.isArray(list) ? list : [list]).map(obj);
-    const open = waits.filter((w) => w?.status === 'open');
+    // En fin de course (`stalledAt`) : plus rien n'est prévu, la décision est à l'utilisateur ; elle ne retient plus la session.
+    const open = waits.filter((w) => w?.status === 'open' && !w.stalledAt);
     if (waits.some((w) => w?.status === 'replied')) out.set(sid, 'replied');
     else if (open.length) out.set(sid, open.every((w) => w?.channel === 'ticket') ? 'note' : 'open');
   }
@@ -66,7 +67,7 @@ export function teamsAlertsDue(summary: unknown, alerted: Set<string>, st: Alert
       const label = s ? psString(s.title ?? s.name) : sid.slice(0, 8);
       // Ce qu'on savait de la lecture de la question à l'échéance : « pas vue » (prévenir autrement) ou « vue » (relancer).
       const seen = typeof w.seenNote === 'string' && w.seenNote ? psString(w.seenNote) : '';
-      out.push({ session: { sessionId: sid, pid: s ? Number(s.pid) : 0 }, title: seen ? `🔔 ${who} : sans réponse, ${seen}` : `🔔 ${who} n'a pas répondu (${psString(w.reminders)} relances)`, text: `${label} — « ${psString(w.excerpt)} »`, who });
+      out.push({ session: { sessionId: sid, pid: s ? Number(s.pid) : 0 }, title: w.pendingSend ? `✉️ ${who} : brouillon jamais envoyé` : seen ? `🔔 ${who} : sans réponse, ${seen}` : `🔔 ${who} n'a pas répondu (${w.unsent ? 'la relance demandée n\'est pas partie' : `${psString(w.reminders)} relances`})`, text: `${label} — « ${psString(w.excerpt)} »`, who });
     }
   }
   return out;

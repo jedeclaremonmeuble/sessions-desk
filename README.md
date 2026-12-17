@@ -164,7 +164,8 @@ longer explanations.
   comes back and the bar says why, and it comes back with the next question when the dialog has one.
 - **Queue** — the mosaic as a to-do queue (`☰`, key `u`, address `?view=queue`): one column, sorted by urgency —
   messages handed to the Teams watcher that leave by themselves unless held (with the time left, "Hold" and "Send
-  now"; also a kind of the mosaic), then sessions blocked on a question, then decisions (sessions and launcher requests), then Teams conversations to
+  now"; also a kind of the mosaic), then sessions blocked on a question, then decisions (sessions, launcher requests and
+  waits to settle: a colleague who did not answer despite the reminders), then Teams conversations to
   answer, then what is to review, then suggestions; same rank, longest wait first. The top task is unfolded, with
   the same gestures as a tile (dialog, Reply, Seen); the others are folded on their header and the end of their
   text, and a click unfolds one. Answering or "Seen" takes the task out and the next one unfolds in place. `j` / `k`
@@ -1382,6 +1383,25 @@ one; a deleted reply is told the same way. The new version is kept as evidence u
 recorded from the first version can be recorded again. A closed session is never reopened for a correction: it gets
 it if it is open and idle within those six hours, otherwise not. Only the replies to a session's own question are
 read again — not the later messages of a thread it follows — and only Teams chats, not emails or ticket notes.
+
+### Reminders, and what happens when nobody answers
+
+With `"reminders": true`, a session whose question got no reply is woken to write a short reminder itself, in business
+hours (`calendar`): after four working hours, then the next working day at 10 a.m.
+
+- **Only a reminder that left counts.** Waking the session is not a reminder. If nothing left, it is asked once more the
+  next working day, then the decision comes to you, and the page says the requested reminder did not leave.
+- **The second reminder needs no go.** The session hands it to the watcher (`say send`, see below): it waits
+  `outbound.delayMs`, shows with "Retenir", and leaves if you did not hold it. For a reminder the watcher has just asked
+  for, any colleague of `inbound.domains` qualifies, listed in `outbound.delayTo` or not; `outbound.except` and meeting
+  chats keep it a draft. A machine that reads Teams through a hub has no queue: there the session posts it itself.
+- **A grouped digest does not block reminders for ever.** Neither sent nor dismissed by 10 a.m. the next working day, it lets the
+  individual reminders of its points go.
+- **Nothing closes silently.** After the last reminder, or after `calendar.expireDays` working days for a ticket note,
+  an email draft never sent or a machine with reminders off, the wait becomes a tile of the mosaic and of the queue ("wait
+  to settle"): **Remind again**, **I will talk to them** (nothing leaves; the question comes back in two working days),
+  or **Give up**. A draft never sent offers "I will send it" and "Give up". Until you choose, the wait stays open and is
+  still read: a late reply reaches the session. It no longer keeps the session from being closed when idle.
 
 ### Who has seen a question
 

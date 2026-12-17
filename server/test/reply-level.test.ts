@@ -138,6 +138,20 @@ describe('message sortant différé (« say send »)', () => {
     expect(delayedTo(null, { delayTo: ['*'], except: [] }, ['example.com'])).toBe(false);
     expect(defaultOutbound).toEqual({ delayTo: [], except: [], delayMs: 600_000, holdWeekend: true });
   });
+  test('relance demandée par le veilleur : part après le délai à un collègue interne non inscrit ; jamais à un exclu, ni dehors, ni relances éteintes', async () => {
+    const asked = (o = {}) => writeFileSync(join(dir, 'sess-1_1795070000000.json'), JSON.stringify({ v: 1, sessionId: 'sess-1', chatId: CHAT, messageId: '1795070000000', sentAt: NOW - 3_600_000, excerpt: 'Bonjour', cwd: null, status: 'open', remindAskedAt: NOW - 60_000, remindAsks: 1, ...o }));
+    const run = async (cfg: object, id: string) => (await outSend(dir, cfg as Parameters<typeof outSend>[1], say(), NOW, id, ME, chat(one)))[1];
+    asked();
+    expect(await run(oc({ delayTo: [] }), 'm1')).toContain('éteint');
+    expect(await run({ ...oc({ delayTo: [], except: [LISTED] }), reminders: true }, 'm2')).toContain('RESTE UN BROUILLON');
+    expect(await run({ ...oc({ delayTo: [] }), reminders: true, inbound: { domains: ['ailleurs.example'] } }, 'm3')).toContain('RESTE UN BROUILLON');
+    expect(await run({ ...oc({ delayTo: [] }), reminders: true }, 'm4')).toContain('MIS EN FILE');
+    // Retenue par l'utilisateur : elle n'est pas redemandée à la session, c'est à lui de décider.
+    expect(holdReply(dir, 'm4', 'hold', NOW + 1)).toBeNull();
+    expect(JSON.parse(readFileSync(join(dir, 'sess-1_1795070000000.json'), 'utf8'))).toMatchObject({ status: 'open', remindAsks: 2 });
+    asked({ remindAskedAt: undefined });
+    expect(await run({ ...oc({ delayTo: [] }), reminders: true }, 'm5')).toContain('éteint');
+  });
   test('éteint par défaut, premier message, chat de réunion, poste sans envoi : brouillon, rien en file', async () => {
     wrote();
     expect((await outSend(dir, { ...oc({ delayTo: [] }) }, say(), NOW, 'm1', ME, chat(one)))[1]).toContain('éteint');
