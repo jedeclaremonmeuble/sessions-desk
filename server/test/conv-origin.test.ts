@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 import { transcriptLine, type Item } from '../src/transcript.ts';
 import { attHint, reactionText, type Wait } from '../src/teams-watcher.ts';
-import { detachedLine, detachPrompt, detachResumePrompt, handoffPrompt, mergeLine, mergePrompt, resumePrompt } from '../src/handoff.ts';
+import { detachedLine, detachPrompt, detachResumePrompt, handoffPrompt, mergeFarLine, mergeFarPrompt, mergeFarTold, mergeLine, mergePrompt, resumePrompt } from '../src/handoff.ts';
 import { acceptPrompt, fullPrompt, transferPrompt } from '../src/team.ts';
 import { withLang } from '../src/i18n.ts';
 import { pageSource } from './page-source.ts';
@@ -416,6 +416,17 @@ describe('page : consigne écrite par Sessions Desk (deskMsg)', () => {
       const d = deskMsg(t);
       expect(d).toMatchObject({ kind: 'merged', gist: '« Export des factures »' });
       expect(d!.facts).toEqual([{ k: 'Session absorbée', v: '11111111', sid: FROM }, { k: 'Note', v: FILE }]);
+    }
+  });
+  test('fusion entre deux postes : le poste en plus ; la ligne à celle qui reste ouverte', () => {
+    for (const t of both(() => mergeFarPrompt('/handoff', FILE, TO, 'Export des factures', 'portable'))) {
+      expect(deskMsg(t)).toMatchObject({ kind: 'merge', gist: '« Export des factures »', facts: [{ k: 'Session gardée', v: '99999999', sid: TO }, { k: 'Poste', v: 'portable' }, { k: 'Note', v: FILE }] });
+    }
+    for (const t of both(() => mergeFarLine(FILE, FROM, 'Export des factures', 'portable', { repo: '', branch: 'feat/x', commit: '', ahead: 1, dirty: 0 }))) {
+      expect(deskMsg(t)).toMatchObject({ kind: 'merged', gist: '« Export des factures »', facts: [{ k: 'Session absorbée', v: '11111111', sid: FROM }, { k: 'Poste', v: 'portable' }, { k: 'Note', v: FILE }] });
+    }
+    for (const t of both(() => mergeFarTold(TO, 'Export des factures', 'portable', ['1 fil de discussion (Alex)']))) {
+      expect(deskMsg(t)).toMatchObject({ kind: 'detached', title: 'Fusion faite', gist: '« Export des factures »', facts: [{ k: 'Reprise par', sid: TO }, { k: 'Poste', v: 'portable' }] });
     }
   });
   test('détachement d’un sujet : le sujet en clair, la note, puis la ligne dite à la session d’origine', () => {

@@ -46,16 +46,27 @@
 //                       (20 min au plus). Tant qu'elle n'est pas partie, RIEN n'a bougé : un échec laisse tout en place ;
 //   3. « starting » puis « closing » : ce qui tenait à l'absorbée rejoint la session gardée (`absorb`, qui n'écrase rien
 //                       de ce qu'elle a déjà), puis l'absorbée est fermée, jamais de force.
-// Jamais automatique : le bouton de la page seulement. Deux sessions du même poste.
+// Jamais automatique : le bouton de la page seulement.
+//
+// FUSION ENTRE DEUX POSTES du même propriétaire — la NOTE voyage, rien d'autre. Deux passations se répondent, une par
+// poste, sous le même `id` (merge-far.ts) :
+//   - poste de l'absorbée (`far` : le poste de la gardée), qui conduit : « writing », puis « sending » — le paquet est
+//     renvoyé toutes les RETRY_MS jusqu'à ce que l'autre poste dise la note remise, ou l'échec. Alors seulement
+//     l'absorbée se ferme ; si elle tient encore quelque chose (`holds` : fils, attentes, questions…), fermée elle serait
+//     rouverte par la première réponse : elle reste ouverte et l'apprend par une ligne (mergeFarTold) ;
+//   - poste de la gardée (`farFrom`) : « delivering » comme sur un même poste, puis « done ». Rien à déplacer ni à fermer.
+// Le poste qui envoie attend plus longtemps (FAR_MS, FAR_ACK_MS) que celui qui remet (WRITE_MS) : il ne déclare pas
+// ratée une fusion remise à la dernière minute. Coupure, redémarrage d'un des deux : le même renvoi reprend.
 //
 // Seuils (clé `ui.context` de config.json, en tokens) : orange au-delà de `warn`, rouge au-delà de `alert`. Absolus,
 // pas en % de la fenêtre : la taille de fenêtre (200k ou 1M) n'est écrite dans aucun fichier lu ici, et la qualité
 // baisse avec la taille absolue.
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Session } from './state.ts';
 import { fileSize, ieq, nowMs, psString, readJson, setContentAtomic } from './util.ts';
 import { T } from './i18n.ts';
+import { noteWithPoints, type FarAnswer, type FarCheck, type FarFacts, type FarPacket } from './merge-far.ts';
 
 export interface ContextLevels { warn: number; alert: number }
 export const DEFAULT_CONTEXT: ContextLevels = Object.freeze({ warn: 150_000, alert: 300_000 });
@@ -76,7 +87,7 @@ export function contextLevel(tokens: unknown, lv: ContextLevels): ContextLevel {
   return t >= lv.alert ? 'alert' : t >= lv.warn ? 'warn' : 'ok';
 }
 
-export type Stage = 'writing' | 'delivering' | 'starting' | 'closing' | 'done' | 'failed';
+export type Stage = 'writing' | 'sending' | 'delivering' | 'starting' | 'closing' | 'done' | 'failed';
 export interface Job {
   from: string; to: string; fromPid: number; title: string | null; cwd: string; file: string; tokens: number | null;
   /** Modèle de la session neuve (`--model`, voir freshModel) ; null : celui par défaut. Absent des passations notées
@@ -95,6 +106,11 @@ export interface Job {
   merge?: boolean;
   /** Fusion : titre de la session gardée, et dernier essai d'envoi de sa ligne. */
   toTitle?: string | null; triedAt?: number;
+  /** Fusion entre deux postes : identifiant commun aux deux, poste de la gardée (`far`, chez l'absorbée) ou de l'absorbée
+   *  (`farFrom`, chez la gardée), et où en est le code de l'absorbée. */
+  id?: string; far?: string; farFrom?: string; facts?: FarFacts;
+  /** L'autre poste a accusé réception (ms) ; ce que l'absorbée tenait encore, et qui l'a laissée ouverte. */
+  ackAt?: number; held?: string[];
 }
 export interface DetachChat { id: string; label: string }
 
@@ -151,8 +167,43 @@ export function mergeLine(file: string, from: string, title: string | null): str
     `Merging sessions: "${t}" (${from}) was working on the same subject as you; it closes and you take over what it carried. First read its note ${file}. Its discussion threads, awaited answers, business questions and open points now reach you. Then check the real state of its work and of yours (branches, worktrees, pull requests, files) rather than assuming it, and give the user a reconciliation report: what is duplicated, what is complementary, what conflicts, and what you propose (which branch or pull request to keep, what to take from the other). Until they decide, do not bring any code together: no merge, no cherry-pick, no pull request closed, no branch or worktree removed. Its conversation can still be read: claude --resume ${from} --fork-session.`);
 }
 
+const onMachine = (m: string): string => T(`sur un autre poste, « ${m} »`, `on another machine, "${m}"`);
+/** Fusion entre deux postes, ligne envoyée à l'absorbée : sa note sera lue sans accès à ce poste. UNE ligne. */
+export function mergeFarPrompt(cmd: string, file: string, to: string, toTitle: string | null, machine: string): string {
+  const t = named(toTitle, to);
+  return cmd + ' ' + T(`Cette session fusionne dans une autre, déjà ouverte sur le même sujet : « ${t} » (${to}). Elle tourne ${onMachine(machine)} : elle n'aura ni cette conversation ni les fichiers de ce poste, seulement ce document et le dépôt git. Écris-le pour elle : où en est le travail, les décisions prises et par qui, ce qui a été essayé puis écarté, ce qui reste à faire, et tout ce qui lui appartient (tickets, pull requests, branches, en disant ce qui n'est ni commité ni poussé, environnement de test, personnes à qui une question a été posée et réponses encore attendues). Recopie ce qu'un fichier local dit d'utile au lieu d'en donner seulement le chemin, et n'y mets aucun secret (jeton, mot de passe). Enregistre le document dans le fichier ${file}, à la place du dossier temporaire, et ne fais rien d'autre (ni commit, ni envoi, ni modification de code).`,
+    `This session merges into another one, already open on the same subject: "${t}" (${to}). It runs ${onMachine(machine)}: it will have neither this conversation nor this machine's files, only this document and the git repository. Write it for that session: where the work stands, the decisions taken and by whom, what was tried then dropped, what is left to do, and everything that belongs to it (tickets, pull requests, branches, saying what is neither committed nor pushed, test environment, people a question was put to and answers still awaited). Copy what a local file usefully says instead of only giving its path, and put no secret in it (token, password). Save the document to the file ${file}, instead of the temporary directory, and do nothing else (no commit, no message sent, no code change).`);
+}
+/** Fusion entre deux postes, ligne envoyée à la session gardée, sur son poste. UNE ligne. */
+export function mergeFarLine(file: string, from: string, title: string | null, machine: string, f: FarFacts): string {
+  const t = named(title, from);
+  const where = [f.repo && T(`dépôt ${f.repo}`, `repository ${f.repo}`), f.branch && T(`branche ${f.branch}`, `branch ${f.branch}`), f.commit && `commit ${f.commit.slice(0, 12)}`].filter(Boolean).join(', ');
+  const loose = f.ahead || f.dirty ? T(` Attention : ${f.ahead} commit(s) n'étaient pas poussés et ${f.dirty} fichier(s) pas commités là-bas ; ce travail-là n'est pas dans le dépôt, dis-le dans ton bilan.`, ` Careful: ${f.ahead} commit(s) were not pushed and ${f.dirty} file(s) not committed there; that work is not in the repository, say so in your report.`) : '';
+  return T(`Fusion de sessions : « ${t} » (${from}) traitait le même sujet que toi, ${onMachine(machine)} ; tu reprends le sujet. Lis d'abord sa note ${file}. Les chemins qu'elle cite sont ceux de son poste : tu n'y as pas accès, seul le dépôt git est commun.${where ? ` Son travail en est là : ${where} (git fetch avant de comparer).` : ''}${loose} Ses fils de discussion et ses réponses attendues restent là-bas : si elle en a, elle reste ouverte et te transmettra ce qui arrive. Vérifie l'état réel de son travail et du tien (branches, pull requests) plutôt que de le supposer, puis rends à l'utilisateur un bilan de réconciliation : ce qui est en double, ce qui se complète, ce qui se contredit, et ce que tu proposes (quelle branche ou pull request garder, quoi reprendre de l'autre). D'ici sa décision, ne rapproche aucun code : ni merge, ni cherry-pick, ni fermeture de pull request, ni suppression de branche.`,
+    `Merging sessions: "${t}" (${from}) was working on the same subject as you, ${onMachine(machine)}; you take the subject over. First read its note ${file}. The paths it names are those of its machine: you have no access to them, only the git repository is shared.${where ? ` Its work stands at: ${where} (git fetch before comparing).` : ''}${loose} Its discussion threads and awaited answers stay there: if it has any, it stays open and will pass on what arrives. Check the real state of its work and of yours (branches, pull requests) rather than assuming it, then give the user a reconciliation report: what is duplicated, what is complementary, what conflicts, and what you propose (which branch or pull request to keep, what to take from the other). Until they decide, do not bring any code together: no merge, no cherry-pick, no pull request closed, no branch removed.`);
+}
+/** Fusion entre deux postes : l'absorbée tient encore quelque chose, elle reste ouverte et l'apprend. UNE ligne. */
+export function mergeFarTold(to: string, toTitle: string | null, machine: string, held: readonly string[]): string {
+  const t = named(toTitle, to), id = to.slice(0, 8);
+  return T(`Fusion faite : « ${t} » (${to}), ${onMachine(machine)}, a reçu ta note et reprend le sujet. Tu restes ouverte parce que tu tiens encore : ${held.join(' ; ')}. Ne travaille plus sur ce sujet ici (ni code, ni message à son propos). Quand une réponse t'arrive, transmets-la telle quelle à cette session (skill sessions-desk : sd send ${id} <la réponse, et de qui>), enregistre ici ce qui doit l'être, et n'y donne pas suite toi-même. Ne réponds à cette ligne que par un mot.`,
+    `Merge done: "${t}" (${to}), ${onMachine(machine)}, received your note and takes the subject over. You stay open because you still hold: ${held.join('; ')}. Do not work on this subject here any more (no code, no message about it). When an answer reaches you, pass it on as it is to that session (sessions-desk skill: sd send ${id} <the answer, and from whom>), record here what has to be, and do not act on it yourself. Answer this line with one word only.`);
+}
+
+/** Ce qui, dans le dossier d'une session (`git` de l'état), n'existe que sur ce poste ; null : rien de connu. `merged` :
+ *  tous les commits de la branche sont déjà dans celle de référence du dépôt. Pure. */
+export function unpushed(git: unknown): string | null {
+  const g = obj(git); if (!g) return null;
+  const dirty = Number(g.nFiles) || 0, ahead = Number(g.ahead) || 0;
+  return !g.upstream && g.branch && !g.merged ? T(`la branche ${psString(g.branch)} n'est pas poussée`, `branch ${psString(g.branch)} is not pushed`)
+    : ahead ? T(`${ahead} commit(s) pas poussé(s)`, `${ahead} commit(s) not pushed`)
+      : dirty ? T(`${dirty} fichier(s) modifié(s) pas commité(s)`, `${dirty} modified file(s) not committed`) : null;
+}
+
 /** Délais : écriture de la note, apparition de la session neuve ; repos minimal avant une passation automatique. */
 export const WRITE_MS = 20 * 60_000, RETRY_MS = 15_000, START_MS = 120_000, AUTO_IDLE_MS = 30_000, KEEP_MS = 7 * 24 * 3600_000;
+/** Fusion entre deux postes : sans accusé de réception, puis après lui. Plus longs que WRITE_MS, le délai de la remise.
+ *  Gardée plus longtemps qu'une passation : elle dit combien d'absorbées restent ouvertes, et pourquoi. */
+export const FAR_MS = 30 * 60_000, FAR_ACK_MS = 25 * 60_000, FAR_KEEP_MS = 30 * 24 * 3600_000;
 /** En dessous, le fichier n'est pas une note de passation (vide, en cours d'écriture). */
 export const MIN_NOTE_BYTES = 200;
 
@@ -202,7 +253,7 @@ export function freshModel(model: string | null | undefined, tokens: number | nu
 }
 
 /** Passation en cours (ni finie, ni ratée) ? */
-export const active = (j: Job): boolean => j.stage === 'writing' || j.stage === 'delivering' || j.stage === 'starting' || j.stage === 'closing';
+export const active = (j: Job): boolean => j.stage === 'writing' || j.stage === 'sending' || j.stage === 'delivering' || j.stage === 'starting' || j.stage === 'closing';
 
 /** Sujet détaché par copie de la conversation : la session travaille ou attend une réponse à l'écran. Pure. */
 export const detachByFork = (s: Session): boolean => ieq(s.status, 'busy') || ieq(s.status, 'waiting');
@@ -227,8 +278,12 @@ export function cannotStart(s: Session | undefined, jobs: readonly Job[], detach
  *  la ligne lui parvient en file. Pure. */
 export function cannotMerge(s: Session | undefined, keep: Session | undefined, jobs: readonly Job[]): string | null {
   const why = cannotStart(s, jobs); if (why) return why;
+  if (keep && keep.sessionId === s!.sessionId) return T('une session ne fusionne pas dans elle-même', 'a session does not merge into itself');
+  return cannotKeep(keep, jobs);
+}
+/** Pourquoi `keep` ne peut pas recevoir une fusion MAINTENANT, d'ici ou d'un autre poste. Pure. */
+export function cannotKeep(keep: Session | undefined, jobs: readonly Job[]): string | null {
   if (!keep) return T('session à garder introuvable parmi les sessions ouvertes de ce poste', 'session to keep not found among the open sessions of this machine');
-  if (keep.sessionId === s!.sessionId) return T('une session ne fusionne pas dans elle-même', 'a session does not merge into itself');
   if (keep.headless) return T('la session à garder est un automate sans terminal', 'the session to keep is an automation without a terminal');
   if (jobs.some((j) => j.from === keep.sessionId && active(j))) return T('la session à garder est elle-même en train de passer la main', 'the session to keep is itself handing over');
   return null;
@@ -250,7 +305,7 @@ export function autoDue(sessions: readonly Session[], auto: ReadonlySet<string>,
 }
 
 /** Ce qu'il faut faire d'une passation, d'après la liste des sessions et la taille de la note. Pure. */
-export type Step = { kind: 'wait' } | { kind: 'launch' } | { kind: 'deliver'; pid: number } | { kind: 'close'; pid: number } | { kind: 'tell'; pid: number } | { kind: 'fail'; note: string };
+export type Step = { kind: 'wait' } | { kind: 'launch' } | { kind: 'post' } | { kind: 'deliver'; pid: number } | { kind: 'close'; pid: number } | { kind: 'tell'; pid: number } | { kind: 'fail'; note: string };
 export function nextStep(j: Job, sessions: readonly Session[], noteBytes: number, now: number): Step {
   if (j.stage === 'writing') {
     const s = sessions.find((x) => x.sessionId === j.from);
@@ -258,6 +313,11 @@ export function nextStep(j: Job, sessions: readonly Session[], noteBytes: number
     if (noteBytes >= MIN_NOTE_BYTES && ieq(s.status, 'idle') && Number(s.statusSince) > j.stageAt) return { kind: 'launch' };
     if (now - j.stageAt > WRITE_MS) return { kind: 'fail', note: T('note de passation pas écrite en 20 min', 'handoff note not written within 20 min') };
     return { kind: 'wait' };
+  }
+  // Fusion vers un autre poste : le même paquet part jusqu'à ce que l'autre poste dise la note remise, ou l'échec.
+  if (j.stage === 'sending') {
+    if (now > (j.ackAt ? j.ackAt + FAR_ACK_MS : j.stageAt + FAR_MS)) return { kind: 'fail', note: T(`le poste « ${j.far} » n’a pas confirmé la remise de la note ; cette session est restée ouverte, regarde si l’autre a reçu la note`, `machine "${j.far}" did not confirm the note was delivered; this session stayed open, check whether the other one received the note`) };
+    return now - (j.triedAt ?? 0) < RETRY_MS ? { kind: 'wait' } : { kind: 'post' };
   }
   if (j.stage === 'delivering') {
     const keep = sessions.find((x) => x.sessionId === j.to);
@@ -306,6 +366,10 @@ export interface HandoffDeps {
   absorb?(from: string, to: string): void;
   /** Fusion : ce refus d'envoi passera-t-il tout seul (brouillon dans l'invite) ? Sinon la fusion échoue aussitôt. */
   retry?(err: string): boolean;
+  /** Fusion entre deux postes. `self` : nom de ce poste pour les autres, null s'il est inconnu ; `post` : appelle
+   *  `/api/merge-note` du poste nommé ; `holds` : ce que la session tient encore, en mots ; `points` : ses points ouverts ;
+   *  `git` : dépôt, branche et commit d'un dossier, et son état (`now`) lu sur le moment — celui de la page a jusqu'à 3 min. */
+  far?: { self(): string | null; post(machine: string, body: FarPacket | FarCheck): Promise<FarAnswer>; holds(id: string): string[]; points(id: string): string[]; git(dir: string): Promise<Pick<FarFacts, 'repo' | 'branch' | 'commit'> & { now: { ahead?: number | null; nFiles?: number | null } | null }> };
   /** Sujet détaché : seuls ces fils de discussion suivent la session neuve. L'erreur, ou null. */
   followPart?(from: string, to: string, chats: string[]): string | null;
   levels(): ContextLevels;
@@ -331,7 +395,7 @@ export class Handoffs {
   }
   #save(): void {
     const now = nowMs();
-    this.jobs = this.jobs.filter((j) => active(j) || now - j.stageAt < KEEP_MS);
+    this.jobs = this.jobs.filter((j) => active(j) || now - j.stageAt < (j.id ? FAR_KEEP_MS : KEEP_MS));
     try { setContentAtomic(this.#file, JSON.stringify({ auto: [...this.auto], jobs: this.jobs })); } catch { /* état seulement */ }
   }
   #set(j: Job, stage: Stage, note: string | null = j.note): void {
@@ -383,17 +447,86 @@ export class Handoffs {
     return null;
   }
 
+  /** Fusion de `s` dans la session `to` d'un autre poste : vérifiée là-bas AVANT de faire écrire la note. `forceable` :
+   *  du travail n'existe que sur ce poste ; `force` passe outre. */
+  async mergeFar(s: Session | undefined, to: string, machine: string, force = false): Promise<{ error: string | null; forceable?: boolean }> {
+    const why = cannotStart(s, this.jobs); if (why) return { error: why };
+    const sess = s!, far = this.deps.far, id = to.toLowerCase();
+    if (!far || far.self() === null) return { error: T('nom de ce poste inconnu sur le tailnet : fusion entre postes impossible', 'name of this machine on the tailnet unknown: cannot merge between machines') };
+    const ready = await far.post(machine, { v: 1, check: true, to: id });
+    if ('error' in ready) return { error: T(`poste « ${machine} » : ${ready.error}`, `machine "${machine}": ${ready.error}`) };
+    const work = psString(sess.gitDir) || psString(sess.cwd), git = (await far.git(work).catch(() => null))?.now ?? sess.git;   // son worktree, pas son dossier de lancement
+    const loose = force ? null : unpushed(git);
+    if (loose) return { error: T(`${loose} : la session gardée, sur « ${machine} », n’aurait pas ce travail`, `${loose}: the kept session, on "${machine}", would not get that work`), forceable: true };
+    const dir = this.deps.sf('handoffs'), at = nowMs(); try { mkdirSync(dir, { recursive: true }); } catch { /* l'écriture le dira */ }
+    const file = join(dir, `${sess.sessionId}-${at}.md`), cmd = handoffSkill(await this.deps.commands(psString(sess.cwd))), g = obj(git);
+    const err = cmd ? await this.deps.send(Number(sess.pid), mergeFarPrompt(cmd, file, id, ready.toTitle, machine)) : noSkill();
+    if (err) return { error: err };
+    this.jobs.push({ from: sess.sessionId, to: id, fromPid: Number(sess.pid), title: sess.title, toTitle: ready.toTitle, cwd: work, file, tokens: Number(sess.tokens) || null, auto: false, stage: 'writing', at, stageAt: at, note: null, merge: true,
+      id: this.deps.newId(), far: machine, facts: { repo: '', branch: '', commit: '', ahead: Number(g?.ahead) || 0, dirty: Number(g?.nFiles) || 0 } });
+    this.#save();
+    return { error: null };
+  }
+  /** Un envoi du paquet, hors de la boucle (un poste lent ne retarde rien) : la réponse dit aussi où en est la remise. */
+  async #post(j: Job): Promise<void> {
+    const far = this.deps.far; if (!far) return;
+    let a: FarAnswer;
+    try {
+      const { now: g, ...git } = await far.git(j.cwd).catch(() => ({ repo: '', branch: '', commit: '', now: null }));
+      a = await far.post(j.far!, { v: 1, id: j.id!, from: j.from, to: j.to, title: sessionName(j.title) ?? '', machine: far.self() ?? '', note: noteWithPoints(readFileSync(j.file, 'utf8'), far.points(j.from)), ...j.facts!, ...git, ...(g ? { ahead: g.ahead ?? 0, dirty: g.nFiles ?? 0 } : {}) });
+    } catch (e) { a = { error: (e as Error).message, retry: false }; }
+    if (j.stage !== 'sending') return;
+    if ('error' in a) { if (!a.retry) this.#set(j, 'failed', T(`note refusée par le poste « ${j.far} » : ${a.error} ; cette session est restée ouverte`, `note refused by machine "${j.far}": ${a.error}; this session stayed open`)); return; }
+    if (a.stage === 'delivered') this.#set(j, 'starting');
+    else if (a.stage === 'failed') this.#set(j, 'failed', a.note);
+    else if (!j.ackAt) { j.ackAt = nowMs(); this.#save(); }
+  }
+  /** Poste de la session gardée : la demande d'un autre poste (merge-far.ts). Le même paquet, reçu deux fois, ne fait rien
+   *  de plus ; la réponse dit où en est la remise. */
+  receiveFar(p: FarPacket | FarCheck, sessions: readonly Session[]): FarAnswer {
+    const known = 'check' in p ? undefined : this.jobs.find((j) => j.farFrom && j.id === p.id);
+    if (known) return { stage: known.stage === 'done' ? 'delivered' : known.stage === 'failed' ? 'failed' : 'delivering', note: known.note, toTitle: known.toTitle ?? null };
+    const keep = sessions.find((s) => ieq(s.sessionId, p.to)), why = cannotKeep(keep, this.jobs);
+    if (why) return { error: why, retry: false };
+    const toTitle = sessionName(keep!.title);
+    if ('check' in p) return { stage: 'ready', note: null, toTitle };
+    const dir = this.deps.sf('handoffs'), at = nowMs(), file = join(dir, `${p.from}-${p.id.slice(0, 8)}.md`);
+    try { mkdirSync(dir, { recursive: true }); setContentAtomic(file, p.note); } catch (e) { return { error: T(`note non enregistrée : ${(e as Error).message}`, `note not stored: ${(e as Error).message}`), retry: true }; }
+    this.jobs.push({ from: p.from, to: keep!.sessionId, fromPid: 0, title: p.title || null, toTitle, cwd: '', file, tokens: null, auto: false, stage: 'delivering', at, stageAt: at, note: null, merge: true,
+      id: p.id, farFrom: p.machine, facts: { repo: p.repo, branch: p.branch, commit: p.commit, ahead: p.ahead, dirty: p.dirty } });
+    this.#save();
+    return { stage: 'delivering', note: null, toTitle };
+  }
+  /** Note remise sur l'autre poste, mais l'absorbée tient encore quelque chose : elle reste ouverte et l'apprend. Vrai
+   *  si c'est le cas (traité, ou à reprendre au prochain passage) ; faux : elle peut se fermer. */
+  async #stays(j: Job, s: Session, now: number): Promise<boolean> {
+    let held: string[]; try { held = this.deps.far?.holds(j.from) ?? []; } catch (e) { held = [(e as Error).message]; }
+    if (!held.length) return false;
+    if (ieq(s.status, 'waiting') && now - j.stageAt <= WRITE_MS) return true;   // question à l'écran : la ligne attend
+    let err: string | null; try { err = await this.deps.send(Number(s.pid), mergeFarTold(j.to, j.toTitle ?? null, j.far!, held), true); } catch (e) { err = (e as Error).message; }
+    j.held = held;
+    this.#set(j, 'done', T(`session laissée ouverte, elle tient encore : ${held.join(' ; ')}`, `session left open, it still holds: ${held.join('; ')}`)
+      + (err ? T(` (elle n’a pas été prévenue : ${err})`, ` (it was not told: ${err})`) : ''));
+    return true;
+  }
+
+  readonly #posting = new Set<Job>();
   #closing = false;
   /** Un pas par passation en cours ; au plus une passation automatique lancée par passage. */
   async tick(sessions: Session[], now = nowMs()): Promise<void> {
     for (const j of this.jobs.filter(active)) {
       const step = nextStep(j, sessions, j.stage === 'writing' ? fileSize(j.file) : -1, now);
       if (step.kind === 'fail') this.#set(j, 'failed', step.note);
-      else if (step.kind === 'launch' && j.merge) this.#set(j, 'delivering');
+      else if (step.kind === 'launch' && j.merge) this.#set(j, j.far ? 'sending' : 'delivering');
+      else if (step.kind === 'post') {
+        if (this.#posting.has(j)) continue;
+        j.triedAt = now; this.#posting.add(j);
+        void this.#post(j).finally(() => { this.#posting.delete(j); });
+      }
       else if (step.kind === 'deliver') {
         j.triedAt = now;
-        let err: string | null; try { err = await this.deps.send(step.pid, mergeLine(j.file, j.from, j.title), true); } catch (e) { err = (e as Error).message; }
-        if (!err) this.#set(j, 'starting');
+        let err: string | null; try { err = await this.deps.send(step.pid, j.farFrom ? mergeFarLine(j.file, j.from, j.title, j.farFrom, j.facts!) : mergeLine(j.file, j.from, j.title), true); } catch (e) { err = (e as Error).message; }
+        if (!err) this.#set(j, j.farFrom ? 'done' : 'starting');   // d'un autre poste : c'est lui qui ferme l'absorbée
         else if (!this.deps.retry?.(err)) this.#set(j, 'failed', T(`la session à garder n’a pas été prévenue (${err}) ; rien n’a été déplacé`, `the session to keep was not told (${err}); nothing was moved`));
       }
       else if (step.kind === 'launch') {
@@ -412,11 +545,13 @@ export class Handoffs {
           err && T(`la session d’origine n’a pas été prévenue (${err}) : dis-lui que ce sujet est détaché`, `the original session was not told (${err}): tell it this subject is detached`)].filter(Boolean);
         this.#set(j, 'done', notes.length ? notes.join(' ; ') : null);
       } else if (step.kind === 'close' && !this.#closing) {
+        const src = j.far ? sessions.find((x) => x.sessionId === j.from) : undefined;
+        if (src && await this.#stays(j, src, now)) continue;
         // /exit attend la sortie (jusqu'à 10 s) : hors de la boucle, qui sert aussi les requêtes.
         this.#set(j, 'closing'); this.#closing = true;
         if (this.auto.has(j.from)) { this.auto.delete(j.from); if (!j.merge) this.auto.add(j.to); }
         // Avant la fermeture : une réponse arrivée ensuite ne doit plus rouvrir l'ancienne.
-        try { if (j.merge) this.deps.absorb?.(j.from, j.to); else this.deps.follow(j.from, j.to); } catch { /* la passation continue */ }
+        try { if (j.far) { /* rien ne suit sur un autre poste */ } else if (j.merge) this.deps.absorb?.(j.from, j.to); else this.deps.follow(j.from, j.to); } catch { /* la passation continue */ }
         if (j.merge && !step.pid) { this.#closing = false; this.#set(j, 'done', null); continue; }   // déjà fermée par l'utilisateur
         void this.deps.close(step.pid)
           .then((r) => this.#set(j, 'done', r.error ? T(`ancienne session laissée ouverte : ${psString(r.error)}`, `old session left open: ${psString(r.error)}`) : null))

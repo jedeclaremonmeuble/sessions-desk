@@ -63,6 +63,8 @@ describe('points d’une session (points.ts)', () => {
     expect(ACTIONS.has('/api/snooze')).toBe(true);
     expect(ACTIONS.has('/api/reboot-planned')).toBe(true); expect(REMOTE_NEVER.has('/api/reboot-planned')).toBe(false);   // posé aussi depuis un autre poste
     expect(ACTIONS.has('/api/detach')).toBe(true); expect(REMOTE_OK.has('/api/detach')).toBe(false);   // ouvre une session : une action
+    // Note d'une fusion entre deux postes : de serveur à serveur, jamais relayée pour une page.
+    expect(ACTIONS.has('/api/merge-note')).toBe(true); expect(REMOTE_OK.has('/api/merge-note')).toBe(false); expect(REMOTE_NEVER.has('/api/merge-note')).toBe(false); expect(peerRelayed('POST', 'merge-note')).toBe(false);
     expect(ACTIONS.has('/api/merge')).toBe(true); expect(REMOTE_OK.has('/api/merge')).toBe(false); expect(peerRelayed('POST', 'merge')).toBe(true);   // ferme une session : une action
     expect(REMOTE_OK.has('/api/detach-options')).toBe(true); expect(ACTIONS.has('/api/detach-options')).toBe(false);   // lecture : les fils d'une session
     expect(REMOTE_OK.has('/api/snooze')).toBe(false);

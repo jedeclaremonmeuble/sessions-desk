@@ -1744,6 +1744,7 @@ describe('handoffHeir', () => {
     expect(l[0]).toMatch(/mandat de merge : il ne passe pas à « Y »\. Si tu le veux/);
     expect(l[1]).toMatch(/délégation : il ne passe pas à « Y »\.$/);   // elle a déjà le sien
     expect(l[2]).toBe('⚖ Le mandat sur HD-111111 tient au ticket : il vaudra aussi dans « Y ».');
+    expect((f as (...a: unknown[]) => string[])({ name: 'X' }, k, ['HD-111111'], true)[0]).toMatch(/HD-111111 est gardé par ce poste : il ne vaudra pas dans « Y »/);
   });
   test('boucle dans l’état : s’arrête', () => {
     expect(ctx.handoffHeir!('a', { jobs: [{ from: 'a', to: 'b', at: 1, stage: 'done' }, { from: 'b', to: 'a', at: 2, stage: 'done' }] })).toBe('b');
@@ -1772,10 +1773,12 @@ describe('fusion de deux sessions', () => {
     expect(m.sameWork!(s('a', { title: 'Export des factures' }), s('b', { title: 'Export des contacts' }), null, null)).toBeNull();
     expect(m.sameWork!(a, a, TK, null)).toBeNull();
   });
-  test('choix : sessions ouvertes du même poste, même sujet d’abord, puis la plus récemment active', () => {
+  test('choix : même sujet d’abord, puis le même poste, puis la plus récemment active ; sans automate ni fermée', () => {
     const a = s('a', { title: 'HD-111111' });
     const l = m.mergeChoices!(a, [a, s('old', { lastActivity: 1 }), s('new', { lastActivity: 9 }), s('tk', { title: 'HD-111111 bis' }), s('far', { kind: 'peer', machine: 'portable' }), s('bot', { headless: true }), s('closed', { kind: 'closed' })], TK) as { it: { sessionId: string } }[];
-    expect(l.map((x) => x.it.sessionId)).toEqual(['tk', 'new', 'old']);
+    expect(l.map((x) => x.it.sessionId)).toEqual(['tk', 'new', 'old', 'far']); expect(l.map((x) => (x as unknown as { far: boolean }).far)).toEqual([false, false, false, true]);
+    const t = m.mergeChoices!(a, [a, s('new', { lastActivity: 9 }), s('far', { kind: 'peer', machine: 'portable', title: 'HD-111111 bis' })], TK) as { it: { sessionId: string } }[];
+    expect(t.map((x) => x.it.sessionId)).toEqual(['far', 'new']);
   });
   test('session à garder : celle qui travaille, puis la pull request ouverte, les réponses attendues, l’activité', () => {
     const k = (a: object, b: object, wa = 0, wb = 0) => (m.mergeKeep!(a, b, wa, wb) as { keep: string }).keep;
@@ -1792,6 +1795,7 @@ describe('fusion de deux sessions', () => {
     expect(ids(null, [m.twinKey!('b', 'a') as string])).toEqual(['far']);
     expect(ids(null, [], [{ from: 'b', to: 'a', merge: true, stage: 'writing' }])).toEqual(['far']);
     expect(ids(null, [], [{ from: 'b', to: 'a', merge: true, stage: 'failed' }])).toEqual(['b', 'far']);
+    expect(ids(null, [], [{ from: 'a', to: 'far', merge: true, far: 'portable', stage: 'done' }])).toEqual(['b']);   // absorbée restée ouverte
     expect(ids(null, [], [], s('a', { kind: 'closed', title: 'HD-111111' }))).toEqual([]);
   });
   test('lancement : les sessions ouvertes qui traitent un ticket cité dans le premier message', () => {
