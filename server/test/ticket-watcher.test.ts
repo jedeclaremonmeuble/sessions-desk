@@ -184,9 +184,9 @@ describe('jugement', () => {
 });
 
 describe('échéances et textes', () => {
-  test('aucune relance autonome : alerte le jour ouvré suivant, puis expiration', () => {
+  test('aucune relance autonome : alerte le jour ouvré suivant, puis la décision revient à l’utilisateur', () => {
     expect(nextStep(wait())).toEqual({ kind: 'alert', at: P(20, 10), n: 0 });
-    expect(nextStep(wait({ alertedAt: P(20, 10) }))).toMatchObject({ kind: 'expire' });
+    expect(nextStep(wait({ alertedAt: P(20, 10) }))).toMatchObject({ kind: 'stall' });
     expect(nextStep(wait({ forceRemindAt: T0 + MIN }))).toEqual({ kind: 'remind', at: T0 + MIN, n: 1 });
     expect(nextStep(wait({ snoozeUntil: P(23, 10) }))).toEqual({ kind: 'alert', at: P(23, 10), n: 0 });
   });
@@ -303,7 +303,7 @@ describe('passe', () => {
     r = res();
     await runTickets(dir, TW, loadWaits(dir), loadWaits(dir), deliver(true), r, opts(P(20, 11), reader(out([QN]))));
     expect(r.reminded).toBe(1); expect(sent[0]).toContain('🔔 Relance sur le ticket HD-111111');
-    expect(one()).toMatchObject({ reminders: 1, lastRemindAt: P(20, 11) });
+    expect(one()).toMatchObject({ remindAsks: 1, remindAskedAt: P(20, 11) });
   });
   test('la passe lit les tickets sans jeton Microsoft ; en essai à blanc rien n\'est remis', async () => {
     fresh(); calls.length = 0;

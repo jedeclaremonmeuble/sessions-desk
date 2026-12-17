@@ -324,7 +324,7 @@ export class TeamsHttp {
       const j = await payload();
       if (!isObjBody(j)) { status = 400; body = '{}'; break; }
       const action = psString(pget(j, 'action')), sid = psString(pget(j, 'sessionId')), mid = psString(pget(j, 'messageId'));
-      const err = ['dismiss', 'remind', 'snooze'].includes(action) && /^[\w-]+$/.test(sid) && /^\d+$/.test(mid)
+      const err = ['dismiss', 'remind', 'snooze', 'voice'].includes(action) && /^[\w-]+$/.test(sid) && /^\d+$/.test(mid)
         ? applyAction(this.#dir(), sid, mid, action, nowMs()) : T('demande invalide', 'invalid request');
       if (!err && action === 'remind') this.#pass(fileURLToPath(new URL('./teams-watcher.ts', import.meta.url)));
       this.#c.changed();

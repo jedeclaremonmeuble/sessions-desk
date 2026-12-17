@@ -41,6 +41,8 @@ const queueCurOf = extract('queueCurOf', 'keys, cur');
 const queueStep = extract('queueStep', 'keys, cur, d');
 const queueLine = extract('queueLine', 't');
 const sayTiles = extract('sayTiles', 'items, replies, now');
+const stallTiles = extract('stallTiles', 'items, hosts, now');
+const waitChoices = extract('waitChoices', 'w');
 
 const NOW = 100_000;
 const ses = (key: string, state: string, since: number, o: Record<string, unknown> = {}) => ({ kind: 'open', key, sessionId: key, state, since, reply: 'réponse de ' + key, ...o });
@@ -800,6 +802,24 @@ describe('mosaicWhen : ce qui suit l’état dans l’en-tête de la tuile', () 
   test('message en partance : dans combien de temps il part', () => {
     expect(when({ kind: 'say', state: 'waiting', since: 0, due: 300_000 }, 61_000)).toBe('part dans 4 min');
     expect(when({ kind: 'say', state: 'waiting', since: 0, due: 300_000 }, 300_000)).toBe('part maintenant');
+  });
+});
+
+describe('attentes en fin de course (stallTiles)', () => {
+  const w = (messageId: string, o: Record<string, unknown> = {}) => ({ messageId, status: 'open', stalledAt: 9, sentAt: 5, excerpt: 'Question ' + messageId, ...o });
+  test('une tuile par attente marquée, la plus ancienne d’abord, sur chaque poste ; session sortie de la liste comprise', () => {
+    const t = stallTiles([ses('a', 'idle', 1), ses('b', 'idle', 1, { kind: 'peer', machine: 'poste-b' })], [
+      { machine: '', sessions: { a: [w('1', { firstSentAt: 3 }), w('2', { stalledAt: undefined }), w('3', { status: 'replied' })], partie: [w('4', { sentAt: 1 })] } },
+      { machine: 'poste-b', sessions: { b: [w('5', { full: 'Question entière' })] } }], NOW);
+    expect(t.map((x: any) => [x.key, x.it.key, x.state, x.since, x.text])).toEqual([
+      ['stall::partie:4', '', 'ask', 1, 'Question 4'], ['stall::a:1', 'a', 'ask', 3, 'Question 1'], ['stall:poste-b:b:5', 'b', 'ask', 5, 'Question entière']]);
+    expect(stallTiles(null, [{ machine: 'x' }, null], NOW)).toEqual([]);
+    expect(queueRank(t[0])).toBe(1);
+    expect(keys(mosaicArrange(t.concat(mosaicTiles([ses('w', 'waiting', 1)], [], NOW)), ['stall'], 'kind'))).toHaveLength(3);
+  });
+  test('les choix : relancer, vive voix, abandonner ; un brouillon jamais envoyé ne se relance pas', () => {
+    expect(waitChoices({}).map((c: any) => c[0])).toEqual(['remind', 'voice', 'dismiss']);
+    expect(waitChoices({ pendingSend: true }).map((c: any) => c[0])).toEqual(['voice', 'dismiss']);
   });
 });
 

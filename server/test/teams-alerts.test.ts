@@ -1,8 +1,8 @@
 // Send-TeamsAlerts porté dans Node (serveur principal) : une alerte par message, jamais deux, et
 // rien pour une alerte déjà ancienne au démarrage.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, test } from 'vitest';
 import type { Session } from '../src/state.ts';
-import { teamsAlertsDue } from '../src/teams-waits.ts';
+import { teamsHolding, teamsAlertsDue } from '../src/teams-waits.ts';
 import { waitAlertsGrouped as teamsAlertsGrouped } from '../src/waits.ts';
 
 const now = 1_800_000_000_000;
@@ -56,4 +56,12 @@ describe('teamsAlertsGrouped', () => {
     expect(due).toHaveLength(8);
     expect(teamsAlertsGrouped(due)).toHaveLength(1);
   });
+});
+
+test('fin de course : un brouillon jamais envoyé et une relance pas partie se disent ; la session n’est plus retenue', () => {
+  const now = 1_000_000_000, one = (o: Record<string, unknown>) => teamsAlertsDue({ sessions: { s: [wait({ alertedAt: now, ...o })] } }, new Set(), { now, sessions: [] } as unknown as Parameters<typeof teamsAlertsDue>[2])[0]!.title;
+  expect(one({ pendingSend: true })).toBe('✉️ Camille : brouillon jamais envoyé');
+  expect(one({ unsent: true })).toBe("🔔 Camille n'a pas répondu (la relance demandée n'est pas partie)");
+  expect(one({})).toBe("🔔 Camille n'a pas répondu (2 relances)");
+  expect([...teamsHolding({ sessions: { a: [{ status: 'open', stalledAt: 1 }], b: [{ status: 'open' }] } })]).toEqual([['b', 'open']]);
 });

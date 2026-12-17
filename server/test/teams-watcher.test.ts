@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
-import { READ_MAX_AGE_MS, loginScope, runMarkRead, tokenTenant } from '../src/teams-watcher.ts';
+import { READ_MAX_AGE_MS, askedReminder, lastCall, reminderFoot, loginScope, runMarkRead, tokenTenant } from '../src/teams-watcher.ts';
 import { setOwner, defaultConfig, defaultInbound, inboundFollowUp, inboundPrompt, inboundSendRule, repliesAlone, isAck, judgeInbound, runInbound, type InboundDeps, type InboundState } from '../src/teams-watcher.ts';
 import { HOOK_MATCHER, MAIL_TOOLS, GROUP_MS, TOOL, addBusinessHours, applyAction, keepDelivery, businessClamp, chatLabel, htmlText, injectionText, installHook, inBusinessHours, isBusinessDay, judge, loadWaits, nextBusinessDayAt, nextStep, noReplyExpected, parisAt, quotedIds, record, reminderText, saveWait, sentMessageId, sharedNote, summarize, waitFromHook, type GraphMessage, type Wait } from '../src/teams-watcher.ts';
 
@@ -306,11 +306,15 @@ describe('calendrier (D7)', () => {
 });
 
 describe('relances (D6, D9)', () => {
-  test('1re relance à 4 h ouvrées, 2e le jour ouvré suivant à 10 h, puis alerte, puis fermeture à 5 jours ouvrés', () => {
+  test('1re relance à 4 h ouvrées, 2e le jour ouvré suivant à 10 h, puis la décision revient à l’utilisateur ; jamais de fermeture', () => {
     expect(nextStep(openWait())).toEqual({ kind: 'remind', at: P(2026, 11, 20, 10), n: 1 });
     expect(nextStep(openWait({ reminders: 1, lastRemindAt: P(2026, 11, 20, 10) }))).toEqual({ kind: 'remind', at: P(2026, 11, 23, 10), n: 2 });
     expect(nextStep(openWait({ reminders: 2, lastRemindAt: P(2026, 11, 23, 10) }))).toEqual({ kind: 'alert', at: P(2026, 11, 24, 10), n: 2 });
-    expect(nextStep(openWait({ reminders: 2, alertedAt: P(2026, 11, 24, 10) }))).toEqual({ kind: 'expire', at: P(2026, 11, 26, 18), n: 2 });
+    expect(nextStep(openWait({ reminders: 2, alertedAt: P(2026, 11, 24, 10) }))).toEqual({ kind: 'stall', at: P(2026, 11, 24, 10), n: 2 });
+    expect(nextStep(openWait({ reminders: 2, alertedAt: 1, stalledAt: 1 }))).toBeNull();
+    // L'échéance au plus tard ne coupe plus une relance repoussée au-delà.
+    expect(nextStep(openWait({ snoozeUntil: P(2026, 12, 3, 10) }))).toEqual({ kind: 'remind', at: P(2026, 12, 3, 10), n: 1 });
+    expect(lastCall(openWait())).toBe(P(2026, 11, 26, 18));
     expect(nextStep(openWait({ status: 'replied' }))).toBeNull();
   });
   test('« Relancer maintenant » passe avant le calendrier ; « Repousser » décale l\'échéance', () => {
@@ -327,6 +331,27 @@ describe('relances (D6, D9)', () => {
   });
 });
 
+describe('relance demandée, relance partie', () => {
+  const asked = (o: Partial<Wait> = {}) => openWait({ reminders: 1, lastRemindAt: P(2026, 11, 20, 10), remindAskedAt: P(2026, 11, 23, 10), remindAsks: 1, ...o });
+  test('le réveil ne compte pas : redemandée une fois le jour ouvré suivant, puis l’utilisateur décide', () => {
+    expect(askedReminder(openWait({ forceRemindAt: 1, snoozeUntil: 1 }), 5)).toMatchObject({ remindAskedAt: 5, remindAsks: 1, forceRemindAt: undefined, snoozeUntil: undefined });
+    expect(askedReminder(asked(), 5)).toMatchObject({ reminders: 1, remindAsks: 2 });
+    expect(nextStep(asked())).toEqual({ kind: 'remind', at: P(2026, 11, 24, 10), n: 2 });
+    expect(nextStep(asked({ remindAsks: 2 }))).toEqual({ kind: 'alert', at: P(2026, 11, 24, 10), n: 1 });
+  });
+  test('la 2e relance passe par l’envoi différé, sans go ; la 1re, celle d’un clic et un poste qui ne poste pas : envoyées par la session', () => {
+    const t = reminderText(openWait(), 2, 2, false, 'x', 'node tw say send');
+    expect(t).toContain('node tw say send --chat '); expect(t).toContain('ne demande pas de go'); expect(t).toContain('envoi autonome · relance 2'); expect(t).not.toMatch(/[\r\n]/);
+    for (const u of [reminderText(openWait(), 1, 2, false, 'x', 'node tw say send'), reminderText(openWait(), 3, 3, true, 'x', 'node tw say send'), reminderText(openWait(), 2, 2, false, 'x')]) { expect(u).toContain('envoie dans CE chat'); expect(u).not.toContain('say send'); }
+    expect(reminderText(asked(), 2, 2, false, 'x')).toContain('n\'est pas partie');
+  });
+  test('pied de suivi d’une relance reconnu, en fin de message seulement', () => {
+    const b = (body: string) => reminderFoot({ tool_input: { body } });
+    expect(b('<p>Tu as pu regarder ?</p><p>— envoi autonome · relance 2</p>')).toBe(true);
+    expect(b('<p>Autre sujet</p><p>— envoi autonome</p>')).toBe(false); expect(b('· relance 2 ' + 'x'.repeat(300))).toBe(false); expect(reminderFoot(null)).toBe(false);
+  });
+});
+
 describe('fichiers', () => {
   let dir = '';
   afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
@@ -340,6 +365,25 @@ describe('fichiers', () => {
     expect(w2).toMatchObject({ firstSentAt: SENT, reminders: 1, lastRemindAt: SENT + 3_600_000 });
     const h3 = hook('<p>autre sujet</p>'); h3.tool_response = [{ type: 'text', text: `id: ${SENT + 20_000_000}` }];
     expect(record(dir, h3, SENT + 20_000_001)!.reminders).toBeUndefined();
+    // Demandée, puis partie bien après (file, week-end, go) : le pied de suivi la désigne, et c'est là qu'elle compte.
+    const w3 = loadWaits(dir).find((w) => w.status === 'open')!;
+    saveWait(dir, { ...w3, reminders: 1, remindAskedAt: SENT + 30_000_000, remindAsks: 1 });
+    const late = SENT + 30_000_000 + 60 * 3_600_000, h4 = hook('<p>Tu as pu regarder ?</p><p>— envoi autonome · relance 2</p>'); h4.tool_response = [{ type: 'text', text: `id: ${late}` }];
+    const w4 = record(dir, h4, late + 1)!;
+    expect(w4).toMatchObject({ reminders: 2, lastRemindAt: late, firstSentAt: w3.sentAt }); expect(w4.remindAskedAt).toBeUndefined();
+  });
+  test('fin de course : « vive voix » laisse deux jours ouvrés, « relancer » repart, et la réponse reste attendue', () => {
+    dir = mkdtempSync(join(tmpdir(), 'tw-'));
+    record(dir, hook('<p>q</p>'), SENT + 1);
+    const now = P(2026, 11, 26, 11), stall = () => saveWait(dir, { ...loadWaits(dir)[0]!, reminders: 2, lastRemindAt: P(2026, 11, 23, 10), alertedAt: now, stalledAt: now });
+    stall();
+    expect(summarize(loadWaits(dir), true, now).sessions['sess-1']![0]).toMatchObject({ status: 'open', stalledAt: now, next: null });
+    expect(applyAction(dir, 'sess-1', String(SENT), 'voice', now)).toBeNull();
+    expect(loadWaits(dir)[0]!.stalledAt).toBeUndefined();
+    expect(nextStep(loadWaits(dir)[0]!)).toEqual({ kind: 'alert', at: P(2026, 11, 30, 10), n: 2 });
+    stall();
+    expect(applyAction(dir, 'sess-1', String(SENT), 'remind', now + 1)).toBeNull();
+    expect(nextStep(loadWaits(dir)[0]!)).toEqual({ kind: 'remind', at: now + 1, n: 3 });
   });
   test('boutons : ne plus attendre, repousser, relancer ; refus si close ou inconnue', () => {
     dir = mkdtempSync(join(tmpdir(), 'tw-'));
@@ -583,8 +627,8 @@ test('keepDelivery : un clic pendant la passe garde son effet, la remise faite p
   expect(keepDelivery(before, injected, snoozed)).toMatchObject({ status: 'injected', injectedAt: 60, snoozeUntil: 900, userActionAt: 50 });
   // Relance partie pendant un clic « Relancer maintenant » : comptée, et la relance demandée n'est pas refaite.
   const forced = { ...before, forceRemindAt: 50, userActionAt: 50 } as Wait;
-  const reminded = { ...before, reminders: 1, lastRemindAt: 60, lastCheckAt: 60 } as Wait;
+  const reminded = { ...before, remindAsks: 1, remindAskedAt: 60, lastCheckAt: 60 } as Wait;
   const kept = keepDelivery(before, reminded, forced);
-  expect(kept).toMatchObject({ status: 'open', reminders: 1, lastRemindAt: 60, userActionAt: 50 });
+  expect(kept).toMatchObject({ status: 'open', remindAsks: 1, remindAskedAt: 60, userActionAt: 50 });
   expect(kept.forceRemindAt).toBeUndefined();
 });

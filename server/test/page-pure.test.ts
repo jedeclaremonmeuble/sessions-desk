@@ -643,6 +643,8 @@ describe('teamsWaitLine', () => {
     expect(teamsWaitLine({ ...open, sentAt: NOW - 2 * DAY, reminders: 1, alertedAt: NOW - HOUR }, NOW, true)).toBe('🔔 Alex n’a pas répondu depuis 2 j malgré 1 relance');
     expect(teamsWaitLine({ ...open, sentAt: NOW - 2 * DAY, reminders: 3, alertedAt: NOW - HOUR }, NOW, true)).toBe('🔔 Alex n’a pas répondu depuis 2 j malgré 3 relances');
     expect(teamsWaitLine({ ...open, alertedAt: NOW - MIN }, NOW, true)).toBe('🔔 Alex n’a pas répondu depuis 1 h');
+    expect(teamsWaitLine({ ...open, reminders: 1, alertedAt: NOW - MIN, stalledAt: NOW - MIN, unsent: true }, NOW, true)).toBe('🔔 Alex n’a pas répondu depuis 1 h malgré 1 relance · la relance demandée n’est pas partie');
+    expect(teamsWaitLine({ ...open, pendingSend: true, sentAt: NOW - 6 * DAY, stalledAt: NOW }, NOW, true)).toBe('✉️ brouillon jamais envoyé — Alex, préparé il y a 6 j');
   });
 
   test('erreur du veilleur : ajoutée en fin de ligne', () => {

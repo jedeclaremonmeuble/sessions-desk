@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
   defaultCalendar, digestChat, digestHtml, digestMessageIds, digestPrompt, dismissDigest, judge, loadWaits, normDigest, parisAt, parseDigestLines, planDigest,
-  pruneDigests, readDigests, saveWait, sendDigest, summarize, syncDigest, withoutAddressee, loginScope, defaultConfig, type Digest, type GraphMessage, type Summarizer, type Wait,
+  digestOverdue, nextBusinessDayAt, pruneDigests, readDigests, saveWait, sendDigest, summarize, syncDigest, withoutAddressee, loginScope, defaultConfig, type Digest, type GraphMessage, type Summarizer, type Wait,
 } from '../src/teams-watcher.ts';
 import { teamsDigestsDue } from '../src/teams-waits.ts';
 
@@ -137,6 +137,13 @@ describe('syncDigest', () => {
     pruneDigests(dir, new Set(), NOW);
     expect(readDigests(dir).open).toEqual({});
   });
+});
+
+test('récap proposé depuis un jour ouvré et pas traité : il ne retient plus les relances', () => {
+  const at = nextBusinessDayAt(NOW, 11);
+  expect(digestOverdue(undefined, at)).toBe(false);
+  expect(digestOverdue({ at }, at + HOUR)).toBe(false);
+  expect(digestOverdue({ at }, nextBusinessDayAt(at, 10))).toBe(true);
 });
 
 describe('sendDigest', () => {

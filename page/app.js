@@ -4050,11 +4050,12 @@ function teamsWaitLine(w, now, remindersOn) {
     + new Date(t).toLocaleTimeString(LOCALE, { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' });
   const who = w.chatLabel || T('le chat Teams', 'the Teams chat');
   // Email préparé, pas encore parti : personne n'attend rien de l'autre côté, c'est à l'utilisateur de l'envoyer.
+  if (w.pendingSend && w.status === 'open' && w.stalledAt) return T('✉️ brouillon jamais envoyé — ' + who + ', préparé il y a ' + d(now - (w.firstSentAt ?? w.sentAt)), '✉️ draft never sent — ' + who + ', prepared ' + d(now - (w.firstSentAt ?? w.sentAt)) + ' ago');
   if (w.pendingSend && w.status === 'open') return T('✉️ brouillon à envoyer — ' + who + ', préparé il y a ' + d(now - (w.firstSentAt ?? w.sentAt)), '✉️ draft to send — ' + who + ', prepared ' + d(now - (w.firstSentAt ?? w.sentAt)) + ' ago');
   if (w.status === 'replied') return T('💬 ' + (w.replyFrom || who) + ' a répondu il y a ' + d(now - (w.repliedAt ?? now)), '💬 ' + (w.replyFrom || who) + ' replied ' + d(now - (w.repliedAt ?? now)) + ' ago') + (w.lastError ? T(' · pas encore transmise (' + w.lastError + ')', ' · not passed on yet (' + w.lastError + ')') : T(' · transmission en cours', ' · passing it on'));
   let s = T('⏳ attend ' + who + ' depuis ' + d(now - (w.firstSentAt ?? w.sentAt)), '⏳ waiting for ' + who + ' for ' + d(now - (w.firstSentAt ?? w.sentAt)));
   if (w.reminders) s += ' · ' + w.reminders + (w.reminders > 1 ? T(' relances faites', ' reminders sent') : T(' relance faite', ' reminder sent'));
-  if (w.alertedAt) return T('🔔 ' + who + ' n’a pas répondu depuis ' + d(now - (w.firstSentAt ?? w.sentAt)) + (w.reminders ? ' malgré ' + w.reminders + (w.reminders > 1 ? ' relances' : ' relance') : ''), '🔔 ' + who + ' has not replied for ' + d(now - (w.firstSentAt ?? w.sentAt)) + (w.reminders ? ' despite ' + w.reminders + (w.reminders > 1 ? ' reminders' : ' reminder') : ''));
+  if (w.alertedAt) return T('🔔 ' + who + ' n’a pas répondu depuis ' + d(now - (w.firstSentAt ?? w.sentAt)) + (w.reminders ? ' malgré ' + w.reminders + (w.reminders > 1 ? ' relances' : ' relance') : ''), '🔔 ' + who + ' has not replied for ' + d(now - (w.firstSentAt ?? w.sentAt)) + (w.reminders ? ' despite ' + w.reminders + (w.reminders > 1 ? ' reminders' : ' reminder') : '')) + (w.unsent ? T(' · la relance demandée n’est pas partie', ' · the requested reminder did not leave') : '');
   if (w.digest === 'proposed') s += T(' · dans un récap à envoyer (💬)', ' · in a digest to send (💬)');
   else if (w.next && w.next.kind === 'remind' && remindersOn) s += T(' · relance à ', ' · reminder at ') + at(w.next.at);
   else if (w.next && w.next.kind === 'alert') s += T(' · alerte à ', ' · alert at ') + at(w.next.at);
@@ -4068,7 +4069,7 @@ async function teamsWaitAction(it, w, action) {
     const r = await fetch(sx(it, '/api/teams-wait'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ sessionId: it.sessionId, messageId: w.messageId, action }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || j.error) { say(j.error || T('action refusée', 'action refused')); return; }
-    say(action === 'dismiss' ? T('attente fermée', 'wait closed') : action === 'remind' ? T('relance demandée : la session va écrire dans le chat', 'reminder requested: the session will write in the chat') : T('relance repoussée au prochain jour ouvré, 10 h', 'reminder postponed to the next working day, 10:00')); tick();
+    say(action === 'dismiss' ? T('attente fermée', 'wait closed') : action === 'voice' ? T('rien ne partira : la question revient dans deux jours ouvrés si rien n’a bougé', 'nothing will leave: the question comes back in two working days if nothing moved') : action === 'remind' ? T('relance demandée : la session va écrire dans le chat', 'reminder requested: the session will write in the chat') : T('relance repoussée au prochain jour ouvré, 10 h', 'reminder postponed to the next working day, 10:00')); tick();
   } catch { say(T('action impossible', 'action failed')); }
 }
 // Rangée dans « ⏳ Attente Teams » : session terminée-à-relire, inactive ou fermée qui a au moins une attente OUVERTE
@@ -5783,26 +5784,47 @@ function sayTiles(items, replies, now) {
   }
   return out.sort((a, b) => a.due - b.due || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }
+// ── ATTENTES EN FIN DE COURSE (sorte « stall ») : un collègue n'a pas répondu malgré les relances, un ticket est resté sans
+// note, un brouillon d'email n'est jamais parti. Plus rien ne partira seul et rien ne se ferme en silence : la tuile demande
+// quoi faire (waitChoices). stallTiles est PURE (testée par server/test/mosaic-page.test.ts) : éléments de la liste +
+// [{ machine, sessions }] (les attentes de chaque poste, par session) → tuiles, la plus ancienne d'abord. Une session fermée
+// et sortie de la liste garde la sienne.
+function stallTiles(items, hosts, now) {
+  const out = [];
+  for (const h of hosts || []) for (const [sid, waits] of Object.entries((h && h.sessions) || {})) for (const w of Array.isArray(waits) ? waits : []) {
+    if (!w || w.status !== 'open' || !w.stalledAt) continue;
+    const m = h.machine || '', it = (items || []).find(i => i && i.sessionId === sid && (i.machine || '') === m && i.kind !== 'run') || { kind:'closed', key: '', sessionId: sid, title: sid.slice(0, 8), ...(m ? { machine: m } : {}) };
+    out.push({ kind:'stall', key:'stall:' + m + ':' + sid + ':' + w.messageId, state:'ask', since: w.firstSentAt || w.sentAt || now, pill: w.unsent ? 'unsent' : '', text: String(w.full || w.excerpt || '').trim(), it, w });
+  }
+  return out.sort((a, b) => a.since - b.since || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+}
+// Les choix d'une attente en fin de course : [action, libellé, infobulle]. Un brouillon jamais envoyé ne se relance pas. PURE (testée).
+function waitChoices(w) {
+  const drop = ['dismiss', T('Abandonner', 'Give up'), T('Ferme l’attente : plus de relance, et une réponse éventuelle ne sera pas transmise', 'Closes the wait: no more reminders, and any reply will not be passed on')];
+  if (w.pendingSend) return [['voice', T('Je vais l’envoyer', 'I will send it'), T('Le brouillon reste dans ta boîte ; la question revient dans deux jours ouvrés s’il n’est toujours pas parti', 'The draft stays in your mailbox; the question comes back in two working days if it still has not left')], drop];
+  return [['remind', T('Relancer encore', 'Remind again'), T('La session écrit tout de suite une relance courte, même hors calendrier ; fermée, elle est rouverte', 'The session writes a short reminder right away, even outside the schedule; closed, it is reopened')],
+    ['voice', T('J’en parle de vive voix', 'I will talk to them'), T('Rien ne part ; la question revient dans deux jours ouvrés si rien n’a bougé', 'Nothing leaves; the question comes back in two working days if nothing moved')], drop];
+}
 // ── Filtre par sorte et tri, dans la barre du haut (#mflt, qui ne défile pas). Retenus dans ce navigateur.
 // mosaicArrange et mosaicKindsToggle sont PURES (testées par server/test/mosaic-page.test.ts).
 // Tuiles de mosaicTiles → celles à afficher. `kinds` : sortes gardées (vide = toutes ; une sorte inconnue ne filtre
 // rien). `sort` : 'kind' (l'ordre de mosaicTiles), 'old' (la plus ancienne attente d'abord, sortes mêlées), 'new' (la
 // plus récente d'abord), 'urgent' (par urgence, voir queueRank).
 function mosaicArrange(tiles, kinds, sort) {
-  const all = tiles || [], keep = (kinds || []).filter(k => ['say', 'session', 'sug', 'run', 'chat'].includes(k));
+  const all = tiles || [], keep = (kinds || []).filter(k => ['say', 'stall', 'session', 'sug', 'run', 'chat'].includes(k));
   const out = keep.length ? all.filter(t => keep.includes(t.kind)) : all.slice();
   if (sort === 'old' || sort === 'new' || sort === 'urgent') out.sort(tileCmp(sort));
   return out;
 }
 // ── URGENCE d'une tuile (tri « par urgence », celui de la file) : ce qui coûte le plus d'attendre passe d'abord.
 // -1 un message en partance (il part tout seul si on ne le retient pas) ; 0 une session bloquée sur une question : elle ne fait rien tant qu'on n'a pas répondu ; 1 une décision attendue (session
-// ou demande du lanceur) ; 2 une conversation Teams où c'est à toi de répondre ; 3 ce qui est à relire (tour fini, aparté
+// demande du lanceur, ou attente en fin de course) ; 2 une conversation Teams où c'est à toi de répondre ; 3 ce qui est à relire (tour fini, aparté
 // /btw ouvert sur une session au travail) ; 4 une proposition 💡. queueRank est PURE (testée par server/test/mosaic-page.test.ts).
 function queueRank(t) {
   if (!t) return 9;
   if (t.kind === 'say') return -1;
   if (t.kind === 'session') return t.state === 'waiting' ? 0 : t.state === 'ask' ? 1 : 3;
-  return t.kind === 'run' ? 1 : t.kind === 'chat' ? 2 : t.kind === 'sug' ? 4 : 9;
+  return t.kind === 'run' || t.kind === 'stall' ? 1 : t.kind === 'chat' ? 2 : t.kind === 'sug' ? 4 : 9;
 }
 // Comparaison de deux tuiles pour un tri : 'new' la plus récente d'abord, 'urgent' par queueRank puis la plus ancienne,
 // tout autre la plus ancienne attente d'abord ; à égalité, par la clé. PURE (testée aussi).
@@ -6069,7 +6091,7 @@ function mosaicBar(force) {
   const box = $('mflt');
   if (force || !box.firstChild) {
     box.replaceChildren();
-    for (const k of ['say', 'session', 'sug', 'run', 'chat']) { const b = el('button', 'mfk'); b.dataset.kind = k; b.onclick = () => mosaicViewSet({ kinds: mosaicKindsToggle(mosaicView.kinds, k, mosaicKinds()) }); box.append(b); }
+    for (const k of ['say', 'stall', 'session', 'sug', 'run', 'chat']) { const b = el('button', 'mfk'); b.dataset.kind = k; b.onclick = () => mosaicViewSet({ kinds: mosaicKindsToggle(mosaicView.kinds, k, mosaicKinds()) }); box.append(b); }
     // Libellés courts : la liste fermée affiche l'option choisie, et elle doit tenir dans la barre d'un téléphone.
     const sel = el('select', 'mfsort'); sel.title = T('Ordre des tuiles. Par sorte : sessions, puis propositions, puis demandes du lanceur, puis conversations ; dans chacune, la plus ancienne attente d’abord', 'Order of the tiles. By kind: sessions, then suggestions, then launcher requests, then conversations; in each, the longest wait first');
     for (const [v, fr, en] of [['kind', 'Tri : par sorte', 'Sort: by kind'], ['old', 'Tri : plus ancienne d’abord', 'Sort: longest wait first'], ['new', 'Tri : plus récente d’abord', 'Sort: most recent first'], ['urgent', 'Tri : par urgence', 'Sort: by urgency']]) { const o = el('option', null, T(fr, en)); o.value = v; sel.append(o); }
@@ -6091,7 +6113,7 @@ function mosaicBar(force) {
 }
 // Les sortes que cette page peut afficher : les sessions, les propositions si elle peut écrire, et celles des modules actifs.
 // Messages en partance : seulement là où le veilleur tient une file (module Teams allumé sur ce poste).
-const mosaicKinds = () => (data && data.teams && data.teams.enabled ? ['say'] : []).concat(['session'], canWrite ? ['sug'] : [], launcherOff() ? [] : ['run'], chatsOff() ? [] : ['chat']);
+const mosaicKinds = () => (data && data.teams && data.teams.enabled ? ['say', 'stall'] : []).concat(['session'], canWrite ? ['sug'] : [], launcherOff() ? [] : ['run'], chatsOff() ? [] : ['chat']);
 let mosaicBack = false, mosaicChatsAt = null, mosaicChatsTry = 0;
 const mosaicNodes = new Map();   // clé → { sig, node } : une tuile inchangée garde son nœud (et son défilement)
 function openMosaic(layout) { if (layout) queueMode = layout === 'queue'; findMode = false; newMode = false; bcMode = false; boardMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); mosaicBack = false; mosaicMode = true; setPane(true); renderList(); renderDetail(true); if (winChan) winChan.postMessage({ t:'hello' }); }
@@ -6215,6 +6237,18 @@ function mosaicTile(t) {
       bs.append(h, s);
     }
     node.title = T('Clic : ouvrir la session qui l’a écrit', 'Click: open the session that wrote it');
+  } else if (t.kind === 'stall') {
+    const w = t.w, it = t.it;
+    title.append(teamsWaitLine(w, data.now, true));
+    sub.append(label(it) + (it.machine ? ' · 🖧 ' + it.machine : '') + (it.kind === 'closed' ? T(' · session fermée', ' · closed session') : '') + ' · ', el('span', 'mwhen'));
+    { const sl = waitSeenLine(w, data.now); if (sl) sub.append(' · ' + sl); }
+    node.append(head, el('div', 'mbody plain', t.text || '—'));
+    if (canWrite) for (const [action, txt, tip] of waitChoices(w)) {
+      const b = el('button', null, txt); b.title = tip;
+      b.onclick = async e => { e.stopPropagation(); for (const x of bs.children) x.disabled = true; await teamsWaitAction(it, w, action); for (const x of bs.children) x.disabled = false; };
+      bs.append(b);
+    }
+    node.title = it.key ? T('Clic : ouvrir la session qui attend', 'Click: open the session that waits') : '';
   } else if (t.kind === 'run') {
     mosaicRunTile(t, node, head, title, sub, bs);   // module « launcher » (launcher.js)
   } else {
@@ -6266,7 +6300,8 @@ function mosaicTile(t) {
   node.onclick = e => {
     if (e.target.closest('a, button:not(.off), .mreply, .msug') || String(getSelection())) return;   // un lien, un bouton actif, une sélection en cours : pas une ouverture (une option grisée, si : elle mène au détail)
     if (queueMode && !node.classList.contains('cur')) { queueCur = t.key; renderMosaic(); queueShow(); return; }   // la file : une tâche repliée se déplie d'abord
-    mosaicSend(t.kind === 'chat' ? { view:'chats' } : { sel: t.key });
+    const sel = t.kind === 'say' || t.kind === 'stall' ? t.it.key : t.key;   // ces tuiles ont leur propre clé : c'est leur session qu'on ouvre
+    if (t.kind === 'chat' || sel) mosaicSend(t.kind === 'chat' ? { view:'chats' } : { sel });
   };
   return node;
 }
@@ -6807,7 +6842,7 @@ function mosaicSuggestBox(it, sug) {
 function mosaicBrokenInfo(t, err) {
   const o = t && typeof t === 'object' ? t : {}, it = o.it && typeof o.it === 'object' ? o.it : {}, row = o.row && typeof o.row === 'object' ? o.row : {};
   const title = [it.title, it.name, row.label, it.sessionId, o.key].find(v => typeof v === 'string' && v.trim()) || '?';
-  const kind = ['say', 'session', 'sug', 'run', 'chat'].includes(o.kind) ? o.kind : 'session';
+  const kind = ['say', 'stall', 'session', 'sug', 'run', 'chat'].includes(o.kind) ? o.kind : 'session';
   const state = ['waiting', 'ask', 'done'].includes(o.state) ? o.state : 'ask';
   let why = ''; try { why = String(err && err.message ? err.message : err).slice(0, 200); } catch { why = '?'; }
   return { key: typeof o.key === 'string' ? o.key : '', kind, state, title: title.slice(0, 200), why };
@@ -6833,7 +6868,7 @@ function renderMosaic(force) {
   const chats = chatsOff() ? [] : chatsData && chatsData.rows;
   for (const [k, l] of [...mosaicLeaving]) { const d = mosaicDlg.get(k); if (!mosaicLeftAsks(l, d && d.dlg && !d.sent ? d.dlg.sig : '')) { mosaicLeaving.delete(k); mosaicNodes.delete(k); } }
   const offered = mosaicKinds(), kinds = mosaicView.kinds.filter(k => offered.includes(k));
-  const all = sayTiles(allItems(), data.teams && data.teams.replies, data.now).concat(mosaicTiles(mosaicUnseen(allItems(), runSeenRead()).filter(it => !closingOf(it)), chats, data.now)).filter(t => offered.includes(t.kind)), every = mosaicLeft(all, mosaicLeaving, Date.now()), busy = allItems().filter(it => it.state === 'busy' || it.state === 'shell').length;
+  const all = sayTiles(allItems(), data.teams && data.teams.replies, data.now).concat(stallTiles(allItems(), [{ machine:'', sessions: data.teams && data.teams.sessions }].concat((data.peers || []).map(p => ({ machine: p.name, sessions: p.host && p.host.teams && p.host.teams.sessions }))), data.now), mosaicTiles(mosaicUnseen(allItems(), runSeenRead()).filter(it => !closingOf(it)), chats, data.now)).filter(t => offered.includes(t.kind)), every = mosaicLeft(all, mosaicLeaving, Date.now()), busy = allItems().filter(it => it.state === 'busy' || it.state === 'shell').length;
   const tiles = mosaicArrange(every, kinds, mosaicSort());
   const was = queueCur; queueKeys = tiles.map(t => t.key); queueCur = queueCurOf(queueKeys, queueCur);
   mosaicRunReads(tiles);
@@ -6844,7 +6879,7 @@ function renderMosaic(force) {
   }
   const n = k => every.filter(t => t.kind === k).length;
   // [début, fin] : la fin (.wl) est masquée sur écran étroit, où la barre tient sur une ligne.
-  const names = { say: [T(plural(n('say'), 'message en partance', 'messages en partance'), plural(n('say'), 'message about to leave', 'messages about to leave')), ''], session: [plural(n('session'), 'session', 'sessions'), ''], sug: [T(plural(n('sug'), 'proposition', 'propositions'), plural(n('sug'), 'suggestion', 'suggestions')), ''], run: [T(plural(n('run'), 'demande', 'demandes'), plural(n('run'), 'request', 'requests')), T(' du lanceur', ' (launcher)')], chat: [plural(n('chat'), 'conversation', 'conversations'), ''] };
+  const names = { say: [T(plural(n('say'), 'message en partance', 'messages en partance'), plural(n('say'), 'message about to leave', 'messages about to leave')), ''], stall: [T(plural(n('stall'), 'attente à trancher', 'attentes à trancher'), plural(n('stall'), 'wait to settle', 'waits to settle')), ''], session: [plural(n('session'), 'session', 'sessions'), ''], sug: [T(plural(n('sug'), 'proposition', 'propositions'), plural(n('sug'), 'suggestion', 'suggestions')), ''], run: [T(plural(n('run'), 'demande', 'demandes'), plural(n('run'), 'request', 'requests')), T(' du lanceur', ' (launcher)')], chat: [plural(n('chat'), 'conversation', 'conversations'), ''] };
   const bar = mosaicBar(force || fresh);
   for (const b of bar.querySelectorAll('.mfk')) {
     const k = b.dataset.kind, on = kinds.includes(k);
@@ -12982,11 +13017,12 @@ function renderDetail(force) {
       const sl = waitSeenLine(w, data.now); if (sl) { const sx = el('span', 'tx', ' · ' + sl); sx.title = w.channel === 'ticket' ? T('Première fois que la note de la question a été affichée chez chaque personne, d’après l’outil de tickets. Vue ne veut pas dire lue.', 'First time the question’s note was displayed for each person, according to the ticket tool. Seen does not mean read.') : T('Qui a réagi au message de la question. Teams ne dit pas qui l’a lu : sans réaction, rien n’est su. Une réaction n’est pas une réponse.', 'Who reacted to the question’s message. Teams does not say who read it: without a reaction nothing is known. A reaction is not an answer.'); l.append(sx); }
       const bs = el('span', 'twb');
       const b = (txt, action, tip) => { const x = el('button', null, txt); x.title = tip; x.onclick = () => teamsWaitAction(it, w, action); bs.append(x); };
-      if (w.status === 'open') {
+      if (w.status === 'open' && w.stalledAt) { for (const [action, txt, tip] of waitChoices(w)) b(txt, action, tip); }
+      else if (w.status === 'open' && !w.pendingSend) {
         b(T('Relancer maintenant', 'Remind now'), 'remind', T('La session écrit tout de suite une relance courte dans le chat (envoi autonome), même hors calendrier', 'The session writes a short reminder in the chat right away (sent on its own), even outside the schedule'));
         b(T('Repousser', 'Snooze'), 'snooze', T('Pas de relance avant le prochain jour ouvré à 10 h', 'No reminder before the next working day at 10 am'));
       }
-      b(T('Ne plus attendre', 'Stop waiting'), 'dismiss', T('Ferme l’attente : plus de relance, et une réponse éventuelle ne sera pas transmise', 'Closes the wait: no more reminders, and any reply will not be passed on'));
+      if (!(w.status === 'open' && w.stalledAt)) b(T('Ne plus attendre', 'Stop waiting'), 'dismiss', T('Ferme l’attente : plus de relance, et une réponse éventuelle ne sera pas transmise', 'Closes the wait: no more reminders, and any reply will not be passed on'));
       l.append(bs);
       // Extrait coupé à 200 caractères : le message entier se déplie sous la ligne.
       if (w.full) { const k = el('details', 'twfull'); k.append(el('summary', null, T('Message entier', 'Full message')), el('div', 'tx', w.full)); l.append(k); }
