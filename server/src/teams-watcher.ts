@@ -2769,6 +2769,9 @@ export function parseHd(raw: string | undefined, pattern: string | null = null):
 }
 const hdScope = (h: { hd: string | null; none: boolean }) => ({ hd: h.hd, ...(h.none ? { none: true } : {}) });
 
+/** Longueur gardée d'une question et d'une réserve : elles se lisent en entier, sur la page comme dans l'outil de
+ *  tickets. Les listes et les relances coupent à leur propre longueur au moment d'afficher. */
+export const VAL_TEXT_MAX = 2000;
 /** Événement à ajouter, ou la raison du refus (nommée : la session doit pouvoir corriger sa commande). Pur. */
 export function buildValEvent(kind: string, f: Record<string, string>, sessionId: string, evidence: Evidence[], now: number, evt: string, hdPattern: string | null = null): { event: ValEvent } | { error: string } {
   if (kind !== 'record' && kind !== 'withdraw' && kind !== 'expect' && kind !== 'ticket') return { error: `sous-commande inconnue « ${kind} » (expect, record, ticket, withdraw, list)` };
@@ -2782,7 +2785,7 @@ export function buildValEvent(kind: string, f: Record<string, string>, sessionId
     const question = (f.question ?? '').trim(), to = (f.to ?? '').trim();
     if (!question) return { error: '--question : la question telle que posée est requise' };
     if (!to) return { error: '--to : à qui la question est posée (Prénom Nom)' };
-    return { event: { v: 1, evt, kind: 'expect', at: now, sessionId, q, question: clip(question, 300), to: clip(to, 80), chat: (f.chat ?? '').trim() || null, ...(hd ? { scope: hdScope(hd) } : {}), recordedBy } };
+    return { event: { v: 1, evt, kind: 'expect', at: now, sessionId, q, question: clip(question, VAL_TEXT_MAX), to: clip(to, 80), chat: (f.chat ?? '').trim() || null, ...(hd ? { scope: hdScope(hd) } : {}), recordedBy } };
   }
   if (kind === 'withdraw') {
     const note = (f.note ?? '').trim();
@@ -2819,7 +2822,7 @@ export function buildValEvent(kind: string, f: Record<string, string>, sessionId
     ev = { chatId: e.chatId, messageId: e.messageId, at: e.at };
   }
   const scope = { ...hdScope(hd), doc: (f.doc ?? '').trim() || null, pr: (f.pr ?? '').trim() || null };
-  return { event: { v: 1, evt, kind: 'answer', at: now, sessionId, q, question: clip(question, 300), decision, reserve: reserve ? clip(reserve, 300) : null, validator: clip(validator, 80), channel, evidence: ev, quote, scope, recordedBy } };
+  return { event: { v: 1, evt, kind: 'answer', at: now, sessionId, q, question: clip(question, VAL_TEXT_MAX), decision, reserve: reserve ? clip(reserve, VAL_TEXT_MAX) : null, validator: clip(validator, 80), channel, evidence: ev, quote, scope, recordedBy } };
 }
 
 /** Attente où une question déclarée a été posée : même session (et même fil si précisé), envoyée au plus près de la
@@ -3703,7 +3706,7 @@ export function parseToolAnswers(out: string): ToolAnswer[] | { error: string } 
     const o = x as Record<string, unknown> | null, decision = normDecision(typeof o?.decision === 'string' ? o.decision : '');
     const key = s(o?.key, 80), ticket = s(o?.ticket, 40), at = typeof o?.answeredAt === 'number' && Number.isFinite(o.answeredAt) ? o.answeredAt : 0;
     if (!o || !decision || !key || !/^[\w-]{1,80}$/.test(key) || !ticket || at <= 0) return [];
-    return [{ ticket, key, sessionId: s(o.sessionId, 80), decision, reserve: s(o.reserve, 300), option: s(o.option, 200), validator: s(o.validator, 80) ?? '?', validatorLogin: s(o.validatorLogin, 80), answeredAt: at }];
+    return [{ ticket, key, sessionId: s(o.sessionId, 80), decision, reserve: s(o.reserve, VAL_TEXT_MAX), option: s(o.option, 200), validator: s(o.validator, 80) ?? '?', validatorLogin: s(o.validatorLogin, 80), answeredAt: at }];
   });
 }
 /** Réponse inscrite, pas encore lue par sa session. */
@@ -4066,7 +4069,9 @@ export interface ValStateDoc {
 }
 /** `pushed` : le ticket où l'outil tient la question (dernière poussée réussie) ; `hash` : l'état alors envoyé. */
 export interface StateRecord { at: number; ok: boolean; hash: string; pushed?: string | null; skip?: string | null; error?: string | null; tries: number;
-  /** question posée dans l'outil : son destinataire reste à prévenir (`due`), ou l'a été (`done`). */ alert?: 'due' | 'done' }
+  /** question posée dans l'outil : son destinataire reste à prévenir (`due`), ou l'a été (`done`). */ alert?: 'due' | 'done';
+  /** pas avant cette heure (question reposée : elle est déjà dans l'outil, seule son alerte attend). */ alertAt?: number;
+  /** quand la question, telle que poussée, avait été posée : une heure plus récente dit qu'elle est reposée. */ asked?: number }
 export type StateSync = Record<string, StateRecord>;
 /** Encore en cours : poussée quel que soit son âge à l'allumage. Les autres suivent la borne de la recopie. */
 const STATE_OPEN: ReadonlySet<ValState> = new Set<ValState>(['attendue', 'a-preciser', 'divergente']);
@@ -4147,18 +4152,25 @@ export function runStateExports(dir: string, cfg: ExportConfig, now: number, dry
       const err = send(t.id, doc);
       if (dryRun) continue;
       const tries = (cur?.hash === hash ? cur.tries : 0) + 1;
-      // Prévenir son destinataire : une fois, quand la question arrive dans l'outil encore sans réponse.
-      const alert = cur?.alert ?? (doc.answerable && !cur?.pushed && doc.state === 'attendue' ? 'due' as const : undefined);
-      if (!err) { st[q.key] = { at: now, ok: true, hash, pushed: t.ticket, tries, ...(alert ? { alert } : {}) }; res.posted++; }
-      else { st[q.key] = { at: now, ok: false, hash, pushed: cur?.pushed ?? null, error: err, tries, ...(cur?.alert ? { alert: cur.alert } : {}) }; res.failed++; res.errors.push(`état ${t.ticket} : ${err}`); }
+      // Prévenir son destinataire : une fois quand la question arrive dans l'outil, puis une fois chaque fois qu'elle
+      // lui est reposée (redéclarée : reformulée, ou précisée à sa demande). Un état écrit avant `asked` n'a que
+      // l'heure de sa dernière poussée : une déclaration plus récente est une question reposée.
+      const since = cur?.pushed ? cur.asked ?? cur.at : undefined;
+      const waiting = doc.state === 'attendue' || (doc.state === 'a-preciser' && doc.ball === 'theirs');
+      const ask = !!doc.answerable && waiting && (since === undefined || (doc.askedAt ?? 0) > since);
+      const alert = ask ? 'due' as const : cur?.alert, alertAt = ask ? q.dueAt : cur?.alertAt;
+      const kept = (a: typeof alert, at: number | undefined, asked: number | null | undefined) => ({ ...(a ? { alert: a } : {}), ...(at ? { alertAt: at } : {}), ...(asked ? { asked } : {}) });
+      if (!err) { st[q.key] = { at: now, ok: true, hash, pushed: t.ticket, tries, ...kept(alert, alertAt, doc.askedAt) }; res.posted++; }
+      else { st[q.key] = { at: now, ok: false, hash, pushed: cur?.pushed ?? null, error: err, tries, ...kept(cur?.alert, cur?.alertAt, since) }; res.failed++; res.errors.push(`état ${t.ticket} : ${err}`); }
       changed = true;
     }
     // Un appel par ticket, pour toutes les questions qui viennent d'y arriver : la commande n'envoie qu'un message.
     const due = new Map<string, string[]>();
     for (const [k, r] of Object.entries(st)) {
       if (r.alert !== 'due' || !r.pushed) continue;
+      if (r.alertAt && r.alertAt > now) continue;
       // Une alerte qui n'a pas pu partir en un jour n'en est plus une.
-      if (now - r.at > 86_400_000) { if (!dryRun) { st[k] = { ...r, alert: 'done' }; changed = true; } continue; }
+      if (now - Math.max(r.at, r.alertAt ?? 0) > 86_400_000) { if (!dryRun) { st[k] = { ...r, alert: 'done' }; changed = true; } continue; }
       if (r.ok) (due.get(r.pushed) ?? due.set(r.pushed, []).get(r.pushed)!).push(k);
     }
     for (const [ticket, keys] of dryRun ? [] : due) {
