@@ -401,6 +401,8 @@ describe('mosaicCanSeen : quand la tuile offre « Vu »', () => {
     expect(mosaicCanSeen({ kind: 'open', status: 'idle', done: true }, true)).toBe(true);
     expect(mosaicCanSeen({ kind: 'open', status: 'shell', done: false }, true)).toBe(true);
     expect(mosaicCanSeen({ kind: 'peer', status: 'shell', machine: 'poste-b' }, true)).toBe(true);
+    expect(mosaicCanSeen({ kind: 'open', status: 'idle', done: false, owed: true, state: 'ask' }, true)).toBe(true);   // déjà vue, réponse due : « Rien à répondre »
+    expect(mosaicCanSeen({ kind: 'open', status: 'idle', done: false, owed: true, state: 'idle' }, true)).toBe(false);
   });
   test('dialogue ouvert, déjà vue, lecture seule, rien : non', () => {
     expect(mosaicCanSeen({ kind: 'open', status: 'waiting', done: false }, true)).toBe(false);

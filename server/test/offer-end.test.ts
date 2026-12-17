@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { describe, expect, test } from 'vitest';
 import { PAGE_DIR } from './helpers.ts';
-import { AskJudge, askPrompt, asksText, endsWithOffer } from '../src/asks-judge.ts';
+import { AskJudge, askPrompt, asksFirm, asksText, endsWithOffer, parseAskAnswer } from '../src/asks-judge.ts';
 import { pageSource } from './page-source.ts';
 
 const js = pageSource().replace(/\r\n/g, '\n');
@@ -48,5 +48,28 @@ describe('offre en fin de message', () => {
   });
   test('la question au modèle décrit l\'offre', () => {
     expect(askPrompt('x')).toContain('Une OFFRE en fin de message');
+  });
+});
+
+// DEMANDE FERME : ce qui tient une session déjà vue dans « À traiter ». Serveur et page doivent dire pareil.
+describe('demande ferme ou simple offre', () => {
+  const t = /\nconst tailOf = [^\n]+\n/.exec(js)![0], o = /\nfunction offers\(r\) \{[\s\S]*?\n\}\n/.exec(js)![0];
+  const as = /\nconst asks = r => [\s\S]*?offers\(r\); \};\n/.exec(js)![0], f = /\nconst asksFirm = it => [^\n]+\n/.exec(js)![0];
+  const page = new Function(t + o + as + f + 'return asksFirm;')() as (it: object) => boolean;
+  test.each([
+    ['verdict : go demandé', 'Fini.', { v: true }, true],
+    ['verdict : simple offre', 'Je peux aussi le documenter si tu veux.', { v: true, offer: true }, false],
+    ['verdict : compte rendu, même si le texte ressemble à une question', 'Reste à voir : qui relit ?', { v: false }, false],
+    ['sans verdict : question', 'Je merge ?', null, true],
+    ['sans verdict : offre', 'Fini. Je peux préparer le message si tu veux.', null, false],
+    ['sans verdict : compte rendu', 'Fini.', null, false],
+  ])('%s', (_n, reply, v, want) => {
+    expect(asksFirm(reply, v)).toBe(want);
+    expect(page({ reply, askVerdict: v })).toBe(want);
+  });
+  test('réponse du modèle : « offre » n’est gardée que vraie, et pour l’utilisateur', () => {
+    expect(parseAskAnswer('{"raison": "propose un plus", "qui": "utilisateur", "offre": true}')).toEqual({ v: true, why: 'propose un plus', offer: true });
+    expect(parseAskAnswer('{"raison": "go demandé", "qui": "utilisateur", "offre": false}')).toEqual({ v: true, why: 'go demandé' });
+    expect(parseAskAnswer('{"raison": "fini", "qui": "personne", "offre": true}')?.offer).toBeUndefined();
   });
 });

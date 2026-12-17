@@ -14,6 +14,7 @@ function extract(name: string, sig: string, before = ''): (...a: unknown[]) => a
   return new Function(`${before}${m[0]}; return ${name};`)() as (...a: unknown[]) => any;
 }
 const owedIdle = extract('owedIdle', 'it, asking');
+const owesYou = extract('owesYou', 'it, state, firm, off');
 const stateHit = extract('stateHit', 'it, st');
 const owedFirst = extract('owedFirst', 'a, b');
 const owedSig = extract('owedSig', 'reply');
@@ -72,6 +73,30 @@ describe('inactive dont la réponse est attendue', () => {
   test('fermée, run du lanceur, passe d’automate, rien : non', () => {
     for (const kind of ['closed', 'run', 'pass']) expect(owedIdle({ kind, state: 'idle' }, true), kind).toBe(false);
     expect(owedIdle(null, true)).toBe(false);
+  });
+});
+
+describe('réponse due : lire n’est pas répondre', () => {
+  const it = { kind: 'open', status: 'idle' };
+  test('déjà vue, demande ferme : elle reste à traiter, ici comme sur un autre poste', () => {
+    expect(owesYou(it, 'idle', true, false)).toBe(true);
+    expect(owesYou({ ...it, kind: 'peer' }, 'idle', true, false)).toBe(true);
+    expect(owesYou({ kind: 'open', status: 'shell', shellSeen: true }, 'shell', true, false)).toBe(true);
+  });
+  test('simple offre, compte rendu, ou demande écartée à la main : non', () => {
+    expect(owesYou(it, 'idle', false, false)).toBe(false);
+    expect(owesYou(it, 'idle', true, true)).toBe(false);
+  });
+  test('pas encore vue, au travail, bloquée, fermée, automate : leur état ne change pas', () => {
+    for (const st of ['ask', 'done', 'waiting', 'busy', 'blocked']) expect(owesYou(it, st, true, false), st).toBe(false);
+    expect(owesYou({ kind: 'closed' }, 'closed', true, false)).toBe(false);
+    expect(owesYou({ ...it, headless: true }, 'idle', true, false)).toBe(false);
+    expect(owesYou(null, 'idle', true, false)).toBe(false);
+  });
+  test('elle passe avant l’attente Teams et le brouillon, et son ancienneté part de son dernier message', () => {
+    const src = /\nfunction allItems\(\) \{[\s\S]*?\n\}\n/.exec(js)![0];
+    expect(src).toContain("state: seenOwed(it) ? 'ask' : draftOwed(");
+    expect(src).toContain('since: it.askedAt');
   });
 });
 

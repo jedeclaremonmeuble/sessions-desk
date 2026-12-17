@@ -15,7 +15,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
-import { asksText } from './asks-judge.ts';
+import { asksFirm, asksText } from './asks-judge.ts';
 import { T } from './i18n.ts';
 import { owedDismissed } from './owed-off.ts';
 import type { PageMemory } from './page-memory.ts';
@@ -92,13 +92,14 @@ export interface Point { name: string; value: number; tags: string[] }
 /** Son dernier message te demande quelque chose, au texte ou selon le juge (`asksOf` de la page). */
 const asking = (r: Record<string, unknown>): boolean => asksText(typeof r.reply === 'string' ? r.reply : '') || obj(r.askVerdict)?.v === true;
 
-/** État compté pour une session ; `ask` : « attend ta décision », comme la page (`stateOf`) — tour fini pas encore vu dont
- *  la fin demande quelque chose, au texte ou selon le juge. Pas une session remise à plus tard, ni arrêtée par une
+/** État compté pour une session ; `ask` : « attend ta décision », comme la page (`stateOf`, `owesYou`) — tour fini pas encore vu dont
+ *  la fin demande quelque chose, au texte ou selon le juge, ou déjà vu dont la demande est ferme (`asksFirm`) et pas écartée (`off`). Pas une session remise à plus tard, ni arrêtée par une
  *  erreur de l'API : elle garde son état d'avant. `teams` : au repos, relue ou non, avec une attente ouverte chez quelqu'un
  *  (`teamsHeld` de la page) ; un message préparé mais pas envoyé (`pendingSend`) la laisse où elle est. PURE. */
-export function countedState(r: Record<string, unknown>, later = false, waits: unknown = null): string {
+export function countedState(r: Record<string, unknown>, later = false, waits: unknown = null, off = false): string {
   const st = typeof r.status === 'string' ? r.status.toLowerCase() : '', fresh = st === 'idle' ? !!r.done : st === 'shell' && !r.shellSeen;
-  if (fresh && !later && !(st === 'idle' && r.apiError) && asking(r)) return 'ask';
+  const firm = !off && (st === 'idle' || st === 'shell') && asksFirm(typeof r.reply === 'string' ? r.reply : '', obj(r.askVerdict));
+  if ((fresh ? asking(r) : firm) && !later && !(st === 'idle' && r.apiError)) return 'ask';
   if (st === 'idle' && !later && !r.apiError) {
     const open = (Array.isArray(waits) ? waits : []).map(obj).filter((w) => w?.status === 'open');
     if (open.length && !open.some((w) => w!.pendingSend)) return 'teams';
@@ -118,11 +119,12 @@ export function points(s: Sample): Point[] {
     let owed = 0, warn = 0, alert = 0, oldest = now;
     for (const x of s.sessions) {
       const r = obj(x); if (!r || r.headless) continue;   // un automate sans terminal n'est pas une session à suivre
-      const id = String(r.sessionId), later = (s.snoozed?.[id]?.until ?? 0) > now, mine = waits?.[id], k = countedState(r, later, mine);
+      const id = String(r.sessionId), later = (s.snoozed?.[id]?.until ?? 0) > now, mine = waits?.[id], k = countedState(r, later, mine, off.has(id));
       const open = (Array.isArray(mine) ? mine : []).map(obj).filter((w) => w?.status === 'open');
       // Réponse que tu dois encore : déjà vue, sans suite, et pas écartée (« rien à répondre ») — la pastille de la page.
-      // Ni un brouillon à envoyer (`pendingSend`).
-      if (k === 'idle' && !later && !open.some((w) => w!.pendingSend) && !r.apiError && asking(r) && !off.has(id)) owed++;
+      // Une demande ferme est comptée `ask` aussi ; une simple offre laisse la session inactive, et pas devant un brouillon à envoyer.
+      const seen = String(r.status).toLowerCase() === 'idle' ? !r.done : !!r.shellSeen;
+      if (seen && (k === 'ask' || (k === 'idle' && !later && !open.some((w) => w!.pendingSend) && !r.apiError && asking(r) && !off.has(id)))) owed++;
       const tokens = num(r.tokens) ?? 0;
       if (s.context && tokens >= s.context.alert) alert++; else if (s.context && tokens >= s.context.warn) warn++;
       for (const w of open) if (!w!.pendingSend) oldest = Math.min(oldest, num(w!.firstSentAt) ?? num(w!.sentAt) ?? now);

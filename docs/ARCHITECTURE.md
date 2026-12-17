@@ -192,10 +192,14 @@ the search index. A new reader of transcripts does the same.
    it was cut off), not followed when another one went, nothing while none did; a local command does not count.
    The fallback is sent as typed text (`guessed`), refused if the verdict changed meanwhile. A message whose last
    sentence is an offer ("Je peux … si tu veux") waits for the user whatever the model says (`endsWithOffer`, and
-   `offers()` in the page, same rule). Once the user has seen such a session without answering, it is idle again:
+   `offers()` in the page, same rule). Reading is not answering: once seen, a session whose message carries a firm request
+   (`asksFirm`, server and page, same rule: the verdict without `offer`, else the wording without a final offer) stays
+   `ask`, with `owed` on the item (`owesYou`, pure, applied in `allItems` before the Teams, draft and scheduled groups);
+   `askedAt` (the time of the last reply) dates the wait, since `statusSince` restarts with the process. Only an answer,
+   "nothing to answer" or "later" takes it out. A mere offer lets it go idle:
    the page marks it (`owed` on the item, `owedIdle`, pure, `owed-page.test.ts`) — first in the "Idle" group with a
    "reply awaited" pill, counted in the group's title, and alone in the list under the `state:owed` filter
-   (`stateHit`). Its state stays `idle` for everything else. The pill's cross (`owedOffBtn`) says "nothing to
+   (`stateHit`), where the firm ones show too. The pill's cross (`owedOffBtn`) says "nothing to
    answer" without sending anything: the page keeps the session's key with a fingerprint of that last message
    (`owedSig`, `owedOffSet`, pure) in the page memory (`cc.owedOff`, shared between devices), and the item carries
    `owedOff` instead of `owed` (`owedOffHas`) until the session writes another message; the detail then shows

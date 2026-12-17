@@ -62,7 +62,7 @@ export interface StatusExplain {
    *  process relancé depuis, sans nouveau tour — la fin de tour est celle de la dernière réponse du transcript. */
   done: { value: boolean; turnEnd: number; seenAt: number; quiet: { at: number; why: string } | null; known: boolean; restarted?: true } | null;
   /** null hors « au repos » / « commande en arrière-plan », ou session sans terminal. */
-  ask: { judge: boolean; verdict: { v: boolean; why: string; at: number } | null; offer: boolean; hasReply: boolean } | null;
+  ask: { judge: boolean; verdict: { v: boolean; why: string; at: number; offer?: boolean } | null; offer: boolean; hasReply: boolean } | null;
 }
 
 /** L'explication, à partir de ce qui est connu. Pure : testée. */
@@ -92,7 +92,7 @@ export function explainStatus(i: ExplainInput): StatusExplain {
     busy, fix, shown,
     done: idle ? { value: (i.quiet ? i.quiet.at : turnEnd) > i.seen, turnEnd, seenAt: i.seen, quiet: i.quiet, known: i.known, ...(turnEnd !== shown.since ? { restarted: true as const } : {}) } : null,
     ask: free && !headless ? {
-      judge: i.judge, verdict: i.verdict ? { v: i.verdict.v, why: i.verdict.why, at: i.verdict.at } : null,
+      judge: i.judge, verdict: i.verdict ? { v: i.verdict.v, why: i.verdict.why, at: i.verdict.at, ...(i.verdict.offer ? { offer: true } : {}) } : null,
       offer: endsWithOffer(i.reply), hasReply: Boolean(i.reply && i.reply.trim()),
     } : null,
   };

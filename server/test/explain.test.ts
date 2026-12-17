@@ -177,9 +177,11 @@ describe('whyLines (page)', () => {
     expect(line(early, 'Correction')).toContain('moins de 30 s');
   });
   test('tours sans nouveauté, verdict du juge, offre, dialogue lu à l’écran', () => {
-    const rows = whyLines(explainStatus(input({ seen: NOW - 90_000, quiet: { at: NOW - 120_000, why: 'réveil' }, reply: 'Fait. Je peux préparer le message si tu veux.', verdict: { v: true, why: 'offre', at: NOW - 3000 } })), ctx({ dialog: 'Do you want to proceed?' }));
+    const rows = whyLines(explainStatus(input({ seen: NOW - 90_000, quiet: { at: NOW - 120_000, why: 'réveil' }, reply: 'Fait. Je peux préparer le message si tu veux.', verdict: { v: true, why: 'offre', at: NOW - 3000, offer: true } })), ctx({ dialog: 'Do you want to proceed?' }));
     expect(line(rows, 'À relire ?')).toBe('derniers tours sans nouveauté (réveil) écartés ; dernier tour utile fini il y a 120 s ; vue il y a 90 s → déjà vue');
-    expect(line(rows, 'Attend ta décision ?')).toBe('règles de la page sur la fin du message : non (offre en fin de message) ; petit modèle : oui — offre (rendu il y a 3 s) → oui');
+    expect(line(rows, 'Attend ta décision ?')).toBe('règles de la page sur la fin du message : non (offre en fin de message) ; petit modèle : oui — offre (rendu il y a 3 s) → oui (simple offre : une fois vue, elle quitte « À traiter »)');
+    const firm = whyLines(explainStatus(input({ reply: 'Je merge ?', verdict: { v: true, why: 'go demandé', at: NOW - 3000 } })), ctx());
+    expect(line(firm, 'Attend ta décision ?')).toContain('→ oui (demande ferme : elle reste « à traiter » jusqu’à ta réponse)');
     expect(line(rows, 'Écran')).toBe('dialogue ou menu lu à l’écran : « Do you want to proceed? »');
   });
   test('bloquée sans dialogue reconnu, session sans terminal, juge inactif', () => {

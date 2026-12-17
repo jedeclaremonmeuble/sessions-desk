@@ -1825,11 +1825,15 @@ function usePanel() {
 }
 // « shell » (tour fini, commande en arrière-plan) : si son dernier message te pose une question, c'est à toi ;
 // sinon elle attend sa commande et reprendra seule. Déjà vue (`shellSeen`, rendu par le serveur : « Vu » de la mosaïque
-// ou ouverture du détail après la fin de ce tour) : elle quitte « À traiter » comme une inactive vue.
+// ou ouverture du détail après la fin de ce tour) : elle quitte « À traiter » comme une inactive vue, sauf demande ferme.
 // « Attend ta décision ? » : l'heuristique OU le petit modèle (askVerdict, rendu par le serveur quelques secondes après la
 // fin du tour, asks-judge.ts). L'heuristique se trompe rarement quand elle dit oui ; le modèle rattrape les formes qu'elle
 // ne connaît pas (« when you give the go », « je peux regarder… », un essai à faire).
 const asksOf = it => asks(it.reply) || !!(it.askVerdict && it.askVerdict.v);
+// DEMANDE FERME : une question, un choix, un go ou un geste attendu de toi, et pas une simple offre (« je peux aussi… si tu
+// veux »). Elle tient la session dans « À traiter » même une fois vue (owesYou). Le verdict du juge fait foi ; sans lui,
+// le texte. Même règle que `asksFirm` dans server/src/asks-judge.ts.
+const asksFirm = it => it.askVerdict ? !!it.askVerdict.v && !it.askVerdict.offer : asks(it.reply) && !offers(it.reply);
 // PROPOSITION MONTRÉE pour une session : celle de Claude Code si l'écran en porte une (`screen`), sinon la PROPOSITION DE
 // REPLI du petit modèle (askVerdict.reply : la réponse la plus probable, seulement quand la session t'attend). Claude
 // Code n'en génère pas quand son terminal n'a pas le focus à la fin du tour — le cas courant quand on travaille d'ici.
@@ -2528,14 +2532,23 @@ function allItems() {
   const ids = new Set(data.sessions.map(s => s.sessionId));
   const runIds = new Set(rg.items.flatMap(it => it.runs || [it]).concat(ag.items).map(it => it.sessionId).filter(Boolean));     // un run « ↻ repris » n'est pas aussi une fermée
   const closed = closedData.closed.filter(c => !ids.has(c.sessionId) && !runIds.has(c.sessionId)).map(c => ({ ...c, kind:'closed', key:c.sessionId, since:c.lastActivity }));
-  return folderCanon(open.concat(peerItems(data.peers, ids), closed, rg.items, ag.items).map(it => ({ ...it, state: draftOwed(stateOf(it), teamsWaitsOf(it)) ? 'draft' : teamsHeld(stateOf(it), teamsWaitsOf(it)) ? 'teams' : replyHandled(stateOf(it), teamsRepliesOf(it), teamsWaitsOf(it), lastPromptAt(it.prompts)) || stateOf(it), fav: favs.has(it.key), folder: folderOf(it), hidden: it.kind === 'closed' && hiddenSet.has(it.key),
+  const seenOwed = it => owesYou(it, stateOf(it), isLive(it) && asksFirm(it), owedOffHas(off, it.key, it.reply));
+  return folderCanon(open.concat(peerItems(data.peers, ids), closed, rg.items, ag.items).map(it => ({ ...it, ...(seenOwed(it) ? { owed: true } : {}), state: seenOwed(it) ? 'ask' : draftOwed(stateOf(it), teamsWaitsOf(it)) ? 'draft' : teamsHeld(stateOf(it), teamsWaitsOf(it)) ? 'teams' : replyHandled(stateOf(it), teamsRepliesOf(it), teamsWaitsOf(it), lastPromptAt(it.prompts)) || stateOf(it), fav: favs.has(it.key), folder: folderOf(it), hidden: it.kind === 'closed' && hiddenSet.has(it.key),
     hay: norm([it.title, it.name, it.pr ? '#' + it.pr + ' pr ' + it.pr : '', it.sessionId, it.cwd, it.reply, it.suggestion, it.outcome, it.run ? (it.runs || [it]).map(x => x.run.phase + ' ' + (x.run.detail || '')).join(' ') : '', it.kind === 'pass' ? it.auto.label + ' ' + (it.pass ? it.pass.summary + ' ' + (PASS_FR[it.pass.status] || '') : T('en cours', 'running')) : '', (it.prompts || []).map(p => p.text).join(' '), tagHay(it), it.machine ? it.machine + ' poste:' + it.machine + ' machine:' + it.machine : ''].join(' ')) }))
+    .map(it => it.state === 'ask' && isLive(it) && it.askedAt ? { ...it, since: it.askedAt } : it)
     .map(it => owedIdle(it, isLive(it) && asksOf(it)) ? (owedOffHas(off, it.key, it.reply) ? { ...it, owedOff: true } : { ...it, owed: true }) : it)
     .map(it => laterHeld(it.state, snoozeOf(it), data.now) ? { ...it, state: 'later', owed: false } : it)
     .map(it => schedHeld(it.state, isLive(it) ? schedOf(it) : [], !!it.owed) ? { ...it, state: 'sched' } : it));
 }
-// RÉPONSE ATTENDUE d'une session INACTIVE : son dernier message te demande quelque chose (`asking` : asksOf), mais tu
-// l'as déjà vue — elle a donc quitté « À traiter » sans que tu aies répondu. Elle reste « inactive » (rien d'autre ne
+// RÉPONSE DUE : une session déjà VUE dont le dernier message porte une demande ferme (`firm` : asksFirm) reste « attend ta
+// décision » tant que tu n'as pas répondu — lire n'est pas répondre. `state` : ce que dit stateOf. Elle passe avant
+// l'attente Teams, le brouillon et la suite programmée : c'est à toi de jouer. Elle en sort par ta réponse (la session
+// repart), par « rien à répondre » (`off`) ou par « 💤 Plus tard ». PURE (testée : server/test/owed-page.test.ts).
+function owesYou(it, state, firm, off) {
+  return !!it && (it.kind === 'open' || it.kind === 'peer') && !it.headless && (state === 'idle' || (state === 'shell' && !!it.shellSeen)) && !!firm && !off;
+}
+// RÉPONSE ATTENDUE d'une session INACTIVE : son dernier message te propose quelque chose (`asking` : asksOf) sans que rien
+// ne t'attende (simple offre, sinon owesYou), et tu l'as déjà vue : elle a quitté « À traiter ». Elle reste « inactive » (rien d'autre ne
 // change pour elle : fermeture, relance, envoi groupé) ; la liste la remonte en tête du groupe avec une pastille, et le
 // filtre « etat:owed » ne montre qu'elles. PURE (testée : server/test/owed-page.test.ts).
 function owedIdle(it, asking) {
@@ -2586,7 +2599,7 @@ function owedOffToggle(it, on) {
   void owedOffTell(it, on);
   renderList(); renderDetail(true);
 }
-// Ce que retient un filtre d'état : l'état de la ligne, ou « owed » — les inactives dont la réponse est attendue. PURE (testée).
+// Ce que retient un filtre d'état : l'état de la ligne, ou « owed » — celles déjà vues dont la réponse est attendue. PURE (testée).
 function stateHit(it, st) {
   // « etat:points » : celles qui ont un point à traiter — remis à plus tard, ou signalé en livrant et pas encore vu (ce que compte la pastille, pointsPill).
   if (st === 'points') return !!it && Array.isArray(it.points) && it.points.some(p => p && p.text && !p.state);
@@ -3461,7 +3474,8 @@ function whyLines(ex, c) {
       : a.hasReply ? T('verdict pas encore rendu, ou appel en échec', 'no verdict yet, or the call failed') : T('aucun message à juger', 'no message to judge');
     add(T('Attend ta décision ?', 'Waiting for your decision?'), T('règles de la page sur la fin du message : ', 'page rules on the end of the message: ') + (c.heur ? T('oui', 'yes') : T('non', 'no'))
       + (offer ? T(' (offre en fin de message)', ' (offer at the end of the message)') : '') + T(' ; petit modèle : ', '; small model: ') + judge
-      + (c.heur || (vd && vd.v) ? T(' → oui', ' → yes') : T(' → non', ' → no')));
+      + (c.heur || (vd && vd.v) ? T(' → oui', ' → yes') : T(' → non', ' → no'))
+      + (vd && vd.v ? (vd.offer ? T(' (simple offre : une fois vue, elle quitte « À traiter »)', ' (only an offer: once seen, it leaves "To handle")') : T(' (demande ferme : elle reste « à traiter » jusqu’à ta réponse)', ' (a firm request: it stays in "To handle" until you answer)')) : ''));
   }
   if (c.dialog) add(T('Écran', 'Screen'), T('dialogue ou menu lu à l’écran : « ', 'dialog or menu read on the screen: "') + c.dialog + T(' »', '"'));
   else if (f.status === 'waiting' && !ex.headless) add(T('Écran', 'Screen'), c.screen ? T('bloquée d’après le fichier, mais aucun dialogue ni menu reconnu à l’écran', 'blocked according to the file, but no dialog or menu recognised on the screen') : T('écran pas encore lu par la page', 'screen not read by the page yet'));
@@ -6095,6 +6109,7 @@ async function mosaicChats() {
 async function mosaicSeen(it) {
   let r = null; try { r = await post(sx(it, '/api/ack?id=' + it.sessionId)); } catch { r = { error: T('échec de la demande', 'request failed') }; }
   if (r && r.error) { mosaicNote(T('Non marquée vue — « ', 'Not marked seen — "') + label(it) + T(' » : ', '": ') + r.error); return false; }
+  if (it.state === 'ask' && asksFirm(it)) owedOffToggle(it, true);   // vue ne suffit pas à la sortir de « À traiter »
   tick(); return true;
 }
 // ── Une tuile PART AU CLIC. « Vu », « Lancer » et l'envoi d'une réponse prennent quelques secondes (file des actions du
@@ -6238,7 +6253,7 @@ function mosaicTile(t) {
       bs.append(b);
       if (open) node.append(mosaicReplyBox(it));
     }
-    if (mosaicCanSeen(it, canWrite)) { const b = el('button', 'mseen', T('Vu', 'Seen')); b.title = T('Marquer cette session comme lue : elle quitte la mosaïque', 'Mark this session as read: it leaves the mosaic'); b.onclick = e => { e.stopPropagation(); b.disabled = true; void mosaicLeave(it.key, () => mosaicSeen(it)); }; bs.append(b); }
+    if (mosaicCanSeen(it, canWrite)) { const firm = it.state === 'ask' && asksFirm(it), b = el('button', 'mseen', firm ? T('Rien à répondre', 'Nothing to answer') : T('Vu', 'Seen')); b.title = firm ? T('La session te demande quelque chose : écarter cette demande sans rien lui envoyer. Elle quitte la mosaïque, et reviendra si elle redemande quelque chose.', 'The session asks you something: dismiss that request without sending it anything. It leaves the mosaic, and comes back if it asks again.') : T('Marquer cette session comme lue : elle quitte la mosaïque', 'Mark this session as read: it leaves the mosaic'); b.onclick = e => { e.stopPropagation(); b.disabled = true; void mosaicLeave(it.key, () => mosaicSeen(it)); }; bs.append(b); }
     mosaicActButtons(it, bs);
     node.title = T('Clic : ouvrir la session', 'Click: open the session');
     requestAnimationFrame(() => {
@@ -6619,9 +6634,10 @@ function mosaicDialogBox(it, entry) {
 // Une réponse libre a un sens quand la session attend à son invite : tour fini (à relire, attend ta décision). Pas sur un
 // dialogue ouvert (il se répond par ses options), ni sans droit d'écriture (`write`).
 // « Vu » : la tuile d'un tour fini pas encore lu — session inactive « à relire », ou session qui attend sa commande
-// en arrière-plan et dont le dernier message te demande quelque chose. Pas sur un dialogue ouvert. PURE (testée).
+// en arrière-plan et dont le dernier message te demande quelque chose. Déjà vue mais la réponse est due (`owed`) : aussi,
+// et le bouton se lit « Rien à répondre ». Pas sur un dialogue ouvert. PURE (testée).
 function mosaicCanSeen(it, write) {
-  return !!write && !!it && (!!it.done || (it.status === 'shell' && !it.shellSeen));
+  return !!write && !!it && (!!it.done || (it.status === 'shell' && !it.shellSeen) || (!!it.owed && it.state === 'ask'));
 }
 // ── Les ACTIONS DU DÉTAIL sur la tuile d'une session : « ✕ » (fermer) en vue, les autres dans un menu « ⋯ » — remettre à
 // plus tard d'abord, c'est ce qui sort la session de « À traiter » sans la fermer. Ce sont les actions d'actionsFor
@@ -7794,7 +7810,7 @@ function todoPill(sub, it) {
   { const x = runTrackTagEl(it, 'tag'); if (x) sub.prepend(x, ' '); }   // demande du lanceur : son tableau de suivi, en tête lui aussi (après la pastille « à toi »)
   const p = it.todo || it.carried;
   if (p) sub.prepend(el('span', 'todo ' + p.kind, p.text));
-  else if (it.owed) {   // inactive déjà vue, mais son dernier message attend toujours ta réponse (owedIdle)
+  else if (it.owed) {   // déjà vue, mais son dernier message attend toujours ta réponse (owesYou, owedIdle)
     const x = el('span', 'todo owed', T('👉 réponse attendue', '👉 reply awaited'));
     x.title = T('Tu as déjà vu cette session, mais son dernier message te demande encore quelque chose.', 'You have already seen this session, but its last message still asks something of you.');
     x.append(owedOffBtn(it));
@@ -8169,9 +8185,9 @@ function renderList() {
     const mine = it => it.todo ? 1 : 0;
     const byTime = g.key === 'auto' || !!g.auto;
     const rows = items.filter(it => g.states.includes(it.state)).sort(sortMode === 'created'
-      ? (byTime ? (a, b) => (mine(b) - mine(a)) || (live(b) - live(a)) || createdOf(b) - createdOf(a) : (a, b) => owedFirst(a, b) || (b.fav - a.fav) || createdOf(b) - createdOf(a))
+      ? (byTime ? (a, b) => (mine(b) - mine(a)) || (live(b) - live(a)) || createdOf(b) - createdOf(a) : (a, b) => (g.key === 'idle' ? owedFirst(a, b) : 0) || (b.fav - a.fav) || createdOf(b) - createdOf(a))
       : byTime ? (a, b) => (mine(b) - mine(a)) || (live(b) - live(a)) || (b.at || b.since) - (a.at || a.since)
-      : (a, b) => owedFirst(a, b) || (b.fav - a.fav) || (g.asc ? (TODO.indexOf(a.state) - TODO.indexOf(b.state) || a.since - b.since) : b.since - a.since));
+      : (a, b) => (g.key === 'idle' ? owedFirst(a, b) : 0) || (b.fav - a.fav) || (g.asc ? (TODO.indexOf(a.state) - TODO.indexOf(b.state) || a.since - b.since) : b.since - a.since));
     if (!rows.length && (g.key !== 'todo' || expandAll) && !(g.auto && !expandAll)) continue;   // « À traiter » et les automates restent visibles même vides
     const isCollapsed = !expandAll && (mosaicFold ? !mosaicTodoOpen : collapsed.has(g.key));
     // 🤖 replié : on garde sous les yeux ce qui compte — en cours, en échec, PR qui attend l'utilisateur.
@@ -8182,7 +8198,7 @@ function renderList() {
     if (g.auto) head.title = T('Passes du jour qui ont agi ou échoué, et la passe en cours. Les passes sans effet sont comptées ici sans ligne. Replié : seulement en cours et en échec.', "Today's passes that acted or failed, and the running pass. Passes with no effect are counted here without a row. Collapsed: only running and failed.") + (g.auto.last ? T('\nDernière passe : ', '\nLast pass: ') + g.auto.last.summary : '');
     if (g.key === 'auto') head.title = T('Demandes du lanceur : celles qui t’attendent (jusqu’à 7 jours), celles qui ont tourné depuis minuit et tout run en cours, plus les autres claude -p. « 👉 à toi » : les demandes qui attendent ton feu vert, ta validation ou ta réponse. Replié : seulement en cours, en échec et à toi. L’historique long est dans la vue 🤖 ( l ).', 'Launcher requests: those waiting for you (up to 7 days), those that ran since midnight and any running run, plus the other claude -p. "👉 for you": the requests waiting for your go-ahead, your approval or your answer. Collapsed: only running, failed and for you. The long history is in the 🤖 view ( l ).');
     if (g.key === 'todo' && rows.some(it => it.state === 'done' || it.state === 'ask')) {
-      const all = el('a', null, T('tout marquer vu', 'mark all seen')); all.href = '#'; all.style.textTransform = 'none'; all.style.letterSpacing = '0'; all.style.fontWeight = '400';
+      const all = el('a', null, T('tout marquer vu', 'mark all seen')); all.href = '#'; all.title = T('Celles qui te demandent quelque chose restent ici jusqu’à ta réponse (ou « rien à répondre »).', 'Those that ask you something stay here until you answer (or say "nothing to answer").'); all.style.textTransform = 'none'; all.style.letterSpacing = '0'; all.style.fontWeight = '400';
       all.onclick = async e => { e.preventDefault(); e.stopPropagation(); try { await post('/api/ack?all=1'); say(T('sessions terminées marquées comme vues', 'finished sessions marked as seen')); tick(); } catch {} };
       head.insertBefore(all, head.lastChild);
     }
@@ -11455,9 +11471,9 @@ function actionsFor(it, ctx) {
     // « Vu », comme sur la tuile de la mosaïque : tour fini pas encore lu (il s'est fini pendant qu'on lisait le détail),
     // commande en arrière-plan pas encore vue, ou session déjà vue dont la réponse est encore attendue (la pastille
     // « réponse attendue » est alors écartée). Ouvrir le détail ne marque pas vues les deux derniers cas.
-    if (it.done || (it.status === 'shell' && !it.shellSeen) || it.owed) add('seen', T('✓ Vu', '✓ Seen'), it.done || it.status === 'shell'
-      ? T('Marquer cette session comme lue : elle quitte « À traiter ». Rien ne lui est envoyé.', 'Mark this session as read: it leaves "To handle". Nothing is sent to it.')
-      : T('Rien à répondre : retire la pastille « réponse attendue » sans rien envoyer. Elle reviendra si la session redemande quelque chose.', 'Nothing to answer: removes the "reply awaited" pill without sending anything. It comes back if the session asks again.'));
+    if (it.done || (it.status === 'shell' && !it.shellSeen) || it.owed) add('seen', it.owed ? T('✓ Rien à répondre', '✓ Nothing to answer') : T('✓ Vu', '✓ Seen'), !it.owed
+      ? T('Marquer cette session comme lue : elle quitte « À traiter », sauf si elle te demande quelque chose. Rien ne lui est envoyé.', 'Mark this session as read: it leaves "To handle", unless it asks you something. Nothing is sent to it.')
+      : T('Rien à répondre : écarte la réponse attendue, sans rien envoyer ; la session quitte « À traiter ». Elle reviendra si la session redemande quelque chose.', 'Nothing to answer: dismisses the reply awaited, without sending anything; the session leaves "To handle". It comes back if the session asks again.'));
     add('copy', T('Copier la commande de reprise', 'Copy the resume command'), it.resumeCmd || '');
     fav(); folder();
     add('delegate', T('↘ Déléguer à une session fille', '↘ Delegate to a child session'), T('Ouvre le formulaire « Nouvelle session » pour confier une tâche à une session fille : elle part de ton seul message (ou de toute cette conversation, au choix), et sa réponse est tapée dans cette session-ci à la fin de son premier tour. Dans la liste, elle se range sous celle-ci.', 'Opens the "New session" form to hand a task to a child session: it starts from your message alone (or from this whole conversation, if you choose), and its reply is typed into this session when its first turn ends. In the list, it sits under this one.'));

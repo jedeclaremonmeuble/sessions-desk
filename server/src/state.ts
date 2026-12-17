@@ -1160,6 +1160,8 @@ export class Dashboard {
         ...(kept ? { keptSuggestion: kept } : {}),
         // Verdict du juge (« attend l'utilisateur ? ») sur une session au repos : absent tant qu'il n'est pas rendu.
         ...(verdict !== undefined ? { askVerdict: verdict } : {}),
+        // Heure du dernier message : depuis quand sa réponse est attendue. `statusSince` repart à chaque relance du process.
+        ...(verdict !== undefined && m.replyAt ? { askedAt: m.replyAt } : {}),
         // Ses points : remis à plus tard, ou déclarés en livrant (points.ts) ; absent quand il n'y en a pas.
         ...(points.length ? { points } : {}),
         // Étapes d'une liste numérotée de Claude (steps.ts) : absent tant qu'aucun prompt ni la proposition n'en cite un numéro.
