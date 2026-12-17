@@ -132,7 +132,7 @@ export function foldPoints(points: readonly OpenPoint[], answer: PointsAnswer, n
     const k = norm(f.text); if (!k || seen.has(k)) continue;
     seen.add(k); out.push({ id: pointId(f.text, now), text: f.text, wait: f.wait, since: now, state: 'open' });
   }
-  return trimPoints(out);
+  return trimPoints(out, points);
 }
 /** Ce qu'on peut faire d'un point ouvert selon sa nature : un point resté ouvert est fait ou abandonné ; un point
  *  déclaré est vu, confirmé s'il est un choix par défaut, ou retiré (`dropped`). Pure : testée. */
@@ -142,7 +142,7 @@ export function closes(kind: PointKind, state: string): state is PointClose {
 /** Le geste sur un point ouvert (`by` : la personne, ou la session qui retire le sien). Un geste qui ne vaut pas
  *  pour sa nature ne change rien. Pure : testée. */
 export function setPoint(points: readonly OpenPoint[], id: string, state: PointClose, now: number, by: 'user' | 'session' = 'user'): OpenPoint[] {
-  return trimPoints(points.map((p) => (p.id === id && p.state === 'open' && closes(kindOf(p), state) ? { ...p, state, closedAt: now, by } : p)));
+  return trimPoints(points.map((p) => (p.id === id && p.state === 'open' && closes(kindOf(p), state) ? { ...p, state, closedAt: now, by } : p)), points);
 }
 /** L'annulation d'un geste de la personne : le point qu'ELLE a fermé (fait, abandonné, vu, confirmé) redevient ouvert.
  *  Un point que le modèle a dit fait, ou que la session a retiré, ne se rouvre pas ainsi. null : rien à rouvrir.
@@ -161,7 +161,7 @@ export function declarePoint(points: readonly OpenPoint[], kind: unknown, text: 
   if (openOf(points).filter((p) => kindOf(p) !== 'todo').length >= DECLARED_MAX) return `at most ${DECLARED_MAX} caveats per session: drop one first`;
   const tk = line(ticket, 40);
   const point: OpenPoint = { id: pointId(t, now), kind: kind === 'default' ? 'default' : 'note', text: t, wait: '', ...(tk ? { ticket: tk } : {}), since: now, from: 'session', state: 'open' };
-  return { points: trimPoints([...points, point]), point };
+  return { points: trimPoints([...points, point], points), point };
 }
 /** Ce que l'état porte : les points ouverts, et les points déclarés vus ou confirmés depuis moins d'une semaine. Pure : testée. */
 export function viewPoints(points: readonly OpenPoint[], now: number): PointView[] {
@@ -173,8 +173,16 @@ export function viewPoints(points: readonly OpenPoint[], now: number): PointView
   }
   return out;
 }
-function trimPoints(points: OpenPoint[]): OpenPoint[] {
-  const open = [...todosOf(points).slice(-OPEN_MAX), ...openOf(points).filter((p) => kindOf(p) !== 'todo')];
+/** Les points de la session gardée, puis ceux de l'absorbée sauf un point ouvert qu'elle a déjà (même texte, même
+ *  nature). Pure : testée. */
+export function joinPoints(kept: readonly OpenPoint[], gone: readonly OpenPoint[]): OpenPoint[] {
+  const k = (p: OpenPoint): string => `${kindOf(p)}|${norm(p.text)}`, has = new Set(openOf(kept).map(k));
+  return [...kept, ...gone.filter((p) => p.state !== 'open' || !has.has(k(p)))];
+}
+/** Au plus OPEN_MAX points restés ouverts — ou autant qu'il y en avait (`before`) : une fusion peut en réunir davantage,
+ *  et aucun ne doit tomber en silence au premier geste. */
+function trimPoints(points: OpenPoint[], before: readonly OpenPoint[]): OpenPoint[] {
+  const open = [...todosOf(points).slice(-Math.max(OPEN_MAX, todosOf(before).length)), ...openOf(points).filter((p) => kindOf(p) !== 'todo')];
   const closed = points.filter((p) => p.state !== 'open').sort((a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0)).slice(-CLOSED_KEEP);
   const keep = new Set([...open, ...closed].map((p) => p.id));
   return points.filter((p) => keep.has(p.id));
@@ -348,7 +356,7 @@ export class Points {
     this.moved.set(from, to); if (this.moved.size > 200) this.moved.delete(this.moved.keys().next().value!);
     const e = this.entries.get(from); if (!e) return;
     const t = this.entries.get(to);
-    this.entries.set(to, { points: [...(t?.points ?? []), ...e.points], key: t?.key ?? '', at: this.now() });
+    this.entries.set(to, { points: joinPoints(t?.points ?? [], e.points), key: t?.key ?? '', at: this.now() });
     this.entries.delete(from); this.save();
   }
   /** Passations vues par ce serveur (session → celle qui a repris) : une lecture du modèle en vol s'y range. */

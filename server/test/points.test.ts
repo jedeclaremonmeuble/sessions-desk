@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { closes, DECLARED_MAX, DECLARED_TEXT_MAX, declarePoint, foldPoints, lastMessageOf, migrateLegacy, notAPoint, OPEN_MAX, openOf, Points, parsePointsAnswer, pointsPrompt, reopenPoint, SEEN_KEEP_MS, setPoint, todosOf, viewPoints, type OpenPoint } from '../src/points.ts';
+import { closes, DECLARED_MAX, DECLARED_TEXT_MAX, declarePoint, foldPoints, lastMessageOf, migrateLegacy, notAPoint, OPEN_MAX, openOf, Points, parsePointsAnswer, pointsPrompt, reopenPoint, SEEN_KEEP_MS, setPoint, todosOf, viewPoints, type OpenPoint, joinPoints } from '../src/points.ts';
 import { ACTIONS, REMOTE_NEVER, REMOTE_OK, peerRelayed } from '../src/http.ts';
 import { caveatRow, caveatsOf, parseArgs } from '../src/sd.ts';
 
@@ -372,5 +372,14 @@ describe('magasin', () => {
     s.move('old', 'new');
     expect(s.view('old')).toEqual([]);
     expect(s.view('new').map((p) => p.text)).toEqual(['Relancer la carte 10297']);
+  });
+  test('fusion : le point déjà noté n’est gardé qu’une fois, et aucun ne tombe au premier geste même au-delà du plafond', () => {
+    const p = (id: string, text: string, o: Partial<OpenPoint> = {}): OpenPoint => ({ id, text, wait: '', since: 1, state: 'open', ...o });
+    const kept = Array.from({ length: OPEN_MAX }, (_, i) => p(`k${i}`, `gardé ${i}`)), gone = [p('g0', 'Gardé 0 !'), p('g1', 'absorbé 1'), p('g2', 'absorbé 2'), p('g3', 'gardé 1', { kind: 'note' }), p('g4', 'gardé 2', { state: 'done' })];
+    const all = joinPoints(kept, gone);
+    expect(all.map((x) => x.id)).toEqual([...kept.map((x) => x.id), 'g1', 'g2', 'g3', 'g4']);
+    const open = (l: readonly OpenPoint[]) => l.filter((x) => x.state === 'open').map((x) => x.id);
+    expect(open(setPoint(all, 'g1', 'done', 2))).toEqual([...kept.map((x) => x.id), 'g2', 'g3']);
+    expect(open(foldPoints(all, { done: [], fresh: [] }, 2))).toHaveLength(OPEN_MAX + 3);
   });
 });
