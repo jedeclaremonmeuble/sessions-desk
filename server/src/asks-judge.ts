@@ -16,10 +16,11 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 
-export interface AskVerdict { v: boolean; why: string; at: number; reply?: string }
+/** `offer` : le message ne fait que PROPOSER une suite, rien n'attend l'utilisateur (présent avec `v` vrai seulement). */
+export interface AskVerdict { v: boolean; why: string; at: number; reply?: string; offer?: boolean }
 interface Entry { key: string; verdict?: AskVerdict; fails: number; nextTry: number }
 
-export const ASK_PROMPT_VERSION = 6;
+export const ASK_PROMPT_VERSION = 7;
 /** Question posée au modèle. `lastPrompt` : le dernier prompt de l'utilisateur, pour la langue et le style de la
  *  proposition de repli. Pure : testée. */
 export function askPrompt(reply: string, lastPrompt = ''): string {
@@ -35,13 +36,16 @@ export function askPrompt(reply: string, lastPrompt = ''): string {
     'si tu veux » → "prépare le message").',
     '"personne" si c\'est un compte rendu de travail fini, ou si ce qui reste est seulement mentionné pour plus tard.',
     'Si le message demande quelque chose à l\'utilisateur ET attend un tiers, réponds "utilisateur".',
+    'Si "utilisateur", ajoute "offre" : true quand le travail demandé est fini et que le message ne fait que PROPOSER un',
+    'supplément facultatif (« je peux aussi … si tu veux ») ; false dès qu\'il reste une question, un choix, un go, une',
+    'validation ou un geste attendu de lui, même accompagné d\'une offre.',
     'Si "utilisateur" ET que sa réponse la plus probable est évidente (un go demandé, une seule action proposée, une option',
     'recommandée), ajoute "reponse" : ce qu\'il taperait, 1 à 12 mots, une seule phrase, sans question ni politesse, dans la',
     'langue et le style de son dernier prompt (« go », « oui », « go option 2 », « commit et ouvre la PR »). Plusieurs go',
     'demandés ENSEMBLE, sans alternative entre eux (« Ce qui attend ton go : 1. le merge 2. la bascule ») : la réponse',
     'évidente les accorde tous (« go les 2 », « go pour tout »). Si le choix n\'est pas évident (plusieurs options AU CHOIX',
     'sans préférence, information que lui seul connaît) : "reponse": "".',
-    'Réponds UNIQUEMENT par une ligne JSON, la raison d\'abord : {"raison": "<10 mots au plus>", "qui": "utilisateur"|"tiers"|"personne", "reponse": "<texte ou vide>"}',
+    'Réponds UNIQUEMENT par une ligne JSON, la raison d\'abord : {"raison": "<10 mots au plus>", "qui": "utilisateur"|"tiers"|"personne", "offre": true|false, "reponse": "<texte ou vide>"}',
     '',
     ...(last ? ['<dernier_prompt>', last, '</dernier_prompt>'] : []),
     '<message>',
@@ -60,14 +64,14 @@ export function replyGuess(raw: unknown): string | null {
   return s;
 }
 /** Lit la réponse du modèle. Pure : testée. undefined = illisible. */
-export function parseAskAnswer(out: string | undefined): { v: boolean; why: string; reply?: string } | undefined {
+export function parseAskAnswer(out: string | undefined): { v: boolean; why: string; reply?: string; offer?: boolean } | undefined {
   if (!out) return undefined;
   const m = /\{[\s\S]*?\}/.exec(out); if (!m) return undefined;
   try {
-    const j = JSON.parse(m[0]) as { qui?: unknown; raison?: unknown; reponse?: unknown };
+    const j = JSON.parse(m[0]) as { qui?: unknown; raison?: unknown; reponse?: unknown; offre?: unknown };
     if (j.qui !== 'utilisateur' && j.qui !== 'tiers' && j.qui !== 'personne') return undefined;
     const reply = j.qui === 'utilisateur' ? replyGuess(j.reponse) : null;
-    return { v: j.qui === 'utilisateur', why: (j.qui === 'utilisateur' ? '' : j.qui + ' : ') + String(j.raison ?? '').slice(0, 120), ...(reply ? { reply } : {}) };
+    return { v: j.qui === 'utilisateur', why: (j.qui === 'utilisateur' ? '' : j.qui + ' : ') + String(j.raison ?? '').slice(0, 120), ...(reply ? { reply } : {}), ...(j.qui === 'utilisateur' && j.offre === true ? { offer: true } : {}) };
   } catch { return undefined; }
 }
 /** OFFRE EN FIN DE MESSAGE : la dernière phrase propose quelque chose (« Je peux préparer ce message si tu veux »,
@@ -87,6 +91,12 @@ export function asksText(reply: string | null | undefined): boolean {
   const t = (reply ?? '').trim().split(/\n\s*\n/).slice(-2).join('\n');
   return /\?\s*$/m.test(t) || /\b(le go|ton go|votre go|ton accord|votre accord|feu vert|dis-moi|dites-moi|donne-moi|donnez-moi|veux-tu|voulez-vous|souhaites-tu|souhaitez-vous|à toi de|à vous de|dès que tu|j'attends ton|j'attends ta|let me know|should i)\b/i.test(t)
     || /(^|[^\p{L}])(dis|dites|réponds|répondez|tape|tapez|écris|écrivez|say|reply|type)\s*[«"“]/iu.test(t) || endsWithOffer(reply);
+}
+/** DEMANDE FERME : la suite du travail attend vraiment l'utilisateur (question, choix, go, geste à faire), et pas une
+ *  simple offre. Une session qui en porte une reste « à traiter » une fois vue, jusqu'à sa réponse. Le verdict du juge
+ *  fait foi ; sans lui, le texte. Même règle que `asksFirm()` dans page/app.js : un test les tient identiques. Pure. */
+export function asksFirm(reply: string | null | undefined, verdict: { v?: unknown; offer?: unknown } | null | undefined): boolean {
+  return verdict ? verdict.v === true && verdict.offer !== true : asksText(reply) && !endsWithOffer(reply);
 }
 export const askKey = (sessionId: string, reply: string): string =>
   sessionId + ':' + createHash('sha1').update(ASK_PROMPT_VERSION + '\n' + reply.trim()).digest('hex').slice(0, 16);
@@ -146,7 +156,7 @@ export class AskJudge {
       this.running++;
       this.ask(askPrompt(job.reply, job.lastPrompt)).then((out) => {
         let r = parseAskAnswer(out);
-        if (r && !r.v && endsWithOffer(job.reply)) r = { v: true, why: 'offre en fin de message (' + r.why + ')' };
+        if (r && !r.v && endsWithOffer(job.reply)) r = { v: true, why: 'offre en fin de message (' + r.why + ')', offer: true };
         if (r) { e.verdict = { ...r, at: this.now() }; this.dirty = true; this.save(); } else e.fails++;
       }).catch(() => { e.fails++; }).finally(() => { this.running--; this.pump(); });
     }

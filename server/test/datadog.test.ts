@@ -40,14 +40,17 @@ describe('mesures', () => {
   test('sessions par état, zéros compris ; un automate sans terminal ne compte pas', () => {
     expect(get({ sessions: [{ status: 'waiting' }, { status: 'idle', done: true }, { status: 'idle' }, { status: 'busy', headless: true }, { status: 'busy' }, null] })).toEqual({ up: 1, 'sessions state:waiting': 1, 'sessions state:ask': 0, 'sessions state:done': 1, 'sessions state:teams': 0, 'sessions state:busy': 1, 'sessions state:shell': 0, 'sessions state:idle': 1, 'sessions.owed': 0 });
   });
-  test('« attend ta décision » : au texte ou selon le juge, pas déjà vue, remise à plus tard ni arrêtée par une erreur', () => {
+  test('« attend ta décision » : au texte ou selon le juge, même déjà vue si la demande est ferme ; pas écartée, remise à plus tard ni arrêtée par une erreur', () => {
     const q = 'Je merge ?';
     expect(countedState({ status: 'idle', done: true, reply: q })).toBe('ask');
     expect(countedState({ status: 'idle', done: true, reply: 'Fini.', askVerdict: { v: true } })).toBe('ask');
     expect(countedState({ status: 'idle', done: true, reply: 'Fini.', askVerdict: { v: false } })).toBe('done');
-    expect(countedState({ status: 'idle', done: false, reply: q })).toBe('idle');
+    expect(countedState({ status: 'idle', done: false, reply: q })).toBe('ask');
+    expect(countedState({ status: 'idle', done: false, reply: q }, false, null, true)).toBe('idle');
+    expect(countedState({ status: 'idle', done: false, reply: q }, false, [{ status: 'open' }])).toBe('ask');
+    expect(countedState({ status: 'idle', done: false, reply: 'Fini.', askVerdict: { v: true, offer: true } })).toBe('idle');
     expect(countedState({ status: 'idle', done: true, reply: q, apiError: 'rate_limit' })).toBe('done');
-    expect(countedState({ status: 'shell', reply: q })).toBe('ask'); expect(countedState({ status: 'shell', reply: q, shellSeen: true })).toBe('shell');
+    expect(countedState({ status: 'shell', reply: q })).toBe('ask'); expect(countedState({ status: 'shell', reply: q, shellSeen: true })).toBe('ask');
     expect(countedState({ status: 'busy', reply: q })).toBe('busy');
     const sessions = [{ sessionId: 'a', status: 'idle', done: true, reply: q }];
     expect(get({ sessions, now: NOW, snoozed: { a: { until: NOW + 1 } } })).toMatchObject({ 'sessions state:ask': 0, 'sessions state:done': 1 });
@@ -62,11 +65,14 @@ describe('mesures', () => {
     for (const w of [null, [], [{ status: 'replied' }], [{ status: 'open', pendingSend: true }, { status: 'open' }]]) expect(countedState({ ...idle, done: true }, false, w), JSON.stringify(w)).toBe('done');
     expect(get({ sessions: [{ ...idle, sessionId: 'a', done: true }, { ...idle, sessionId: 'b', done: true }], teams: { sessions: { a: open } } })).toMatchObject({ 'sessions state:teams': 1, 'sessions state:done': 1 });
   });
-  test('réponses dues : déjà vues et sans suite ; ni écartées, ni remises à plus tard, ni en attente de quelqu’un', () => {
+  test('réponses dues : déjà vues et sans suite ; ni écartées, ni remises à plus tard ; une demande ferme passe avant l’attente de quelqu’un et le brouillon', () => {
     const q = 'Je merge ?', s = (sessionId: string, o: object = {}) => ({ sessionId, status: 'idle', done: false, reply: q, ...o });
     const sessions = [s('due'), s('jugee', { reply: 'Fini.', askVerdict: { v: true } }), s('ecartee'), s('plus-tard'), s('teams'), s('brouillon'), s('neuve', { done: true }), s('finie', { reply: 'Fini.' }), s('erreur', { apiError: 'rate_limit' })];
     const memory = { [OWED_OFF_KEY]: { v: JSON.stringify({ ecartee: { s: owedSig(q), at: 1 }, due: { s: owedSig('un autre message'), at: 1 } }), at: 1 } };
-    expect(get({ sessions, now: NOW, memory, snoozed: { 'plus-tard': { until: NOW + 1 } }, teams: { sessions: { teams: [{ status: 'open', sentAt: NOW }], brouillon: [{ status: 'open', pendingSend: true, sentAt: NOW }] } } })).toMatchObject({ 'sessions.owed': 2, 'sessions state:ask': 1, 'sessions state:teams': 1 });
+    expect(get({ sessions, now: NOW, memory, snoozed: { 'plus-tard': { until: NOW + 1 } }, teams: { sessions: { teams: [{ status: 'open', sentAt: NOW }], brouillon: [{ status: 'open', pendingSend: true, sentAt: NOW }] } } })).toMatchObject({ 'sessions.owed': 4, 'sessions state:ask': 5, 'sessions state:teams': 0 });
+    // Simple offre déjà vue : due, mais la session reste inactive, ou en attente du collègue.
+    const o = { reply: 'Fini.', askVerdict: { v: true, offer: true } };
+    expect(get({ sessions: [s('offre', o), s('teams', o)], now: NOW, teams: { sessions: { teams: [{ status: 'open', sentAt: NOW }] } } })).toMatchObject({ 'sessions.owed': 1, 'sessions state:ask': 0, 'sessions state:teams': 1, 'sessions state:idle': 1 });
   });
   test('contextes lourds : chaque session comptée une fois, au-delà des seuils de la page', () => {
     const sessions = [149_999, 150_000, 299_999, 300_000, null].map((tokens) => ({ status: 'idle', tokens }));
