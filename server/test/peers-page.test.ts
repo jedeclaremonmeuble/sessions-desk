@@ -292,7 +292,7 @@ describe('gestes', () => {
   test('barre d’actions : les gestes d’une session ouverte, par le relais — sauf son onglet et ce qui part de sa conversation ou d’un fichier d’ici', () => {
     const far = { kind: 'peer', key: A, machine: 'portable', status: 'idle', state: 'idle', pr: 12, prInfo: { state: 'OPEN' } };
     const l = page.actionsFor(far, { canWrite: true, team: true });
-    expect(l.map((a) => a.id)).toEqual(['copy', 'fav', 'folder', 'delegate', 'fork', 'freshReview', 'prFeedback', 'write', 'unread', 'later1h', 'later3h', 'laterDay', 'close', 'relaunch', 'handoff', 'handoffAuto', 'detach']);
+    expect(l.map((a) => a.id)).toEqual(['copy', 'fav', 'folder', 'delegate', 'fork', 'freshReview', 'prFeedback', 'write', 'unread', 'later1h', 'later3h', 'laterDay', 'close', 'relaunch', 'handoff', 'handoffAuto', 'detach', 'merge']);
     expect(l.some((a) => a.primary)).toBe(false);
     // Les mêmes, moins ce qui reste sur la page de son poste.
     const here = page.actionsFor({ ...far, kind: 'open' }, { canWrite: true, team: true }).map((a) => a.id);

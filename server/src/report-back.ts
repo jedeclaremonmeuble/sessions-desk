@@ -108,10 +108,10 @@ export class Reports {
   }
   drop(child: string): void { if (this.#load().delete(child)) this.#save(); }
   /** Passation : la session `from` laisse la place à `to` — comme session lancée, et comme session à qui rendre compte. */
-  move(from: string, to: string): void {
+  move(from: string, to: string, keep = false): void {
     const m = this.#load(); let changed = false;
     const own = m.get(from);
-    if (own) { m.delete(from); if (own.parent !== to) m.set(to, own); changed = true; }
+    if (own) { m.delete(from); if (own.parent !== to && !(keep && m.has(to))) m.set(to, own); changed = true; }
     for (const [k, a] of m) if (a.parent === from) { if (k === to) m.delete(k); else a.parent = to; changed = true; }
     if (changed) this.#save();
   }

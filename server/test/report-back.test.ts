@@ -12,7 +12,7 @@ import type { Session } from '../src/state.ts';
 import { Watch } from '../src/watch.ts';
 
 const NOW = 1_800_000_000_000, MIN = 60_000, AT = NOW - 10 * MIN;
-const KID = '11111111-1111-1111-1111-111111111111', MUM = '22222222-2222-2222-2222-222222222222', NEW = '33333333-3333-3333-3333-333333333333';
+const KID = '11111111-1111-1111-1111-111111111111', MUM = '22222222-2222-2222-2222-222222222222', NEW = '33333333-3333-3333-3333-333333333333', AUNT = '44444444-4444-4444-4444-444444444444';
 const dir = mkdtempSync(join(tmpdir(), 'sd-report-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const sess = (o: Partial<Session> & Record<string, unknown> = {}): Session => ({
@@ -102,6 +102,11 @@ describe('Reports', () => {
     expect(new Reports(f).entries()).toEqual([[NEW, { parent: KID, at: AT }]]);
     r.move(KID, NEW);                                    // la mère deviendrait sa propre fille : la demande tombe
     expect(r.entries()).toEqual([]);
+  });
+  test('fusion : la session gardée rend compte à SA mère, pas à celle de l’absorbée', () => {
+    const r = new Reports(file());
+    r.set(KID, MUM, AT); r.set(NEW, AUNT, AT); r.move(KID, NEW, true);
+    expect(r.entries()).toEqual([[NEW, { parent: AUNT, at: AT }]]);
   });
 });
 

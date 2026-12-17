@@ -37,6 +37,17 @@
 // ligne « sujet détaché » part ensuite à l'origine EN FILE (elle la lira à la fin de son tour) ; tant qu'elle attend
 // une réponse à l'écran (permission, question), la ligne attend aussi — 20 min au plus.
 //
+// FUSION DE DEUX SESSIONS (`merge`) — deux sessions ouvertes traitent le même sujet : l'une (`from`) est absorbée par
+// l'autre (`to`), déjà ouverte. Même déroulé, sans session neuve :
+//   1. « writing »    : l'absorbée écrit sa note (mergePrompt) ;
+//   2. « delivering » : la session gardée reçoit une ligne (mergeLine) : lire la note, vérifier l'état réel, rendre un
+//                       bilan de réconciliation, et ne fusionner aucun code avant la décision de l'utilisateur. En file si
+//                       elle travaille ; devant une question à l'écran ou un brouillon dans l'invite, la ligne attend
+//                       (20 min au plus). Tant qu'elle n'est pas partie, RIEN n'a bougé : un échec laisse tout en place ;
+//   3. « starting » puis « closing » : ce qui tenait à l'absorbée rejoint la session gardée (`absorb`, qui n'écrase rien
+//                       de ce qu'elle a déjà), puis l'absorbée est fermée, jamais de force.
+// Jamais automatique : le bouton de la page seulement. Deux sessions du même poste.
+//
 // Seuils (clé `ui.context` de config.json, en tokens) : orange au-delà de `warn`, rouge au-delà de `alert`. Absolus,
 // pas en % de la fenêtre : la taille de fenêtre (200k ou 1M) n'est écrite dans aucun fichier lu ici, et la qualité
 // baisse avec la taille absolue.
@@ -65,7 +76,7 @@ export function contextLevel(tokens: unknown, lv: ContextLevels): ContextLevel {
   return t >= lv.alert ? 'alert' : t >= lv.warn ? 'warn' : 'ok';
 }
 
-export type Stage = 'writing' | 'starting' | 'closing' | 'done' | 'failed';
+export type Stage = 'writing' | 'delivering' | 'starting' | 'closing' | 'done' | 'failed';
 export interface Job {
   from: string; to: string; fromPid: number; title: string | null; cwd: string; file: string; tokens: number | null;
   /** Modèle de la session neuve (`--model`, voir freshModel) ; null : celui par défaut. Absent des passations notées
@@ -80,6 +91,10 @@ export interface Job {
   chats?: DetachChat[];
   /** Sujet détaché d'une session au travail : la session neuve part d'une copie de la conversation, sans note. */
   fork?: boolean;
+  /** Fusion (voir l'en-tête) : `to` est une session déjà ouverte, qui absorbe `from`. */
+  merge?: boolean;
+  /** Fusion : titre de la session gardée, et dernier essai d'envoi de sa ligne. */
+  toTitle?: string | null; triedAt?: number;
 }
 export interface DetachChat { id: string; label: string }
 
@@ -122,8 +137,22 @@ export function detachedLine(subject: string, to: string, chats: readonly Detach
     `The subject "${subject}" is detached: session ${to.slice(0, 8)} takes it over from ${from}. Do not work on it here any more; if a message about it still reaches you, say so without handling it. Answer this line with one word only.`);
 }
 
+const named = (title: string | null | undefined, id: string): string => sessionName(title) ?? id.slice(0, 8);
+/** Ligne envoyée à la session absorbée : sa note s'adresse à une session qui travaille déjà sur le même sujet. UNE ligne. */
+export function mergePrompt(cmd: string, file: string, to: string, toTitle: string | null): string {
+  const t = named(toTitle, to);
+  return cmd + ' ' + T(`Cette session fusionne dans une autre, déjà ouverte sur le même sujet : « ${t} » (${to}). Elle reprend tout ce que tu portes, sans rien connaître de cette conversation. Écris le document pour elle : où en est le travail, les décisions prises et par qui, ce qui a été essayé puis écarté, ce qui reste à faire, et tout ce qui lui appartient (tickets, pull requests, branches et worktrees, en disant ce qui n'est ni commité ni poussé, fichiers, environnement de test, personnes à qui une question a été posée et réponses encore attendues). Enregistre le document dans le fichier ${file}, à la place du dossier temporaire, et ne fais rien d'autre (ni commit, ni envoi, ni modification de code).`,
+    `This session merges into another one, already open on the same subject: "${t}" (${to}). It takes over everything you carry, and knows nothing of this conversation. Write the document for it: where the work stands, the decisions taken and by whom, what was tried then dropped, what is left to do, and everything that belongs to it (tickets, pull requests, branches and worktrees, saying what is neither committed nor pushed, files, test environment, people a question was put to and answers still awaited). Save the document to the file ${file}, instead of the temporary directory, and do nothing else (no commit, no message sent, no code change).`);
+}
+/** Ligne envoyée à la session gardée une fois la note écrite. UNE ligne. */
+export function mergeLine(file: string, from: string, title: string | null): string {
+  const t = named(title, from);
+  return T(`Fusion de sessions : « ${t} » (${from}) traitait le même sujet que toi ; elle se ferme et tu reprends ce qu'elle portait. Lis d'abord sa note ${file}. Ses fils de discussion, ses réponses attendues, ses questions métier et ses points à traiter t'arrivent désormais à toi. Vérifie ensuite l'état réel de son travail et du tien (branches, worktrees, pull requests, fichiers) plutôt que de le supposer, puis rends à l'utilisateur un bilan de réconciliation : ce qui est en double, ce qui se complète, ce qui se contredit, et ce que tu proposes (quelle branche ou pull request garder, quoi reprendre de l'autre). Tant qu'il n'a pas tranché, ne réunis aucun code : ni merge, ni cherry-pick, ni fermeture de pull request, ni suppression de branche ou de worktree. Sa conversation reste consultable : claude --resume ${from} --fork-session.`,
+    `Merging sessions: "${t}" (${from}) was working on the same subject as you; it closes and you take over what it carried. First read its note ${file}. Its discussion threads, awaited answers, business questions and open points now reach you. Then check the real state of its work and of yours (branches, worktrees, pull requests, files) rather than assuming it, and give the user a reconciliation report: what is duplicated, what is complementary, what conflicts, and what you propose (which branch or pull request to keep, what to take from the other). Until they decide, do not bring any code together: no merge, no cherry-pick, no pull request closed, no branch or worktree removed. Its conversation can still be read: claude --resume ${from} --fork-session.`);
+}
+
 /** Délais : écriture de la note, apparition de la session neuve ; repos minimal avant une passation automatique. */
-export const WRITE_MS = 20 * 60_000, START_MS = 120_000, AUTO_IDLE_MS = 30_000, KEEP_MS = 7 * 24 * 3600_000;
+export const WRITE_MS = 20 * 60_000, RETRY_MS = 15_000, START_MS = 120_000, AUTO_IDLE_MS = 30_000, KEEP_MS = 7 * 24 * 3600_000;
 /** En dessous, le fichier n'est pas une note de passation (vide, en cours d'écriture). */
 export const MIN_NOTE_BYTES = 200;
 
@@ -173,7 +202,7 @@ export function freshModel(model: string | null | undefined, tokens: number | nu
 }
 
 /** Passation en cours (ni finie, ni ratée) ? */
-export const active = (j: Job): boolean => j.stage === 'writing' || j.stage === 'starting' || j.stage === 'closing';
+export const active = (j: Job): boolean => j.stage === 'writing' || j.stage === 'delivering' || j.stage === 'starting' || j.stage === 'closing';
 
 /** Sujet détaché par copie de la conversation : la session travaille ou attend une réponse à l'écran. Pure. */
 export const detachByFork = (s: Session): boolean => ieq(s.status, 'busy') || ieq(s.status, 'waiting');
@@ -187,9 +216,21 @@ export function cannotStart(s: Session | undefined, jobs: readonly Job[], detach
   if (jobs.some((j) => j.from === s.sessionId && active(j))) return T('passation déjà en cours', 'handoff already running');
   if (!psString(s.cwd)) return T('dossier de la session inconnu', 'session folder unknown');
   if (detach) return null;   // la session reste ouverte : ni tâche programmée ni sous-agent n'y perdent rien
+  if (jobs.some((j) => j.merge && j.to === s.sessionId && active(j))) return T('une autre session est en train de fusionner dans celle-ci', 'another session is merging into this one');
   const held = Array.isArray(s.scheduled) ? (s.scheduled as { durable?: boolean; kind?: string }[]).filter((j) => !j.durable) : [];
   if (held.some((j) => j.kind === 'agent')) return T('un sous-agent d’arrière-plan travaille encore dans cette session : la fermer l’interromprait', 'a background subagent is still working in this session: closing it would interrupt it');
   if (held.length) return T('une tâche programmée attend dans cette session : la fermer l’annulerait', 'a scheduled task is waiting in this session: closing it would cancel it');
+  return null;
+}
+
+/** Pourquoi `s` ne peut pas fusionner MAINTENANT dans `keep` (null : elle le peut). La session gardée peut travailler :
+ *  la ligne lui parvient en file. Pure. */
+export function cannotMerge(s: Session | undefined, keep: Session | undefined, jobs: readonly Job[]): string | null {
+  const why = cannotStart(s, jobs); if (why) return why;
+  if (!keep) return T('session à garder introuvable parmi les sessions ouvertes de ce poste', 'session to keep not found among the open sessions of this machine');
+  if (keep.sessionId === s!.sessionId) return T('une session ne fusionne pas dans elle-même', 'a session does not merge into itself');
+  if (keep.headless) return T('la session à garder est un automate sans terminal', 'the session to keep is an automation without a terminal');
+  if (jobs.some((j) => j.from === keep.sessionId && active(j))) return T('la session à garder est elle-même en train de passer la main', 'the session to keep is itself handing over');
   return null;
 }
 
@@ -209,7 +250,7 @@ export function autoDue(sessions: readonly Session[], auto: ReadonlySet<string>,
 }
 
 /** Ce qu'il faut faire d'une passation, d'après la liste des sessions et la taille de la note. Pure. */
-export type Step = { kind: 'wait' } | { kind: 'launch' } | { kind: 'close'; pid: number } | { kind: 'tell'; pid: number } | { kind: 'fail'; note: string };
+export type Step = { kind: 'wait' } | { kind: 'launch' } | { kind: 'deliver'; pid: number } | { kind: 'close'; pid: number } | { kind: 'tell'; pid: number } | { kind: 'fail'; note: string };
 export function nextStep(j: Job, sessions: readonly Session[], noteBytes: number, now: number): Step {
   if (j.stage === 'writing') {
     const s = sessions.find((x) => x.sessionId === j.from);
@@ -218,6 +259,15 @@ export function nextStep(j: Job, sessions: readonly Session[], noteBytes: number
     if (now - j.stageAt > WRITE_MS) return { kind: 'fail', note: T('note de passation pas écrite en 20 min', 'handoff note not written within 20 min') };
     return { kind: 'wait' };
   }
+  if (j.stage === 'delivering') {
+    const keep = sessions.find((x) => x.sessionId === j.to);
+    if (!keep) return { kind: 'fail', note: T('la session à garder s’est fermée ; rien n’a été déplacé', 'the session to keep was closed; nothing was moved') };
+    if (now - j.stageAt > WRITE_MS) return { kind: 'fail', note: T('la session à garder n’a pas pu être prévenue en 20 min (question à l’écran, ou brouillon dans son invite) ; rien n’a été déplacé', 'the session to keep could not be told within 20 min (question on screen, or a draft in its prompt); nothing was moved') };
+    if (ieq(keep.status, 'waiting') || now - (j.triedAt ?? 0) < RETRY_MS) return { kind: 'wait' };
+    return { kind: 'deliver', pid: Number(keep.pid) };
+  }
+  // Fusion : la session gardée est prévenue, il reste à lui donner ce que tenait l'absorbée et à fermer celle-ci.
+  if (j.stage === 'starting' && j.merge) return { kind: 'close', pid: Number(sessions.find((x) => x.sessionId === j.from)?.pid ?? 0) };
   if (j.stage === 'starting') {
     if (sessions.some((x) => x.sessionId === j.to)) {
       if (!j.subject) return { kind: 'close', pid: j.fromPid };
@@ -252,6 +302,10 @@ export interface HandoffDeps {
   /** La session neuve est apparue : ce qui tenait à l'identifiant de l'ancienne la suit (favori, environnement de test
    *  déclaré, fils Teams, réponses attendues, validations métier — voir Server.#handoffFollow). */
   follow(from: string, to: string): void;
+  /** Fusion : ce que tenait l'absorbée rejoint la session gardée, sans rien écraser de ce qu'elle a déjà. */
+  absorb?(from: string, to: string): void;
+  /** Fusion : ce refus d'envoi passera-t-il tout seul (brouillon dans l'invite) ? Sinon la fusion échoue aussitôt. */
+  retry?(err: string): boolean;
   /** Sujet détaché : seuls ces fils de discussion suivent la session neuve. L'erreur, ou null. */
   followPart?(from: string, to: string, chats: string[]): string | null;
   levels(): ContextLevels;
@@ -316,12 +370,32 @@ export class Handoffs {
     return null;
   }
 
+  /** Fusion de `s` dans `keep`, déjà ouverte : la consigne part à l'absorbée, la suite avance dans tick(). */
+  async merge(s: Session | undefined, keep: Session | undefined): Promise<string | null> {
+    const why = cannotMerge(s, keep, this.jobs); if (why) return why;
+    const sess = s!, at = nowMs(), to = keep!.sessionId, toTitle = keep!.title ?? null;
+    const dir = this.deps.sf('handoffs'); try { mkdirSync(dir, { recursive: true }); } catch { /* l'écriture le dira */ }
+    const file = join(dir, `${sess.sessionId}-${at}.md`), cmd = handoffSkill(await this.deps.commands(psString(sess.cwd)));
+    const err = cmd ? await this.deps.send(Number(sess.pid), mergePrompt(cmd, file, to, toTitle)) : noSkill();
+    if (err) return err;
+    this.jobs.push({ from: sess.sessionId, to, fromPid: Number(sess.pid), title: sess.title, toTitle, cwd: psString(sess.cwd), file, tokens: Number(sess.tokens) || null, auto: false, stage: 'writing', at, stageAt: at, note: null, merge: true });
+    this.#save();
+    return null;
+  }
+
   #closing = false;
   /** Un pas par passation en cours ; au plus une passation automatique lancée par passage. */
   async tick(sessions: Session[], now = nowMs()): Promise<void> {
     for (const j of this.jobs.filter(active)) {
       const step = nextStep(j, sessions, j.stage === 'writing' ? fileSize(j.file) : -1, now);
       if (step.kind === 'fail') this.#set(j, 'failed', step.note);
+      else if (step.kind === 'launch' && j.merge) this.#set(j, 'delivering');
+      else if (step.kind === 'deliver') {
+        j.triedAt = now;
+        let err: string | null; try { err = await this.deps.send(step.pid, mergeLine(j.file, j.from, j.title), true); } catch (e) { err = (e as Error).message; }
+        if (!err) this.#set(j, 'starting');
+        else if (!this.deps.retry?.(err)) this.#set(j, 'failed', T(`la session à garder n’a pas été prévenue (${err}) ; rien n’a été déplacé`, `the session to keep was not told (${err}); nothing was moved`));
+      }
       else if (step.kind === 'launch') {
         if (!j.subject) try { this.deps.copyTags(j.from, j.to); } catch { /* tags seulement */ }
         try { this.deps.copyFolder?.(j.from, j.to); } catch { /* dossier seulement */ }
@@ -340,9 +414,10 @@ export class Handoffs {
       } else if (step.kind === 'close' && !this.#closing) {
         // /exit attend la sortie (jusqu'à 10 s) : hors de la boucle, qui sert aussi les requêtes.
         this.#set(j, 'closing'); this.#closing = true;
-        if (this.auto.has(j.from)) { this.auto.delete(j.from); this.auto.add(j.to); }
+        if (this.auto.has(j.from)) { this.auto.delete(j.from); if (!j.merge) this.auto.add(j.to); }
         // Avant la fermeture : une réponse arrivée ensuite ne doit plus rouvrir l'ancienne.
-        try { this.deps.follow(j.from, j.to); } catch { /* la passation continue */ }
+        try { if (j.merge) this.deps.absorb?.(j.from, j.to); else this.deps.follow(j.from, j.to); } catch { /* la passation continue */ }
+        if (j.merge && !step.pid) { this.#closing = false; this.#set(j, 'done', null); continue; }   // déjà fermée par l'utilisateur
         void this.deps.close(step.pid)
           .then((r) => this.#set(j, 'done', r.error ? T(`ancienne session laissée ouverte : ${psString(r.error)}`, `old session left open: ${psString(r.error)}`) : null))
           .catch((e: Error) => this.#set(j, 'done', e.message))

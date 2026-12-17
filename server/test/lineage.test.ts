@@ -31,6 +31,14 @@ describe('lineageKept', () => {
 });
 
 describe('Lineage', () => {
+  test('absorb (fusion) : les filles rejoignent la session gardée, qui garde sa mère ; jamais de boucle', () => {
+    const l = new Lineage(fresh());
+    l.set(C, A, NOW); l.set(A, D, NOW); l.absorb(A, B, NOW);
+    expect(l.view(NOW)).toEqual({ [C]: B });                 // C suit ; la mère de l'absorbée n'est pas imposée à B
+    const m = new Lineage(fresh());
+    m.set(C, A, NOW); m.set(B, C, NOW); m.absorb(A, B, NOW);  // A → C → B : C deviendrait fille de sa propre fille
+    expect(m.view(NOW)).toEqual({ [B]: C });
+  });
   test('set : gardé sur disque, relu par une autre instance ; refusé pour soi-même ou un id invalide', () => {
     const f = fresh(), l = new Lineage(f);
     expect(l.set(A, B, NOW)).toBe(true);

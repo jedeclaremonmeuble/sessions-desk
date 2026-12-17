@@ -1740,6 +1740,41 @@ describe('handoffHeir', () => {
   });
 });
 
+describe('fusion de deux sessions', () => {
+  const m = load(grabConst('TITLE_STOP') + grabConst('isLive') + ['tkRef', 'tkIds', 'sessionTicket', 'titleWords', 'sameWork', 'sharedPrs', 'mergeChoices', 'mergeKeep'].map((n) => grab(n)).join(''), ['sameWork', 'sharedPrs', 'mergeChoices', 'mergeKeep']);
+  const TK = { pattern: 'HD-\\d{6}', prefix: 'HD-' }, PR = 'https://github.com/example/depot/pull/12';
+  const s = (id: string, o: Record<string, unknown> = {}) => ({ sessionId: id, kind: 'open', status: 'idle', title: id, ...o });
+  test('même ticket, puis même pull request, puis titre proche ; deux tickets différents ne sont pas le même sujet', () => {
+    const a = s('a', { title: 'HD-111111 export des factures' });
+    expect(m.sameWork!(a, s('b', { title: 'Autre', topicHd: 'HD-111111' }), TK, null)).toMatchObject({ by: 'ticket' });
+    expect(m.sameWork!(a, s('b', { title: 'HD-222222 export des factures' }), TK, null)).toBeNull();
+    const p = s('p', { pr: 12, prUrl: PR }), q = s('q', { pr: 12, prUrl: PR });
+    expect(m.sameWork!(p, q, TK, null)).toEqual({ by: 'pr', ref: '#12' });
+    expect(m.sameWork!(p, q, TK, m.sharedPrs!([p, q, s('r', { prUrl: PR })]))).toBeNull();   // branche du dossier
+    expect(m.sameWork!(s('a', { title: 'Export des factures clients' }), s('b', { title: 'Exporter les factures' }), null, null)).toEqual({ by: 'title', ref: '' });
+    expect(m.sameWork!(s('a', { title: 'Export des factures' }), s('b', { title: 'Export des contacts' }), null, null)).toBeNull();
+    expect(m.sameWork!(a, a, TK, null)).toBeNull();
+  });
+  test('choix : sessions ouvertes du même poste, même sujet d’abord, puis la plus récemment active', () => {
+    const a = s('a', { title: 'HD-111111' });
+    const l = m.mergeChoices!(a, [a, s('old', { lastActivity: 1 }), s('new', { lastActivity: 9 }), s('tk', { title: 'HD-111111 bis' }), s('far', { kind: 'peer', machine: 'portable' }), s('bot', { headless: true }), s('closed', { kind: 'closed' })], TK) as { it: { sessionId: string } }[];
+    expect(l.map((x) => x.it.sessionId)).toEqual(['tk', 'new', 'old']);
+  });
+  test('session à garder : celle qui travaille, puis la pull request ouverte, les réponses attendues, l’activité', () => {
+    const k = (a: object, b: object, wa = 0, wb = 0) => (m.mergeKeep!(a, b, wa, wb) as { keep: string }).keep;
+    expect(k(s('a'), s('b', { status: 'busy' }), 3)).toBe('b');
+    expect(k(s('a'), s('b', { prInfo: { state: 'OPEN' } }), 3)).toBe('b');
+    expect(k(s('a', { lastActivity: 1 }), s('b', { lastActivity: 2 }), 1)).toBe('a');
+    expect(k(s('a', { lastActivity: 1 }), s('b', { lastActivity: 2 }))).toBe('b');
+  });
+  test('la session gardée montre celles qui ont fusionné dans elle, sans en faire son origine ; l’absorbée a un héritier', () => {
+    const h = { jobs: [{ from: 'a', to: 'b', at: 2, stage: 'done', merge: true }] };
+    const v = ctx.handoffOf!('b', h) as { in: unknown; merged: { from: string }[] };
+    expect(v.in).toBeNull(); expect(v.merged.map((x) => x.from)).toEqual(['a']);
+    expect(ctx.handoffHeir!('a', h)).toBe('b');
+  });
+});
+
 describe('detachChatLine', () => {
   const line = load(grab('detachChatLine'), ['detachChatLine']).detachChatLine!;
   test('nom du fil, ce qu’il est pour la session, extrait de la question posée', () => {
@@ -1775,8 +1810,8 @@ describe('handoffOf', () => {
     expect(ctx.handoffOf!(A, h)).toMatchObject({ in: null, auto: false });
   });
   test('rien à lire (serveur plus ancien, autre poste) : rien', () => {
-    expect(ctx.handoffOf!(A, null)).toEqual({ out: null, in: null, auto: false, parts: [] });
-    expect(ctx.handoffOf!(A, {})).toEqual({ out: null, in: null, auto: false, parts: [] });
+    expect(ctx.handoffOf!(A, null)).toEqual({ out: null, in: null, auto: false, parts: [], merged: [] });
+    expect(ctx.handoffOf!(A, {})).toEqual({ out: null, in: null, auto: false, parts: [], merged: [] });
   });
 });
 

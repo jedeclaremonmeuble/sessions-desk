@@ -28,6 +28,8 @@ const KEY_NAMES = ['Enter', 'Esc', 'Up', 'Down', 'Left', 'Right', 'Tab', 'ShiftT
 const NOT_EMPTY = "l'invite de la session n'est pas vide (brouillon, menu ou dialogue ouvert)";
 const NOT_GONE = "tapé dans l'invite de la session, mais pas parti : le texte y est resté — envoie-le ou vide l'invite depuis le panneau « Invite occupée »";
 const notEmpty = (): string => T(NOT_EMPTY, 'the session prompt is not empty (draft, menu or dialog open)');
+/** Refus d'envoi qui passe tout seul (brouillon dans l'invite, session revenue à une question) : à réessayer. */
+export const sendLater = (err: string): boolean => err === notEmpty() || err.startsWith(T("la session n'est pas inactive", 'the session is not idle'));
 const notGone = (): string => T(NOT_GONE, 'typed into the session prompt, but not sent: the text is still there — send it or clear the prompt from the "Prompt busy" panel');
 /** « ; » sépare les commandes de wt.exe, même entre guillemets : un dossier qui en contient couperait la ligne en deux
  *  commandes. Ouvrir, rouvrir ou relancer une session dans un tel dossier est refusé. */

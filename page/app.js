@@ -434,12 +434,13 @@ function ctxGauge(tokens, compact) {
 }
 // Passations d'une session (data.handoffs, handoff.ts) : la dernière partie d'elle, celle qui l'a ouverte, sa case « auto ».
 // `parts` : les sujets qu'elle a détachés (passations portant un `subject`, du plus récent au plus ancien) — elle reste
-// ouverte, ce ne sont donc jamais sa passation `out`.
+// ouverte, ce ne sont donc jamais sa passation `out`. `merged` : les sessions qui ont fusionné dans celle-ci (`merge`), de
+// la plus récente à la plus ancienne ; elle travaillait déjà, aucune n'est donc son origine `in`.
 function handoffOf(sid, h) {
-  if (!sid || !h) return { out: null, in: null, auto: false, parts: [] };
+  if (!sid || !h) return { out: null, in: null, auto: false, parts: [], merged: [] };
   const jobs = Array.isArray(h.jobs) ? h.jobs : [];
   const from = jobs.filter(j => j.from === sid).sort((a, b) => b.at - a.at);
-  return { out: from.find(j => !j.subject) || null, in: jobs.find(j => j.to === sid) || null, auto: Array.isArray(h.auto) && h.auto.includes(sid), parts: from.filter(j => j.subject) };
+  return { out: from.find(j => !j.subject) || null, in: jobs.find(j => j.to === sid && !j.merge) || null, auto: Array.isArray(h.auto) && h.auto.includes(sid), parts: from.filter(j => j.subject), merged: jobs.filter(j => j.to === sid && j.merge).sort((a, b) => b.at - a.at) };
 }
 // La session qui continue `sid` après ses passations abouties (A → B → C rend C) ; null si elle n'a pas passé la main.
 // Une passation compte dès que la session neuve est apparue (fermeture en cours, ou faite). Un sujet détaché ne compte
@@ -10027,6 +10028,92 @@ async function detach(it) {
   catch { say(T('échec de la demande', 'request failed')); }
   renderDetail(true); tick();
 }
+// ── FUSION DE DEUX SESSIONS (handoff.ts, `merge`) : deux sessions ouvertes du même poste traitent le même sujet. L'une
+// écrit sa note et se ferme ; l'autre reprend ses fils, ses attentes et ses points, et rend un bilan de réconciliation.
+// Mots qui portent le sens d'un titre (mêmes règles que subjectWords, topic.ts) ; références de ticket et nombres écartés.
+const TITLE_STOP = new Set('feat fix chore docs refactor test perf build revert pour avec dans des les une sur par que qui est aux pas plus the and for with from into that this not its lot suite session sessions branch branched reponse relance demande teams'.split(' '));
+function titleWords(s) {
+  const w = String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/);
+  return [...new Set(w.filter(x => x.length >= 3 && !TITLE_STOP.has(x) && !/^\d+$/.test(x)).map(x => x.slice(0, 5)))];
+}
+// Deux sessions traitent-elles le même sujet ? { by: 'ticket' | 'pr' | 'title', ref } ou null. `t` : module « tickets » ;
+// `shared` : adresses des pull requests que trois sessions ou plus portent (elles viennent de la branche du dossier, pas de
+// leur travail). Titres : au moins deux mots de sens en commun, et la moitié du plus court ; jamais quand chacune a son
+// propre ticket. PURE (testée).
+function sameWork(a, b, t, shared) {
+  if (!a || !b || a.sessionId === b.sessionId) return null;
+  const ta = sessionTicket(a, t), tb = sessionTicket(b, t);
+  if (ta && ta === tb) return { by: 'ticket', ref: tkRef(ta, t) };
+  if (a.prUrl && a.prUrl === b.prUrl && !(shared && shared.has(a.prUrl))) return { by: 'pr', ref: '#' + a.pr };
+  if (ta && tb) return null;
+  const wa = titleWords(a.title || a.name), wb = titleWords(b.title || b.name), n = wa.filter(x => wb.includes(x)).length;
+  return n >= 2 && n * 2 >= Math.min(wa.length, wb.length) ? { by: 'title', ref: '' } : null;
+}
+// Pull requests portées par trois sessions ou plus. PURE (testée).
+function sharedPrs(items) {
+  const n = new Map(); for (const i of items) if (i.prUrl) n.set(i.prUrl, (n.get(i.prUrl) || 0) + 1);
+  return new Set([...n].filter(([, c]) => c >= 3).map(([u]) => u));
+}
+// Les sessions avec lesquelles `it` peut fusionner : ouvertes, du même poste, avec un terminal. D'abord celles du même sujet
+// (ticket, puis pull request, puis titre), puis les plus récemment actives. PURE (testée) : [{ it, same }].
+function mergeChoices(it, items, t) {
+  const R = { ticket: 0, pr: 1, title: 2 }, sh = sharedPrs(items), rank = x => x.same ? R[x.same.by] : 3;
+  return items.filter(x => isLive(x) && !x.headless && x.sessionId !== it.sessionId && (x.machine || '') === (it.machine || ''))
+    .map(x => ({ it: x, same: sameWork(it, x, t, sh) }))
+    .sort((a, b) => rank(a) - rank(b) || (b.it.lastActivity || 0) - (a.it.lastActivity || 0));
+}
+// Laquelle garder ? L'absorbée doit être au repos pour écrire sa note ; ensuite la pull request ouverte, les réponses
+// attendues, puis l'activité récente. `wa`, `wb` : nombre de réponses attendues. PURE (testée) : { keep: 'a' | 'b', why }.
+function mergeKeep(a, b, wa, wb) {
+  const idle = x => x.status === 'idle', pr = x => !!(x.prInfo && x.prInfo.state === 'OPEN');
+  const r = (k, why) => ({ keep: k ? 'a' : 'b', why });
+  if (idle(a) !== idle(b)) return r(!idle(a), T('elle travaille en ce moment', 'it is working right now'));
+  if (pr(a) !== pr(b)) return r(pr(a), T('elle a une pull request ouverte', 'it has an open pull request'));
+  if ((wa || 0) !== (wb || 0)) return r((wa || 0) > (wb || 0), T('elle attend plus de réponses', 'it awaits more answers'));
+  return r((a.lastActivity || 0) >= (b.lastActivity || 0), T('c’est la plus récemment active', 'it is the most recently active'));
+}
+const sameWhy = s => !s ? '' : s.by === 'ticket' ? T('même ticket ', 'same ticket ') + s.ref : s.by === 'pr' ? T('même pull request ', 'same pull request ') + s.ref : T('titre proche', 'similar title');
+async function merge(it, withId) {
+  if (!isLive(it)) return;
+  if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
+  const list = mergeChoices(it, allItems(), hostOf(it, data).tickets || tk());
+  if (!list.length) return say(T('aucune autre session ouverte sur ce poste', 'no other session open on this machine'));
+  const waits = x => teamsWaitsOf(x).filter(w => w && w.status === 'open').length;
+  const res = await formDialog('teamdlg', (d, end) => {
+    d.append(el('div', 'askq', T('Fusionner « ' + label(it) + ' » avec une autre session', 'Merge "' + label(it) + '" with another session')));
+    d.append(el('div', 'askbody', T('Pour deux sessions qui traitent le même sujet. L’une écrit une note (skill /handoff) puis se ferme ; l’autre reçoit ses fils, ses réponses attendues et ses points à traiter, lit la note et te rend un bilan : ce qui est en double, ce qui se complète, ce qui se contredit. Aucun code n’est fusionné avant ta décision.',
+      'For two sessions working on the same subject. One writes a note (/handoff skill) then closes; the other receives its threads, awaited answers and open points, reads the note and gives you a report: what is duplicated, what is complementary, what conflicts. No code is merged before you decide.')));
+    const sel = el('select'), near = el('optgroup'), rest = el('optgroup'); near.label = T('Même sujet', 'Same subject'); rest.label = T('Autres sessions du poste', 'Other sessions of the machine');
+    for (const c of list) { const o = el('option', null, label(c.it) + (c.same ? ' — ' + sameWhy(c.same) : '')); o.value = c.it.sessionId; (c.same ? near : rest).append(o); }
+    for (const g of [near, rest]) if (g.childNodes.length) sel.append(g);
+    if (withId && list.some(c => c.it.sessionId === withId)) sel.value = withId;
+    const box = el('div', 'mergekeep'), yes = el('button', 'primary', T('Fusionner', 'Merge')), no = el('button', '', T('Annuler', 'Cancel'));
+    let keep = null;
+    const draw = () => {
+      const other = (list.find(c => c.it.sessionId === sel.value) || list[0]).it, best = mergeKeep(it, other, waits(it), waits(other)), pair = { a: it, b: other };
+      keep = null; box.replaceChildren(el('div', 'askbody', T('Session à garder :', 'Session to keep:')));
+      for (const k of ['a', 'b']) {
+        const gone = pair[k === 'a' ? 'b' : 'a'], can = gone.status === 'idle', l = el('label', 'teamhist'), r = el('input');
+        r.type = 'radio'; r.name = 'mergekeep'; r.disabled = !can; r.checked = can && best.keep === k; if (r.checked) keep = { keep: pair[k], gone };
+        r.onchange = () => { keep = { keep: pair[k], gone }; yes.disabled = false; };
+        l.append(r, ' ' + label(pair[k]) + (!can ? T(' — impossible : l’autre travaille et doit être au repos pour écrire sa note', ' — not possible: the other one is working and must be idle to write its note') : best.keep === k ? T(' — conseillée : ', ' — suggested: ') + best.why : ''));
+        box.append(l);
+      }
+      yes.disabled = !keep;
+    };
+    sel.onchange = draw; draw();
+    no.onclick = () => end(null); yes.onclick = () => { if (keep) end(keep); };
+    const btns = el('div', 'askbtns'); btns.append(no, yes); d.append(sel, box, btns);
+  });
+  if (!res) return;
+  handoffAsked = { sid: res.gone.sessionId, at: Date.now() };
+  try {
+    const r = await postJson(sx(res.gone, '/api/merge?pid=' + res.gone.pid), { to: res.keep.sessionId });
+    const err = r.error || (r.error === undefined ? T('refusée par le serveur', 'refused by the server') : null); if (err) handoffAsked = null;
+    say(err ? T('fusion non lancée : ', 'merge not started: ') + err : T('fusion lancée — « ' + label(res.gone) + ' » écrit sa note pour « ' + label(res.keep) + ' »', 'merge started — "' + label(res.gone) + '" is writing its note for "' + label(res.keep) + '"'));
+  } catch { handoffAsked = null; say(T('échec de la demande', 'request failed')); }
+  renderDetail(true); tick();
+}
 // Passation demandée depuis la page ({ sid, at }) : le bandeau la dit avant que le serveur publie sa première étape.
 let handoffAsked = null;
 // Vraie si une passation vient d'être demandée pour cette session et que le serveur n'en publie pas encore de plus
@@ -10057,6 +10144,7 @@ async function toggleHandoffAuto(it) {
     say(on ? T('passation automatique : dès ' + ktok(ctxLevels().alert) + ' de contexte, quand la session est au repos', 'auto handoff: from ' + ktok(ctxLevels().alert) + ' of context, once the session is idle') : T('passation automatique coupée', 'auto handoff off')); }
   catch { say(T('échec de la demande', 'request failed')); }
 }
+const MERGE_STAGE = { writing: ['la session écrit sa note…', 'the session is writing its note…'], delivering: ['note écrite ; la session gardée va être prévenue (elle a peut-être une question à l’écran ou un brouillon dans son invite)…', 'note written; the kept session is about to be told (it may have a question on screen or a draft in its prompt)…'], starting: ['session gardée prévenue ; ses fils et ses points la rejoignent…', 'kept session told; threads and points are moving to it…'], closing: ['fils et points transmis ; fermeture de celle-ci…', 'threads and points handed over; closing this one…'] };
 const HANDOFF_STAGE = { writing: ['la session écrit sa note de passation…', 'the session is writing its handoff note…'], starting: ['note écrite ; ouverture de la session neuve…', 'note written; opening the fresh session…'], closing: ['session neuve ouverte ; fermeture de celle-ci…', 'fresh session open; closing this one…'] };
 // Bandeau du détail : d'où vient la session, où en est sa passation, et au rouge, le geste à faire.
 function handoffBlock(it) {
@@ -10068,9 +10156,20 @@ function handoffBlock(it) {
   if (h.in && h.in.subject) line('in', T('⑃ Sujet détaché de ', '⑃ Subject detached from '), go(h.in.from, '« ' + (h.in.title || h.in.from.slice(0, 8)) + ' »'), T(' le ' + when(h.in.at) + ' : « ' + h.in.subject + ' »', ' on ' + when(h.in.at) + ': "' + h.in.subject + '"'));
   else if (h.in) line('in', T('↩ Reprise de ', '↩ Takes over from '), go(h.in.from, '« ' + (h.in.title || h.in.from.slice(0, 8)) + ' »'),
     T(' — passation ' + (h.in.auto ? 'automatique ' : '') + (h.in.tokens ? 'à ' + ktok(h.in.tokens) + ' ' : '') + 'le ' + when(h.in.at), ' — ' + (h.in.auto ? 'automatic ' : '') + 'handoff ' + (h.in.tokens ? 'at ' + ktok(h.in.tokens) + ' ' : '') + 'on ' + when(h.in.at)));
-  const o = h.out, running = !!o && !!HANDOFF_STAGE[o.stage];
+  for (const m of h.merged.slice(0, 3)) {
+    const q = go(m.from, '« ' + (m.title || m.from.slice(0, 8)) + ' »');
+    if (MERGE_STAGE[m.stage]) line('run', '⇉ ', q, T(' fusionne dans cette session…', ' is merging into this session…'));
+    else if (m.stage === 'done') line('done', '⇉ ', q, T(' a fusionné dans cette session le ' + when(m.at), ' merged into this session on ' + when(m.at)), m.note ? ' — ' + m.note : '');
+  }
+  const o = h.out, running = !!o && !!(o.merge ? MERGE_STAGE : HANDOFF_STAGE)[o.stage];
   const asked = !running && handoffAsk(it.sessionId, o, Date.now());
-  if (running) line('run', T('⇢ Passation en cours : ', '⇢ Handoff running: ') + T(HANDOFF_STAGE[o.stage][0], HANDOFF_STAGE[o.stage][1]));
+  if (o && o.merge && !asked) {
+    const k = go(o.to, '« ' + (o.toTitle || o.to.slice(0, 8)) + ' »');
+    if (running) line('run', T('⇉ Fusion dans ', '⇉ Merging into '), k, T(' : ', ': ') + T(MERGE_STAGE[o.stage][0], MERGE_STAGE[o.stage][1]));
+    else if (o.stage === 'done') line('done', T('⇉ Fusionnée dans ', '⇉ Merged into '), k, o.note ? ' — ' + o.note : '');
+    else if (o.stage === 'failed') line('bad', T('✕ Fusion ratée : ', '✕ Merge failed: ') + (o.note || '?'));
+  }
+  else if (running) line('run', T('⇢ Passation en cours : ', '⇢ Handoff running: ') + T(HANDOFF_STAGE[o.stage][0], HANDOFF_STAGE[o.stage][1]));
   else if (asked) line('run', T('⇢ Passation demandée : la session va écrire sa note…', '⇢ Handoff requested: the session is about to write its note…'));
   else if (o && o.stage === 'done') line('done', T('⇢ Suite dans une session neuve : ', '⇢ Continued in a fresh session: '), go(o.to, T('l’afficher', 'show it')), o.note ? ' — ' + o.note : '');
   else if (o && o.stage === 'failed') line('bad', T('✕ Passation ratée : ', '✕ Handoff failed: ') + (o.note || '?') + (o.auto ? T(' — pas de nouvel essai automatique ; « Passer la main » la relance', ' — no automatic retry; "Hand over" tries again') : ''));
@@ -11473,7 +11572,7 @@ async function sendPrFeedback(it) {
   } catch (e) { say(T('retours de la PR non envoyés : ', 'PR feedback not sent: ') + (e.message || T('échec de la demande', 'request failed'))); }
   finally { prFbBusy = false; }
 }
-const WRITE_ACTIONS = new Set(['prFeedback', 'seen', 'focus', 'interrupt', 'reopen', 'fav', 'folder', 'hide', 'close', 'relaunch', 'resume', 'handoff', 'handoffAuto', 'delegation', 'detach', 'transfer', 'unread', 'later1h', 'later3h', 'laterDay', 'laterOff']);
+const WRITE_ACTIONS = new Set(['prFeedback', 'seen', 'focus', 'interrupt', 'reopen', 'fav', 'folder', 'hide', 'close', 'relaunch', 'resume', 'handoff', 'handoffAuto', 'delegation', 'detach', 'merge', 'transfer', 'unread', 'later1h', 'later3h', 'laterDay', 'laterOff']);
 function actionsFor(it, ctx) {
   const c = ctx || {}, out = [];
   const add = (id, label, title, o) => out.push(Object.assign({ id, label, title: title || '', primary: false, disabled: false, why: null }, o || {}));
@@ -11540,6 +11639,8 @@ function actionsFor(it, ctx) {
     add('detach', T('⑃ Détacher un sujet dans une session neuve', '⑃ Detach a subject into a fresh session'), idle ? T('Pour une session qui porte plusieurs sujets : elle écrit une note sur UN sujet que tu nommes (skill /handoff), une session neuve s’ouvre dans le même dossier et le reprend. Cette session reste ouverte avec les autres', 'For a session that carries several subjects: it writes a note on ONE subject you name (/handoff skill), a fresh session opens in the same folder and picks it up. This session stays open with the others')
       : T('Pour une session qui porte plusieurs sujets : elle travaille, donc la session neuve s’ouvre tout de suite sur une COPIE de cette conversation et ne reprend que le sujet que tu nommes. Celle-ci continue son tour et apprend, par un message mis en file, que ce sujet n’est plus le sien', 'For a session that carries several subjects: it is working, so the fresh session opens right away on a COPY of this conversation and takes over only the subject you name. This one goes on with its turn and learns, through a queued message, that the subject is no longer its own'),
       idle || it.status === 'busy' || it.status === 'waiting' ? null : { disabled: true, why: T('possible quand la session est inactive ou au travail', 'possible when the session is idle or working') });
+    add('merge', T('⇉ Fusionner avec une autre session…', '⇉ Merge with another session…'), T('Pour deux sessions qui traitent le même sujet : tu choisis celle à garder ; l’autre écrit une note, lui laisse ses fils, ses réponses attendues et ses points, puis se ferme. La session gardée te rend un bilan de réconciliation ; aucun code n’est fusionné avant ta décision', 'For two sessions working on the same subject: you choose the one to keep; the other writes a note, leaves it its threads, awaited answers and points, then closes. The kept session gives you a reconciliation report; no code is merged before you decide'),
+      c.handing ? { disabled: true, why: T('la session passe déjà la main', 'the session is already handing over') } : null);
     if (c.team && !far) add('transfer', T('📨 Transférer à un collègue', '📨 Hand over to a colleague'), T('La session écrit une note de passation (skill /handoff), envoyée au poste d’un collègue de l’équipe avec le dépôt, la branche et le commit — et la conversation complète si tu la joins ; il la lit puis ouvre une session dessus. Cette session reste ouverte', 'The session writes a handoff note (/handoff skill), sent to a team colleague’s machine with the repository, branch and commit — and the full conversation if you attach it; they read it, then open a session on it. This session stays open'),
       idle ? null : { disabled: true, why: T('possible seulement quand la session est inactive', 'only possible when the session is idle') });
     // Onglet introuvable : la relance devient le geste principal (si elle est possible), sinon on retente l'onglet.
@@ -11568,7 +11669,7 @@ const ACTION_RUN = {
   fork: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags, machine: it.machine || '' }),
   delegate: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags, note: true, report: true, machine: it.machine || '' }),
   write: it => writeFrom(it),
-  handoff: it => handoff(it), handoffAuto: it => toggleHandoffAuto(it), delegation: it => toggleDelegation(it), detach: it => detach(it), transfer: it => transfer(it),
+  handoff: it => handoff(it), handoffAuto: it => toggleHandoffAuto(it), delegation: it => toggleDelegation(it), detach: it => detach(it), merge: it => merge(it), transfer: it => transfer(it),
   prFeedback: it => sendPrFeedback(it),
   freshReview: it => { const p = freshReview(it); if (p) openNew(null, p, (it.git && it.git.top) || it.cwd, it.machine || ''); else say(T('cette session n’a pas de PR ouverte', 'this session has no open PR')); },
   takeover: it => { const p = runTakeover(it); if (p) openNew(null, takeoverForm(p, it.run.hd)); else say(T('ce run est encore en cours', 'this run is still running')); },
@@ -14994,6 +15095,16 @@ function deskMsg(t) {
   if (cmd && (x = rx('Une session neuve reprend UN SEUL des sujets de cette conversation :', 'A fresh session takes over ONE of the subjects of this conversation:', ' ' + Q + QE))) {
     note(); return out('detach', T('Détachement d’un sujet', 'Detaching a subject'), '« ' + x[1] + ' »',
       T('La session écrit la note de ce sujet seulement ; une session neuve le reprendra, celle-ci garde les autres.', 'The session writes the note for that subject only; a fresh session will take it over, this one keeps the others.'));
+  }
+  if (cmd && (x = rx('Cette session fusionne dans une autre, déjà ouverte sur le même sujet :', 'This session merges into another one, already open on the same subject:', ' ' + Q + QE))) {
+    const id = pick(new RegExp('[»"] \\(' + ID + '\\)\\.')); fact(T('Session gardée', 'Kept session'), id.slice(0, 8), id); note();
+    return out('merge', T('Fusion dans une autre session', 'Merging into another session'), '« ' + x[1] + ' »',
+      T('La session écrit sa note, laisse ses fils et ses points à la session gardée, puis se ferme.', 'The session writes its note, leaves its threads and points to the kept session, then closes.'));
+  }
+  if ((x = rx('Fusion de sessions :', 'Merging sessions:', ' ' + Q + ' ?[»"] \\(' + ID + '\\)'))) {
+    fact(T('Session absorbée', 'Absorbed session'), x[2].slice(0, 8), x[2]); note();
+    return out('merged', T('Fusion de sessions', 'Merging sessions'), '« ' + x[1] + ' »',
+      T('Cette session lit la note de l’autre, vérifie l’état réel des deux, puis rend un bilan de réconciliation.', 'This session reads the other one’s note, checks the real state of both, then gives a reconciliation report.'));
   }
   if (cmd && (x = rx('Ce travail est transféré à', 'This work is handed over to', ' (.+?), (?:qui|who) '))) {
     note(); return out('transfer', T('Transfert à un collègue', 'Handover to a colleague'), x[1],

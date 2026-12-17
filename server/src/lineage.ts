@@ -51,6 +51,14 @@ export class Lineage {
     for (const [k, l] of m) if (l.parent === from) { if (k === to) m.delete(k); else l.parent = to; changed = true; }
     if (changed) this.#save();
   }
+  /** Fusion : les filles de `from` deviennent celles de `to`, qui garde sa propre mère (ou son absence). Une fille dont
+   *  `to` descend n'est pas rattachée à elle : le lien tournerait en rond. */
+  absorb(from: string, to: string, now: number): void {
+    const m = this.#load(now), up = new Set<string>(); let changed = m.delete(from);
+    for (let k: string | undefined = to; k && !up.has(k); k = m.get(k)?.parent) up.add(k);
+    for (const [k, l] of m) if (l.parent === from) { if (up.has(k)) m.delete(k); else l.parent = to; changed = true; }
+    if (changed) this.#save();
+  }
   /** Ce que reçoit la page : fille → mère. */
   view(now: number): Record<string, string> {
     const out: Record<string, string> = {};
