@@ -56,6 +56,10 @@ export function recapHead(text: string | null | undefined, max = TOPIC_MAX): str
   const t = flat(text); if (!t) return '';
   const m = /^(.+?[.!?…])(?=\s+\S)/u.exec(t);
   const s = m && m[1]!.length >= 12 ? m[1]!.replace(/\.$/, '') : t;
+  return cutWords(s, max);
+}
+/** Texte coupé à `max` caractères sur un mot, « … » au bout s'il a été coupé. Pure. */
+export function cutWords(s: string, max: number): string {
   if (s.length <= max) return s;
   const cut = s.slice(0, max - 1), sp = cut.lastIndexOf(' ');
   return (sp > max / 2 ? cut.slice(0, sp) : cut).replace(/[\s,;:]+$/, '') + '…';
@@ -92,4 +96,29 @@ export function currentTopic(i: TopicInput): Topic | null {
   if (!moved && (i.prompts ?? 0) < TOPIC_LONG) return null;
   const r = recapHead(i.recap);
   return r && !says(r) ? { text: r, from: 'recap' } : null;
+}
+
+/** Ce qui peut nommer une session sans titre. */
+export interface StopgapInput {
+  pr?: { n: number; title: string | null; shared?: boolean } | null;
+  ticket?: { ref: string; title: string | null } | null;
+  recap?: string | null;
+  /** Premier message tapé par la personne. */
+  firstPrompt?: string | null;
+}
+/** Longueur d'un titre de secours tiré d'un message. */
+export const STOPGAP_PROMPT_MAX = 60;
+
+/** Titre de secours d'une session que Claude Code n'a pas titrée : il n'écrit pas toujours de ligne ai-title, et le
+ *  nom qu'il donne en attendant (« backend-0a » : le dossier et deux caractères, `nameSource: "derived"`) ne dit rien
+ *  du travail. Dans l'ordre : la pull request courante (pas celle que plusieurs sessions portent : elle vient de la
+ *  branche du dossier), le ticket cité, la première phrase du dernier résumé, le début du premier message tapé, sans
+ *  ses adresses, ses balises ni une commande (« /clear »). null : rien de tout cela. Pure. */
+export function stopgapTitle(i: StopgapInput): string | null {
+  const pr = i.pr && !i.pr.shared ? flat(i.pr.title) : '';
+  if (pr) return cutWords(pr, TOPIC_MAX);
+  if (i.ticket && i.ticket.ref) { const t = flat(i.ticket.title); return t ? `${i.ticket.ref} — ${t}` : i.ticket.ref; }
+  const r = recapHead(i.recap); if (r) return r;
+  const p = flat(String(i.firstPrompt ?? '').replace(/<([\w-]+)[^>]*>[\s\S]*?<\/\1>/g, ' ').replace(/<[^>]*>/g, ' ').replace(/\bhttps?:\/\/\S+/g, ' '));
+  return p && !p.startsWith('/') && /\p{L}{3}/u.test(p) ? recapHead(p, STOPGAP_PROMPT_MAX) : null;
 }

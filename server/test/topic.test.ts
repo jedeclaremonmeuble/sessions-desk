@@ -1,7 +1,7 @@
 // Sujet actuel d'une session (topic.ts) : ce que la page montre à côté d'un titre que Claude Code n'a pas réécrit.
 // Tout est pur : le choix du sujet, la lecture d'un résumé dans une ligne de transcript, le texte de la page.
 import { describe, expect, test } from 'vitest';
-import { currentTopic, recapHead, recapOfLine, sameSubject, subjectWords, TOPIC_LONG, TOPIC_MAX } from '../src/topic.ts';
+import { currentTopic, cutWords, recapHead, recapOfLine, sameSubject, stopgapTitle, STOPGAP_PROMPT_MAX, subjectWords, TOPIC_LONG, TOPIC_MAX } from '../src/topic.ts';
 import { prRefreshDue } from '../src/gitpr.ts';
 import { parseMeta, packMeta } from '../src/meta-store.ts';
 import type { Meta } from '../src/state.ts';
@@ -111,5 +111,31 @@ describe('topicText (page)', () => {
     const long = topicText({ title: 'Remise', topic: { text: 'x'.repeat(80), from: 'ticket', ref: 'HD-222222' } }, 30)!;
     expect(long.short).toHaveLength(30); expect(long.short.endsWith('…')).toBe(true); expect(long.full).toHaveLength(92);
     expect(topicText({ title: 'Remise', topicHd: 'HD-222222', topic: { text: 'On livre le lecteur', from: 'recap' } }, 48)!.full).toBe('HD-222222 · On livre le lecteur');
+  });
+});
+
+describe('stopgapTitle', () => {
+  test('pull request courante d’abord, sauf celle que plusieurs sessions portent', () => {
+    expect(stopgapTitle({ pr: { n: 12, title: 'feat: export des factures' }, ticket: tk(), recap: 'On corrige.', firstPrompt: 'Regarde ça' })).toBe('feat: export des factures');
+    expect(stopgapTitle({ pr: { n: 12, title: 'feat: export des factures', shared: true }, ticket: tk() })).toBe('HD-222222 — Export des factures en erreur');
+    expect(stopgapTitle({ pr: { n: 12, title: 'x '.repeat(80) } })!.length).toBeLessThanOrEqual(TOPIC_MAX);
+  });
+  test('ticket : sa référence, et son titre s’il est connu', () => {
+    expect(stopgapTitle({ ticket: tk(null), recap: 'On corrige la remise.' })).toBe('HD-222222');
+  });
+  test('à défaut, la première phrase du dernier résumé, puis le début du premier message', () => {
+    expect(stopgapTitle({ recap: 'On corrige la remise du parrainage. Ensuite les tests.', firstPrompt: 'Bonjour' })).toBe('On corrige la remise du parrainage');
+    expect(stopgapTitle({ firstPrompt: 'Pourquoi le tableau des réponses ne montre plus rien ?' })).toBe('Pourquoi le tableau des réponses ne montre plus rien ?');
+    expect(stopgapTitle({ firstPrompt: 'mot '.repeat(40) })!.length).toBeLessThanOrEqual(STOPGAP_PROMPT_MAX);
+  });
+  test('un premier message fait d’une adresse ou de balises seules ne nomme rien', () => {
+    expect(stopgapTitle({ firstPrompt: 'https://example.com/question#eyJjb2xsZWN0aW9uX2lkIjoxMDg5' })).toBeNull();
+    expect(stopgapTitle({ firstPrompt: '<command-name>/clear</command-name>' })).toBeNull();
+    expect(stopgapTitle({ firstPrompt: 'Explique https://example.com/q/12 stp' })).toBe('Explique stp');
+    expect(stopgapTitle({})).toBeNull();
+  });
+  test('cutWords coupe sur un mot et marque la coupe', () => {
+    expect(cutWords('court', 10)).toBe('court');
+    expect(cutWords('un deux trois quatre cinq', 12)).toBe('un deux…');
   });
 });
