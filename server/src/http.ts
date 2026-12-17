@@ -30,7 +30,7 @@ import { createServer as createTcpServer, connect, type Server as TcpServer, typ
 import { readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { Actions } from './actions.ts';
+import { Actions, sendLater } from './actions.ts';
 import { RelaunchLater } from './relaunch-later.ts';
 import { HAND_HEADER, RebootPlan, byHandOf, rebootGate } from './reboot-planned.ts';
 import { AccountCopy } from './account-copy.ts';
@@ -148,8 +148,8 @@ export function peerRelayed(method: string, op: string): boolean {
   if (method === 'GET') return REMOTE_OK.has(path);
   return method === 'POST' && !REMOTE_NEVER.has(path);
 }
-export const ACTIONS = new Set(['/api/account/moves/save', '/api/environments/release', '/api/environments/refresh', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/launcher/ask', '/api/focus', '/api/reopen', '/api/copy-follow', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/relaunch', '/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/reboot-planned', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/owed-off', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/notion-seen', '/api/notion-link', '/api/notion-followup', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-validation-hold', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/automations/propose', '/api/automations/seen', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
-const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/detach', '/api/team/send']);
+export const ACTIONS = new Set(['/api/account/moves/save', '/api/environments/release', '/api/environments/refresh', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/launcher/ask', '/api/focus', '/api/reopen', '/api/copy-follow', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/relaunch', '/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/reboot-planned', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/owed-off', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/notion-seen', '/api/notion-link', '/api/notion-followup', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-validation-hold', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/automations/propose', '/api/automations/seen', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/merge', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
+const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/detach', '/api/merge', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher/ask', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/delivery-diff', '/api/launcher/answer', '/api/test-launcher-alerts']);
 const AUTOMATION_ROUTES = new Set(['/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/automations/order', '/api/automations/propose', '/api/automations/seen']);
@@ -382,6 +382,7 @@ export class Server {
       copyFolder: (from, to) => { this.d.folders.copy(from, to, nowMs()); },
       copyTags: (from, to) => { for (const t of d.sessionTags(from) ?? []) d.setTag(to, t.axis, t.v, true); },
       follow: (from, to) => this.#handoffFollow(from, to),
+      absorb: (from, to) => this.#handoffFollow(from, to, true), retry: sendLater,
       followPart: (from, to, chats) => this.teams.followPart(from, to, chats, nowMs()),
       commands: async (cwd) => (await this.actions.commands.list(cwd)).map((c) => c.name),
       levels: () => this.cfg.ui.context, newId: () => randomUUID(), notify: (j) => this.#handoffNotify(j),
@@ -436,16 +437,20 @@ export class Server {
    *  - environnement de test déclaré (module `environments` : `environments/<id>.json` à côté de la configuration) ;
    *  - module `teams` : fils confiés, réponses attendues, demandes entrantes, validations métier (moveSession).
    *  - relance différée : la demande tombe, la session neuve est déjà un process neuf.
-   *  Un nouveau rangement par session a sa ligne ici. */
-  #handoffFollow(from: string, to: string): void {
+   *  Un nouveau rangement par session a sa ligne ici.
+   *  `merge` (fusion) : `to` est une session qui travaillait déjà. Ce qu'elle ne peut tenir qu'une fois (pull request et
+   *  worktree, dossier, environnement, session mère) reste le sien ; les listes (points, fils, attentes, validations)
+   *  s'ajoutent aux siennes ; le mandat de délégation, donné à l'absorbée, tombe avec elle. */
+  #handoffFollow(from: string, to: string, merge = false): void {
     const step = (what: string, f: () => void): void => { try { f(); } catch (e) { this.logError(`passation, ${what} : ${(e as Error).message}`); } };
     step('favori', () => { this.d.reloadFavs(); if (this.d.favs.has(from)) this.d.setFav(to, true); });
-    step('pull request et worktree', () => { this.d.inheritPr(from, to); });
+    step('pull request et worktree', () => { const m = merge ? this.d.meta(to) : null; if (!m || (m.pr == null && !m.prUrl && !m.wt)) this.d.inheritPr(from, to); });
+    if (merge) step('tags', () => { const has = new Set((this.d.sessionTags(to) ?? []).map((t) => t.axis)); for (const t of this.d.sessionTags(from) ?? []) if (!has.has(t.axis)) this.d.setTag(to, t.axis, t.v, true); });
     step('relance différée', () => { this.later.drop(from); });
-    step('compte rendu', () => { this.reports.move(from, to); });
-    step('filiation', () => { this.d.lineage.move(from, to, nowMs()); });
+    step('compte rendu', () => { this.reports.move(from, to, merge); });
+    step('filiation', () => { if (merge) this.d.lineage.absorb(from, to, nowMs()); else this.d.lineage.move(from, to, nowMs()); });
     step('dossier', () => { this.d.folders.copy(from, to, nowMs()); });
-    step('mandat de délégation', () => { this.d.delegations.move(from, to, nowMs()); });
+    if (!merge) step('mandat de délégation', () => { this.d.delegations.move(from, to, nowMs()); });
     step('points', () => { this.d.points.move(from, to); });
     if (this.cfg.modules.environments) step('environnement', () => {
       const dir = join(dirname(this.cfg.configFile), 'environments'), old = join(dir, `${from}.json`), next = join(dir, `${to}.json`);
@@ -471,6 +476,12 @@ export class Server {
     if (j.subject) {   // sujet détaché : la session d'origine reste ouverte
       if (j.stage === 'done') this.watch.notify('handoff', { sessionId: j.to, pid: 0 }, T(`${label} : sujet détaché`, `${label}: subject detached`), T(`« ${j.subject} » continue dans une session neuve`, `"${j.subject}" goes on in a fresh session`) + (j.note ? ` — ${j.note}` : ''));
       else this.watch.notify('handoff', { sessionId: j.from, pid: 0 }, T(`${label} : sujet non détaché`, `${label}: subject not detached`), j.note ?? '');
+      return;
+    }
+    if (j.merge) {
+      const keep = j.toTitle ?? j.to.slice(0, 8);
+      if (j.stage === 'done') this.watch.notify('handoff', { sessionId: j.to, pid: 0 }, T(`${label} : fusionnée`, `${label}: merged`), T(`« ${keep} » reprend tout et prépare son bilan de réconciliation`, `"${keep}" takes everything over and is preparing its reconciliation report`) + (j.note ? ` — ${j.note}` : ''));
+      else this.watch.notify('handoff', { sessionId: j.from, pid: 0 }, T(`${label} : fusion ratée`, `${label}: merge failed`), j.note ?? '');
       return;
     }
     if (j.stage === 'done') this.watch.notify('handoff', { sessionId: j.to, pid: 0 }, T(`${label} : passation faite`, `${label}: handoff done`),
@@ -1349,6 +1360,13 @@ export class Server {
           const chats = ids.size && src ? this.teams.chatsOf(src.sessionId).filter((c) => ids.has(c.chatId)).map((c) => ({ id: c.chatId, label: c.label })) : [];
           if (chats.length !== ids.size) { body = JSON.stringify({ error: T('fils à emporter : un de ces fils n’est pas à cette session', 'threads to take along: one of them does not belong to this session') }); break; }
           body = JSON.stringify({ error: await this.handoffs.start(src, false, subject, chats) });
+          break;
+        }
+        case '/api/merge': {                             // cette session fusionne dans une autre, déjà ouverte sur ce poste (handoff.ts)
+          const j = await payload(), to = isObjBody(j) ? psString(pget(j, 'to')) : '';
+          if (!knownPid || !GUID.test(to)) { status = 400; body = '{}'; break; }
+          const open = await this.d.openSessions();
+          body = JSON.stringify({ error: await this.handoffs.merge(open.find((s) => Number(s.pid) === target), open.find((s) => ieq(s.sessionId, to))) });
           break;
         }
         case '/api/detach-options': {                    // ce qui peut suivre un sujet détaché : les fils que la session tient

@@ -1587,6 +1587,7 @@ textarea.dflash { animation:sd-dictflash 1s ease-out; } @keyframes sd-dictflash 
 .promptdlg .askbtns .promptcall { margin-right:auto; }
 .promptdlg .askbtns .promptcall[hidden] { display:none; }
 .teamnote { margin:0; padding:10px 12px; border:1px solid var(--line); border-radius:6px; white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; min-height:120px; flex:1 1 auto; font-size:12px; }
+.mergekeep { display:flex; flex-direction:column; gap:6px; }
 .teamhist { display:flex; align-items:center; gap:6px; cursor:pointer; }
 .teammsg { font-style:italic; overflow-wrap:anywhere; } .teamwarn { color:var(--waiting); }
 .logindlg [hidden] { display:none !important; }

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 import { transcriptLine, type Item } from '../src/transcript.ts';
 import { attHint, reactionText, type Wait } from '../src/teams-watcher.ts';
-import { detachedLine, detachPrompt, detachResumePrompt, handoffPrompt, resumePrompt } from '../src/handoff.ts';
+import { detachedLine, detachPrompt, detachResumePrompt, handoffPrompt, mergeLine, mergePrompt, resumePrompt } from '../src/handoff.ts';
 import { acceptPrompt, fullPrompt, transferPrompt } from '../src/team.ts';
 import { withLang } from '../src/i18n.ts';
 import { pageSource } from './page-source.ts';
@@ -404,6 +404,18 @@ describe('page : consigne écrite par Sessions Desk (deskMsg)', () => {
       const d = deskMsg(t);
       expect(d).toMatchObject({ kind: 'handoff', title: 'Passation de contexte', gist: 'contexte à 336k tokens' });
       expect(fact(d, 'Note')).toBe(FILE);
+    }
+  });
+  test('fusion de deux sessions : la consigne à l’absorbée, puis la ligne à la session gardée', () => {
+    for (const t of both(() => mergePrompt('/handoff', FILE, TO, 'Export des factures'))) {
+      const d = deskMsg(t);
+      expect(d).toMatchObject({ kind: 'merge', gist: '« Export des factures »' });
+      expect(d!.facts).toEqual([{ k: 'Session gardée', v: '99999999', sid: TO }, { k: 'Note', v: FILE }]);
+    }
+    for (const t of both(() => mergeLine(FILE, FROM, 'Export des factures'))) {
+      const d = deskMsg(t);
+      expect(d).toMatchObject({ kind: 'merged', gist: '« Export des factures »' });
+      expect(d!.facts).toEqual([{ k: 'Session absorbée', v: '11111111', sid: FROM }, { k: 'Note', v: FILE }]);
     }
   });
   test('détachement d’un sujet : le sujet en clair, la note, puis la ligne dite à la session d’origine', () => {

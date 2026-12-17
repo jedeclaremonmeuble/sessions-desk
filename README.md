@@ -858,6 +858,26 @@ put there reach it instead of the original session. The unticked ones stay. A qu
 stays with the original session, and so does Claude Code's task list — the fresh session builds its own from the
 note. One thread goes to one session: when two subjects share a thread, choose which session keeps it.
 
+**Merge two sessions** ("⇉ Merge with another session…", in the actions of a session) is for two open sessions of the
+same machine that turn out to work on the same subject. Two conversations cannot be joined; one session absorbs the
+other instead. You pick the other session (those on the same ticket or pull request, or with a similar title, come
+first) and which of the two to keep; the page suggests one: the one that is working, then the one with an open pull
+request, then the one that awaits more answers, then the most recently active. The server then:
+
+1. has the absorbed session, which must be idle, write a note for the other one (same `handoff` skill);
+2. tells the kept session in one line to read that note, check the real state of both works, and give you a
+   reconciliation report: what is duplicated, what is complementary, what conflicts, what it proposes. It is also
+   told to bring no code together until you decide — no merge, no cherry-pick, no pull request closed, no branch
+   removed. The line is queued if the session works, and waits up to 20 minutes behind a question on screen or a
+   draft in its prompt; if it cannot be delivered, the merge fails and nothing has moved;
+3. moves the threads, awaited answers, business questions, points and child sessions of the absorbed session to the
+   kept one, on top of its own. What a session holds only once (pull request, worktree, folder, declared
+   test environment, parent session) stays the kept session's; the absorbed one's fills a gap. A delegation mandate
+   is not passed on;
+4. closes the absorbed session with `/exit`, never forced. Its conversation stays reopenable from "Closed".
+
+A merge is never started automatically.
+
 The note is written by the `handoff` skill of [mattpocock/skills](https://github.com/mattpocock/skills) (MIT), not by
 a prompt kept here. Install it once — `claude plugin install mattpocock-skills@claude-plugins-official`, updated
 with the plugin — or put any skill named `handoff` in `~/.claude/skills` or the project's `.claude/skills`. Without

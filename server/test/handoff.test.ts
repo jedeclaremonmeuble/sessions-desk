@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { autoDue, cannotStart, contextLevel, DEFAULT_CONTEXT, detachedLine, detachForkPrompt, detachPrompt,detachResumePrompt, detachSubject, freshModel, HANDOFF_INSTALL, Handoffs, handoffPrompt, handoffSkill, nextStep, parseContextLevels, resumePrompt, sessionName, type Job } from '../src/handoff.ts';
+import { autoDue, cannotMerge, cannotStart, contextLevel, DEFAULT_CONTEXT, detachedLine, detachForkPrompt, detachPrompt,detachResumePrompt, detachSubject, freshModel, HANDOFF_INSTALL, Handoffs, handoffPrompt, handoffSkill, mergeLine, mergePrompt, nextStep, parseContextLevels, resumePrompt, sessionName, type Job } from '../src/handoff.ts';
 import { pickTitle, type Session } from '../src/state.ts';
 
 const NOW = 1_800_000_000_000;
@@ -248,6 +248,81 @@ describe('Handoffs : déroulé complet', () => {
     await h.tick([sess({ statusSince: Date.now() }), sess({ sessionId: B, pid: 202 })]);
     expect(calls.filter((c) => c[0] !== 'notify').at(-1)).toEqual(['send', 101, detachedLine('les exports', B)]);
     expect(j.stage).toBe('done'); expect(j.note).toMatch(/dossier illisible/);
+  });
+
+  // ── Fusion : A est absorbée par B, déjà ouverte.
+  const keep = (o: Record<string, unknown> = {}) => sess({ sessionId: B, pid: 202, title: 'Chantier B', tokens: 50_000, ...o });
+  const merging = async (sub: string, sendKeep: () => string | null = () => null) => {
+    const { h, calls } = make(sub);
+    h.deps.send = async (pid, text, queue) => { calls.push(['send', pid, text, !!queue]); return pid === 202 ? sendKeep() : null; };
+    h.deps.absorb = (from, to) => { calls.push(['absorb', from, to]); };
+    h.deps.retry = (e) => e === 'invite occupée';
+    expect(await h.merge(sess(), keep())).toBeNull();
+    const j = h.jobs[0]!, t0 = Date.now();
+    writeFileSync(j.file, '# Note\n' + 'x'.repeat(300));
+    await h.tick([sess({ statusSince: t0 + 1 }), keep()], t0);
+    return { h, calls, j, t0, src: sess({ statusSince: t0 + 1 }) };
+  };
+
+  test('fusion : note de l’absorbée, session gardée prévenue, puis ses affaires la rejoignent et elle se ferme', async () => {
+    const { h, calls, j, t0, src } = await merging('m1');
+    h.setAuto(A, true);
+    expect(calls[1]).toEqual(['send', 101, mergePrompt('/mattpocock-skills:handoff', j.file, B, 'Chantier B'), false]);
+    expect(j.stage).toBe('delivering');
+    // Question à l'écran de la session gardée : la ligne attend, rien ne bouge.
+    await h.tick([src, keep({ status: 'waiting' })], t0 + 1000);
+    expect(calls.filter((c) => c[0] === 'send')).toHaveLength(1); expect(calls.some((c) => c[0] === 'absorb')).toBe(false);
+    await h.tick([src, keep({ status: 'busy' })], t0 + 2000);
+    expect(calls.filter((c) => c[0] === 'send').at(-1)).toEqual(['send', 202, mergeLine(j.file, A, 'Chantier A'), true]);
+    expect(j.stage).toBe('starting');
+    await h.tick([src, keep({ status: 'busy' })], t0 + 3000); await settle();
+    expect(calls.filter((c) => ['absorb', 'close', 'follow', 'launch', 'tags'].includes(c[0]))).toEqual([['absorb', A, B], ['close', 101]]);
+    expect([j.stage, j.note]).toEqual(['done', null]);
+    expect(h.view().auto).toEqual([]);   // la case « auto » de l'absorbée ne s'impose pas à la session gardée
+  });
+
+  test('fusion : brouillon dans l’invite de la session gardée ⇒ réessayée sans insister, puis ratée sans rien déplacer', async () => {
+    const { h, calls, j, t0, src } = await merging('m2', () => 'invite occupée');
+    await h.tick([src, keep()], t0 + 1000); await h.tick([src, keep()], t0 + 2000);
+    expect(calls.filter((c) => c[0] === 'send' && c[1] === 202)).toHaveLength(1);
+    await h.tick([src, keep()], t0 + 20_000);
+    expect(calls.filter((c) => c[0] === 'send' && c[1] === 202)).toHaveLength(2);
+    expect(j.stage).toBe('delivering');
+    await h.tick([src, keep()], Date.now() + 21 * 60_000);
+    expect(j.stage).toBe('failed'); expect(j.note).toMatch(/rien n’a été déplacé/);
+    expect(calls.some((c) => c[0] === 'absorb' || c[0] === 'close')).toBe(false);
+  });
+
+  test('fusion : envoi impossible, ou session gardée fermée entre-temps ⇒ ratée, l’absorbée garde tout', async () => {
+    const a = await merging('m3', () => 'console inaccessible');
+    await a.h.tick([a.src, keep()], a.t0 + 1000);
+    expect(a.j.stage).toBe('failed'); expect(a.j.note).toMatch(/console inaccessible/);
+    const b = await merging('m4');
+    await b.h.tick([b.src], b.t0 + 1000);
+    expect(b.j.stage).toBe('failed');
+    for (const x of [a, b]) expect(x.calls.some((c) => c[0] === 'absorb' || c[0] === 'close')).toBe(false);
+  });
+
+  test('fusion : absorbée fermée à la main après sa note ⇒ ses affaires rejoignent quand même la session gardée', async () => {
+    const { h, calls, j, t0 } = await merging('m5');
+    await h.tick([keep()], t0 + 1000); await h.tick([keep()], t0 + 2000); await settle();
+    expect(calls.filter((c) => c[0] === 'absorb' || c[0] === 'close')).toEqual([['absorb', A, B]]);
+    expect(j.stage).toBe('done');
+    // La boucle n'est pas restée bloquée : une passation suivante se ferme.
+    expect(await h.merge(sess({ sessionId: '33333333-3333-4333-8333-333333333333', pid: 303 }), keep())).toBeNull();
+  });
+
+  test('fusion : refus', () => {
+    expect(cannotMerge(sess(), keep({ status: 'busy' }), [])).toBeNull();
+    expect(cannotMerge(sess({ status: 'busy' }), keep(), [])).toMatch(/pas inactive/);
+    expect(cannotMerge(sess(), undefined, [])).toMatch(/introuvable/);
+    expect(cannotMerge(sess(), sess(), [])).toMatch(/elle-même/);
+    expect(cannotMerge(sess(), keep({ headless: true }), [])).toMatch(/automate/);
+    expect(cannotMerge(sess(), keep(), [job({ from: B, to: 'x' })])).toMatch(/passer la main/);
+    // Une session en train d'en recevoir une autre ne passe pas la main, même seule au rouge.
+    expect(cannotStart(keep(), [job({ merge: true })])).toMatch(/fusionner dans celle-ci/);
+    expect(autoDue([keep({ tokens: 320_000 })], new Set([B]), [job({ merge: true })], DEFAULT_CONTEXT, NOW)).toBeNull();
+    for (const p of [mergePrompt('/handoff', 'C:\\s\\a.md', B, 'x "y"\nz'), mergeLine('C:\\s\\a.md', A, null)]) { expect(p).not.toMatch(/[\r\n]/); expect(p.length).toBeLessThan(4000); }
   });
 
   test('sujet : une ligne de 3 à 200 caractères, sans guillemet double ni retour à la ligne', () => {
