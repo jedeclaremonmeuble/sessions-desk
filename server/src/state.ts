@@ -4,7 +4,7 @@
 // Chaque fonction garde le nom de son original en commentaire ; les règles invisibles (ordre, troncatures,
 // caches) sont couvertes par les tests de parité (test/parity/).
 import { ticketIdOfRef, ticketPeople, ticketsView, openingTicket, topicTicket, type TicketPerson } from './tickets.ts';
-import { currentTopic, PR_SHARED, recapOfLine, type Topic } from './topic.ts';
+import { currentTopic, PR_SHARED, recapOfLine, stopgapTitle, type Topic } from './topic.ts';
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { uptime } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -800,6 +800,18 @@ export class Dashboard {
     });
   }
 
+  /** Titre de secours d'une session que Claude Code n'a pas titrée (stopgapTitle) : sa pull request, son ticket (le
+   *  dernier cité, sinon celui de son premier message), son dernier résumé, le début de son premier message. */
+  untitledTitle(id: string, m: Meta, want = false): string | null {
+    const l = this.prompts.get(id) ?? [], rows = l.map((p) => ({ text: psString(p.text), foreign: this.foreignPrompts.has(p) }));
+    const pat = this.cfg.modules.tickets?.pattern;
+    const hd = this.topicHd(id) ?? (pat ? openingTicket(rows, pat) : null), info = this.prInfo(m.prUrl);
+    return stopgapTitle({
+      pr: m.pr && m.prUrl ? { n: m.pr, title: typeof info?.title === 'string' ? info.title : null, shared: this.#prSharedBy(m.prUrl) >= PR_SHARED } : null,
+      ticket: hd ? { ref: hd, title: this.ticketTitle(hd, want) } : null, recap: m.recap ?? null, firstPrompt: rows.find((r) => !r.foreign)?.text ?? null,
+    });
+  }
+
   // ───── PR, git ─────
   get prFile(): string { return this.sf('sessions-dashboard-pr.json'); }
   get gitFile(): string { return this.sf(`sessions-dashboard-git${this.cfg.suffix}.json`); }
@@ -1127,10 +1139,13 @@ export class Dashboard {
       const aidlc = headless ? null : this.aidlcOf?.(sid) ?? null;
       const flags = headless ? null : this.flagsOf?.(sid) ?? null;
       const tracking = headless ? null : this.trackingOf?.(sid) ?? null;
+      // Titre : celui du transcript, celui du lanceur, sinon un titre de secours (untitledTitle) — jamais le nom d'attente
+      // que Claude Code donne à une session pas encore titrée (`nameSource: "derived"`, « backend-0a »), qui ne dit rien.
+      const title = m.title ?? (headless ? null : this.runTitle?.(sid) ?? this.untitledTitle(sid, m, true)) ?? null;
       const steps = m.path && !headless ? stepsView(this.stepsScan.peek(m.path), sug ?? kept ?? (verdict?.v && verdict.reply ? verdict.reply : null)) : null;
       const tasks = m.path && !headless ? tasksView(this.tasksScan.peek(m.path)) : null;
       out.push({
-        pid: s.pid as number, name: s.name ?? null, title: m.title ?? (headless ? null : this.runTitle?.(sid)) ?? null, pr: m.pr, prUrl: m.prUrl, prInfo: this.prInfo(m.prUrl), ...this.#morePrs(m), reply: m.reply, tokens: m.tokens, model: m.model,
+        pid: s.pid as number, name: s.nameSource === 'derived' ? null : s.name ?? null, title, pr: m.pr, prUrl: m.prUrl, prInfo: this.prInfo(m.prUrl), ...this.#morePrs(m), reply: m.reply, tokens: m.tokens, model: m.model,
         wt: m.wt, recette: m.recette, tags: this.sessionTags(sid), people: this.sessionPeople(sid), gitDir: gd, git: this.gitState[gd.toLowerCase()] ?? null,
         status, stale, spin: ieq(status, 'busy') ? this.spinOf(s) : null, ...((ieq(status, 'busy') && this.btwOf(s)) || (ieq(status, 'waiting') && waitBtw) ? { btw: true } : {}), bg: null, headless, entrypoint: s.entrypoint ?? null, hookStop: this.stops.get(sid) ?? 0, waitingFor: s.waitingFor ?? null,
         // « À relire » : fin de tour après le dernier « vu » — sauf tour sans nouveauté (réveil programmé à réponse
@@ -1150,7 +1165,7 @@ export class Dashboard {
         ...(m.permMode ? { permMode: m.permMode } : {}), ...(m.effort ? { effort: m.effort } : {}),
         // Dernier tour arrêté par une erreur de l'API (limite atteinte, connexion à refaire… : blocked.ts) ; absent sinon.
         ...(m.apiError ? { apiError: m.apiError } : {}),
-        lastPrompt: pr.length ? pr[pr.length - 1]!.text : '', prompts: pr, suggestion: sug, topicHd: this.topicHd(sid), ...((o) => (o ? { openHd: o } : {}))(this.openHd(sid)), ...(() => { const tp = headless ? null : this.topicOf(sid, m, m.title ?? null, true); return tp ? { topic: tp } : {}; })(),
+        lastPrompt: pr.length ? pr[pr.length - 1]!.text : '', prompts: pr, suggestion: sug, topicHd: this.topicHd(sid), ...((o) => (o ? { openHd: o } : {}))(this.openHd(sid)), ...(() => { const tp = headless ? null : this.topicOf(sid, m, title, true); return tp ? { topic: tp } : {}; })(),
         // En file : seulement tant qu'elle travaille (au repos, Claude Code a déjà pris la file).
         queued: ieq(status, 'busy') ? m.queued : [],
         // Tâches qu'elle s'est programmées (CronCreate, ScheduleWakeup) et qui attendent encore : la fermer les annule.
