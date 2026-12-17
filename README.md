@@ -878,6 +878,16 @@ request, then the one that awaits more answers, then the most recently active. T
 
 A merge is never started automatically.
 
+**Same subject, two sessions.** The header of an open session names the other open sessions on the same ticket (module
+`tickets`) or the same pull request, on every machine, and, more cautiously ("maybe"), those with a
+similar title or that were only told about the ticket later on. A ticket is a session's subject when its title or its first
+message names it, or when it is the only ticket among its tags. From there:
+**Merge…** (same machine only) or **Not the same subject**, which stops pointing out that pair in this browser. A
+session and the ones it started are never reported, nor is a pull request that three sessions or more carry (it
+comes from the branch of their folder). The new-session form does the same before the launch: when the first message
+names a ticket an open session already works on, it says which one; opening that session from there takes your
+message along, in its reply box.
+
 The note is written by the `handoff` skill of [mattpocock/skills](https://github.com/mattpocock/skills) (MIT), not by
 a prompt kept here. Install it once — `claude plugin install mattpocock-skills@claude-plugins-official`, updated
 with the plugin — or put any skill named `handoff` in `~/.claude/skills` or the project's `.claude/skills`. Without

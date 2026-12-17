@@ -1741,17 +1741,24 @@ describe('handoffHeir', () => {
 });
 
 describe('fusion de deux sessions', () => {
-  const m = load(grabConst('TITLE_STOP') + grabConst('isLive') + ['tkRef', 'tkIds', 'sessionTicket', 'titleWords', 'sameWork', 'sharedPrs', 'mergeChoices', 'mergeKeep'].map((n) => grab(n)).join(''), ['sameWork', 'sharedPrs', 'mergeChoices', 'mergeKeep']);
+  const m = load(grabConst('TITLE_STOP') + grabConst('isLive') + ['tkRef', 'tkIds', 'ticketsOf', 'titleWords', 'sameWork', 'sharedPrs', 'mergeChoices', 'mergeKeep', 'twinsOf', 'ticketHolders'].map((n) => grab(n)).join('') + grabConst('twinKey') + grabConst('sameRank'), ['sameWork', 'sharedPrs', 'mergeChoices', 'mergeKeep', 'twinsOf', 'ticketHolders', 'twinKey']);
   const TK = { pattern: 'HD-\\d{6}', prefix: 'HD-' }, PR = 'https://github.com/example/depot/pull/12';
   const s = (id: string, o: Record<string, unknown> = {}) => ({ sessionId: id, kind: 'open', status: 'idle', title: id, ...o });
   test('même ticket, puis même pull request, puis titre proche ; deux tickets différents ne sont pas le même sujet', () => {
     const a = s('a', { title: 'HD-111111 export des factures' });
-    expect(m.sameWork!(a, s('b', { title: 'Autre', topicHd: 'HD-111111' }), TK, null)).toMatchObject({ by: 'ticket' });
+    expect(m.sameWork!(a, s('b', { title: 'Autre', openHd: 'HD-111111' }), TK, null)).toMatchObject({ by: 'ticket', maybe: false });
+    expect(m.sameWork!(a, s('b', { title: 'Autre', topicHd: 'HD-111111' }), TK, null)).toMatchObject({ by: 'ticket', maybe: true });   // cité plus tard
+    expect(m.sameWork!(s('a', { title: '🔔 Relance Teams 1/2 — pas de réponse de Alex' }), s('b', { title: '🔔 Relance Teams 1/2 — pas de réponse de Camille' }), null, null)).toBeNull();
+    const hd = (...l: string[]) => l.map((v) => ({ axis: 'hd', v }));
+    expect(m.sameWork!(a, s('b', { title: 'Autre', tags: hd('HD-111111') }), TK, null)).toMatchObject({ by: 'ticket', maybe: false });
+    expect(m.sameWork!(a, s('b', { title: 'Autre', tags: hd('HD-111111', 'HD-222222') }), TK, null)).toBeNull();   // tickets touchés, pas son sujet
+    expect(m.sameWork!(s('x', { topicHd: 'HD-111111' }), s('y', { topicHd: 'HD-111111' }), TK, null)).toBeNull();   // cité en passant aux deux
     expect(m.sameWork!(a, s('b', { title: 'HD-222222 export des factures' }), TK, null)).toBeNull();
     const p = s('p', { pr: 12, prUrl: PR }), q = s('q', { pr: 12, prUrl: PR });
-    expect(m.sameWork!(p, q, TK, null)).toEqual({ by: 'pr', ref: '#12' });
+    expect(m.sameWork!(p, q, TK, null)).toEqual({ by: 'pr', ref: '#12', maybe: false });
     expect(m.sameWork!(p, q, TK, m.sharedPrs!([p, q, s('r', { prUrl: PR })]))).toBeNull();   // branche du dossier
-    expect(m.sameWork!(s('a', { title: 'Export des factures clients' }), s('b', { title: 'Exporter les factures' }), null, null)).toEqual({ by: 'title', ref: '' });
+    expect(m.sameWork!(s('a', { title: 'Export des factures clients' }), s('b', { title: 'Exporter les factures' }), null, null)).toEqual({ by: 'title', ref: '', maybe: true });
+    expect(m.sameWork!(s('a', { title: 'Export des factures' }), s('b', { title: 'Export des factures du portail partenaire vers la comptabilité' }), null, null)).toBeNull();
     expect(m.sameWork!(s('a', { title: 'Export des factures' }), s('b', { title: 'Export des contacts' }), null, null)).toBeNull();
     expect(m.sameWork!(a, a, TK, null)).toBeNull();
   });
@@ -1766,6 +1773,21 @@ describe('fusion de deux sessions', () => {
     expect(k(s('a'), s('b', { prInfo: { state: 'OPEN' } }), 3)).toBe('b');
     expect(k(s('a', { lastActivity: 1 }), s('b', { lastActivity: 2 }), 1)).toBe('a');
     expect(k(s('a', { lastActivity: 1 }), s('b', { lastActivity: 2 }))).toBe('b');
+  });
+  test('bandeau « même sujet » : tous les postes, sans la parenté, les paires écartées ni celles qui fusionnent', () => {
+    const a = s('a', { title: 'HD-111111 export' }), b = s('b', { title: 'HD-111111 bis' }), far = s('far', { kind: 'peer', machine: 'portable', topicHd: 'HD-111111' });
+    const ids = (lin: object | null = null, off: string[] = [], jobs: object[] = [], it: object = a) => (m.twinsOf!(it, [a, b, far, s('autre')], TK, lin, off, jobs) as { it: { sessionId: string } }[]).map((x) => x.it.sessionId);
+    expect(ids()).toEqual(['b', 'far']);
+    expect(ids({ b: 'a' })).toEqual(['far']); expect(ids({ a: 'b' })).toEqual(['far']); expect(ids({ a: 'm', b: 'm' })).toEqual(['far']);
+    expect(ids(null, [m.twinKey!('b', 'a') as string])).toEqual(['far']);
+    expect(ids(null, [], [{ from: 'b', to: 'a', merge: true, stage: 'writing' }])).toEqual(['far']);
+    expect(ids(null, [], [{ from: 'b', to: 'a', merge: true, stage: 'failed' }])).toEqual(['b', 'far']);
+    expect(ids(null, [], [], s('a', { kind: 'closed', title: 'HD-111111' }))).toEqual([]);
+  });
+  test('lancement : les sessions ouvertes qui traitent un ticket cité dans le premier message', () => {
+    const items = [s('b', { title: 'HD-111111 bis', lastActivity: 1 }), s('c', { topicHd: 'HD-111111', lastActivity: 2 }), s('d', { title: 'HD-222222' }), s('e', { kind: 'closed', title: 'HD-111111' })];
+    expect((m.ticketHolders!('reprends HD-111111 stp', items, TK) as { it: { sessionId: string } }[]).map((x) => x.it.sessionId)).toEqual(['c', 'b']);
+    expect(m.ticketHolders!('rien à voir', items, TK)).toEqual([]); expect(m.ticketHolders!('HD-111111', items, null)).toEqual([]);
   });
   test('la session gardée montre celles qui ont fusionné dans elle, sans en faire son origine ; l’absorbée a un héritier', () => {
     const h = { jobs: [{ from: 'a', to: 'b', at: 2, stage: 'done', merge: true }] };

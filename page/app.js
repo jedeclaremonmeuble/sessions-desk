@@ -10033,22 +10033,34 @@ async function detach(it) {
 // Mots qui portent le sens d'un titre (mêmes règles que subjectWords, topic.ts) ; références de ticket et nombres écartés.
 const TITLE_STOP = new Set('feat fix chore docs refactor test perf build revert pour avec dans des les une sur par que qui est aux pas plus the and for with from into that this not its lot suite session sessions branch branched reponse relance demande teams'.split(' '));
 function titleWords(s) {
+  if (/^\s*(?:💬|🔔|📥|🔗|🧵)/u.test(String(s || ''))) return [];   // titre tiré d'un message du veilleur : le même d'une session à l'autre
   const w = String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/);
   return [...new Set(w.filter(x => x.length >= 3 && !TITLE_STOP.has(x) && !/^\d+$/.test(x)).map(x => x.slice(0, 5)))];
 }
-// Deux sessions traitent-elles le même sujet ? { by: 'ticket' | 'pr' | 'title', ref } ou null. `t` : module « tickets » ;
+// Les tickets d'une session : `sure`, ceux qui disent son sujet (titre, nom, premier message — openHd du serveur —, tag `hd`
+// s'il n'y en a qu'un : l'étiqueteur note tous les tickets touchés) ;
+// `now`, le dernier qu'on lui a cité depuis (topicHd), souvent en passant. PURE (testée).
+function ticketsOf(it, t) {
+  const tags = (it.tags || []).filter(x => x && x.axis === 'hd').map(x => x.v), ids = s => tkIds(s || '', t);
+  return { sure: [...new Set([it.title, it.name, it.openHd, ...(tags.length === 1 ? tags : [])].flatMap(ids))], now: ids(it.topicHd)[0] || null };
+}
+// Deux sessions traitent-elles le même sujet ? { by: 'ticket' | 'pr' | 'title', ref, maybe } ou null. `t` : module « tickets » ;
 // `shared` : adresses des pull requests que trois sessions ou plus portent (elles viennent de la branche du dossier, pas de
-// leur travail). Titres : au moins deux mots de sens en commun, et la moitié du plus court ; jamais quand chacune a son
-// propre ticket. PURE (testée).
+// leur travail). `maybe` : indice seulement — ticket qui est le sujet de l'une et juste cité à l'autre, ou titres proches (au
+// moins deux mots de sens en commun, trois sur cinq du plus long). Un ticket cité en passant aux deux ne dit rien, et deux
+// sessions qui ont chacune leur ticket ne se comparent pas par le titre. PURE (testée).
 function sameWork(a, b, t, shared) {
   if (!a || !b || a.sessionId === b.sessionId) return null;
-  const ta = sessionTicket(a, t), tb = sessionTicket(b, t);
-  if (ta && ta === tb) return { by: 'ticket', ref: tkRef(ta, t) };
-  if (a.prUrl && a.prUrl === b.prUrl && !(shared && shared.has(a.prUrl))) return { by: 'pr', ref: '#' + a.pr };
-  if (ta && tb) return null;
+  const ta = ticketsOf(a, t), tb = ticketsOf(b, t), both = ta.sure.find(x => tb.sure.includes(x));
+  if (both) return { by: 'ticket', ref: tkRef(both, t), maybe: false };
+  if (a.prUrl && a.prUrl === b.prUrl && !(shared && shared.has(a.prUrl))) return { by: 'pr', ref: '#' + a.pr, maybe: false };
+  const one = ta.sure.includes(tb.now) ? tb.now : tb.sure.includes(ta.now) ? ta.now : null;
+  if (one) return { by: 'ticket', ref: tkRef(one, t), maybe: true };
+  if (ta.sure.length && tb.sure.length) return null;
   const wa = titleWords(a.title || a.name), wb = titleWords(b.title || b.name), n = wa.filter(x => wb.includes(x)).length;
-  return n >= 2 && n * 2 >= Math.min(wa.length, wb.length) ? { by: 'title', ref: '' } : null;
+  return n >= 2 && n * 5 >= Math.max(wa.length, wb.length) * 3 ? { by: 'title', ref: '', maybe: true } : null;
 }
+const sameRank = s => !s ? 4 : s.by === 'title' ? 3 : s.maybe ? 2 : s.by === 'pr' ? 1 : 0;
 // Pull requests portées par trois sessions ou plus. PURE (testée).
 function sharedPrs(items) {
   const n = new Map(); for (const i of items) if (i.prUrl) n.set(i.prUrl, (n.get(i.prUrl) || 0) + 1);
@@ -10057,10 +10069,10 @@ function sharedPrs(items) {
 // Les sessions avec lesquelles `it` peut fusionner : ouvertes, du même poste, avec un terminal. D'abord celles du même sujet
 // (ticket, puis pull request, puis titre), puis les plus récemment actives. PURE (testée) : [{ it, same }].
 function mergeChoices(it, items, t) {
-  const R = { ticket: 0, pr: 1, title: 2 }, sh = sharedPrs(items), rank = x => x.same ? R[x.same.by] : 3;
+  const sh = sharedPrs(items);
   return items.filter(x => isLive(x) && !x.headless && x.sessionId !== it.sessionId && (x.machine || '') === (it.machine || ''))
     .map(x => ({ it: x, same: sameWork(it, x, t, sh) }))
-    .sort((a, b) => rank(a) - rank(b) || (b.it.lastActivity || 0) - (a.it.lastActivity || 0));
+    .sort((a, b) => sameRank(a.same) - sameRank(b.same) || (b.it.lastActivity || 0) - (a.it.lastActivity || 0));
 }
 // Laquelle garder ? L'absorbée doit être au repos pour écrire sa note ; ensuite la pull request ouverte, les réponses
 // attendues, puis l'activité récente. `wa`, `wb` : nombre de réponses attendues. PURE (testée) : { keep: 'a' | 'b', why }.
@@ -10072,7 +10084,47 @@ function mergeKeep(a, b, wa, wb) {
   if ((wa || 0) !== (wb || 0)) return r((wa || 0) > (wb || 0), T('elle attend plus de réponses', 'it awaits more answers'));
   return r((a.lastActivity || 0) >= (b.lastActivity || 0), T('c’est la plus récemment active', 'it is the most recently active'));
 }
-const sameWhy = s => !s ? '' : s.by === 'ticket' ? T('même ticket ', 'same ticket ') + s.ref : s.by === 'pr' ? T('même pull request ', 'same pull request ') + s.ref : T('titre proche', 'similar title');
+// Les autres sessions ouvertes du même sujet que `it`, sur tous les postes, pour le bandeau de sa fiche. Écartées : sa
+// mère, ses filles et ses sœurs (ouvertes exprès sur ce sujet), les paires déjà dites « pas le même sujet » (`off`, clés
+// twinKey) et celles en train de fusionner (`jobs`). PURE (testée) : [{ it, same }], le plus sûr d'abord.
+const twinKey = (a, b) => [a, b].sort().join('|');
+function twinsOf(it, items, t, lineage, off, jobs) {
+  if (!isLive(it) || it.headless) return [];
+  const lin = lineage || {}, up = lin[it.sessionId], sh = sharedPrs(items);
+  const kin = id => lin[id] === it.sessionId || up === id || (!!up && lin[id] === up);
+  const merging = id => (jobs || []).some(j => j.merge && j.stage !== 'done' && j.stage !== 'failed' && ((j.from === id && j.to === it.sessionId) || (j.to === id && j.from === it.sessionId)));
+  return items.filter(x => isLive(x) && !x.headless && x.sessionId !== it.sessionId && !kin(x.sessionId) && !off.includes(twinKey(it.sessionId, x.sessionId)) && !merging(x.sessionId))
+    .map(x => ({ it: x, same: sameWork(it, x, t, sh) })).filter(x => x.same)
+    .sort((a, b) => sameRank(a.same) - sameRank(b.same) || (b.it.lastActivity || 0) - (a.it.lastActivity || 0));
+}
+// Sessions ouvertes qui traitent un des tickets cités dans ce texte (premier message d'une session à lancer). PURE (testée).
+function ticketHolders(text, items, t) {
+  const ids = tkIds(text, t); if (!ids.length) return [];
+  return items.filter(x => isLive(x) && !x.headless).map(x => { const k = ticketsOf(x, t); return { it: x, id: ids.find(i => k.sure.includes(i) || k.now === i) }; }).filter(x => x.id)
+    .sort((a, b) => (b.it.lastActivity || 0) - (a.it.lastActivity || 0)).map(x => ({ it: x.it, ref: tkRef(x.id, t) }));
+}
+// Paires écartées à la main, gardées par ce navigateur (300 au plus).
+const TWINS_OFF_KEY = 'cc.twinsOff';
+function twinsOff() { try { const l = JSON.parse(localStorage.getItem(TWINS_OFF_KEY) || '[]'); return Array.isArray(l) ? l.filter(x => typeof x === 'string') : []; } catch { return []; } }
+function twinBlock(it) {
+  const list = twinsOf(it, allItems(), tk(), lineageAll(data), twinsOff(), (hostOf(it, data).handoffs || {}).jobs); if (!list.length) return null;
+  const box = el('div', 'handoff');
+  for (const { it: x, same } of list.slice(0, 3)) {
+    const l = el('div', 'hl twin'), a = el('a', null, '« ' + label(x) + ' »'), far = (x.machine || '') !== (it.machine || '');
+    a.href = '#'; a.dataset.opens = x.key; a.onclick = e => { e.preventDefault(); select(x.key, true); };
+    l.append(same.maybe ? T('⇉ Peut-être le même sujet que ', '⇉ Maybe the same subject as ') : T('⇉ Même sujet que ', '⇉ Same subject as '), a, ' — ' + sameWhy(same) + (far ? T(', sur ', ', on ') + (x.machine || T('ce poste', 'this machine')) : ''));
+    if (canWrite) {
+      if (!far) { const b = el('button', null, T('Fusionner…', 'Merge…')); b.type = 'button'; b.title = T('Choisir la session à garder ; l’autre lui laisse ce qu’elle porte, puis se ferme', 'Choose the session to keep; the other leaves it what it carries, then closes'); b.onclick = () => merge(byKey(it.key) || it, x.sessionId); l.append(' ', b); }
+      const n = el('button', null, T('Pas le même sujet', 'Not the same subject')); n.type = 'button'; n.title = T('Ne plus signaler ces deux sessions ensemble (dans ce navigateur)', 'Stop pointing out these two sessions together (in this browser)');
+      n.onclick = () => { try { localStorage.setItem(TWINS_OFF_KEY, JSON.stringify([...twinsOff(), twinKey(it.sessionId, x.sessionId)].slice(-300))); } catch { /* le bandeau reviendra */ } renderDetail(true); };
+      l.append(' ', n);
+    }
+    box.append(l);
+  }
+  if (list.length > 3) box.append(el('div', 'hl twin', T('et ' + (list.length - 3) + ' autre(s) session(s) ouverte(s) du même sujet', 'and ' + (list.length - 3) + ' more open session(s) on the same subject')));
+  return box;
+}
+const sameWhy = s => !s ? '' : s.by === 'ticket' ? (s.maybe ? T('cité : ', 'mentioned: ') : T('même ticket ', 'same ticket ')) + s.ref : s.by === 'pr' ? T('même pull request ', 'same pull request ') + s.ref : T('titre proche', 'similar title');
 async function merge(it, withId) {
   if (!isLive(it)) return;
   if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
@@ -12638,6 +12690,21 @@ function renderNew() {
   { const c = el('input'); c.type = 'checkbox'; c.id = 'nf-mandate-on'; mdt.append(c, el('span'));
     mdt.title = T('Sur ce ticket, une validation métier vaudra ton go : la session code ce que la réponse demande, répond dans le fil et livre par la chaîne du dépôt. Elle te rend la main dès que la suite sort du cadre. Se retire à tout moment dans le détail de la session.', 'On this ticket, a business validation will count as your go: the session codes what the reply asks for, answers in the thread and ships through the repository’s chain. It hands back as soon as what follows leaves that frame. Can be withdrawn at any time in the session’s detail.'); }
   pr.addEventListener('input', () => newMandateHint());
+  // Le ticket cité est déjà traité par une session ouverte : le dire avant d'en ouvrir une seconde.
+  const hold = el('div', 'hint nf-hold'); hold.id = 'nf-hold'; hold.hidden = true;
+  const drawHold = () => {
+    const l = ticketHolders(pr.value, allItems(), tk()).filter(x => !(fork && x.it.sessionId === fork.sessionId));
+    hold.replaceChildren(); hold.hidden = !l.length; if (!l.length) return;
+    hold.append(T('⇉ ' + l[0].ref + ' est déjà traité par ', '⇉ ' + l[0].ref + ' is already handled by '));
+    l.slice(0, 3).forEach((x, i) => {
+      const a = el('a', null, '« ' + label(x.it) + ' »' + (x.it.machine ? ' @' + x.it.machine : '')); a.href = '#';
+      a.title = T('Ouvrir cette session ; ton message l’attend dans sa zone de réponse, si elle est vide', 'Open this session; your message waits in its reply box, if that is empty');
+      a.onclick = e => { e.preventDefault(); if (pr.value.trim() && !draftLoad(sessionStorage, x.it.key)) { draftSave(sessionStorage, x.it.key, pr.value); draftTell(x.it.key, pr.value); } select(x.it.key, true); };
+      hold.append(i ? ', ' : '', a);
+    });
+    hold.append(l.length > 3 ? T(' et ' + (l.length - 3) + ' autre(s)', ' and ' + (l.length - 3) + ' more') : '', l.length > 1 ? T(' : reprends l’une d’elles plutôt que d’en ouvrir une de plus.', ': pick one of them up rather than opening one more.') : T(' : reprends-la plutôt que d’en ouvrir une seconde.', ': pick it up rather than opening a second one.'));
+  };
+  pr.addEventListener('input', drawHold); drawHold();
   // Démarrer en mode plan : au lancement, le premier message part derrière « /plan » (planLine). Gardé dans le brouillon.
   const pln = el('label', 'hint nf-plan');
   { const c = el('input'); c.type = 'checkbox'; c.id = 'nf-plan-on'; c.checked = !!(draft && draft.plan);
@@ -12650,7 +12717,7 @@ function renderNew() {
   const fhint = el('div', 'hint', T('Dossiers où une session a tourné récemment, plus ceux déclarés (★) dans newSession.folders de ~/.claude/sessions-desk/config.json. ', 'Folders where a session ran recently, plus those declared (★) in newSession.folders of ~/.claude/sessions-desk/config.json. '));
   if (canWrite) { const fl = el('button', 'linkbtn', T('Modifier les dossiers déclarés de ce poste…', 'Edit the declared folders of this machine…')); fl.type = 'button'; fl.title = T('Dans un nouvel onglet du navigateur : ce formulaire reste tel quel', 'In a new browser tab: this form stays as it is'); fl.onclick = () => { window.open(location.pathname + routeUrl({ view: 'config', tab: 'folders' }), '_blank'); }; fhint.append(fl); }
   f.append(el('label', null, T('Dossier', 'Folder')), cwd, trust, acctWarn, fhint,
-           el('label', null, T('Premier message', 'First message')), pr, startBox, optBox, pln, mdt,
+           el('label', null, T('Premier message', 'First message')), pr, startBox, optBox, hold, pln, mdt,
            el('div', 'hint', T('Envoyé tel quel à la session dès son démarrage. Vide : la session attend ta première demande.', 'Sent as is to the session as soon as it starts. Empty: the session waits for your first request.')),
            el('label', null, T('Pièces jointes', 'Attachments')), attachBar('new'),
            el('label', null, 'Tags'), tbox, tdl,
@@ -13150,6 +13217,7 @@ function renderDetail(force) {
   { const pb = pointsBlock(it); if (pb) { wait.append(pb); if (wait === head) headScroll(pb, 'p|' + it.key); } }
   { const n = $('ctxwn'), k = side ? waitCount({ queued: dq, sched: dsch, inbound: dinb, waits: dtws, vals: dvals, pts: pointsOf(it), att: attentionOf(it) }) : 0; ctxTab.todo = k; if (n) n.textContent = k ? ' · ' + k : ''; }
   { const hb = it.headless ? null : handoffBlock(it); if (hb) head.append(hb); }
+  { const tb = it.headless ? null : twinBlock(it); if (tb) head.append(tb); }
   { const tb = it.headless || !data.team ? null : teamBlock(it); if (tb) head.append(tb); }
   // Fiche de la session (fil Teams, temps de travail, sous-agents, git) : même règle que les attentes, plus haut.
   { const rb = roomsBlock(it); if (rb) fiche.append(rb); }

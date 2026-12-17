@@ -1,7 +1,7 @@
 // Connecteur « tickets » (tickets.ts) : forme d'une référence, adresse, commande de lecture — tout vient du fichier du
 // poste ; les anciennes clés (ui.ticketUrl, ui.ticketLabel, launcher.ticketApi) ne sont plus lues.
 import { describe, expect, test } from 'vitest';
-import { lookupArgs, parseTickets, refPrefixOf, ticketIdOf, ticketIdOfRef, ticketIdsIn, ticketRef, ticketUrlOf, ticketsView, topicTicket } from '../src/tickets.ts';
+import { lookupArgs, parseTickets, refPrefixOf, ticketIdOf, ticketIdOfRef, ticketIdsIn, ticketRef, ticketUrlOf, ticketsView, openingTicket, topicTicket } from '../src/tickets.ts';
 import { BROADCAST_WINDOW_MS, broadcastRows, isHistoryFromSession } from '../src/quiet.ts';
 import { moduleWarnings, parseModules } from '../src/modules.ts';
 
@@ -75,6 +75,10 @@ describe('tickets : sujet actuel d’une session', () => {
     expect(topicTicket([{ text: 'ABC-111111 : export' }, { text: 'relance ABC-111111' }], P)).toBeNull();
     expect(topicTicket([{ text: 'go' }], P)).toBeNull();
     expect(topicTicket([], P)).toBeNull();
+    // Ticket de départ : le seul que cite le premier message, tapé par la personne.
+    expect(openingTicket([{ text: '/cadrage abc-111111' }, { text: 'voir ABC-222222' }], P)).toBe('ABC-111111');
+    expect(openingTicket([{ text: 'compare ABC-111111 et ABC-222222' }], P)).toBeNull();
+    expect(openingTicket([{ text: 'ABC-111111', foreign: true }], P)).toBeNull(); expect(openingTicket([], P)).toBeNull();
   });
   test('un message tapé par une autre session ne dit pas le sujet', () => {
     const consigne = { text: '📨 Session « Autre » (aaaa1111) : titre du fil, par exemple « ABC-111111 — Export »', foreign: true };

@@ -3,7 +3,7 @@
 // Get-RebootInfo, Write-StatusChanges, Get-State, Get-Closed, Get-NewFolders, favoris, masquées, « vu »).
 // Chaque fonction garde le nom de son original en commentaire ; les règles invisibles (ordre, troncatures,
 // caches) sont couvertes par les tests de parité (test/parity/).
-import { ticketIdOfRef, ticketPeople, ticketsView, topicTicket, type TicketPerson } from './tickets.ts';
+import { ticketIdOfRef, ticketPeople, ticketsView, openingTicket, topicTicket, type TicketPerson } from './tickets.ts';
 import { currentTopic, PR_SHARED, recapOfLine, type Topic } from './topic.ts';
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { uptime } from 'node:os';
@@ -759,6 +759,12 @@ export class Dashboard {
     return topicTicket(l.map((p) => ({ text: psString(p.text), foreign: this.foreignPrompts.has(p) })), pat);
   }
 
+  /** Ticket cité par le premier message de la session (openingTicket) : avec son titre, ce qui dit son sujet. */
+  openHd(id: string): string | null {
+    const pat = this.cfg.modules.tickets?.pattern, l = pat ? this.prompts.get(id) : null;
+    return pat && l ? openingTicket(l.slice(0, 1).map((p) => ({ text: psString(p.text), foreign: this.foreignPrompts.has(p) })), pat) : null;
+  }
+
   /** Titre d'un ticket : celui que l'étiqueteur a lu (son cache, state/session-tags, relu quand le fichier change),
    *  sinon celui que le serveur a lu lui-même par le connecteur du poste (point-tickets.ts). `want` : s'il manque, le
    *  ticket est noté à lire (topicWanted, repris par la boucle d'état). */
@@ -1144,7 +1150,7 @@ export class Dashboard {
         ...(m.permMode ? { permMode: m.permMode } : {}), ...(m.effort ? { effort: m.effort } : {}),
         // Dernier tour arrêté par une erreur de l'API (limite atteinte, connexion à refaire… : blocked.ts) ; absent sinon.
         ...(m.apiError ? { apiError: m.apiError } : {}),
-        lastPrompt: pr.length ? pr[pr.length - 1]!.text : '', prompts: pr, suggestion: sug, topicHd: this.topicHd(sid), ...(() => { const tp = headless ? null : this.topicOf(sid, m, m.title ?? null, true); return tp ? { topic: tp } : {}; })(),
+        lastPrompt: pr.length ? pr[pr.length - 1]!.text : '', prompts: pr, suggestion: sug, topicHd: this.topicHd(sid), ...((o) => (o ? { openHd: o } : {}))(this.openHd(sid)), ...(() => { const tp = headless ? null : this.topicOf(sid, m, m.title ?? null, true); return tp ? { topic: tp } : {}; })(),
         // En file : seulement tant qu'elle travaille (au repos, Claude Code a déjà pris la file).
         queued: ieq(status, 'busy') ? m.queued : [],
         // Tâches qu'elle s'est programmées (CronCreate, ScheduleWakeup) et qui attendent encore : la fermer les annule.
