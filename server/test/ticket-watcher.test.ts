@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from 'vitest';
 import {
   GROUP_MS, HOOK_MATCHER, defaultConfig, hookMatcher, installHook, judgeTicket, loadEvidence, loadWaits, nextStep, normTicketWatch, openTicketWait, parisAt, parseSeenBy, parseTicketNotes,
   appendValEvent, loadSeen, saveSeen, seenCase, seenOf, seenPhrase, ticketSeenText, validationSummaries, record, runPass, runTickets, saveWait, setOwner, summarize, ticketChat, ticketInjectionText, ticketReminderText, ticketTarget, ticketWait, ticketWaitFromHook,
-  validationCommand, validationsDir, type ExportExec, type TicketNote, type TicketWatchConfig, type Wait,
+  awaitedQuestions, validationCommand, validationsDir, type ExportExec, type TicketNote, type TicketWatchConfig, type Wait,
 } from '../src/teams-watcher.ts';
 
 setOwner('Alex');
@@ -400,6 +400,30 @@ describe('question posée dans un fil qui nomme son ticket (--hd) : le ticket es
     await pass(T0 + 10 * MIN, []);
     expect(calls).toHaveLength(0);
     expect(loadWaits(dir).find((w) => w.channel === 'ticket')).toMatchObject({ status: 'dismissed' });
+  });
+  test('fin de relances sans réponse dans le fil : le ticket reste lu, et une note tardive arrive avec la question', async () => {
+    fresh(); sent.length = 0; calls.length = 0;
+    saveWait(dir, teamsWait(T0 - MIN));
+    expectHd(T0);
+    // le fil arrive en fin de course : la question passe « sans réponse »
+    const tw0 = loadWaits(dir).find((w) => w.chatId === CHAT)!;
+    saveWait(dir, { ...tw0, alertedAt: P(26, 10), stalledAt: P(27, 18) });
+    const late = P(30, 11);
+    validationCommand(dir, ['expect', '--q', 'Q9', '--question', 'autre', '--to', 'X', '--hd', 'aucun'], env, late - MIN, 'e9', TW);   // réécrit le résumé
+    expect(items().find((i: { q: string }) => i.q === 'Q1')).toMatchObject({ state: 'sans-reponse', chatId: CHAT });
+    const R1 = note('r1', late - 20 * MIN, 'Camille Martin', 'Désolée du retard : non, pas le standard.');
+    await pass(late, [R1]);
+    expect(calls).toHaveLength(1);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain('Désolée du retard');
+    expect(sent[0]).toContain('Q1');
+    expect(sent[0]).toContain('validation record');
+    expect(live().filter((w) => w.channel === 'ticket')).toMatchObject([{ status: 'open', ticket: { alongside: true } }]);
+  });
+  test('la question posée dans le fil, restée sans réponse, est rappelée avec une réponse tardive de ce fil', () => {
+    const it = (state: string, extra: object = {}) => ({ key: 'Q', q: 'Q', question: 'q', chatId: CHAT, state, withdrawn: false, ...extra }) as never;
+    const sum = { items: [it('sans-reponse'), it('attendue', { q: 'Q2' }), it('tranchee', { q: 'Q3' }), it('sans-reponse', { q: 'Q4', withdrawn: true }), it('attendue', { q: 'Q5', chatId: 'autre' })] } as never;
+    expect(awaitedQuestions(sum, { chatId: CHAT }).map((i) => i.q)).toEqual(['Q', 'Q2']);
   });
   test('une question retirée ferme aussi l\'attente du ticket', async () => {
     fresh(); calls.length = 0;
