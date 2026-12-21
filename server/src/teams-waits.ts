@@ -67,6 +67,8 @@ export function teamsAlertsDue(summary: unknown, alerted: Set<string>, st: Alert
       const label = s ? psString(s.title ?? s.name) : sid.slice(0, 8);
       // Ce qu'on savait de la lecture de la question à l'échéance : « pas vue » (prévenir autrement) ou « vue » (relancer).
       const seen = typeof w.seenNote === 'string' && w.seenNote ? psString(w.seenNote) : '';
+      // Alerte qui n'est pas « sans réponse » (ticket illisible, session qui ne se rouvre pas) : elle dit ce qu'elle est.
+      if (typeof w.alertNote === 'string' && w.alertNote) { out.push({ session: { sessionId: sid, pid: s ? Number(s.pid) : 0 }, title: `🔔 ${who} : ${psString(w.alertNote)}`, text: `${label} — « ${psString(w.excerpt)} »`, who }); continue; }
       out.push({ session: { sessionId: sid, pid: s ? Number(s.pid) : 0 }, title: w.pendingSend ? `✉️ ${who} : brouillon jamais envoyé` : seen ? `🔔 ${who} : sans réponse, ${seen}` : `🔔 ${who} n'a pas répondu (${w.unsent ? 'la relance demandée n\'est pas partie' : `${psString(w.reminders)} relances`})`, text: `${label} — « ${psString(w.excerpt)} »`, who });
     }
   }

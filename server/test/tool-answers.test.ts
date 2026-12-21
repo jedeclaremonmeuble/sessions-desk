@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
-  answersPerson, defaultCalendar, foldValidations, holdToolQuestion, loadValEvents, loadWaits, normAnswers, parseOptions, parseToolAnswers, runStateExports, runToolAnswers,
+  answersPerson, defaultCalendar, foldValidations, holdToolQuestion, saveWait, loadValEvents, loadWaits, normAnswers, parseOptions, parseToolAnswers, runStateExports, runToolAnswers,
   setOwner, toolAnswerText, validationCommand, validationsDir, type DeskSetup, type ExportExec, type Wait,
 } from '../src/teams-watcher.ts';
 
@@ -174,6 +174,14 @@ describe('poser une question dans l’outil', () => {
 });
 
 describe('retenir depuis la page', () => {
+  test('retenir la question de l’outil laisse le ticket lu pour une question d’un fil qui le nomme', () => {
+    expectDesk(NOW, 'x1', [], desk(), TW);
+    // Q2 part dans un fil Teams, juste avant d'être déclarée
+    saveWait(dir, { v: 1, sessionId: SID, chatId: '19:fil@thread.v2', messageId: 'm2', sentAt: NOW + MIN, excerpt: 'Et les anciens clients ?', cwd: null, status: 'open' });
+    validationCommand(dir, ['expect', '--q', 'Q2', '--question', 'Et les anciens clients ?', '--to', 'Camille Martin', '--hd', 'TCK-111111'], env, NOW + MIN, 'x2', TW, PAT, 'node tw.ts', desk());
+    expect(holdToolQuestion(dir, SID, 'Q1', NOW + 5 * MIN, 'h1')).toBeNull();
+    expect(loadWaits(dir).filter((w) => w.channel === 'ticket' && w.status === 'open')).toHaveLength(1);
+  });
   test('avant l’heure : la question est retirée et ne sera jamais posée', () => {
     expectDesk(NOW, 'x1', [], desk(), TW);
     expect(holdToolQuestion(dir, SID, 'Q1', NOW + 5 * MIN, 'h1')).toBeNull();

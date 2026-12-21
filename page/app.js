@@ -4056,11 +4056,13 @@ function teamsWaitLine(w, now, remindersOn) {
   if (w.status === 'replied') return T('💬 ' + (w.replyFrom || who) + ' a répondu il y a ' + d(now - (w.repliedAt ?? now)), '💬 ' + (w.replyFrom || who) + ' replied ' + d(now - (w.repliedAt ?? now)) + ' ago') + (w.lastError ? T(' · pas encore transmise (' + w.lastError + ')', ' · not passed on yet (' + w.lastError + ')') : T(' · transmission en cours', ' · passing it on'));
   let s = T('⏳ attend ' + who + ' depuis ' + d(now - (w.firstSentAt ?? w.sentAt)), '⏳ waiting for ' + who + ' for ' + d(now - (w.firstSentAt ?? w.sentAt)));
   if (w.reminders) s += ' · ' + w.reminders + (w.reminders > 1 ? T(' relances faites', ' reminders sent') : T(' relance faite', ' reminder sent'));
+  // Alerte qui n'est pas « sans réponse » (ticket illisible, session qui ne se rouvre pas) : elle dit ce qu'elle est.
+  if (w.alertedAt && w.alertNote) return '🔔 ' + who + ' : ' + w.alertNote;
   if (w.alertedAt) return T('🔔 ' + who + ' n’a pas répondu depuis ' + d(now - (w.firstSentAt ?? w.sentAt)) + (w.reminders ? ' malgré ' + w.reminders + (w.reminders > 1 ? ' relances' : ' relance') : ''), '🔔 ' + who + ' has not replied for ' + d(now - (w.firstSentAt ?? w.sentAt)) + (w.reminders ? ' despite ' + w.reminders + (w.reminders > 1 ? ' reminders' : ' reminder') : '')) + (w.unsent ? T(' · la relance demandée n’est pas partie', ' · the requested reminder did not leave') : '');
   if (w.digest === 'proposed') s += T(' · dans un récap à envoyer (💬)', ' · in a digest to send (💬)');
   else if (w.next && w.next.kind === 'remind' && remindersOn) s += T(' · relance à ', ' · reminder at ') + at(w.next.at);
   else if (w.next && w.next.kind === 'alert') s += T(' · alerte à ', ' · alert at ') + at(w.next.at);
-  if (w.alongside) s += T(' · lu aussi, la question est posée dans un fil', ' · also read, the question is asked in a chat');
+  if (w.alongside) s += T(' · ticket relu jusqu’à la décision', ' · ticket read until the decision');
   if (w.lastError) s += ' (' + w.lastError + ')';
   return s;
 }

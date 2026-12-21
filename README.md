@@ -1510,6 +1510,18 @@ sign-in. Off by default.
 - **A late answer comes with its question.** An answer read after the end of the reminders (chat, email or ticket) is
   handed over with the questions it may settle and the `validation record` command, like an answer in time. A question later asked on the ticket
   itself turns it into an ordinary ticket wait.
+- **No note is lost.** A note handed over does not end the reading while a question of the session still awaits it
+  ("I'll look into it", then the real answer later): the ticket keeps being read from the same start, and a note is
+  never handed over twice. A question asked to several people (`--to "Camille Martin, Paul Durand"`) stays awaited
+  until each of them has answered. A note "sans réponse attendue" never removes the wait of earlier questions. A new
+  question on the ticket re-arms its reminders and alert. A ticket written `HD-111111` or `111111` is the same ticket.
+- **Where the reading starts.** Alongside a chat, from the chat message (a note written before the question was
+  declared counts); with a two-minute margin for the ticket tool's clock. A note seen leaving by the hook marks the
+  session's own question: when two sessions wait on the same ticket, each only counts what follows its own note, and
+  the hand-over says another session waits there too.
+- **End and failures.** A ticket wait closes 30 days after its first question. Three failed reads in a row raise an
+  alert (cleared by the next good read); so does an answer that cannot be handed over because the session no longer
+  reopens — that ticket is then read at the usual interval, not on every pass.
 - **`command`** receives the ticket id (group 1 of `ticketPattern`) as its last argument and prints
   `{ "title": "…", "notes": [{ "id": "…", "at": "2026-01-15T10:30:00+01:00", "from": "Camille Martin", "text": "…",
   "own": false, "auto": false }] }` — `at` in milliseconds or as an ISO date, `html` instead of `text` if you prefer,

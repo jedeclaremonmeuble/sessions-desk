@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from 'vitest';
 import {
   GROUP_MS, HOOK_MATCHER, defaultConfig, hookMatcher, installHook, judgeTicket, loadEvidence, loadWaits, nextStep, normTicketWatch, openTicketWait, parisAt, parseSeenBy, parseTicketNotes,
   appendValEvent, loadSeen, saveSeen, seenCase, seenOf, seenPhrase, ticketSeenText, validationSummaries, record, runPass, runTickets, saveWait, setOwner, summarize, ticketChat, ticketInjectionText, ticketReminderText, ticketTarget, ticketWait, ticketWaitFromHook,
-  awaitedQuestions, validationCommand, validationsDir, type ExportExec, type TicketNote, type TicketWatchConfig, type Wait,
+  awaitedQuestions, openOnTicket, waitingFrom, TICKET_MAX_MS, validationCommand, validationsDir, type ExportExec, type TicketNote, type TicketWatchConfig, type Wait,
 } from '../src/teams-watcher.ts';
 
 setOwner('Alex');
@@ -457,5 +457,165 @@ describe('question posée dans un fil qui nomme son ticket (--hd) : le ticket es
     validationCommand(dir, ['expect', '--q', 'Q4', '--question', 'q', '--to', 'Camille Martin', '--hd', 'HD-111111'], env, T0 + 2 * MIN, 'e4', TW);
     expect(loadWaits(dir).filter((w) => w.channel === 'ticket')).toMatchObject([{ status: 'open', ticket: { id: '111111' } }]);
     expect(loadWaits(dir).find((w) => w.channel === 'ticket')!.ticket!.alongside).toBeUndefined();
+  });
+});
+
+describe('revue du 21/12 : aucune note de ticket perdue', () => {
+  const env = { CLAUDE_CODE_SESSION_ID: 'sess-1' };
+  const CHAT = '19:fil@thread.v2';
+  const teamsWait = (sentAt: number): Wait => ({ v: 1, sessionId: 'sess-1', chatId: CHAT, messageId: 'm1', sentAt, excerpt: 'Faut-il inclure le standard ?', cwd: null, status: 'open', chatLabel: 'Camille Martin' });
+  const items = () => JSON.parse(readFileSync(join(dir, '_summary.json'), 'utf8')).validations['sess-1'].items as { q: string; state: string; chatId: string }[];
+  const sent: string[] = [], to: string[] = [], calls: string[][] = [];
+  const reader = (notes: TicketNote[], code = 0): ExportExec => (argv) => { calls.push(argv); return { code, out: code ? 'Error: 404 ticket introuvable' : out(notes) }; };
+  const deliver = async (w: Wait, text: string) => { sent.push(text); to.push(w.sessionId); return { w: { ...w, lastError: null }, ok: true }; };
+  const live = () => loadWaits(dir).filter((w) => w.status === 'open' || w.status === 'replied');
+  const res = () => ({ checked: 0, replied: 0, injected: 0, reminded: 0, alerted: 0, errors: [] as string[] });
+  const pass = (now: number, notes: TicketNote[], code = 0, d: (w: Wait, text: string) => Promise<{ w: Wait; ok: boolean }> = deliver) => runTickets(dir, TW, live(), loadWaits(dir), d, res(), { dryRun: false, now, cal: defaultConfig.calendar, selfCmd: 'node tw.ts', exec: reader(notes, code) });
+  const reset = () => { fresh(); sent.length = 0; to.length = 0; calls.length = 0; };
+  const QN = note('q', T0 - MIN, 'Alex', 'question', { own: true });
+  const expectArgs = (q: string, extra: string[]) => ['expect', '--q', q, '--question', `question ${q}`, '--to', 'Camille Martin', ...extra];
+
+  test('question posée sur le ticket : « je regarde » est remis, puis la vraie réponse aussi', async () => {
+    reset();
+    validationCommand(dir, expectArgs('Q1', ['--ticket', 'HD-111111']), env, T0, 'e1', TW);
+    const R1 = note('r1', T0 + 4 * MIN, 'Camille Martin', 'Je regarde et je reviens vers toi.');
+    await pass(T0 + 10 * MIN, [QN, R1]);
+    const R2 = note('r2', T0 + 180 * MIN, 'Camille Martin', 'Non, pas le standard.');
+    await pass(T0 + 190 * MIN, [QN, R1, R2]);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toContain('Non, pas le standard.');
+    expect(sent[1]).not.toContain('Je regarde');
+    expect(sent[1]).toContain('Q1');
+    // la question reste « réponse reçue », pas de nouveau « attendue »
+    expect(items().find((i) => i.q === 'Q1')).toMatchObject({ chatId: ticketChat('111111') });
+  });
+  test('une question posée ensuite sur le ticket ne fait pas perdre celle du fil, qui reste rattachée au fil', async () => {
+    reset();
+    saveWait(dir, teamsWait(T0 - 2 * MIN));
+    validationCommand(dir, expectArgs('Q1', ['--hd', 'HD-111111']), env, T0, 'e1', TW);
+    validationCommand(dir, expectArgs('Q2', ['--ticket', 'HD-111111']), env, T0 + 5 * MIN, 'e2', TW);
+    expect(items().find((i) => i.q === 'Q1')).toMatchObject({ chatId: CHAT });
+    const R1 = note('r1', T0 + 8 * MIN, 'Camille Martin', 'Pour Q2 : oui.');
+    await pass(T0 + 20 * MIN, [R1]);
+    const R2 = note('r2', T0 + 60 * MIN, 'Camille Martin', 'Pour Q1 : non.');
+    await pass(T0 + 70 * MIN, [R1, R2]);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toContain('Pour Q1 : non.');
+    expect(sent[1]).toContain('Q1');
+  });
+  test('une note « sans réponse attendue » ne retire pas l\'attente du ticket', () => {
+    reset();
+    saveWait(dir, wait());
+    record(dir, hook({ ticket: 'HD-111111', html: '<p><span data-mention="cm">@Camille Martin</span> pour info, sans réponse attendue.</p>', dryRun: false }), T0 + 5 * MIN, { ticketWatch: TW });
+    expect(live()).toMatchObject([{ messageId: wait().messageId, status: 'open' }]);
+  });
+  test('une note écrite entre le message du fil et la déclaration est remise', async () => {
+    reset();
+    saveWait(dir, teamsWait(T0 - 20 * MIN));
+    validationCommand(dir, expectArgs('Q1', ['--hd', 'HD-111111']), env, T0, 'e1', TW);
+    await pass(T0 + 10 * MIN, [note('r1', T0 - 5 * MIN, 'Camille Martin', 'Non, pas le standard.')]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain('Non, pas le standard.');
+  });
+  test('ni le compte rendu de la session ni un « merci » d\'avant la question ne comptent', async () => {
+    reset();
+    saveWait(dir, teamsWait(T0 - 2 * MIN));
+    validationCommand(dir, expectArgs('Q1', ['--hd', 'HD-111111']), env, T0, 'e1', TW);
+    await pass(T0 + 10 * MIN, [note('cr', T0 - 10 * MIN, 'Alex', 'Compte rendu', { own: true }), note('m', T0 - 8 * MIN, 'Paul Durand', 'Merci !')]);
+    expect(sent).toHaveLength(0);
+  });
+  test('horloge de l\'outil en retard : une note écrite juste après la question est remise', async () => {
+    reset();
+    openTicketWait(dir, 'sess-1', T, 'question', null, T0);
+    await pass(T0 + 10 * MIN, [note('r1', T0 - 30_000, 'Camille Martin', 'Oui.')]);
+    expect(sent).toHaveLength(1);
+  });
+  test('question à deux personnes : la première décision ne coupe pas la lecture du ticket', async () => {
+    reset();
+    saveWait(dir, teamsWait(T0 - MIN));
+    validationCommand(dir, ['expect', '--q', 'Q1', '--question', 'Faut-il inclure le standard ?', '--to', 'Camille Martin, Paul Durand', '--hd', 'HD-111111'], env, T0, 'e1', TW);
+    validationCommand(dir, ['record', '--q', 'Q1', '--question', 'Faut-il inclure le standard ?', '--decision', 'valide', '--channel', 'relayed', '--validator', 'Camille Martin', '--quote', 'oui', '--hd', 'HD-111111'], env, T0 + 5 * MIN, 'e2', TW);
+    await pass(T0 + 10 * MIN, []);
+    expect(live().filter((w) => w.channel === 'ticket')).toHaveLength(1);
+    await pass(T0 + 30 * MIN, [note('p1', T0 + 20 * MIN, 'Paul Durand', 'Pas d\'accord.')]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain('Q1');
+    // Paul répond aussi : plus rien n'est attendu, l'attente se ferme
+    validationCommand(dir, ['record', '--q', 'Q1', '--question', 'Faut-il inclure le standard ?', '--decision', 'refuse', '--channel', 'relayed', '--validator', 'Paul Durand', '--quote', 'non', '--hd', 'HD-111111'], env, T0 + 40 * MIN, 'e3', TW);
+    await pass(T0 + 50 * MIN, []);
+    expect(live().filter((w) => w.channel === 'ticket')).toHaveLength(0);
+  });
+  test('destinataires qui n\'ont pas encore répondu', () => {
+    const it = (to: string, validator: string, state = 'tranchee', answers?: { validator: string }[]) => ({ withdrawn: false, state, to, validator, ...(answers ? { answers } : {}) }) as never;
+    expect(waitingFrom(it('Camille Martin, Paul Durand', 'Camille Martin'))).toEqual(['Paul Durand']);
+    expect(waitingFrom(it('Camille Martin et Paul Durand', 'Paul'))).toEqual(['Camille Martin']);
+    expect(waitingFrom(it('Camille Martin, Paul Durand', 'Paul', 'divergente', [{ validator: 'Camille Martin' }, { validator: 'Paul Durand' }]))).toEqual([]);
+    expect(waitingFrom(it('L\'équipe support', 'Camille Martin'))).toEqual([]);
+    expect(waitingFrom(it('Camille Martin, Paul Durand', 'Camille Martin', 'attendue'))).toEqual([]);
+  });
+  test('deux sessions sur le même ticket : chacune ne reçoit que ce qui suit SA question, et le sait', async () => {
+    reset();
+    saveWait(dir, { ...wait(), ticket: { ...T, askedAt: T0 } });                                   // A : note vue partir par le hook
+    validationCommand(dir, expectArgs('Q1', ['--ticket', 'HD-111111']), env, T0 + MIN, 'a1', TW);
+    const QA = note('qa', T0, 'Alex', 'Question de A', { own: true });
+    const R1 = note('r1', T0 + 5 * MIN, 'Camille Martin', 'Réponse à A.');
+    validationCommand(dir, expectArgs('Q1', ['--ticket', 'HD-111111']), { CLAUDE_CODE_SESSION_ID: 'sess-2' }, T0 + 20 * MIN, 'b1', TW);
+    await pass(T0 + 25 * MIN, [QA, R1]);
+    expect(to).toEqual(['sess-1']);
+    expect(sent[0]).toContain('Une autre session attend aussi');
+    const R2 = note('r2', T0 + 30 * MIN, 'Camille Martin', 'Une note pour tout le monde.');
+    await pass(T0 + 40 * MIN, [QA, R1, R2]);
+    expect(to.slice(1).sort()).toEqual(['sess-1', 'sess-2']);
+    expect(sent.slice(1).every((t) => t.includes('Une autre session attend aussi'))).toBe(true);
+  });
+  test('la même référence écrite de deux façons désigne le même ticket', () => {
+    const sum = { items: [{ q: 'Q1', chatId: CHAT, state: 'attendue', withdrawn: false, hd: 'HD-111111' }] } as never;
+    expect(openOnTicket(sum, { chatId: ticketChat('111111'), ticket: { id: '111111', ref: '111111' } })).toHaveLength(1);
+    expect(openOnTicket(sum, { chatId: ticketChat('222222'), ticket: { id: '222222', ref: '222222' } })).toHaveLength(0);
+  });
+  test('une nouvelle question sur un ticket en fin de course réarme son échéance', () => {
+    reset();
+    saveWait(dir, wait({ alertedAt: P(20, 10), stalledAt: P(27, 18) }));
+    const [, text] = validationCommand(dir, expectArgs('Q2', ['--ticket', 'HD-111111']), env, P(30, 11), 'e2', TW);
+    expect(text).toContain('rattachée au fil ticket HD-111111');
+    const w = live()[0]!;
+    expect(w.stalledAt).toBeUndefined();
+    expect(nextStep(w)).toMatchObject({ kind: 'alert' });
+  });
+  test('une passe en cours n\'écrase pas une question posée sur le ticket pendant qu\'elle tournait', async () => {
+    reset();
+    saveWait(dir, teamsWait(T0 - MIN));
+    validationCommand(dir, expectArgs('Q1', ['--hd', 'HD-111111']), env, T0, 'e1', TW);
+    const stale = live().filter((w) => w.channel === 'ticket');
+    validationCommand(dir, expectArgs('Q2', ['--ticket', 'HD-111111']), env, T0 + 2 * MIN, 'e2', TW);
+    await runTickets(dir, TW, stale, loadWaits(dir), deliver, res(), { dryRun: false, now: T0 + 3 * MIN, cal: defaultConfig.calendar, selfCmd: 'node tw.ts', exec: reader([]) });
+    expect(live().find((w) => w.channel === 'ticket')!.ticket!.alongside).toBeUndefined();
+  });
+  test('session qui ne se rouvre plus : une alerte le dit, et le ticket n\'est plus relu à chaque passe', async () => {
+    reset();
+    saveWait(dir, wait());
+    const stuck = async (w: Wait) => ({ w: { ...w, reopens: 2, lastError: 'session fermée (rouverte deux fois sans démarrer)' } as Wait, ok: false });
+    const R1 = note('r1', T0 + 4 * MIN, 'Camille Martin', 'Non.');
+    await pass(T0 + 10 * MIN, [QN, R1], 0, stuck);
+    expect(live()[0]).toMatchObject({ status: 'replied', alertNote: expect.stringContaining('ne se rouvre pas') });
+    expect(summarize(loadWaits(dir), true, T0 + 10 * MIN).sessions['sess-1']![0]).toMatchObject({ alertNote: expect.stringContaining('ne se rouvre pas') });
+    await pass(T0 + 12 * MIN, [QN, R1], 0, stuck);
+    expect(calls).toHaveLength(1);
+  });
+  test('ticket illisible trois fois de suite : alerte ; lu de nouveau : l\'alerte tombe', async () => {
+    reset();
+    saveWait(dir, wait());
+    for (const m of [10, 20, 30]) await pass(T0 + m * MIN, [], 1);
+    expect(live()[0]).toMatchObject({ alertNote: expect.stringContaining('ticket illisible (3 lectures en échec') });
+    await pass(T0 + 40 * MIN, []);
+    expect(live()[0]!.alertNote).toBeUndefined();
+    expect(live()[0]!.alertedAt).toBeUndefined();
+  });
+  test('trente jours après la première question, l\'attente du ticket se ferme sans le relire', async () => {
+    reset();
+    saveWait(dir, wait());
+    await pass(T0 + TICKET_MAX_MS + MIN, []);
+    expect(calls).toHaveLength(0);
+    expect(loadWaits(dir)[0]).toMatchObject({ status: 'expired' });
   });
 });
