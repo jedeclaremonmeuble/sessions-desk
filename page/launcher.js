@@ -2461,7 +2461,7 @@ function devAbandonedPrompt(hd, runDir, reason, decided) {
     'Lis d’abord la demande' + (runDir ? ' et le dossier « ' + runDir + ' » des runs du lanceur (brief, résultat du dev)' : '') + ' pour savoir où il s’est arrêté et pourquoi.',
     // Carte répondue restée sans suite : la session part de ce qui est DÉJÀ décidé, au lieu de le redemander.
     ...(said ? ['J’ai déjà répondu à la carte du lanceur (' + said.slice(0, 800) + '), et aucun run n’a suivi cette réponse : elle reste à appliquer.'] : []),
-    'Hors de ma consigne, n’ouvre aucune PR, ne merge rien et n’écris à personne sans mon go.', NO_PROD,
+    'Hors de ma consigne, ne merge rien et n’écris à personne sans mon go ; le reste suit les règles d’autonomie du dépôt.', NO_PROD,
     'Ma consigne pour la suite (si rien ne suit, dis-moi où en est la demande et propose la suite) : '].join('\n\n');
 }
 // Premier message de la session à qui l'on CONFIE UN GESTE MANUEL (PURE, testée : server/test/page-pure.test.ts) : le diagnostic

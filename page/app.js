@@ -11554,12 +11554,12 @@ function runTakeover(it) {
     ref + (what ? ' — ' + what : '') + '\n\n'
     + 'Je reprends moi-même cette demande, sur laquelle le lanceur a déjà travaillé (run affiché : ' + phase + ').\n\n'
     + 'Lis d’abord la demande' + (r.dir ? ' et le dossier « ' + r.dir + ' » des runs du lanceur (brief, résultat du run)' : '') + ' : ce que le lanceur conclut est un point de départ à vérifier, pas un acquis.\n\n'
-    + 'N’ouvre aucune PR, ne merge rien et n’écris à personne sans mon go.\n\n'
+    + 'Ne merge rien et n’écris à personne sans mon go ; le reste suit les règles d’autonomie du dépôt.\n\n'
     + 'Ne lance rien en production (migration, script, correction de données) sans mon go : montre-moi d’abord ce que tu comptes exécuter et le résultat d’un essai à blanc.',
     ref + (what ? ' — ' + what : '') + '\n\n'
     + 'I am taking this request over myself; the launcher has already worked on it (run shown: ' + phase + ').\n\n'
     + 'First read the request' + (r.dir ? ' and the folder "' + r.dir + '" of the launcher’s runs (brief, result of the run)' : '') + ': what the launcher concludes is a starting point to check, not a given.\n\n'
-    + 'Open no pull request, merge nothing and write to nobody without my go-ahead.\n\n'
+    + 'Merge nothing and write to nobody without my go-ahead; the rest follows the repository’s autonomy rules.\n\n'
     + 'Run nothing in production (migration, script, data fix) without my go-ahead: first show me what you intend to run and the result of a dry run.');
   // Le tag « reprise-demande » est ce à quoi la page reconnaît ensuite la session (takeoverSession, TAKEN_FN).
   return { title: T('Reprendre ' + ref, 'Take over ' + ref), prompt, tags: [...(it.tags || []).filter(t => t && ['domaine', 'outil', 'fonction'].includes(t.axis) && t.v !== 'reprise-demande').map(t => ({ axis: t.axis, v: t.v })).slice(0, 7), { axis: 'fonction', v: 'reprise-demande' }],
