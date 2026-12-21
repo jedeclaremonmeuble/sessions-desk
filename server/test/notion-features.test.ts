@@ -1,14 +1,17 @@
 // Fiches de fonctionnalité du module « notion » (notion-watcher.ts) : le réglage d'une base de fiches, la lecture d'une
 // fiche, le ticket d'une session, le rapprochement par ticket, les sessions qu'une fiche garde, et une passe complète
 // contre un faux Notion — jamais le vrai.
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, test } from 'vitest';
-import { askResume, featureResumePrompt, readResumes, boardFile, citesTicket, featureFor, featureOf, featureEditPrompt, featurePrompt, featureRemindPrompt, featureRows, featureStep, handoverDue, REMIND_AFTER_MS, tasksChangedAt, holdStep, linkPage, parseNotionConfig, readHolders, runPass, sessionTicketId, tasksView, type Feature, type Holders, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
+import { askResume, featureResumePrompt, readResumes, boardFile, citesTicket, featureFor, featureOf, featureEditPrompt, featurePrompt, featureRemindPrompt, featureRows, featureStep, handoverDue, REMIND_AFTER_MS, tasksChangedAt, holdStep, linkPage, moveLinks, noteNews, takeNews, parseNotionConfig, readHolders, runPass, sessionTicketId, tasksView, type Feature, type Holders, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-notion-feat-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
+const WATCHER = fileURLToPath(new URL('../src/notion-watcher.ts', import.meta.url));
 const tmp = () => mkdtempSync(join(root, 'd-'));
 const NOW = Date.parse('2026-12-09T10:00:00Z'), HOUR = 3_600_000;
 const BASE = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
@@ -240,6 +243,26 @@ describe('suivre la fiche après la remise', () => {
   });
 });
 
+describe('ce qui attend le prochain message d\'une session', () => {
+  test('une ligne par fiche, la plus récente ; un identifiant étranger ne sort pas du dossier', () => {
+    const dir = tmp(); noteNews(dir, S1, F1, 'un'); noteNews(dir, S1, F1, 'un bis'); noteNews(dir, S1, F2, 'deux');
+    for (const v of [S2, '../_tasks', '', null]) expect(takeNews(dir, v)).toBe('');
+    expect(takeNews(dir, S1)).toBe('un bis\ndeux'); expect(takeNews(dir, S1)).toBe('');
+  });
+  test('la session absorbée ou passée n\'en garde rien', () => {
+    const dir = tmp(); noteNews(dir, S1, F1, 'un'); moveLinks(dir, S1, S2, NOW);
+    expect(takeNews(dir, S1)).toBe(''); expect(takeNews(dir, S2)).toBe('');
+  });
+  test('le hook joint la modification au message, une fois ; rien pour un automate', () => {
+    const dir = tmp(), conf = join(dir, 'config.json'); writeFileSync(conf, JSON.stringify({ modules: { notion: { enabled: true, bases: [] } } }));
+    const run = (ep = 'cli') => execFileSync(process.execPath, [WATCHER, 'news'], { input: JSON.stringify({ session_id: S1, prompt: 'suite' }), encoding: 'utf8', env: { ...process.env, SD_NOTION_DIR: dir, SD_CONFIG: conf, CLAUDE_CODE_ENTRYPOINT: ep } });
+    noteNews(dir, S1, F1, 'modifiée');
+    expect(run('sdk-cli')).toBe('');
+    expect(JSON.parse(run())).toEqual({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'modifiée' } });
+    expect(run()).toBe('');
+  });
+});
+
 describe('une passe', () => {
   test('après la remise : la modification d\'une autre session est signalée une fois, puis le rappel une fois par changement', async () => {
     const dir = tmp(), MIN = 60_000, T0 = Date.parse('2026-12-09T09:00:00Z');
@@ -248,8 +271,9 @@ describe('une passe', () => {
     expect(first.sent).toHaveLength(1);                                                             // la remise, rien d'autre à cette passe
     const edited = [fiche(F1, 'Lecteur PDF', 'HD-111111', '2026-12-09T10:20:00Z')];
     const a = fake(edited, s()), ra = await runPass(cfg(), dir, a.deps, NOW + 30 * MIN);
-    expect(ra.told).toBe(1); expect(a.sent[0]).toMatch(/^1 🧵 La fiche de fonctionnalité « Lecteur PDF » de ton ticket a été modifiée/);
-    const b = fake(edited, s()); await runPass(cfg(), dir, b.deps, NOW + 40 * MIN); expect(b.sent).toEqual([]);
+    expect(ra.told).toBe(1); expect(a.sent).toEqual([]);                                             // notée, la session n'est pas réveillée
+    const b = fake(edited, s()); expect((await runPass(cfg(), dir, b.deps, NOW + 40 * MIN)).told).toBe(0); expect(b.sent).toEqual([]);
+    expect(takeNews(dir, S1)).toMatch(/^🧵 La fiche de fonctionnalité « Lecteur PDF » de ton ticket a été modifiée/); expect(takeNews(dir, S1)).toBe('');   // jointe une fois
     const tasks = { items: [{ id: '1', text: 'Lot 1', state: 'done', at: NOW + 45 * MIN, links: { ticket: 'HD-111111' } }] };
     const early = fake(edited, s({ tasks })); await runPass(cfg(), dir, early.deps, NOW + 50 * MIN); expect(early.sent).toEqual([]);
     const c = fake(edited, s({ tasks })), rc = await runPass(cfg(), dir, c.deps, NOW + 60 * MIN);

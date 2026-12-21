@@ -1,10 +1,10 @@
 // Sujet actuel d'une session (topic.ts) : ce que la page montre à côté d'un titre que Claude Code n'a pas réécrit.
 // Tout est pur : le choix du sujet, la lecture d'un résumé dans une ligne de transcript, le texte de la page.
 import { describe, expect, test } from 'vitest';
-import { currentTopic, cutWords, recapHead, recapOfLine, sameSubject, stopgapTitle, STOPGAP_PROMPT_MAX, subjectWords, TOPIC_LONG, TOPIC_MAX } from '../src/topic.ts';
+import { currentTopic, cutWords, isWatcherText, recapHead, recapOfLine, sameSubject, stopgapTitle, STOPGAP_PROMPT_MAX, subjectWords, TOPIC_LONG, TOPIC_MAX } from '../src/topic.ts';
 import { prRefreshDue } from '../src/gitpr.ts';
 import { parseMeta, packMeta } from '../src/meta-store.ts';
-import type { Meta } from '../src/state.ts';
+import { pickTitle, type Meta } from '../src/state.ts';
 import { pageSource } from './page-source.ts';
 
 const pr = (over: Record<string, unknown> = {}) => ({ n: 12, title: 'feat: export des factures', open: true, later: true, ...over });
@@ -111,6 +111,19 @@ describe('topicText (page)', () => {
     const long = topicText({ title: 'Remise', topic: { text: 'x'.repeat(80), from: 'ticket', ref: 'HD-222222' } }, 30)!;
     expect(long.short).toHaveLength(30); expect(long.short.endsWith('…')).toBe(true); expect(long.full).toHaveLength(92);
     expect(topicText({ title: 'Remise', topicHd: 'HD-222222', topic: { text: 'On livre le lecteur', from: 'recap' } }, 48)!.full).toBe('HD-222222 · On livre le lecteur');
+  });
+});
+
+describe('titre tiré d’un message de veilleur', () => {
+  const bad = '🧵 La fiche de fonctionnalité « HD-111111 — Lecteur » de ton ticket a été (Branch)';
+  test('reconnu à l’emoji et aux mots ; un titre choisi avec le même emoji est gardé', () => {
+    for (const v of [bad, '💬 Réponse Teams de Alex Martin', '🔔 Relance Teams 1/2', '📥 Demande Teams de Alex Martin', '🔗 Fil Teams confié par Alex', '📄 La page Notion « Une »']) expect(isWatcherText(v)).toBe(true);
+    for (const v of ['🧵 Couture', '🔔 Alertes de prod', 'La fiche de paie', '', null]) expect(isWatcherText(v)).toBe(false);
+  });
+  test('il ne remplace aucun titre, posé à la main ou généré', () => {
+    expect(pickTitle(null, { customTitle: bad })).toEqual({ custom: null, title: null });
+    expect(pickTitle(null, { aiTitle: bad })).toEqual({ custom: null, title: null });
+    expect(pickTitle('Lecteur', { customTitle: bad })).toEqual({ custom: 'Lecteur', title: 'Lecteur' });
   });
 });
 

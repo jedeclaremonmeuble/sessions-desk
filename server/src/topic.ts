@@ -98,6 +98,12 @@ export function currentTopic(i: TopicInput): Topic | null {
   return r && !says(r) ? { text: r, from: 'recap' } : null;
 }
 
+/** Le début des messages que les veilleurs (Teams, Notion) écrivent dans une session : l'emoji ET les mots, pour ne pas
+ *  écarter un titre que la personne a choisi avec le même emoji. */
+const WATCHER_RX = /^\s*(?:🧵 (?:La fiche de|Fiche de|Reprise |Une tâche de ce ticket)|📄 (?:La page|Page) Notion|💬 (?:Réponse |Nouveau commentaire|\d+ nouveaux commentaires)|🔔 Relance |📥 (?:Demande|Suite) |🔗 (?:Fil |Conversation |Suite |.{1,60} te confie ))/u;
+/** Ce texte est-il un message d'un veilleur, ou un titre que Claude Code en a tiré ? Il ne nomme pas le travail. Pure. */
+export const isWatcherText = (v: unknown): boolean => typeof v === 'string' && WATCHER_RX.test(v);
+
 /** Ce qui peut nommer une session sans titre. */
 export interface StopgapInput {
   pr?: { n: number; title: string | null; shared?: boolean } | null;
