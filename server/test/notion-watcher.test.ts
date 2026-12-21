@@ -1,8 +1,12 @@
 // Le veilleur du module « notion » (notion-watcher.ts) : réglages, lecture d'une ligne, classement d'une tâche, vue de
 // l'écran, résumé de l'état, liens page → session, et une passe complète contre un faux Notion — jamais le vrai.
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, test } from 'vitest';
 import { askDone, statusProp, statusStep, autoPick, readAuto, type AutoState, HOOK_MATCHER, readWaits, recordWait, waitFromHook, waitPrompt, withHook, boardFile, commentOf, commentPrompt, replyDue, editPrompt, editStep, linkPage, markSeen, moveLinks, notionId, pagePrompt, parseNotionConfig, readLinks, rowOf, runPass, taskRank, tasksView, unlinkPage, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
 
@@ -555,3 +559,34 @@ describe('l’état de la ligne suit le travail', () => {
   });
 });
 
+
+describe('le journal des passes, écrit par le programme', () => {
+  const WATCHER = fileURLToPath(new URL('../src/notion-watcher.ts', import.meta.url)), TOKEN = 'jeton-de-test-000000000000000';
+  /** Une passe du programme contre un faux Notion local, qui répond `status` à toute lecture de page ; sa ligne de journal. */
+  const passLine = async (pages: string[], status: number): Promise<{ line: Record<string, unknown>; text: string }> => {
+    const dir = tmp(), srv = createServer((q, r) => {
+      const id = /^\/v1\/pages\/(.+)$/.exec(q.url ?? '')?.[1], ko = !!id && status !== 200;
+      r.writeHead(ko ? status : 200, { 'content-type': 'application/json' });
+      r.end(JSON.stringify(ko ? { code: 'internal_server_error', message: 'Unexpected error' } : id ? page(id, 'Une', 'Fait') : { sessions: [], results: [] }));
+    });
+    await new Promise<void>((ok) => { srv.listen(0, '127.0.0.1', ok); });
+    try {
+      const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`, conf = join(dir, 'config.json');
+      writeFileSync(conf, JSON.stringify({ modules: { notion: { enabled: true, bases: [], pages, serverUrl: url } } }));
+      await new Promise<void>((ok, ko) => { execFile(process.execPath, [WATCHER], { env: { ...process.env, SD_NOTION_DIR: dir, SD_CONFIG: conf, SD_NOTION_API: url, SD_NOTION_TOKEN: TOKEN } }, (e) => (e ? ko(e) : ok())); });
+      const text = readFileSync(join(dir, '_watcher.log'), 'utf8'), lines = text.trim().split('\n');
+      expect(lines).toHaveLength(1);
+      return { line: JSON.parse(lines[0]!) as Record<string, unknown>, text };
+    } finally { srv.closeAllConnections(); srv.close(); }
+  };
+  test('le nombre d\'erreurs et le texte des cinq premières, sans le jeton', async () => {
+    const ids = [1, 2, 3, 4, 5, 6].map((n) => `cccccccc-cccc-cccc-cccc-ccccccccccc${n}`), { line, text } = await passLine(ids, 500);
+    expect(line.errors).toBe(6);
+    expect(line.why).toEqual(Array(5).fill('page cccccccc : Notion 500 internal_server_error : Unexpected error'));
+    expect(text).not.toContain(TOKEN);
+  });
+  test('une passe sans erreur n\'écrit pas de texte', async () => {
+    const { line } = await passLine([P1], 200);
+    expect(line.errors).toBe(0); expect(line).not.toHaveProperty('why');
+  });
+});
