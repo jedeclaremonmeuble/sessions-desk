@@ -28,7 +28,7 @@ export interface SlashCommand {
 }
 interface Builtin { n: string; fr: string; en: string; a?: string; d?: 'bare' | 'always'; r?: true; p?: true; i?: true; f?: string[]; al?: string[]; c?: string[]; cx?: true }
 
-// Relevé sur Claude Code 2.1.346, d'après la page « Commands » de sa documentation : toutes les commandes du terminal,
+// Relevé sur Claude Code 2.1.353, d'après la page « Commands » de sa documentation : toutes les commandes du terminal,
 // leurs autres noms (`al` : « /quit » pour /exit) et les skills livrés avec Claude Code (/ship, /simplify, /loop… :
 // aucun fichier sur le disque). N'y sont pas : les commandes retirées et celles de l'application de bureau seule.
 // `c` : les premiers arguments écrits tels quels dans `a` (pas les mots qui en décrivent un : « modèle », « nom ») ;
@@ -51,6 +51,7 @@ const BUILTINS: readonly Builtin[] = [
   { n: '/batch', fr: 'Grand changement découpé en lots menés en parallèle', en: 'Large change split into units run in parallel', a: '<consigne>' },
   { n: '/branch', fr: 'Bifurquer la conversation à ce point', en: 'Branch the conversation at this point', a: '[nom]' },
   { n: '/btw', fr: 'Question en aparté, sans interrompre le tour', en: 'Side question, without interrupting the turn', a: '[question]', i: true },
+  { n: '/buddy', fr: 'Compagnon virtuel à côté de la zone de saisie', en: 'Virtual pet beside the message box' },
   { n: '/bug', fr: 'Signaler un bug ou partager la conversation', en: 'Report a bug or share the conversation', a: '[rapport]', d: 'always', al: ['/share'] },
   { n: '/cd', fr: 'Déplacer la session dans un autre dossier', en: 'Move the session to another directory', a: '<chemin>' },
   { n: '/changelog', fr: 'Notes de version, par version', en: 'Release notes, version by version', d: 'always', al: ['/release-notes'] },
@@ -69,7 +70,6 @@ const BUILTINS: readonly Builtin[] = [
   { n: '/debug', fr: 'Journal de débogage de la session', en: 'Session debug log', a: '[description]' },
   { n: '/deep-research', fr: 'Recherche web approfondie, rapport sourcé', en: 'Deep web research, cited report', a: '<question>' },
   { n: '/design', fr: 'Maquettes d’interface publiées en artefact', en: 'Interface mockups published as an artifact', a: '[brief]' },
-  { n: '/design-login', fr: 'Autoriser l’accès au système de design', en: 'Authorise design system access' },
   { n: '/design-sync', fr: 'Envoyer le système de design du dépôt', en: 'Upload the repository design system', a: '[indication]' },
   { n: '/desktop', fr: 'Continuer la session dans l’application de bureau', en: 'Continue the session in the desktop app', r: true, al: ['/app'] },
   { n: '/diff', fr: 'Voir les changements du dossier de travail', en: 'See the working tree changes', d: 'always' },
@@ -102,6 +102,7 @@ const BUILTINS: readonly Builtin[] = [
   { n: '/memory', fr: 'Fichiers de mémoire', en: 'Memory files', d: 'always' },
   { n: '/mobile', fr: 'QR code de l’application mobile', en: 'QR code of the mobile app', d: 'always', al: ['/ios', '/android'] },
   { n: '/model', fr: 'Changer de modèle', en: 'Switch model', a: '[nom]', d: 'bare', p: true, i: true },
+  { n: '/notifications', fr: 'Notifications de la session', en: 'Session notifications' },
   { n: '/output-style', fr: 'Style des réponses', en: 'Output style', a: '[style]', d: 'bare' },
   { n: '/passes', fr: 'Offrir une semaine de Claude Code', en: 'Share a free week of Claude Code' },
   { n: '/permissions', fr: 'Règles d’autorisation des outils', en: 'Tool permission rules', d: 'always', al: ['/allowed-tools'] },
@@ -110,6 +111,7 @@ const BUILTINS: readonly Builtin[] = [
   { n: '/plugin-authoring', fr: 'Référence pour écrire un mod', en: 'Reference for writing a mod' },
   { n: '/powerup', fr: 'Découvrir Claude Code par de courtes leçons', en: 'Discover Claude Code through short lessons', d: 'always' },
   { n: '/privacy-settings', fr: 'Réglages de confidentialité', en: 'Privacy settings', d: 'always' },
+  { n: '/project', fr: 'Projet claude.ai des rapports d’usage de la session', en: 'claude.ai Project for the session usage reports', a: '[id|adresse|clear] [--save]', c: ['clear'] },
   { n: '/radio', fr: 'Ouvrir la radio Claude FM', en: 'Open Claude FM radio' },
   { n: '/rate-limit-options', fr: 'Que faire quand le quota est atteint', en: 'What to do when the usage limit is reached', d: 'always' },
   { n: '/recap', fr: 'Résumer la session en une ou deux phrases', en: 'Sum up the session in a sentence or two' },
@@ -141,6 +143,7 @@ const BUILTINS: readonly Builtin[] = [
   { n: '/stickers', fr: 'Autocollants Claude Code', en: 'Claude Code stickers' },
   { n: '/stop', fr: 'Arrêter la session d’arrière-plan', en: 'Stop the background session', r: true },
   { n: '/subtask', fr: 'Confier une tâche à un sous-agent qui hérite de la conversation', en: 'Hand a task to a subagent that inherits the conversation', a: '<tâche>' },
+  { n: '/tags', fr: 'Étiquettes de l’admin pour les rapports d’usage', en: 'Admin tags for the usage reports', a: '[étiquette=valeur ...|clear]', d: 'bare', c: ['clear'] },
   { n: '/tasks', fr: 'Tâches de fond', en: 'Background tasks', d: 'always', i: true, al: ['/bashes'] },
   { n: '/team-onboarding', fr: 'Guide d’accueil d’équipe tiré de ton usage', en: 'Team onboarding guide drawn from your usage' },
   { n: '/teleport', fr: 'Ramener une session cloud dans ce terminal', en: 'Pull a cloud session into this terminal', d: 'always', r: true, al: ['/tp'] },
