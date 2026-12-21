@@ -1503,9 +1503,12 @@ sign-in. Off by default.
 - **A question asked in a chat that names its ticket** (`validation expect … --hd <reference>`, without `--ticket`)
   also has the ticket read, *alongside* the chat: an answer written as a note there instead of in the chat is handed
   to the session too, with that question. This wait never captures the question (it stays with its chat), never
-  reminds nor alerts (the chat does), and closes by itself once no open question of the session names the ticket
-  (decided, withdrawn, or left without an answer at the end of the chat's reminders). A note handed over while the
-  question is still open does not end it: the ticket is read until the decision. A question later asked on the ticket
+  reminds nor alerts (the chat does), and closes by itself once no question of the session naming the ticket is still
+  awaited (decided or withdrawn). A question left without an answer at the end of the chat's reminders is still
+  awaited: the ticket keeps being read, like the chat. A note handed over while the question is still open does not
+  end it: the ticket is read until the decision.
+- **A late answer comes with its question.** An answer read after the end of the reminders (chat, email or ticket) is
+  handed over with the questions it may settle and the `validation record` command, like an answer in time. A question later asked on the ticket
   itself turns it into an ordinary ticket wait.
 - **`command`** receives the ticket id (group 1 of `ticketPattern`) as its last argument and prints
   `{ "title": "…", "notes": [{ "id": "…", "at": "2026-01-15T10:30:00+01:00", "from": "Camille Martin", "text": "…",

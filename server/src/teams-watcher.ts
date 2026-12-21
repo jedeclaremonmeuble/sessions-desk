@@ -228,7 +228,8 @@ export interface TicketRef {
   id: string; ref: string; readAt?: number; seen?: Seen[];
   /** Attente « à côté » : la question est posée AILLEURS (un fil Teams) et nomme ce ticket (`--hd`). Le ticket est lu
    *  pour qu'une réponse écrite en note ne se perde pas, mais l'attente ne capte pas la question (elle reste à son
-   *  fil), n'alerte pas (le fil a ses relances) et se ferme quand plus aucune question ouverte ne nomme le ticket. */
+   *  fil), n'alerte pas (le fil a ses relances) et se ferme quand plus aucune question attendue ne nomme le ticket
+   *  (tranchée ou retirée) : une question restée sans réponse dans son fil garde le ticket lu. */
   alongside?: boolean;
 }
 /** Email attendu. Une session ne fait le plus souvent qu'un BROUILLON : l'attente ne compte qu'à partir de l'envoi par l'utilisateur. */
@@ -3092,14 +3093,21 @@ export function openQuestions(sum: ValSummary | undefined, w: Pick<Wait, 'chatId
   return (sum?.items ?? []).filter((i) => !i.withdrawn && i.chatId === w.chatId && (i.state === 'attendue' || i.state === 'non-qualifiee' || i.state === 'a-preciser'));
 }
 const isOpen = (i: ValItem) => !i.withdrawn && (i.state === 'attendue' || i.state === 'non-qualifiee' || i.state === 'a-preciser');
+/** Encore attendue : ouverte, ou arrivée en fin de relances sans réponse (« sans-reponse »). Une réponse tardive, que
+ *  l'attente lit encore, peut la trancher : elle est remise AVEC la question et sa commande d'enregistrement. Pur. */
+const awaited = (i: ValItem) => isOpen(i) || (!i.withdrawn && i.state === 'sans-reponse');
+/** Questions encore attendues posées dans le fil de cette attente, celles restées sans réponse comprises. Pur. */
+export function awaitedQuestions(sum: ValSummary | undefined, w: Pick<Wait, 'chatId'>): ValItem[] {
+  return (sum?.items ?? []).filter((i) => i.chatId === w.chatId && awaited(i));
+}
 /** Questions ouvertes à présenter avec une note écrite sur un ticket : celles posées sur le ticket, puis celles que
  *  la session a posées AILLEURS (un fil, un email) en nommant ce même ticket. La personne répond souvent d'une seule
  *  note : sans les secondes, la session n'en soldait qu'une et l'autre restait « attendue ». Pur. */
 export function openOnTicket(sum: ValSummary | undefined, w: Pick<Wait, 'chatId' | 'ticket'>): ValItem[] {
-  const here = openQuestions(sum, w);
+  const here = awaitedQuestions(sum, w);
   if (!w.ticket) return here;
   const names = new Set([w.ticket.ref, w.ticket.id].map((x) => fold(x.trim())));
-  return [...here, ...(sum?.items ?? []).filter((i) => isOpen(i) && i.chatId !== w.chatId && !!i.hd && names.has(fold(i.hd.trim())))];
+  return [...here, ...(sum?.items ?? []).filter((i) => awaited(i) && i.chatId !== w.chatId && !!i.hd && names.has(fold(i.hd.trim())))];
 }
 /** Ce que la session lit pour les questions du ticket posées ailleurs que sur lui (aucune : rien). Pur. */
 export function elsewhereHint(w: Pick<Wait, 'chatId'>, open: ValItem[], cmd: string): string {
@@ -3177,6 +3185,10 @@ export function seenOf(i: Pick<ValItem, 'chatId' | 'expectedAt' | 'at'>, seen: S
 /** Questions ouvertes du fil d'une attente, relues sur disque (seulement au moment d'injecter ou de relancer). */
 function openFor(dir: string, w: Wait, now: number): ValItem[] {
   return openQuestions(foldValidations(loadValEvents(validationsDir(dir), w.sessionId), loadWaits(dir), now), w);
+}
+/** Questions encore attendues du fil d'une attente, sans réponse comprises, relues sur disque (au moment de remettre une réponse). */
+function awaitedFor(dir: string, w: Wait, now: number): ValItem[] {
+  return awaitedQuestions(foldValidations(loadValEvents(validationsDir(dir), w.sessionId), loadWaits(dir), now), w);
 }
 /** Questions ouvertes du ticket d'une attente, où qu'elles aient été posées, relues sur disque (au moment d'injecter). */
 function openForTicket(dir: string, w: Wait, now: number): ValItem[] {
@@ -5721,7 +5733,7 @@ async function runMail(dir: string, cfg: WatcherConfig, todo: Wait[], all: Wait[
         w = { ...w, status: 'replied', replies, repliedAt: w.repliedAt ?? replies[0]!.at, forceRemindAt: undefined, lastError: null };
         if (v.settled && !opts.dryRun) {
           saveEvidence(validationsDir(dir), w.sessionId, 'mail', w.chatId, replies);
-          const open = openFor(dir, w, now);
+          const open = awaitedFor(dir, w, now);
           const d = await deliver(w, mailInjectionText(w, replies, opts.selfCmd ?? 'node teams-watcher.ts', open, mandatedIn(dir, open, now)));
           w = d.ok ? { ...d.w, status: 'injected', injectedAt: now, closedAt: now } : d.w;
           if (d.ok) res.injected++;
@@ -5752,7 +5764,8 @@ export async function runTickets(dir: string, tw: TicketWatchConfig, todo: Wait[
   const byTicket = new Map<string, Wait[]>();
   for (const w of todo) {
     if (!w.ticket?.id) continue;
-    // « À côté » d'une question posée ailleurs : plus aucune question ouverte ne nomme le ticket, rien n'y est plus attendu.
+    // « À côté » d'une question posée ailleurs : plus aucune question attendue ne nomme le ticket (tranchée ou retirée),
+    // rien n'y est plus attendu. Une question restée sans réponse dans son fil reste attendue : le ticket reste lu.
     if (w.ticket.alongside && w.status === 'open' && !opts.dryRun && !openForTicket(dir, w, now).length) { saveFromPass(dir, w, { ...w, status: 'dismissed', closedAt: now }); continue; }
     (byTicket.get(w.ticket.id) ?? byTicket.set(w.ticket.id, []).get(w.ticket.id)!).push(w);
   }
@@ -5982,7 +5995,7 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
         if (v.settled && !opts.dryRun) {
           saveEvidence(validationsDir(dir), w.sessionId, 'teams', w.chatId, v.replies);
           const others = inChat.filter((p) => v.shared.includes(p.messageId));
-          const open = openFor(dir, w, now);
+          const open = awaitedFor(dir, w, now);
           const d = await deliver(w, injectionText(w, v.replies, opts.selfCmd ?? 'node teams-watcher.ts', open, others, digestNote(w, v.replies, sentDigests), mandatedIn(dir, open, now)));
           w = d.ok ? { ...d.w, status: 'injected', injectedAt: now, closedAt: now } : d.w;
           if (d.ok) { res.injected++; toRead.add(chatId); }
