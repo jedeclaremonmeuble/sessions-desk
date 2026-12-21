@@ -1091,7 +1091,7 @@ describe('devAbandonedPrompt', () => {
     expect(parts).toHaveLength(5);
     expect(parts[0]).toBe('Le développement automatique de la demande HD-111111 a été abandonné par le lanceur : « contrôles en échec ».');
     expect(parts[1]).toContain('le dossier « HD-111111\\20261118-090000-dev » des runs du lanceur');
-    expect(parts[2]).toBe('Hors de ma consigne, n’ouvre aucune PR, ne merge rien et n’écris à personne sans mon go.');
+    expect(parts[2]).toBe('Hors de ma consigne, ne merge rien et n’écris à personne sans mon go ; le reste suit les règles d’autonomie du dépôt.');
     expect(parts[3]).toBe(NO_PROD);
     expect(parts[4]).toMatch(/^Ma consigne pour la suite \(.*\) : $/);
   });
