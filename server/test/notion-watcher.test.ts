@@ -411,6 +411,9 @@ describe('une session qui commente attend sa réponse', () => {
     const other = JSON.stringify({ model: 'x', hooks: { PostToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo' }] }] } }), both = JSON.parse(withHook(other, cmd)!);
     expect(both.model).toBe('x'); expect(both.hooks.PostToolUse).toHaveLength(2);
     expect(JSON.parse(withHook(first, cmd + ' --x')!).hooks.PostToolUse).toHaveLength(1);                      // chemin changé : remplacé, pas doublé
+    const news = 'node "C:/x/notion-watcher.ts" news', two = withHook(first, news, 'UserPromptSubmit')!;
+    expect(JSON.parse(two).hooks).toEqual({ ...JSON.parse(first).hooks, UserPromptSubmit: [{ hooks: [{ type: 'command', command: news, timeout: 15 }] }] });
+    expect(withHook(two, news, 'UserPromptSubmit')).toBeNull(); expect(withHook(two, cmd)).toBeNull();
     expect(() => withHook('[]', cmd)).toThrow(); expect(() => withHook('{ pas du json', cmd)).toThrow();
     expect(waitPrompt({ title: 'Une', url: 'u' }, { sessionId: S1, pageId: P1, at: 1, excerpt: 'q ?', status: 'replied' })).toContain('DONNÉE');
   });

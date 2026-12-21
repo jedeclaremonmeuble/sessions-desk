@@ -3030,7 +3030,9 @@ record was handed to it.
 a record says):
 
 - a record edited while the session was idle was edited by someone else — another session of the ticket, a person:
-  the session is told, once, and asked to read it again. An edit made while the session was working is taken as
+  the session is not woken up. The edit is noted, and joined once to the next message the session receives, so that
+  it reads the record again before going on. The hook that joins it is a `UserPromptSubmit` entry in
+  `~/.claude/settings.json`, added by the same `install-hook`. An edit made while the session was working is taken as
   its own, since sessions write under your name;
 - when a task of that ticket in the session's task list (its title or its `ticket` link cites the reference)
   changed more than ten minutes ago and the record was not edited since, the session

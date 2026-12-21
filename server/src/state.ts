@@ -4,7 +4,7 @@
 // Chaque fonction garde le nom de son original en commentaire ; les règles invisibles (ordre, troncatures,
 // caches) sont couvertes par les tests de parité (test/parity/).
 import { ticketIdOfRef, ticketPeople, ticketsView, openingTicket, topicTicket, type TicketPerson } from './tickets.ts';
-import { currentTopic, PR_SHARED, recapOfLine, stopgapTitle, type Topic } from './topic.ts';
+import { currentTopic, isWatcherText, PR_SHARED, recapOfLine, stopgapTitle, type Topic } from './topic.ts';
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { uptime } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -57,10 +57,11 @@ import { mergePrs, otherPrs, prLinkOf, scanPrLinks, type SessionPr } from './ses
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 
 /** Titre d'une session après une ligne ai-title / custom-title du transcript. Le titre posé à la main (`custom`,
- *  le dernier lu) l'emporte toujours sur le titre généré, quel que soit l'ordre des lignes. Pure. */
+ *  le dernier lu) l'emporte toujours sur le titre généré, quel que soit l'ordre des lignes. Un titre tiré d'un message
+ *  de veilleur ne compte pas, même en custom-title : /branch en écrit un d'après le premier message. Pure. */
 export function pickTitle(custom: string | null, line: Record<string, unknown>): { custom: string | null; title: string | null } {
-  const c = typeof line.customTitle === 'string' && line.customTitle.trim() ? line.customTitle.trim() : custom;
-  const ai = typeof line.aiTitle === 'string' && line.aiTitle.trim() ? line.aiTitle.trim() : null;
+  const c = typeof line.customTitle === 'string' && line.customTitle.trim() && !isWatcherText(line.customTitle) ? line.customTitle.trim() : custom;
+  const ai = typeof line.aiTitle === 'string' && line.aiTitle.trim() && !isWatcherText(line.aiTitle) ? line.aiTitle.trim() : null;
   return { custom: c, title: c ?? ai };
 }
 /** Ce que `meta` relit d'un transcript : sa fin. */
@@ -808,7 +809,7 @@ export class Dashboard {
     const hd = this.topicHd(id) ?? (pat ? openingTicket(rows, pat) : null), info = this.prInfo(m.prUrl);
     return stopgapTitle({
       pr: m.pr && m.prUrl ? { n: m.pr, title: typeof info?.title === 'string' ? info.title : null, shared: this.#prSharedBy(m.prUrl) >= PR_SHARED } : null,
-      ticket: hd ? { ref: hd, title: this.ticketTitle(hd, want) } : null, recap: m.recap ?? null, firstPrompt: rows.find((r) => !r.foreign)?.text ?? null,
+      ticket: hd ? { ref: hd, title: this.ticketTitle(hd, want) } : null, recap: m.recap ?? null, firstPrompt: rows.find((r) => !r.foreign && !isWatcherText(r.text))?.text ?? null,
     });
   }
 

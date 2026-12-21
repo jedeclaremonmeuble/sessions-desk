@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { BOX_MARK, recordEditedAt, trackFeatures, type Feature, type TasksFile, boardOf, commentPrompt, editStep, moveFollowups, moveLinks, readLinks, runPass, statusStep, applyFollowup, FOLLOWUP_NAMES, followedSessions, followupBlocks, followupBoard, followupPlan, followupProps, MAX_FOLLOWED, parseFollowup, parseNotionConfig, readDoc, readFollowups, richText, syncFollowups, wantFollowup,
+import { takeNews, BOX_MARK, recordEditedAt, trackFeatures, type Feature, type TasksFile, boardOf, commentPrompt, editStep, moveFollowups, moveLinks, readLinks, runPass, statusStep, applyFollowup, FOLLOWUP_NAMES, followedSessions, followupBlocks, followupBoard, followupPlan, followupProps, MAX_FOLLOWED, parseFollowup, parseNotionConfig, readDoc, readFollowups, richText, syncFollowups, wantFollowup,
   type FBlock, type FDoc, type FollowPage, type NotionCall, type PassDeps, type PassResult } from '../src/notion-watcher.ts';
 import { PROTECTED } from '../src/config-edit.ts';
 import { followupDoc } from '../src/followup.ts';
@@ -400,6 +400,6 @@ describe('suivi écrit dans la fiche de fonctionnalité du ticket (`records`)', 
     const r = res(); await trackFeatures(c, dir, f.deps, file(feat({ editedAt: W - 30_000 })), W + 300_000, r);
     expect(f.sent).toHaveLength(1); expect(r.told).toBe(0);
     const r2 = res(); await trackFeatures(c, dir, f.deps, file(feat({ editedAt: W + 1_200_000 })), W + 1_500_000, r2);   // quelqu'un d'autre, plus tard
-    expect(r2.told).toBe(1); expect(f.sent[1]!.text).toContain('a été modifiée');
+    expect(r2.told).toBe(1); expect(f.sent).toHaveLength(1); expect(takeNews(dir, S1)).toContain('a été modifiée');
   });
 });
