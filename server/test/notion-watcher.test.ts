@@ -388,6 +388,18 @@ describe('une session qui commente attend sa réponse', () => {
     const after = fake([page(P1, 'Une', 'Fait')], { comments: list, users, sessions: idle }); await runPass(cfg(), dir, after.deps, asked + 4000);
     expect(after.calls.some((c) => c.includes('/comments'))).toBe(false);                                   // plus d'attente : plus de lecture
   });
+  test('page hors de portée de l\'intégration : l\'attente tombe, dite à la session au repos, sans erreur à chaque passe', async () => {
+    const dir = tmp(), w = waitFromHook(hook(), NOW)!, s = (status: string) => [{ sessionId: S1, pid: 42, status }];
+    const blind = (sessions: unknown[] | null, msg = 'Notion 404 object_not_found : Could not find page') => { const f = fake([], { sessions: sessions as never }), api = f.deps.notion; f.deps.notion = (async (m: 'GET', p: string, b?: unknown) => { if (p === `/pages/${P1}`) throw new Error(msg); return api(m, p, b); }) as typeof api; return f; };
+    recordWait(dir, w, NOW);
+    for (const f of [blind(null), blind(s('busy'))]) { expect((await runPass(cfg(), dir, f.deps, NOW + 1000)).errors).toEqual([]); expect(f.sent).toEqual([]); expect(Object.keys(readWaits(dir))).toHaveLength(1); }
+    const down = await runPass(cfg(), dir, blind(s('idle'), 'Notion 502').deps, NOW + 1500);                 // une panne ne fait rien tomber
+    expect(down.errors).toHaveLength(1); expect(Object.keys(readWaits(dir))).toHaveLength(1);
+    const f = blind(s('idle')); expect((await runPass(cfg(), dir, f.deps, NOW + 2000)).errors).toEqual([]);
+    expect(f.sent).toHaveLength(1); expect(f.sent[0]!.text).toContain('n\'a pas accès à la page'); expect(f.sent[0]!.text).not.toContain('\n'); expect(readWaits(dir)).toEqual({});
+    recordWait(dir, w, NOW); const closed = blind([]); await runPass(cfg(), dir, closed.deps, NOW + 3000);
+    expect(closed.sent).toEqual([]); expect(readWaits(dir)).toEqual({});
+  });
   test('la session tient aussi la page : la réponse ne lui est remise qu\'une fois', async () => {
     const dir = tmp(), on = { comments: { enabled: true } }, asked = Date.parse('2027-01-01T10:00:00Z');
     await runPass(cfg(on), dir, fake([page(P1, 'Une', 'À faire')], { sessions: idle }).deps, NOW);

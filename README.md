@@ -2926,7 +2926,9 @@ page's comments at each pass — even with `comments` off — and delivers the f
 after the question, as soon as the session is idle; the wait ends there. "Detach" ends it by hand, thirty days end it
 anyway, and a question unanswered for a day is notified once. No reminder is ever written to Notion. The hook is a
 `PostToolUse` entry in `~/.claude/settings.json`, added by `node notion-watcher.ts install-hook` (a deployment runs
-it when the module is on; the previous file is kept as `settings.json.bak-notion-hook`). A comment without a
+it when the module is on; the previous file is kept as `settings.json.bak-notion-hook`). A session comments with
+**your** access to Notion, the watcher reads with the integration's, which only sees what is shared with it: when the
+page turns out to be out of its reach, the wait is dropped and the session, if open, is told that no reply will come. A comment without a
 question mark — a report — waits for nobody.
 
 **A session opened by itself.** `"open": true` on a base (which must have a `cwd`) opens a session without a click
