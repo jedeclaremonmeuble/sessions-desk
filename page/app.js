@@ -4060,6 +4060,7 @@ function teamsWaitLine(w, now, remindersOn) {
   if (w.digest === 'proposed') s += T(' · dans un récap à envoyer (💬)', ' · in a digest to send (💬)');
   else if (w.next && w.next.kind === 'remind' && remindersOn) s += T(' · relance à ', ' · reminder at ') + at(w.next.at);
   else if (w.next && w.next.kind === 'alert') s += T(' · alerte à ', ' · alert at ') + at(w.next.at);
+  if (w.alongside) s += T(' · lu aussi, la question est posée dans un fil', ' · also read, the question is asked in a chat');
   if (w.lastError) s += ' (' + w.lastError + ')';
   return s;
 }

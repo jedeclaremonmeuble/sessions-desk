@@ -341,3 +341,97 @@ describe('déclaration d\'une question posée sur un ticket', () => {
     expect(loadWaits(dir)).toHaveLength(0);
   });
 });
+
+describe('question posée dans un fil qui nomme son ticket (--hd) : le ticket est lu « à côté »', () => {
+  const env = { CLAUDE_CODE_SESSION_ID: 'sess-1' };
+  const CHAT = '19:fil@thread.v2';
+  const teamsWait = (sentAt: number): Wait => ({ v: 1, sessionId: 'sess-1', chatId: CHAT, messageId: 'm1', sentAt, excerpt: 'Faut-il inclure le standard ?', cwd: null, status: 'open', chatLabel: 'Camille Martin' });
+  const expectHd = (now: number, extra: string[] = []) => validationCommand(dir, ['expect', '--q', 'Q1', '--question', 'Faut-il inclure le standard ?', '--to', 'Camille Martin', '--hd', 'HD-111111', ...extra], env, now, 'e1', TW);
+  const items = () => JSON.parse(readFileSync(join(dir, '_summary.json'), 'utf8')).validations['sess-1'].items;
+  const sent: string[] = [], calls: string[][] = [];
+  const reader = (notes: TicketNote[]): ExportExec => (argv) => { calls.push(argv); return { code: 0, out: out(notes) }; };
+  const deliver = async (w: Wait, text: string) => { sent.push(text); return { w: { ...w, lastError: null }, ok: true }; };
+  const live = () => loadWaits(dir).filter((w) => w.status === 'open' || w.status === 'replied');
+  // comme `runPass` : seules les attentes vivantes sont à lire, toutes servent à savoir ce qui a déjà été remis
+  const pass = (now: number, notes: TicketNote[]) => runTickets(dir, TW, live(), loadWaits(dir), deliver, { checked: 0, replied: 0, injected: 0, reminded: 0, alerted: 0, errors: [] }, { dryRun: false, now, cal: defaultConfig.calendar, selfCmd: 'node tw.ts', exec: reader(notes) });
+
+  test('la déclaration ouvre une attente sur le ticket, et la question reste rattachée à son fil Teams', () => {
+    fresh();
+    saveWait(dir, teamsWait(T0 - 10 * MIN));
+    const [code, text] = expectHd(T0);
+    expect(code).toBe(0);
+    expect(text).toContain('rattachée au fil Camille Martin');
+    expect(text).toContain('le ticket HD-111111 est lu aussi');
+    // l'attente du ticket est plus proche de la déclaration que le message Teams : elle ne doit pas capter la question
+    expect(items()).toMatchObject([{ q: 'Q1', state: 'attendue', chatId: CHAT, hd: 'HD-111111' }]);
+    expect(loadWaits(dir).find((w) => w.channel === 'ticket')).toMatchObject({ chatId: ticketChat('111111'), status: 'open', ticket: { alongside: true } });
+  });
+  test('ni relance ni alerte sur le ticket : le fil a les siennes', () => {
+    fresh();
+    saveWait(dir, teamsWait(T0 - MIN));
+    expectHd(T0);
+    const w = loadWaits(dir).find((x) => x.channel === 'ticket')!;
+    expect(nextStep(w)).toBeNull();
+    expect(summarize(loadWaits(dir), true, T0).sessions['sess-1']).toContainEqual(expect.objectContaining({ channel: 'ticket', alongside: true, next: null }));
+  });
+  test('une note sur le ticket est remise avec la question du fil ; le ticket reste lu tant que la question est ouverte', async () => {
+    fresh(); sent.length = 0; calls.length = 0;
+    saveWait(dir, teamsWait(T0 - MIN));
+    expectHd(T0);
+    const R1 = note('r1', T0 + 4 * MIN, 'Camille Martin', 'Non, pas le standard.');
+    await pass(T0 + 10 * MIN, [R1]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain('« Non, pas le standard. »');
+    expect(sent[0]).toContain('Q1');
+    expect(loadWaits(dir).filter((w) => w.channel === 'ticket').map((w) => w.status).sort()).toEqual(['injected', 'open']);
+    expect(live().find((w) => w.channel === 'ticket')!.ticket!.alongside).toBe(true);
+    // une seconde note arrive : seule elle est remise
+    const R2 = note('r2', T0 + 30 * MIN, 'Camille Martin', 'Sauf pour les agences.');
+    await pass(T0 + 40 * MIN, [R1, R2]);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toContain('Sauf pour les agences.');
+    expect(sent[1]).not.toContain('Non, pas le standard.');
+  });
+  test('la décision enregistrée ferme l\'attente du ticket à la passe suivante, sans le relire', async () => {
+    fresh(); sent.length = 0; calls.length = 0;
+    saveWait(dir, teamsWait(T0 - MIN));
+    expectHd(T0);
+    expect(validationCommand(dir, ['record', '--q', 'Q1', '--question', 'Faut-il inclure le standard ?', '--decision', 'refuse', '--channel', 'relayed', '--validator', 'Camille Martin', '--quote', 'non au téléphone', '--hd', 'HD-111111'], env, T0 + 5 * MIN, 'e2', TW)[0]).toBe(0);
+    await pass(T0 + 10 * MIN, []);
+    expect(calls).toHaveLength(0);
+    expect(loadWaits(dir).find((w) => w.channel === 'ticket')).toMatchObject({ status: 'dismissed' });
+  });
+  test('une question retirée ferme aussi l\'attente du ticket', async () => {
+    fresh(); calls.length = 0;
+    saveWait(dir, teamsWait(T0 - MIN));
+    expectHd(T0);
+    expect(validationCommand(dir, ['withdraw', '--q', 'Q1', '--note', 'posée par erreur'], env, T0 + 5 * MIN, 'e2', TW)[0]).toBe(0);
+    await pass(T0 + 10 * MIN, []);
+    expect(loadWaits(dir).find((w) => w.channel === 'ticket')).toMatchObject({ status: 'dismissed' });
+  });
+  test('une question posée ensuite SUR le ticket rend l\'attente ordinaire, sans en ouvrir une seconde', () => {
+    fresh();
+    saveWait(dir, teamsWait(T0 - MIN));
+    expectHd(T0);
+    validationCommand(dir, ['expect', '--q', 'Q2', '--question', 'Et l\'essentielle ?', '--to', 'Camille Martin', '--ticket', 'HD-111111'], env, T0 + MIN, 'e2', TW);
+    const tickets = loadWaits(dir).filter((w) => w.channel === 'ticket');
+    expect(tickets).toHaveLength(1);
+    expect(tickets[0]!.ticket!.alongside).toBeUndefined();
+    expect(nextStep(tickets[0]!)).toMatchObject({ kind: 'alert' });
+    expect(openTicketWait(dir, 'sess-1', T, 'x', null, T0 + 2 * MIN, true).wait.ticket!.alongside).toBeUndefined();
+  });
+  test('rien d\'ouvert : --hd aucun, référence hors motif, tickets non surveillés, question déjà posée sur le ticket', () => {
+    fresh();
+    saveWait(dir, teamsWait(T0 - MIN));
+    validationCommand(dir, ['expect', '--q', 'Q1', '--question', 'q', '--to', 'Camille Martin', '--hd', 'aucun'], env, T0, 'e1', TW);
+    validationCommand(dir, ['expect', '--q', 'Q2', '--question', 'q', '--to', 'Camille Martin', '--hd', 'ZZ-1'], env, T0, 'e2', TW);
+    const [, text] = validationCommand(dir, ['expect', '--q', 'Q3', '--question', 'q', '--to', 'Camille Martin', '--hd', 'HD-111111'], env, T0, 'e3');
+    expect(text).not.toContain('lu aussi');
+    expect(loadWaits(dir).filter((w) => w.channel === 'ticket')).toHaveLength(0);
+    // question posée en note (attente ordinaire déjà là) puis déclarée avec --hd : l'attente reste ordinaire
+    saveWait(dir, wait({ sentAt: T0 + MIN }));
+    validationCommand(dir, ['expect', '--q', 'Q4', '--question', 'q', '--to', 'Camille Martin', '--hd', 'HD-111111'], env, T0 + 2 * MIN, 'e4', TW);
+    expect(loadWaits(dir).filter((w) => w.channel === 'ticket')).toMatchObject([{ status: 'open', ticket: { id: '111111' } }]);
+    expect(loadWaits(dir).find((w) => w.channel === 'ticket')!.ticket!.alongside).toBeUndefined();
+  });
+});

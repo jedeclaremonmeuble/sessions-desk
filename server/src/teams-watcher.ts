@@ -224,7 +224,13 @@ export interface Seen { name: string; at: number; /** Teams : la réaction posé
 /** Ticket attendu : l'id passé à la commande de lecture, la référence telle qu'écrite, la dernière lecture. `seen` : qui
  *  a vu la note de la question, d'après la dernière lecture — absent : la commande ne le dit pas (lecture inconnue) ;
  *  vide : vue par personne. */
-export interface TicketRef { id: string; ref: string; readAt?: number; seen?: Seen[] }
+export interface TicketRef {
+  id: string; ref: string; readAt?: number; seen?: Seen[];
+  /** Attente « à côté » : la question est posée AILLEURS (un fil Teams) et nomme ce ticket (`--hd`). Le ticket est lu
+   *  pour qu'une réponse écrite en note ne se perde pas, mais l'attente ne capte pas la question (elle reste à son
+   *  fil), n'alerte pas (le fil a ses relances) et se ferme quand plus aucune question ouverte ne nomme le ticket. */
+  alongside?: boolean;
+}
 /** Email attendu. Une session ne fait le plus souvent qu'un BROUILLON : l'attente ne compte qu'à partir de l'envoi par l'utilisateur. */
 export interface MailRef {
   /** Instant du hook : un envoi de l'utilisateur antérieur n'est pas le nôtre. */
@@ -252,6 +258,8 @@ export interface SummaryWait {
   messageId: string; chatId: string; chatLabel: string | null; status: 'open' | 'replied'; sentAt: number; excerpt: string; /** Message entier, quand l'extrait le coupe. */ full?: string; repliedAt: number | null; replyFrom: string | null; lastError: string | null;
   firstSentAt: number; reminders: number; next: { kind: Step['kind']; at: number } | null; alertedAt: number | null; snoozeUntil: number | null;
   channel?: 'mail' | 'ticket'; pendingSend?: boolean;
+  /** Ticket lu « à côté » d'une question posée dans un fil (TicketRef.alongside). */
+  alongside?: boolean;
   /** Fin de course : à l'utilisateur de choisir. `unsent` : la relance demandée à la session n'est pas partie. */
   stalledAt?: number; unsent?: boolean;
   /** Qui a vu la question — ticket : la note (absent : inconnu ; vide : personne) ; Teams : qui a réagi au message
@@ -349,6 +357,8 @@ export function lastCall(w: Wait, cal: Calendar = defaultCalendar): number {
  *  décale. Jamais de fermeture : au bout, « stall » rend la main à l'utilisateur, et plus rien n'est prévu ensuite (null). */
 export function nextStep(w: Wait, cal: Calendar = defaultCalendar): Step | null {
   if (w.status !== 'open') return null;
+  // Attente « à côté » d'un ticket : le fil où la question est posée a ses relances et son alerte, rien en double.
+  if (w.ticket?.alongside) return null;
   const first = w.firstSentAt ?? w.sentAt, n = w.reminders ?? 0;
   // Brouillon pas encore envoyé : personne n'a encore rien reçu, rien à relancer.
   if (w.mail?.pendingSend) return w.stalledAt ? null : { kind: 'stall', at: lastCall(w, cal), n };
@@ -1015,7 +1025,7 @@ export function summarize(waits: Wait[], enabled: boolean, now: number, reminder
       messageId: w.messageId, chatId: w.chatId, chatLabel: w.chatLabel ?? null, status: w.status as 'open' | 'replied', sentAt: w.sentAt, excerpt: w.excerpt, ...(w.full ? { full: w.full } : {}), repliedAt: w.repliedAt ?? null, replyFrom: last?.from ?? null, lastError: w.lastError ?? null,
       firstSentAt: w.firstSentAt ?? w.sentAt, reminders: w.reminders ?? 0, next: st ? { kind: st.kind, at: st.at } : null, alertedAt: w.alertedAt ?? null, snoozeUntil: w.snoozeUntil ?? null,
       ...(w.channel === 'mail' ? { channel: 'mail' as const, pendingSend: !!w.mail?.pendingSend } : {}),
-      ...(w.channel === 'ticket' ? { channel: 'ticket' as const, ...(w.ticket?.seen ? { seen: w.ticket.seen } : {}) } : {}),
+      ...(w.channel === 'ticket' ? { channel: 'ticket' as const, ...(w.ticket?.seen ? { seen: w.ticket.seen } : {}), ...(w.ticket?.alongside ? { alongside: true } : {}) } : {}),
       ...(w.seenNote && w.alertedAt ? { seenNote: w.seenNote } : {}),
       ...(w.stalledAt ? { stalledAt: w.stalledAt } : {}), ...(w.remindAskedAt && w.alertedAt ? { unsent: true } : {}),
       ...(w.channel === undefined && w.seen?.length ? { seen: w.seen } : {}),
@@ -2884,7 +2894,8 @@ export function buildValEvent(kind: string, f: Record<string, string>, sessionId
 /** Attente où une question déclarée a été posée : même session (et même fil si précisé), envoyée au plus près de la
  *  déclaration, à EXPECT_LINK_MS au plus ; puis la plus récente du même fil (une relance remplace l'attente). Pur. */
 export function linkedWait(e: Pick<ValEvent, 'sessionId' | 'at' | 'chat' | 'moved'>, waits: Wait[]): Wait | null {
-  const mine = waits.filter((w) => w.sessionId === e.sessionId && w.status !== 'noreply' && (!e.chat || w.chatId === e.chat) && together(e, { at: w.sentAt, ...(w.moved ? { moved: w.moved } : {}) }));
+  // Une attente « à côté » d'un ticket n'est pas là où la question a été posée : elle ne la capte que nommée (`--chat`).
+  const mine = waits.filter((w) => w.sessionId === e.sessionId && w.status !== 'noreply' && (!e.chat || w.chatId === e.chat) && (!w.ticket?.alongside || (!!e.chat && w.chatId === e.chat)) && together(e, { at: w.sentAt, ...(w.moved ? { moved: w.moved } : {}) }));
   let best: Wait | null = null;
   for (const w of mine) if (Math.abs(w.sentAt - e.at) <= EXPECT_LINK_MS && (!best || Math.abs(w.sentAt - e.at) < Math.abs(best.sentAt - e.at))) best = w;
   if (!best) return null;
@@ -3709,7 +3720,15 @@ export function validationCommand(dir: string, argv: string[], env: Record<strin
   }
   if (e.kind === 'expect') {
     const w = linkedWait(e, loadWaits(dir));
-    return [0, `${e.q} attendue de ${e.to}` + (w ? ` — rattachée au fil ${w.chatLabel ?? w.chatId}` : ' — pas encore de message envoyé dans les 30 min : elle se rattachera à celui qui part') + unwatched];
+    // Question posée ailleurs (un fil) qui nomme son ticket (`--hd`) : la réponse peut arriver en note sur ce ticket.
+    // Il est lu aussi, « à côté » de la question, qui reste rattachée à son fil.
+    let also = '';
+    const t = tw && e.scope?.hd && !(f.ticket ?? '').trim() ? ticketTarget(e.scope.hd, tw.ticketPattern) : null;
+    if (t && e.chat !== ticketChat(t.id) && w?.chatId !== ticketChat(t.id)) {
+      openTicketWait(dir, sid, t, e.question ?? '', null, now, true);
+      also = ` — le ticket ${t.ref} est lu aussi : une note qui y répond te sera remise`;
+    }
+    return [0, `${e.q} attendue de ${e.to}` + (w ? ` — rattachée au fil ${w.chatLabel ?? w.chatId}` : ' — pas encore de message envoyé dans les 30 min : elle se rattachera à celui qui part') + also + unwatched];
   }
   // Ticket sous mandat : la décision enregistrée dit si elle vaut le go du propriétaire, et dans quelles limites.
   let mandate = '';
@@ -3908,10 +3927,18 @@ export function record(dir: string, hook: unknown, now: number, opts: { mail?: b
 
 /** Ouvre une attente sur un ticket, hors hook (déclaration d'une question, commande `ticket-wait`). Une attente vivante
  *  de la même session sur le même ticket est gardée telle quelle : rien n'est ouvert en double. */
-export function openTicketWait(dir: string, sessionId: string, t: { id: string; ref: string }, excerpt: string, cwd: string | null, now: number): { wait: Wait; created: boolean } {
+export function openTicketWait(dir: string, sessionId: string, t: { id: string; ref: string }, excerpt: string, cwd: string | null, now: number, alongside = false): { wait: Wait; created: boolean } {
   const cur = loadWaits(dir).find((o) => o.sessionId === sessionId && o.chatId === ticketChat(t.id) && LIVE.has(o.status));
+  // Une question posée SUR le ticket rejoint une attente « à côté » : elle devient une attente ordinaire (alerte comprise).
+  if (cur && cur.ticket?.alongside && !alongside) {
+    const { alongside: _, ...ticket } = cur.ticket;
+    const up: Wait = { ...cur, ticket };
+    saveWait(dir, up); writeSummary(dir, now);
+    return { wait: up, created: false };
+  }
   if (cur) return { wait: cur, created: false };
-  const w = ticketWait(sessionId, t, excerpt, cwd, now);
+  const w0 = ticketWait(sessionId, t, excerpt, cwd, now);
+  const w: Wait = alongside ? { ...w0, ticket: { ...w0.ticket!, alongside: true } } : w0;
   mkdirSync(dir, { recursive: true });
   saveWait(dir, w); writeSummary(dir, now);
   return { wait: w, created: true };
@@ -5723,7 +5750,12 @@ async function runMail(dir: string, cfg: WatcherConfig, todo: Wait[], all: Wait[
 export async function runTickets(dir: string, tw: TicketWatchConfig, todo: Wait[], all: Wait[], deliver: Deliver, res: Pick<PassResult, 'checked' | 'replied' | 'injected' | 'reminded' | 'alerted' | 'errors'>, opts: { dryRun: boolean; now: number; cal: Calendar; selfCmd?: string | undefined; exec?: ExportExec | undefined }): Promise<void> {
   const { now, cal } = opts, exec = opts.exec ?? ticketExec, every = tw.everyMinutes * 60_000, self = opts.selfCmd ?? 'node teams-watcher.ts';
   const byTicket = new Map<string, Wait[]>();
-  for (const w of todo) if (w.ticket?.id) (byTicket.get(w.ticket.id) ?? byTicket.set(w.ticket.id, []).get(w.ticket.id)!).push(w);
+  for (const w of todo) {
+    if (!w.ticket?.id) continue;
+    // « À côté » d'une question posée ailleurs : plus aucune question ouverte ne nomme le ticket, rien n'y est plus attendu.
+    if (w.ticket.alongside && w.status === 'open' && !opts.dryRun && !openForTicket(dir, w, now).length) { saveFromPass(dir, w, { ...w, status: 'dismissed', closedAt: now }); continue; }
+    (byTicket.get(w.ticket.id) ?? byTicket.set(w.ticket.id, []).get(w.ticket.id)!).push(w);
+  }
   for (const [id, waits] of byTicket) {
     // Une réponse à remettre ou un clic « Relancer maintenant » n'attendent pas l'intervalle.
     if (!waits.some((w) => !w.ticket!.readAt || now - w.ticket!.readAt >= every || w.status === 'replied' || !!w.forceRemindAt)) continue;
@@ -5737,6 +5769,7 @@ export async function runTickets(dir: string, tw: TicketWatchConfig, todo: Wait[
     res.checked++;
     for (const w0 of waits) {
       let w: Wait = { ...w0, lastCheckAt: now, lastError: null, ticket: { ...w0.ticket!, readAt: now } };
+      let stillOpen = false;
       if (read.title) w.chatLabel = clip(`ticket ${w.ticket!.ref} « ${read.title} »`, 90);
       // Qui a vu la note de la question. Note introuvable ou commande muette : on garde ce qu'on savait.
       const seen = askedNote(w, read.notes)?.seenBy;
@@ -5752,6 +5785,7 @@ export async function runTickets(dir: string, tw: TicketWatchConfig, todo: Wait[
           const d = await deliver(w, ticketInjectionText(w, v.replies, self, open, mandatedIn(dir, open, now)));
           w = d.ok ? { ...d.w, status: 'injected', injectedAt: now, closedAt: now } : d.w;
           if (d.ok) res.injected++;
+          stillOpen = d.ok && !!w0.ticket?.alongside && open.length > 0;
         }
       } else {
         const st = nextStep(w, cal);
@@ -5777,7 +5811,9 @@ export async function runTickets(dir: string, tw: TicketWatchConfig, todo: Wait[
           }
         }
       }
-      saveFromPass(dir, w0, w);
+      // « À côté » : la note remise ne tranche peut-être pas encore la question ; le ticket reste lu tant qu'elle est
+      // ouverte (les notes déjà remises ne le sont pas deux fois : `delivered`). Elle se ferme à la passe qui suit la décision.
+      if (saveFromPass(dir, w0, w) && stillOpen) openTicketWait(dir, w.sessionId, { id: w.ticket!.id, ref: w.ticket!.ref }, w.excerpt, w.cwd, now, true);
     }
   }
 }
