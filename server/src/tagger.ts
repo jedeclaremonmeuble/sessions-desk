@@ -219,6 +219,8 @@ export function featureSlug(wt: string): string | null {
  *  « automate:<script> ». */
 export function launchKind(body: string, cfg: TaggerConfig = active): string | null {
   const head = body.slice(0, 600);
+  // Tâche sans terminal lancée à la demande depuis la page (headless.ts, `taskHead`) : ni un automate, ni le lanceur.
+  if (/^\s*(Tâche SANS terminal, lancée à la demande|Task WITHOUT a terminal, started on request)(?![\wÀ-ÿ])/.test(head)) return 'demande';
   const by = /lanc[ée]e?\s+par\s+`?scripts[\\/]([A-Za-z]+)[\\/]([A-Za-z_]+)\.py/i.exec(head);
   const phase = /Session de (D[ÉE]VELOPPEMENT|RELECTURE|RECETTE|REPRISE|R[ÉE]SOLUTION DE CONFLIT)\b/i.exec(head)?.[1]?.toUpperCase();
   if (phase) return phase.startsWith('D') ? 'dev' : phase === 'RELECTURE' ? 'relecture' : phase === 'RECETTE' ? 'recette' : phase === 'REPRISE' ? 'reprise' : 'conflit';
@@ -337,7 +339,8 @@ export function decide(acc: Acc, hdDomain: string | null, cfg: TaggerConfig, llm
   const headless = acc.entrypoint === 'sdk-cli';
   const kind = acc.kind ?? (headless && acc.branch?.startsWith('auto-dev/') ? 'dev' : null);
   const automate = headless && (kind === null || kind.startsWith('automate:'));
-  const origine = !headless ? 'interactive' : automate ? 'automate' : 'lanceur-' + kind;
+  // « demande » : une tâche lancée à la main depuis la page — son ticket est son sujet, elle n'est ni automate ni lanceur.
+  const origine = !headless ? 'interactive' : automate ? 'automate' : kind === 'demande' ? 'demande' : 'lanceur-' + kind;
   tags.push({ axis: 'origine', v: origine, src: acc.kind ? 'prompt' : 'entrypoint' });
   if (automate) { hdDomain = null; llm = null; hdRequester = null; hdAssignee = null; }
 

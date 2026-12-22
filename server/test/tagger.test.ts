@@ -85,6 +85,14 @@ describe('lecture et décision', () => {
     expect(vals(decide(acc, 'Autre', cfg), 'domaine')).toEqual(['Téléphonie']);
     expect(vals(decide(acc, 'Inconnu', cfg), 'domaine')).toEqual(['Téléphonie']);
   });
+  test('tâche sans terminal lancée à la demande : une origine à elle, ni automate ni lanceur ; son ticket reste son sujet', () => {
+    expect(launchKind('Tâche SANS terminal, lancée à la demande depuis Sessions Desk : personne n\'est devant.\n\n---')).toBe('demande');
+    expect(launchKind('Task WITHOUT a terminal, started on request from Sessions Desk: nobody is watching.')).toBe('demande');
+    expect(launchKind('Parle-moi de la tâche SANS terminal, lancée à la demande')).toBeNull();   // la marque est en tête, pas dans le texte
+    const t = feed([user('Tâche SANS terminal, lancée à la demande depuis Sessions Desk : personne n\'est devant.\n\n---\nConsigne :\n\nCrée un ticket, voisin de HD-333333', { entrypoint: 'sdk-cli' })]);
+    expect(vals(decide(t, 'Compta', cfg), 'origine')).toEqual(['demande']);
+    expect(vals(decide(t, 'Compta', cfg), 'domaine')).toEqual(['Compta']);
+  });
   test('lanceur : origine par le prompt ; un automate ne garde ni ses HD d\'exemple ni le domaine', () => {
     const dev = feed([user('Session de DÉVELOPPEMENT automatique, lancée par `scripts/Robots/robot_dev.py`. Demande HD-333333', { entrypoint: 'sdk-cli', gitBranch: 'auto-dev/hd-333333' })]);
     expect(vals(decide(dev, 'Compta', cfg), 'origine')).toEqual(['lanceur-dev']);

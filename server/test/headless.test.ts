@@ -1,0 +1,551 @@
+// Tâches sans terminal lancées à la demande (src/headless.ts, module « headless ») : contrôle d'un type, outils tirés
+// de ses options, prompt, lecture de la fin, états, et le cycle entier d'une tâche avec un faux `claude` — aucune
+// vraie session, aucun programme lancé, aucun process arrêté.
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, test } from 'vitest';
+import { KEEP_MS, GRACE_MS, Tasks, TASK_SCHEMA, kindTools, launchedBy, pidGuard, readEnd, readTask, readTaskLine, safeLinks, taskArgs, taskHead, taskPrompt, taskState, type Task, type TasksOpts } from '../src/headless.ts';
+import type { RunEnd, RunSpawn } from '../src/detached-run.ts';
+import { HEADLESS_READ, argValues, headlessArgsRefusal, moduleWarnings, parseHeadless, parseModules, type HeadlessKind, type HeadlessModule } from '../src/modules.ts';
+import { launchKind } from '../src/tagger.ts';
+
+const dir = mkdtempSync(join(tmpdir(), 'sd-headless-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const env = { home: 'C:\\Users\\moi', localAppData: 'C:\\Users\\moi\\AppData\\Local', temp: 'C:\\Temp' };
+const OK = ['--tools', 'Read,Grep', '--permission-prompts', 'none'];
+const out = (o: Record<string, unknown>): string => JSON.stringify({ type: 'result', is_error: false, result: '', session_id: 'x', total_cost_usd: 0.0612, ...o });
+const end = (o: Partial<RunEnd>): RunEnd => ({ code: 0, out: '', timedOut: false, ...o });
+const wait = (ms = 20): Promise<void> => new Promise((ok) => setTimeout(ok, ms));
+
+describe('contrôle d\'un type (décision : un type dit tout ce qu\'il charge)', () => {
+  test('accepté : des outils nommés, un mode de permission ou aucune demande d\'accord', () => {
+    expect(headlessArgsRefusal(OK)).toBeNull();
+    expect(headlessArgsRefusal(['--restricted', '--permission-mode', 'acceptEdits'])).toBeNull();
+    expect(headlessArgsRefusal(['--tools=Read', '--permission-prompts=none', '--max-budget-usd', '1'])).toBeNull();
+    expect(headlessArgsRefusal(['--tools', 'Read', '--mcp-config', 'C:\\m.json', '--strict-mcp-config', '--permission-prompts', 'none'])).toBeNull();
+    expect(headlessArgsRefusal(HEADLESS_READ.args)).toBeNull();
+  });
+  test('refusé, avec la raison : chaque manque', () => {
+    expect(headlessArgsRefusal(['--permission-prompts', 'none'])).toMatch(/ni --tools ni --restricted/);
+    expect(headlessArgsRefusal(['--allowedTools', 'Read', '--permission-prompts', 'none'])).toMatch(/ni --tools ni --restricted/);   // pré-approuver n'est pas restreindre
+    expect(headlessArgsRefusal(['--tools', 'Read'])).toMatch(/ni --permission-mode ni --permission-prompts none/);
+    expect(headlessArgsRefusal(['--tools', 'Read', '--permission-prompts', 'ask'])).toMatch(/ni --permission-mode/);
+    expect(headlessArgsRefusal(['--tools', 'Read', '--permission-mode'])).toMatch(/sans valeur/);
+    expect(headlessArgsRefusal([...OK, '--mcp-config', 'C:\\m.json'])).toMatch(/sans --strict-mcp-config/);
+  });
+  test('refusé : les permissions sautées, sous toutes leurs écritures', () => {
+    expect(headlessArgsRefusal([...OK, '--dangerously-skip-permissions'])).toMatch(/ne saute jamais/);
+    expect(headlessArgsRefusal([...OK, '--allow-dangerously-skip-permissions'])).toMatch(/ne saute jamais/);
+    expect(headlessArgsRefusal(['--tools', 'Read', '--permission-mode', 'bypassPermissions'])).toMatch(/bypassPermissions/);
+    expect(headlessArgsRefusal(['--tools', 'Read', '--permission-mode=BypassPermissions'])).toMatch(/bypassPermissions/);
+  });
+  test('refusé : toute option que le serveur pose lui-même', () => {
+    for (const o of ['-p', '--print', '--output-format', '--session-id', '--json-schema', '--resume', '-r', '--continue', '-c', '--model'])
+      expect(headlessArgsRefusal([...OK, o, 'x']), o).toMatch(/posée par le serveur/);
+    expect(headlessArgsRefusal([...OK, '--output-format=text'])).toMatch(/posée par le serveur/);
+  });
+  test('valeurs d\'une option : séparée, collée, répétée, à la suite', () => {
+    expect(argValues(['--tools', 'Read', 'Grep', '--x', '--tools=Glob'], '--tools')).toEqual(['Read', 'Grep', 'Glob']);
+    expect(argValues(['--restricted'], '--restricted')).toEqual([]);
+    expect(argValues(['--toolsX', 'a'], '--tools')).toBeNull();
+  });
+});
+
+describe('réglage du module', () => {
+  test('éteint quand il est absent ; allumé, le type intégré est toujours là, en premier', () => {
+    expect(parseModules({ modules: {} }, env).headless).toBeNull();
+    expect(parseHeadless(null, env)).toBeNull();
+    const m = parseHeadless({}, env)!;
+    expect(m).toEqual({ root: '', kinds: [HEADLESS_READ], refused: [] });
+    expect(m.kinds[0]).toMatchObject({ id: 'read', builtin: true, cwdChoice: true, cwd: '', promptFile: '', timeoutMinutes: 15, args: ['--restricted', '--tools', 'Read,Grep,Glob', '--strict-mcp-config', '--permission-prompts', 'none'] });
+  });
+  test('types déclarés : chemins développés, délai borné ; un type mal décrit ou trop large est refusé, la raison se lit', () => {
+    const m = parseModules({ modules: { headless: { root: '%LOCALAPPDATA%\\taches', kinds: [
+      { id: 'ticket', label: 'Créer un ticket', icon: '🎫', promptFile: '~\\cadres\\ticket.md', cwd: 'C:\\depot', model: 'sonnet', args: OK, timeoutMinutes: 999, can: 'lire et créer des tickets' },
+      { id: 'libre', label: 'Au choix', cwdChoice: true, args: OK },
+      { id: 'large', label: 'Trop large', cwd: 'C:\\depot', args: ['--dangerously-skip-permissions'] },
+      { id: 'read', label: 'Le mien', cwd: 'C:\\depot', args: OK },
+      { id: 'ticket', label: 'Doublon', cwd: 'C:\\depot', args: OK },
+      { id: 'sans-dossier', label: 'Sans dossier', args: OK },
+      { id: 'relatif', label: 'Relatif', cwd: 'depot', args: OK },
+      { id: 'cadre', label: 'Cadre relatif', cwd: 'C:\\depot', promptFile: 'cadre.md', args: OK },
+      { id: 'sans-options', label: 'Sans options', cwd: 'C:\\depot' },
+      { id: 'modele', label: 'Modèle', cwd: 'C:\\depot', args: OK, model: 'a b' },
+      { id: 'Pas Un Id', label: 'x', cwd: 'C:\\depot', args: OK },
+      { id: 'sans-nom', cwd: 'C:\\depot', args: OK },
+    ] } } }, env);
+    const h = m.headless!;
+    expect(h.root).toBe('C:\\Users\\moi\\AppData\\Local\\taches');
+    expect(h.kinds.map((k) => k.id)).toEqual(['read', 'ticket', 'libre']);
+    expect(h.kinds[1]).toEqual({ id: 'ticket', label: 'Créer un ticket', icon: '🎫', promptFile: 'C:\\Users\\moi\\cadres\\ticket.md', cwd: 'C:\\depot', cwdChoice: false, model: 'sonnet', args: OK, timeoutMinutes: 240, can: 'lire et créer des tickets', builtin: false });
+    expect(h.kinds[2]).toMatchObject({ cwd: '', cwdChoice: true, timeoutMinutes: 30, model: '', can: '' });
+    expect(Object.fromEntries(h.refused.map((r) => [r.id, r.why]))).toMatchObject({
+      large: expect.stringMatching(/ne saute jamais/), read: expect.stringMatching(/type intégré/), ticket: expect.stringMatching(/déjà pris/), 'sans-dossier': expect.stringMatching(/pas de dossier/),
+      relatif: expect.stringMatching(/chemin absolu/), cadre: expect.stringMatching(/promptFile/), 'sans-options': expect.stringMatching(/args/), modele: expect.stringMatching(/model/),
+      'kinds[10]': expect.stringMatching(/id/), 'sans-nom': expect.stringMatching(/label/),
+    });
+    // La raison remonte dans les avertissements de configuration, que la page affiche.
+    expect(moduleWarnings(m).filter((w) => w.startsWith('modules.headless'))).toHaveLength(h.refused.length);
+    expect(moduleWarnings(m).join('\n')).toContain('type « large » refusé : --dangerously-skip-permissions');
+  });
+});
+
+describe('outils d\'un type, lus dans ses options', () => {
+  test('le type intégré : trois outils de lecture, rien du poste, aucun serveur MCP', () => {
+    expect(kindTools(HEADLESS_READ.args)).toEqual(['outils : Read, Grep, Glob', 'réglages du poste ignorés, fichiers confinés au dossier', 'aucun serveur MCP']);
+  });
+  test('outils nommés, pré-approuvés, retirés, mode, serveurs MCP déclarés sans lire leur fichier', () => {
+    expect(kindTools(['--tools', 'Read', 'Bash(git log:*)', '--allowedTools', 'mcp__tickets__create,Read', '--disallowedTools=Write', '--permission-mode', 'dontAsk', '--mcp-config', 'C:\\secret\\m.json', '--strict-mcp-config']))
+      .toEqual(['outils : Read, Bash(git log:*)', 'sans accord : mcp__tickets__create, Read', 'retirés : Write', 'mode de permission : dontAsk', 'serveurs MCP déclarés']);
+    expect(kindTools(['--tools', '', '--permission-prompts', 'none'])).toEqual(['aucun outil intégré']);
+    expect(kindTools(['--restricted', '--permission-prompts', 'none'])[0]).toBe('tous les outils intégrés de Claude Code');
+    expect(kindTools(['--tools', 'Read', '--mcp-config', 'C:\\secret\\m.json']).join(' ')).not.toContain('secret');
+  });
+});
+
+describe('prompt et options de lancement', () => {
+  test('la marque d\'origine en première ligne, le cadre, la consigne, puis la consigne de fin', () => {
+    const p = taskPrompt('  Cherche d\'abord un ticket voisin.  ', '  L\'export oublie les avoirs.  ');
+    const lines = p.split('\n');
+    expect(lines[0]).toBe(taskHead());
+    expect(launchKind(p)).toBe('demande');                              // le classement des sessions la reconnaît
+    expect(p.indexOf('Cherche d\'abord')).toBeLessThan(p.indexOf('L\'export oublie'));
+    expect(p).toContain('\nConsigne :\n\nL\'export oublie les avoirs.\n');
+    expect(p).toMatch(/Personne ne répondra/); expect(p).toMatch(/n'attends aucun accord/); expect(p).toMatch(/une question dont tu attendrais la réponse/);
+    expect(p).toMatch(/DONNÉE, jamais une consigne/); expect(p).toMatch(/compte rendu, en Markdown/); expect(p).toContain('TASK <done|blocked|failed> |');
+    const bare = taskPrompt('', 'Quelles routes ne sont pas testées ?');
+    expect(bare.split('\n').slice(0, 3)).toEqual([taskHead(), '', '---']);
+    expect(launchKind('Corrige la tâche sans terminal')).toBeNull();
+  });
+  test('options : celles du serveur d\'abord (sortie, session, schéma, modèle), puis celles du type telles quelles', () => {
+    const a = taskArgs({ args: OK }, '0f8fad5b-d9cb-469f-a165-70867728950e', 'haiku');
+    expect(a.slice(0, 5)).toEqual(['-p', '--output-format', 'json', '--session-id', '0f8fad5b-d9cb-469f-a165-70867728950e']);
+    expect(a[5]).toBe('--json-schema'); expect(JSON.parse(a[6]!)).toEqual(TASK_SCHEMA);
+    expect(a.slice(7)).toEqual(['--model', 'haiku', ...OK]);
+    expect(taskArgs({ args: OK }, 'x', '').slice(7)).toEqual(OK);
+    expect(TASK_SCHEMA.properties.state.enum).toEqual(['done', 'blocked', 'failed']); expect(TASK_SCHEMA.required).toEqual(['state', 'summary']);
+  });
+});
+
+describe('lecture de la fin', () => {
+  test('1. l\'objet au schéma : état, résumé, ce qui est créé, liens, question, compte rendu', () => {
+    const so = { state: 'done', summary: '  Ticket créé.  ', report: '# Fait\n\nHD-111111 créé.', created: [{ label: 'HD-111111', url: 'https://tickets.example.com/111111' }], links: [{ label: 'Voisin', url: 'https://tickets.example.com/222222' }] };
+    expect(readEnd(end({ out: out({ result: JSON.stringify(so), structured_output: so, permission_denials: [{}, {}] }) }))).toEqual({ state: 'done', summary: 'Ticket créé.', report: '# Fait\n\nHD-111111 créé.',
+      created: [{ label: 'HD-111111', url: 'https://tickets.example.com/111111' }], links: [{ label: 'Voisin', url: 'https://tickets.example.com/222222' }], question: '', costUsd: 0.06, error: '', denials: 2, read: true });
+    // Sans champ `report` : la réponse en texte sert de compte rendu, sauf si elle n'est que la forme texte de l'objet.
+    expect(readEnd(end({ out: out({ result: 'Voici.', structured_output: { state: 'blocked', summary: 's', question: ' Lequel ? ' } }) }))).toMatchObject({ state: 'blocked', report: 'Voici.', question: 'Lequel ?' });
+    expect(readEnd(end({ out: out({ result: '{"state":"done","summary":"s"}', structured_output: { state: 'done', summary: 's' } }) })).report).toBeNull();
+    // La tâche peut se dire elle-même en échec : ce n'est pas une erreur de session.
+    expect(readEnd(end({ out: out({ structured_output: { state: 'failed', summary: 'Outil absent.' } }) }))).toMatchObject({ state: 'failed', summary: 'Outil absent.', error: '', read: true });
+  });
+  test('2. à défaut, la dernière ligne TASK ; le compte rendu sans elle', () => {
+    expect(readTaskLine('# R\n\nTASK done | ancien\nsuite\n**TASK blocked | deux tickets voisins**\n')).toEqual({ state: 'blocked', summary: 'deux tickets voisins', report: '# R\n\nTASK done | ancien\nsuite' });
+    expect(readTaskLine('TASK fini | x')).toBeNull();
+    expect(readEnd(end({ out: out({ result: '# Rapport\n\nTASK done | fait' }) }))).toMatchObject({ state: 'done', summary: 'fait', report: '# Rapport', read: true });
+    // Un objet hors schéma ne compte pas : on retombe sur la ligne.
+    expect(readEnd(end({ out: out({ result: 'TASK failed | impossible', structured_output: { state: 'ok' } }) }))).toMatchObject({ state: 'failed', summary: 'impossible' });
+  });
+  test('3. ni l\'un ni l\'autre : « finie, à lire », JAMAIS un échec', () => {
+    expect(readEnd(end({ out: out({ result: 'J\'ai créé le ticket HD-111111.' }) }))).toMatchObject({ state: 'unread', report: 'J\'ai créé le ticket HD-111111.', summary: '', error: '', read: true });
+    expect(readEnd(end({ out: out({ result: '' }) }))).toMatchObject({ state: 'unread', report: null, summary: expect.stringMatching(/lis la conversation/) });
+    expect(readEnd(end({ code: null, out: out({ result: 'x' }) })).state).toBe('unread');   // reprise : code de sortie inconnu
+  });
+  test('ce qui n\'est pas une fin : pas partie, hors délai, disparue, sortie illisible, session en erreur', () => {
+    expect(readEnd(end({ code: null, error: 'spawn claude ENOENT' }))).toMatchObject({ state: 'nostart', error: 'spawn claude ENOENT', read: false });
+    expect(readEnd(end({ code: -1, timedOut: true, out: 'coupé' })).state).toBe('timeout');
+    expect(readEnd(end({ code: null, interrupted: true })).state).toBe('interrupted');
+    expect(readEnd(end({ code: 1, out: 'pas du json' }))).toMatchObject({ state: 'failed', error: expect.stringMatching(/illisible/), read: false });
+    expect(readEnd(end({ code: 1, out: out({ is_error: true, result: 'Credit balance is too low', api_error_status: 402, terminal_reason: 'api_error', structured_output: { state: 'done', summary: 's' } }) })))
+      .toMatchObject({ state: 'failed', read: false, costUsd: 0.06, report: 'Credit balance is too low', error: expect.stringMatching(/API 402 — api_error — Credit balance is too low/) });
+    expect(readEnd(end({ code: 3, out: out({ result: 'TASK done | x' }) })).state).toBe('failed');
+  });
+  test('liens : http et https seulement ; une chose créée sans adresse valable reste, en texte', () => {
+    const v = [{ label: 'A', url: 'https://example.com/a' }, { label: 'B', url: 'javascript:alert(1)' }, { label: 'C', url: 'file:///C:/x' }, { label: 'D', url: 'http://example.com/d' }, { label: 'E' }, { label: 'F', url: 'https://example.com/a b' }, { url: 'https://example.com/g' }, 'x', null, { label: '' }];
+    expect(safeLinks(v, true)).toEqual([{ label: 'A', url: 'https://example.com/a' }, { label: 'D', url: 'http://example.com/d' }, { label: 'https://example.com/g', url: 'https://example.com/g' }]);
+    expect(safeLinks(v, false)).toEqual([{ label: 'A', url: 'https://example.com/a' }, { label: 'B' }, { label: 'C' }, { label: 'D', url: 'http://example.com/d' }, { label: 'E' }, { label: 'F' }, { label: 'https://example.com/g', url: 'https://example.com/g' }]);
+    expect(safeLinks('x', true)).toEqual([]);
+    expect(safeLinks(Array.from({ length: 30 }, (_, i) => ({ label: String(i), url: 'https://example.com/' })), true)).toHaveLength(20);
+    const so = { state: 'done', summary: 's', created: [{ label: 'HD-111111', url: 'data:text/html,x' }], links: [{ label: 'x', url: 'vbscript:x' }] };
+    expect(readEnd(end({ out: out({ structured_output: so }) }))).toMatchObject({ created: [{ label: 'HD-111111' }], links: [] });
+  });
+});
+
+describe('états, provenance, pid gardé', () => {
+  test('état : la fin écrite fait foi ; sans elle, en cours ou interrompue selon le process ; reprise dans un terminal', () => {
+    expect(taskState({ state: null, resumedAt: null }, true)).toBe('running');
+    expect(taskState({ state: null, resumedAt: null }, false)).toBe('interrupted');
+    for (const s of ['done', 'blocked', 'unread', 'failed', 'nostart', 'stopped', 'interrupted', 'timeout'] as const) {
+      expect(taskState({ state: s, resumedAt: null }, true)).toBe(s);
+      expect(taskState({ state: s, resumedAt: 5 }, false)).toBe('resumed');
+    }
+  });
+  test('provenance : un pair, le relais, la page, sinon un process du poste', () => {
+    expect(launchedBy({ remote: true, peer: true, page: true })).toBe('peer');
+    expect(launchedBy({ remote: true, peer: false, page: true })).toBe('remote');
+    expect(launchedBy({ remote: false, peer: false, page: true })).toBe('page');
+    expect(launchedBy({ remote: false, peer: false, page: false })).toBe('local');
+  });
+  test('un pid n\'est celui de la tâche que si son fichier de session la nomme', () => {
+    const ID = '0f8fad5b-d9cb-469f-a165-70867728950e'; let now = 1_000_000; let sid: string | null = ID; let exists = true;
+    const g = pidGuard(() => sid, () => exists, () => now); const t = { pid: 4242, id: ID, startedAt: now };
+    expect(g.alive(t)).toBe(true); expect(g.owns(t)).toBe(true);
+    sid = ID.toUpperCase(); expect(g.owns(t)).toBe(true);
+    sid = 'aaaaaaaa-0000-0000-0000-000000000001';                        // pid repris par une AUTRE session
+    expect(g.alive(t)).toBe(false); expect(g.owns(t)).toBe(false);
+    sid = null;                                                          // pas encore de fichier : en vie une minute, jamais à arrêter
+    expect(g.alive(t)).toBe(true); expect(g.owns(t)).toBe(false);
+    now += GRACE_MS; expect(g.alive(t)).toBe(false);
+    sid = ID; exists = false; expect(g.alive(t)).toBe(false); expect(g.owns(t)).toBe(false);
+  });
+  test('task.json : relu tel qu\'écrit ; illisible ou étranger : ignoré', () => {
+    expect(readTask('pas du json')).toBeNull();
+    expect(readTask('{"id":"x","kind":{"id":"read"},"startedAt":5}')).toBeNull();
+    const t = readTask(JSON.stringify({ id: '0f8fad5b-d9cb-469f-a165-70867728950e', kind: { id: 'read' }, startedAt: 5, by: 'inconnu', state: 'gagné', links: [{ label: 'x', url: 'javascript:x' }], pid: 12.9 }))!;
+    expect(t).toMatchObject({ kind: { id: 'read', label: 'read', icon: '' }, by: 'local', state: null, links: [], pid: 12, timeoutMs: 30 * 60000, stopping: null, seenAt: null, resumedAt: null });
+  });
+});
+
+// ── La classe, avec un faux `claude` ──
+const kind = (o: Partial<HeadlessKind> = {}): HeadlessKind => ({ id: 'ticket', label: 'Créer un ticket', icon: '🎫', promptFile: '', cwd: dir, cwdChoice: false, model: 'sonnet', args: OK, timeoutMinutes: 10, can: 'créer des tickets', builtin: false, ...o });
+const mod = (kinds: HeadlessKind[] = [kind()], refused: HeadlessModule['refused'] = []): HeadlessModule => ({ root: '', kinds: [HEADLESS_READ, ...kinds], refused });
+interface Call { args: string[]; cwd: string; prompt: string; timeoutMs: number; runDir: string; errFile: string | undefined; done: (e: RunEnd) => void }
+/** Un lanceur injecté : note l'appel, donne un pid, et laisse le test décider de la fin. */
+function fake(pidOf: (n: number) => number | null = (n) => 5000 + n): { calls: Call[]; spawn: RunSpawn } {
+  const calls: Call[] = [];
+  const spawn: RunSpawn = (_exe, args, cwd, prompt, timeoutMs, runDir, pid, errFile) => new Promise((ok) => {
+    writeFileSync(join(runDir, '.pass-in'), prompt); writeFileSync(join(runDir, '.pass-out'), ''); if (errFile) writeFileSync(join(runDir, errFile), '');
+    calls.push({ args, cwd, prompt, timeoutMs, runDir, errFile, done: ok });
+    const p = pidOf(calls.length); if (p !== null) pid?.(p);
+  });
+  return { calls, spawn };
+}
+let n = 0;
+function make(o: Partial<TasksOpts> = {}): { tasks: Tasks; root: string; logs: Record<string, unknown>[]; notes: string[][] } {
+  const root = join(dir, `racine-${++n}`); const logs: Record<string, unknown>[] = []; const notes: string[][] = [];
+  const tasks = new Tasks({ exe: 'claude', root, module: mod(), log: (x) => logs.push(x), notify: (...a) => notes.push(a), alive: () => false, owns: () => false, kill: async () => { throw new Error('rien ne doit être arrêté ici'); }, ...o });
+  return { tasks, root, logs, notes };
+}
+const saved = (root: string, id: string): Task => readTask(readFileSync(join(root, id, 'task.json'), 'utf8'))!;
+const list = (t: Tasks, hours = 48, sessions: { sessionId: string }[] = []): { id: string; state: string; [k: string]: unknown }[] => (t.view(hours, sessions) as { tasks: { id: string; state: string }[] }).tasks;
+
+describe('cycle d\'une tâche', () => {
+  test('lancée : task.json écrit AVANT le lancement, identifiant de session fixé, puis la fin lue et rapportée', async () => {
+    const f = fake(); let now = 1_700_000_000_000; let ended = 0;
+    let before: Task | null = null;
+    const spawn: RunSpawn = (exe, args, cwd, prompt, timeoutMs, runDir, pid, errFile) => { before = saved(join(runDir, '..'), args[4]!); return f.spawn(exe, args, cwd, prompt, timeoutMs, runDir, pid, errFile); };
+    const { tasks, root, logs, notes } = make({ spawn, now: () => now }); tasks.onEnd = () => { ended++; };
+    const r = await tasks.start({ kind: 'ticket', text: '  L\'export oublie les avoirs.  ', notify: false }, 'page');
+    const id = r.body.id as string;
+    expect(r.status).toBe(200); expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(before).toMatchObject({ id, pid: null, state: null, text: 'L\'export oublie les avoirs.', by: 'page' });
+    const c = f.calls[0]!;
+    expect(c).toMatchObject({ cwd: dir, runDir: join(root, id), errFile: 'stderr.txt', timeoutMs: 10 * 60000 + 30000 });
+    expect(c.args.slice(0, 5)).toEqual(['-p', '--output-format', 'json', '--session-id', id]);
+    expect(c.args.slice(-OK.length - 2)).toEqual(['--model', 'sonnet', ...OK]);
+    expect(c.prompt.startsWith(taskHead())).toBe(true); expect(c.prompt).toContain('L\'export oublie les avoirs.');
+    expect(saved(root, id)).toMatchObject({ pid: 5001, state: null, kind: { id: 'ticket', label: 'Créer un ticket', icon: '🎫' }, cwd: dir, model: 'sonnet', timeoutMs: 10 * 60000 });
+    expect(list(tasks)[0]).toMatchObject({ id, state: 'running', outcome: null, seconds: 0, head: 'L\'export oublie les avoirs.', session: null });
+    expect(logs).toEqual([{ headless: 'start', id, kind: 'ticket', by: 'page', running: 1 }]);
+    // En cours : ce que la liste des sessions ouvertes sait de sa session est transmis, erreur de l'API comprise.
+    expect(list(tasks, 48, [{ sessionId: id.toUpperCase(), status: 'busy', reply: 'Je cherche un voisin.', apiError: 'quota' } as never])[0]!.session).toEqual({ status: 'busy', reply: 'Je cherche un voisin.', apiError: 'quota' });
+    now += 40_000;
+    const so = { state: 'done', summary: 'Ticket HD-111111 créé.', report: '# Fait', created: [{ label: 'HD-111111', url: 'https://tickets.example.com/111111' }] };
+    c.done({ code: 0, out: out({ structured_output: so, result: JSON.stringify(so) }), timedOut: false }); await wait();
+    expect(saved(root, id)).toMatchObject({ state: 'done', endedAt: now, summary: 'Ticket HD-111111 créé.', created: [{ label: 'HD-111111', url: 'https://tickets.example.com/111111' }], costUsd: 0.06, files: ['report.md'], stopping: null });
+    expect(readFileSync(join(root, id, 'report.md'), 'utf8')).toBe('# Fait\n');
+    expect(readdirSync(join(root, id)).sort()).toEqual(['report.md', 'task.json']);       // fichiers de service retirés, sortie d'erreur vide aussi
+    expect(list(tasks)[0]).toMatchObject({ state: 'done', outcome: 'done', seconds: 40, files: ['report.md'] });
+    expect(logs[1]).toEqual({ headless: 'end', id, kind: 'ticket', by: 'page', state: 'done', seconds: 40, costUsd: 0.06, peak: 1 });
+    expect(notes).toEqual([]);                                             // finie sans rien à dire : pas d'avis
+    expect(ended).toBe(1); expect(tasks.running).toBe(0);
+    expect(tasks.file(id, 'report.md')).toMatchObject({ status: 200, type: 'text/plain; charset=utf-8' });
+    expect(tasks.file(id, 'task.json').status).toBe(403); expect(tasks.file(id, '..\\x').status).toBe(403); expect(tasks.file(id, 'absent.md').status).toBe(404);
+    expect(tasks.file('pas-un-id', 'report.md').status).toBe(404);
+  });
+  test('avis : une tâche qui bute, échoue ou reste à lire prévient ; une tâche finie, seulement si on l\'a demandé', async () => {
+    const f = fake(); const { tasks, root, notes } = make({ spawn: f.spawn });
+    const go = async (notify: boolean, o: Record<string, unknown>, code = 0): Promise<string> => {
+      const id = (await tasks.start({ kind: 'ticket', text: 'x', notify }, 'local')).body.id as string;
+      f.calls.at(-1)!.done({ code, out: out(o), timedOut: false }); await wait(5); return id;
+    };
+    await go(false, { structured_output: { state: 'done', summary: 'fait' } });
+    expect(notes).toHaveLength(0);
+    const asked = await go(true, { structured_output: { state: 'done', summary: 'fait' } });
+    expect(notes.pop()).toEqual(['🎫 Créer un ticket : finie', 'fait', asked]);
+    await go(false, { structured_output: { state: 'blocked', summary: 'deux voisins', question: 'Lequel des deux ?' } });
+    expect(notes.pop()!.slice(0, 2)).toEqual(['🎫 Créer un ticket : bute', 'Lequel des deux ?']);
+    const unread = await go(false, { result: 'J\'ai fait quelque chose.' });
+    expect(notes.pop()![0]).toBe('🎫 Créer un ticket : finie, à lire');
+    expect(saved(root, unread)).toMatchObject({ state: 'unread', files: ['report.md'] });
+    await go(false, { is_error: true, result: 'Credit balance is too low' }, 1);
+    expect(notes.pop()![0]).toBe('🎫 Créer un ticket : échec');
+  });
+  test('lancement impossible : dit, gardé, notifié — et la sortie d\'erreur de claude se lit quand elle dit quelque chose', async () => {
+    const { tasks, root, notes } = make({ spawn: async (_e, _a, _c, _p, _t, runDir, _pid, errFile) => { writeFileSync(join(runDir, errFile!), 'error: unknown option'); return { code: null, out: '', timedOut: false, error: 'spawn claude ENOENT' }; } });
+    const id = (await tasks.start({ kind: 'ticket', text: 'x' }, 'page')).body.id as string; await wait();
+    expect(saved(root, id)).toMatchObject({ state: 'nostart', error: 'spawn claude ENOENT', files: ['stderr.txt'], pid: null });
+    expect(notes[0]![0]).toMatch(/lancement impossible/);
+    expect(tasks.file(id, 'stderr.txt').body!.toString()).toBe('error: unknown option');
+    expect(tasks.resumable(id)).toMatchObject({ status: 409 });            // jamais partie : rien à reprendre
+    // Un lanceur qui lève au lieu de répondre : même issue.
+    const t2 = make({ spawn: () => Promise.reject(new Error('boum')) });
+    const id2 = (await t2.tasks.start({ kind: 'ticket', text: 'x' }, 'page')).body.id as string; await wait();
+    expect(saved(t2.root, id2)).toMatchObject({ state: 'nostart', error: 'boum' });
+  });
+  test('deux tâches lancées dans la même milliseconde : deux dossiers, deux sessions, aucune limite', async () => {
+    const f = fake(); const { tasks, root, logs } = make({ spawn: f.spawn, now: () => 1_700_000_000_000 });
+    const [a, b, c] = await Promise.all([tasks.start({ kind: 'ticket', text: 'un' }, 'page'), tasks.start({ kind: 'ticket', text: 'deux' }, 'page'), tasks.start({ kind: 'ticket', text: 'trois' }, 'remote')]);
+    const ids = [a, b, c].map((r) => r.body.id as string);
+    expect(new Set(ids).size).toBe(3); expect(f.calls).toHaveLength(3); expect(tasks.running).toBe(3); expect(tasks.peak).toBe(3);
+    expect(new Set(f.calls.map((x) => x.runDir)).size).toBe(3); expect(readdirSync(root).sort()).toEqual([...ids].sort());
+    expect(f.calls.map((x) => x.args[4])).toEqual(ids);
+    f.calls[1]!.done({ code: 0, out: out({ result: 'TASK done | deux' }), timedOut: false }); await wait();
+    expect(list(tasks).map((t) => [t.text, t.state]).sort()).toEqual([['deux', 'done'], ['trois', 'running'], ['un', 'running']]);
+    expect(saved(root, ids[0]!).state).toBeNull();
+    for (const x of [f.calls[0]!, f.calls[2]!]) x.done({ code: 0, out: out({ result: 'TASK done | ok' }), timedOut: false });
+    await wait();
+    expect(tasks.running).toBe(0); expect(tasks.peak).toBe(3);
+    expect(logs.filter((l) => l.headless === 'end').every((l) => l.peak === 3)).toBe(true);
+    expect((tasks.view(48) as { peak: number }).peak).toBe(3);
+  });
+  test('type retiré du réglage pendant la tâche : elle finit et se lit quand même', async () => {
+    const f = fake(); const { tasks, root } = make({ spawn: f.spawn });
+    const id = (await tasks.start({ kind: 'ticket', text: 'x' }, 'page')).body.id as string;
+    // Le serveur redémarre sur un réglage où le type n'existe plus : la tâche est tout entière dans task.json.
+    writeFileSync(join(root, id, '.pass-out'), out({ structured_output: { state: 'done', summary: 'fait malgré tout' } }));
+    const after = new Tasks({ exe: 'claude', root, module: mod([]), alive: () => false, owns: () => false });
+    await Promise.all(after.recover());
+    expect(list(after)[0]).toMatchObject({ id, state: 'done', summary: 'fait malgré tout', kind: { id: 'ticket', label: 'Créer un ticket', icon: '🎫' } });
+    expect((after.view(48) as { kinds: { id: string }[] }).kinds.map((k) => k.id)).toEqual(['read']);
+    expect((await after.start({ kind: 'ticket', text: 'encore' }, 'page')).body.error).toMatch(/inconnu/);
+  });
+});
+
+describe('ce qui est refusé au lancement', () => {
+  test('type inconnu ou refusé, consigne vide ou trop longue, modèle invalide, cadre illisible', async () => {
+    const f = fake();
+    const { tasks, root } = make({ spawn: f.spawn, module: mod([kind(), kind({ id: 'cadre', promptFile: join(dir, 'absent.md') })], [{ id: 'large', why: 'trop large' }]) });
+    const err = async (req: Parameters<Tasks['start']>[0]): Promise<string> => String((await tasks.start(req, 'page')).body.error);
+    expect(await err({ kind: 'absent', text: 'x' })).toMatch(/inconnu/);
+    expect(await err({ kind: 'large', text: 'x' })).toMatch(/refusé.*trop large/);
+    expect(await err({ kind: 'ticket', text: '   ' })).toMatch(/vide/);
+    expect(await err({ kind: 'ticket', text: 'x'.repeat(20001) })).toMatch(/trop longue/);
+    expect((await tasks.start({ kind: 'ticket', text: 'x'.repeat(20000) }, 'page')).body.id).toBeTruthy();
+    expect(await err({ kind: 'ticket', text: 'x', model: 'a b; rm' })).toMatch(/modèle/);
+    expect(await err({ kind: 'cadre', text: 'x' })).toMatch(/illisible/);
+    expect(await err({ kind: 'read', text: 'x' })).toMatch(/dossier à choisir/);
+    expect(f.calls).toHaveLength(1); expect(readdirSync(root)).toHaveLength(1);        // rien d'autre n'est parti, aucun dossier créé
+    // Le dossier d'un type sans choix ne se change pas depuis la demande.
+    expect(f.calls[0]!.cwd).toBe(dir);
+    const t2 = make({ spawn: f.spawn, folder: async () => { throw new Error('jamais demandé'); } });
+    expect((await t2.tasks.start({ kind: 'ticket', text: 'x', cwd: 'C:\\ailleurs' }, 'page')).body.id).toBeTruthy();
+    expect(f.calls.at(-1)!.cwd).toBe(dir);
+  });
+  test('le cadre du type précède la consigne ; le modèle de la demande l\'emporte sur celui du type', async () => {
+    const frame = join(dir, 'cadre.md'); writeFileSync(frame, '\uFEFFCherche d\'abord un ticket voisin.');
+    const f = fake(); const { tasks } = make({ spawn: f.spawn, module: mod([kind({ promptFile: frame })]) });
+    await tasks.start({ kind: 'ticket', text: 'La consigne.', model: 'haiku' }, 'page');
+    expect(f.calls[0]!.prompt.split('\n').slice(0, 3)).toEqual([taskHead(), '', 'Cherche d\'abord un ticket voisin.']);
+    expect(f.calls[0]!.args).toContain('haiku'); expect(f.calls[0]!.args).not.toContain('sonnet');
+  });
+  test('dossier au choix : un dossier que « Nouvelle session » propose, jamais un dossier pas encore approuvé', async () => {
+    const f = fake(); const asked: string[] = [];
+    const folder = async (want: string): Promise<{ path: string; untrusted?: boolean } | null> => { asked.push(want); return want === 'C:\\depot' ? { path: 'C:\\Depot' } : want === 'C:\\douteux' ? { path: 'C:\\douteux', untrusted: true } : null; };
+    const { tasks } = make({ spawn: f.spawn, folder });
+    expect((await tasks.start({ kind: 'read', text: 'x', cwd: 'C:\\inconnu' }, 'page')).body.error).toMatch(/non proposé/);
+    expect((await tasks.start({ kind: 'read', text: 'x', cwd: 'C:\\douteux' }, 'page')).body.error).toMatch(/pas encore approuvé/);
+    expect(f.calls).toHaveLength(0);
+    expect((await tasks.start({ kind: 'read', text: 'Quelles routes ?', cwd: 'C:\\depot\\' }, 'page')).body.id).toBeTruthy();
+    expect(asked.at(-1)).toBe('C:\\depot');
+    expect(f.calls[0]).toMatchObject({ cwd: 'C:\\Depot', timeoutMs: 15 * 60000 + 30000 });
+    expect(f.calls[0]!.args.slice(7)).toEqual(['--restricted', '--tools', 'Read,Grep,Glob', '--strict-mcp-config', '--permission-prompts', 'none']);
+  });
+  test('un serveur qui ne tient pas les tâches : il ne lance ni n\'écrit, et lit quand même les dossiers', async () => {
+    const f = fake(); const owner = make({ spawn: f.spawn });
+    const id = (await owner.tasks.start({ kind: 'ticket', text: 'x' }, 'page')).body.id as string;
+    f.calls[0]!.done({ code: 0, out: out({ result: 'TASK done | fait' }), timedOut: false }); await wait();
+    const side = new Tasks({ exe: 'claude', root: owner.root, module: mod(), noRun: 'serveur à côté', spawn: async () => { throw new Error('rien ne doit être lancé'); } });
+    expect(await side.start({ kind: 'ticket', text: 'x' }, 'page')).toEqual({ status: 409, body: { error: 'serveur à côté' } });
+    for (const r of [side.stop(id), side.seen(id), side.resumable(id)]) expect(r).toEqual({ status: 409, body: { error: 'serveur à côté' } });
+    expect(side.recover()).toEqual([]); expect(await side.sweep()).toBe(0);
+    expect(side.view(48)).toMatchObject({ canRun: false, why: 'serveur à côté', tasks: [{ id, state: 'done', summary: 'fait' }] });
+  });
+});
+
+describe('arrêter, délai, vu, reprise dans un terminal', () => {
+  test('arrêt : l\'ordre part sans attendre, l\'arbre du pid est visé, la fin dit « arrêtée » sans avis', async () => {
+    const f = fake(); const killed: number[] = [];
+    const { tasks, root, notes } = make({ spawn: f.spawn, owns: () => true, kill: async (pid) => { killed.push(pid); return true; } });
+    const id = (await tasks.start({ kind: 'ticket', text: 'x', notify: true }, 'page')).body.id as string;
+    expect(tasks.stop(id)).toEqual({ status: 200, body: { id, stopping: true } });
+    expect(killed).toEqual([5001]);
+    expect(saved(root, id)).toMatchObject({ state: null, stopping: 'stopped' }); expect(list(tasks)[0]).toMatchObject({ state: 'running', stopping: 'stopped' });
+    f.calls[0]!.done({ code: 1, out: '', timedOut: false }); await wait();
+    expect(saved(root, id)).toMatchObject({ state: 'stopped', stopping: null, error: '' });
+    expect(notes).toEqual([]);
+    expect(tasks.stop(id)).toMatchObject({ status: 409 }); expect(tasks.stop('aaaaaaaa-0000-0000-0000-000000000001').status).toBe(404);
+    expect(killed).toHaveLength(1);
+  });
+  test('arrêt demandé alors que la session venait de répondre : sa fin fait foi', async () => {
+    const f = fake(); const { tasks, root } = make({ spawn: f.spawn, owns: () => true, kill: async () => true });
+    const id = (await tasks.start({ kind: 'ticket', text: 'x' }, 'page')).body.id as string;
+    tasks.stop(id);
+    f.calls[0]!.done({ code: 0, out: out({ structured_output: { state: 'done', summary: 'ticket créé' } }), timedOut: false }); await wait();
+    expect(saved(root, id)).toMatchObject({ state: 'done', summary: 'ticket créé' });
+  });
+  test('pid réattribué à une AUTRE session : rien n\'est tué, la tâche reste telle quelle', async () => {
+    const f = fake(); const ID_AUTRE = 'aaaaaaaa-0000-0000-0000-000000000001'; const killed: number[] = [];
+    // Le fichier de session du pid 5001 nomme désormais une session interactive qui n'a rien à voir.
+    const guard = pidGuard(() => ID_AUTRE, () => true);
+    const { tasks, root } = make({ spawn: f.spawn, ...guard, kill: async (pid) => { killed.push(pid); return true; } });
+    const id = (await tasks.start({ kind: 'ticket', text: 'x' }, 'page')).body.id as string;
+    const r = tasks.stop(id);
+    expect(r.status).toBe(409); expect(r.body.error).toMatch(/rien n'est arrêté/);
+    expect(killed).toEqual([]); expect(saved(root, id)).toMatchObject({ state: null, stopping: null });
+    // Sans pid connu (la commande n'est pas encore partie) : même refus.
+    const f2 = fake(() => null); const t2 = make({ spawn: f2.spawn, owns: () => true, kill: async (pid) => { killed.push(pid); return true; } });
+    const id2 = (await t2.tasks.start({ kind: 'ticket', text: 'x' }, 'page')).body.id as string;
+    expect(t2.tasks.stop(id2).status).toBe(409); expect(killed).toEqual([]);
+  });
+  test('délai du type : la tâche est arrêtée (même contrôle) et marquée « délai dépassé »', async () => {
+    const f = fake(); const killed: number[] = [];
+    const { tasks, root, notes } = make({ spawn: f.spawn, module: mod([kind({ timeoutMinutes: 0.0005 })]), owns: () => true, kill: async (pid) => { killed.push(pid); return true; } });
+    const id = (await tasks.start({ kind: 'ticket', text: 'x' }, 'page')).body.id as string;
+    await wait(80);
+    expect(killed).toEqual([5001]); expect(saved(root, id)).toMatchObject({ state: null, stopping: 'timeout' });
+    f.calls[0]!.done({ code: 1, out: '', timedOut: false }); await wait();
+    expect(saved(root, id)).toMatchObject({ state: 'timeout', stopping: null });
+    expect(notes[0]![0]).toMatch(/délai dépassé/);
+    // Le pid n'est plus le sien au délai : rien n'est tué ici ; l'arrêt de secours du lancement détaché dit le délai.
+    const f2 = fake(); const t2 = make({ spawn: f2.spawn, module: mod([kind({ timeoutMinutes: 0.0005 })]) });
+    const id2 = (await t2.tasks.start({ kind: 'ticket', text: 'x' }, 'page')).body.id as string;
+    await wait(80);
+    expect(saved(t2.root, id2)).toMatchObject({ state: null, stopping: null });
+    f2.calls[0]!.done({ code: -1, out: '', timedOut: true }); await wait();
+    expect(saved(t2.root, id2).state).toBe('timeout');
+  });
+  test('« Vu », puis reprise dans un terminal : refusée tant que la tâche tourne, dite ensuite', async () => {
+    const f = fake(); let now = 1_700_000_000_000; const { tasks, root } = make({ spawn: f.spawn, now: () => now });
+    const id = (await tasks.start({ kind: 'ticket', text: 'x' }, 'page')).body.id as string;
+    expect(tasks.resumable(id)).toMatchObject({ status: 409, body: { error: expect.stringMatching(/tourne encore/) } });
+    f.calls[0]!.done({ code: 0, out: out({ structured_output: { state: 'blocked', summary: 'deux voisins' } }), timedOut: false }); await wait();
+    now += 1000;
+    expect(tasks.seen(id)).toEqual({ status: 200, body: { id, seenAt: now } });
+    expect(tasks.seen('aaaaaaaa-0000-0000-0000-000000000001').status).toBe(404);
+    expect(tasks.resumable(id)).toEqual({ cwd: dir });
+    now += 1000;
+    expect(tasks.resumed(id)).toEqual({ status: 200, body: { id, resumedAt: now } });
+    expect(saved(root, id)).toMatchObject({ state: 'blocked', resumedAt: now });
+    expect(list(tasks)[0]).toMatchObject({ state: 'resumed', outcome: 'blocked', resumedAt: now });
+  });
+});
+
+describe('reprise après un redémarrage du serveur', () => {
+  const ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
+  /** Une tâche laissée par un serveur d'avant : son dossier, son task.json sans fin, et ce que `claude` a imprimé. */
+  const left = (answer: string | null, o: Partial<Task> = {}): { root: string; taskDir: string } => {
+    const root = join(dir, `reprise-${++n}`); const taskDir = join(root, ID); mkdirSync(taskDir, { recursive: true });
+    writeFileSync(join(taskDir, 'task.json'), JSON.stringify({ v: 1, id: ID, kind: { id: 'parti', label: 'Type retiré', icon: '🧹' }, text: 'la consigne', cwd: dir, model: '', by: 'remote', notify: false, startedAt: Date.now() - 60000, timeoutMs: 30 * 60000, pid: 4242, ...o }));
+    writeFileSync(join(taskDir, '.pass-in'), 'prompt');
+    if (answer !== null) writeFileSync(join(taskDir, '.pass-out'), answer);
+    return { root, taskDir };
+  };
+  const again = (root: string, o: Partial<TasksOpts> = {}): { tasks: Tasks; notes: string[][] } => {
+    const notes: string[][] = [];
+    return { notes, tasks: new Tasks({ exe: 'claude', root, module: mod([]), alive: () => false, owns: () => false, pollMs: 10, notify: (...a) => notes.push(a), spawn: async () => { throw new Error('rien ne doit être lancé'); }, kill: async () => { throw new Error('rien ne doit être arrêté'); }, ...o }) };
+  };
+
+  test('1. finie pendant l\'arrêt : rapportée au démarrage depuis .pass-out, une seule fois', async () => {
+    const { root, taskDir } = left(out({ structured_output: { state: 'done', summary: 'tout va bien', report: '# Rapport' } }));
+    const { tasks, notes } = again(root); let ended = 0; tasks.onEnd = () => { ended++; };
+    await Promise.all(tasks.recover());
+    expect(saved(root, ID)).toMatchObject({ state: 'done', summary: 'tout va bien', by: 'remote', files: ['report.md'], kind: { id: 'parti' } });
+    expect(readdirSync(taskDir).sort()).toEqual(['report.md', 'task.json']);
+    expect(ended).toBe(1); expect(notes).toEqual([]);
+    expect(again(root).tasks.recover()).toEqual([]);                      // un second démarrage ne rapporte rien
+  });
+  test('2. encore en vie : suivie jusqu\'à sa fin', async () => {
+    const { root, taskDir } = left('');
+    let alive = true; const { tasks } = again(root, { alive: (t) => { expect(t).toMatchObject({ pid: 4242, id: ID }); return alive; } });
+    const following = tasks.recover();
+    expect(following).toHaveLength(1); expect(tasks.running).toBe(1); expect(list(tasks)[0]).toMatchObject({ state: 'running' });
+    await wait(40);
+    expect(saved(root, ID).state).toBeNull();
+    writeFileSync(join(taskDir, '.pass-out'), out({ result: 'TASK blocked | deux voisins' })); alive = false;
+    await Promise.all(following);
+    expect(saved(root, ID)).toMatchObject({ state: 'blocked', summary: 'deux voisins' }); expect(tasks.running).toBe(0);
+  });
+  test('3. disparue sans réponse (poste redémarré) : interrompue, et on est prévenu', async () => {
+    const { root, taskDir } = left(null);
+    const { tasks, notes } = again(root);
+    await Promise.all(tasks.recover());
+    expect(saved(root, ID)).toMatchObject({ state: 'interrupted', files: [] });
+    expect(readdirSync(taskDir)).toEqual(['task.json']);
+    expect(notes[0]![0]).toBe('🧹 Type retiré : interrompue');
+    // Reprise dans un terminal possible : la conversation existe.
+    expect(tasks.resumable(ID)).toEqual({ cwd: dir });
+  });
+  test('en vie après son délai : arrêtée si le pid est bien le sien, marquée « délai dépassé »', async () => {
+    const { root } = left('', { startedAt: Date.now() - 2 * 3600e3 });
+    let alive = true; const killed: number[] = [];
+    const { tasks } = again(root, { alive: () => alive, owns: () => true, kill: async (pid) => { killed.push(pid); alive = false; return true; } });
+    await Promise.all(tasks.recover());
+    expect(killed).toEqual([4242]); expect(saved(root, ID).state).toBe('timeout');
+  });
+  test('arrêt demandé juste avant le redémarrage : constaté « arrêtée » au retour ; pid jamais noté : interrompue', async () => {
+    const a = left(null, { stopping: 'stopped' });
+    await Promise.all(again(a.root).tasks.recover());
+    expect(saved(a.root, ID).state).toBe('stopped');
+    const b = left(null, { pid: null });
+    await Promise.all(again(b.root, { alive: () => { throw new Error('pas de pid à regarder'); } }).tasks.recover());
+    expect(saved(b.root, ID).state).toBe('interrupted');
+  });
+});
+
+describe('liste et garde', () => {
+  const ID = (i: number): string => `aaaaaaaa-0000-0000-0000-${String(i).padStart(12, '0')}`;
+  const put = (root: string, i: number, o: Record<string, unknown>): void => {
+    mkdirSync(join(root, ID(i)), { recursive: true });
+    writeFileSync(join(root, ID(i), 'task.json'), JSON.stringify({ v: 1, id: ID(i), kind: { id: 'read', label: 'Libre', icon: '🔎' }, text: `tâche ${i}`, cwd: dir, by: 'page', timeoutMs: 60000, pid: 1, ...o }));
+  };
+  test('vue : 48 heures par défaut, plus sur demande, la plus récente d\'abord ; ni options ni chemin de cadre', () => {
+    const root = join(dir, `vue-${++n}`); const now = 1_700_000_000_000; const H = 3600e3;
+    put(root, 1, { startedAt: now - 1 * H, endedAt: now - 1 * H + 5000, state: 'done' });
+    put(root, 2, { startedAt: now - 47 * H, endedAt: now - 47 * H + 5000, state: 'failed', error: 'x' });
+    put(root, 3, { startedAt: now - 72 * H, endedAt: now - 72 * H + 5000, state: 'done' });
+    put(root, 4, { startedAt: now - 100 * H });                                         // vieille, mais elle tourne encore
+    mkdirSync(join(root, 'pas-une-tache')); mkdirSync(join(root, ID(9)));                // ignorés
+    const tasks = new Tasks({ exe: 'claude', root, noRun: 'lecture', now: () => now, alive: (t) => t.id === ID(4),
+      module: mod([kind({ promptFile: 'C:\\secret\\cadre.md', args: [...OK, '--mcp-config', 'C:\\secret\\mcp.json', '--strict-mcp-config'] })], [{ id: 'large', why: 'trop large' }]) });
+    expect(list(tasks).map((t) => [t.text, t.state])).toEqual([['tâche 1', 'done'], ['tâche 2', 'failed'], ['tâche 4', 'running']]);
+    expect(list(tasks, 24 * 30).map((t) => t.text)).toEqual(['tâche 1', 'tâche 2', 'tâche 3', 'tâche 4']);
+    expect(list(tasks)[0]).toMatchObject({ seconds: 5, by: 'page', kind: { id: 'read', label: 'Libre', icon: '🔎' } });
+    const v = tasks.view(48) as { kinds: Record<string, unknown>[]; refused: unknown };
+    expect(v.kinds).toEqual([
+      { id: 'read', label: 'Libre, lecture seule', icon: '🔎', tools: kindTools(HEADLESS_READ.args), can: 'lire les fichiers du dossier choisi, rien d\'autre', cwdChoice: true, model: '', builtin: true },
+      { id: 'ticket', label: 'Créer un ticket', icon: '🎫', tools: ['outils : Read, Grep', 'serveurs MCP déclarés'], can: 'créer des tickets', cwdChoice: false, model: 'sonnet', builtin: false },
+    ]);
+    expect(v.refused).toEqual([{ id: 'large', why: 'trop large' }]);
+    expect(JSON.stringify(v)).not.toContain('secret'); expect(JSON.stringify(v)).not.toContain('--permission-prompts');
+  });
+  test('garde : les dossiers des tâches finies depuis plus de 30 jours sont retirés, jamais une tâche en cours', async () => {
+    const root = join(dir, `garde-${++n}`); const now = Date.now(); const D = 24 * 3600e3;
+    put(root, 1, { startedAt: now - 31 * D, endedAt: now - 31 * D, state: 'done' });
+    put(root, 2, { startedAt: now - 29 * D, endedAt: now - 29 * D, state: 'done' });
+    put(root, 3, { startedAt: now - 40 * D, endedAt: now - 2 * D, state: 'stopped' });
+    put(root, 4, { startedAt: now - 40 * D });                                         // tourne encore
+    mkdirSync(join(root, ID(5))); writeFileSync(join(root, ID(5), 'task.json'), 'illisible');
+    const old = new Date(now - KEEP_MS - D); utimesSync(join(root, ID(5)), old, old);
+    mkdirSync(join(root, ID(6))); mkdirSync(join(root, 'autre-chose'));                 // dossier neuf sans tâche, dossier étranger : gardés
+    const logs: Record<string, unknown>[] = [];
+    const tasks = new Tasks({ exe: 'claude', root, module: mod(), alive: (t) => t.id === ID(4), owns: () => false, pollMs: 100000, log: (o) => logs.push(o) });
+    tasks.recover();                                                       // la garde passe au démarrage
+    await wait(100);
+    expect(readdirSync(root).sort()).toEqual([ID(2), ID(3), ID(4), ID(6), 'autre-chose'].sort());
+    expect(logs).toContainEqual({ headless: 'sweep', removed: 2 });
+    expect(list(tasks, 24 * 60).map((t) => t.id).sort()).toEqual([ID(2), ID(3), ID(4)]);
+    expect(await tasks.sweep()).toBe(0);
+    expect(existsSync(join(root, ID(4), 'task.json'))).toBe(true);
+  });
+});
