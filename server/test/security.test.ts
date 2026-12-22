@@ -231,18 +231,18 @@ describe('routes des automates (automations.ts)', () => {
 });
 
 describe('routes des tâches sans terminal (headless.ts)', () => {
-  test('la liste et un fichier se lisent à distance ; lancer, arrêter, marquer vue, reprendre et répondre sont des actions', () => {
+  test('la liste et un fichier se lisent à distance ; lancer, arrêter, marquer vue, reprendre, répondre, annuler une tâche programmée et la lancer sans attendre sont des actions', () => {
     for (const p of ['/api/headless', '/api/headless/file']) { expect(REMOTE_OK.has(p), p).toBe(true); expect(ACTIONS.has(p), p).toBe(false); }
-    for (const p of ['/api/headless/new', '/api/headless/stop', '/api/headless/seen', '/api/headless/resume', '/api/headless/answer']) {
+    for (const p of ['/api/headless/new', '/api/headless/stop', '/api/headless/seen', '/api/headless/resume', '/api/headless/answer', '/api/headless/cancel', '/api/headless/launch']) {
       expect(ACTIONS.has(p), p).toBe(true); expect(REMOTE_OK.has(p), p).toBe(false);
       expect(REMOTE_NEVER.has(p), p).toBe(false);                          // le propriétaire, par le relais, comme /api/new
     }
     // Toutes derrière le module : éteint, aucune n'existe (404, vérifié sur un serveur dans headless-http.test.ts).
-    expect([...HEADLESS_ROUTES].sort()).toEqual(['/api/headless', '/api/headless/answer', '/api/headless/file', '/api/headless/new', '/api/headless/resume', '/api/headless/seen', '/api/headless/stop']);
+    expect([...HEADLESS_ROUTES].sort()).toEqual(['/api/headless', '/api/headless/answer', '/api/headless/cancel', '/api/headless/file', '/api/headless/launch', '/api/headless/new', '/api/headless/resume', '/api/headless/seen', '/api/headless/stop']);
   });
-  test('redémarrage prévu : ni tâche neuve, ni reprise dans un terminal, ni réponse (elle relance un process) ; arrêter et « Vu » passent', () => {
-    for (const p of ['/api/headless/new', '/api/headless/resume', '/api/headless/answer']) { expect(NEW_SESSION_ROUTES.has(p), p).toBe(true); expect(rebootGate(p, true), p).not.toBeNull(); }
-    for (const p of ['/api/headless/stop', '/api/headless/seen']) expect(rebootGate(p, false), p).toBeNull();
+  test('redémarrage prévu : ni tâche neuve, ni reprise dans un terminal, ni réponse, ni « lancer maintenant » (ils lancent un process) ; arrêter, « Vu » et annuler passent', () => {
+    for (const p of ['/api/headless/new', '/api/headless/resume', '/api/headless/answer', '/api/headless/launch']) { expect(NEW_SESSION_ROUTES.has(p), p).toBe(true); expect(rebootGate(p, true), p).not.toBeNull(); }
+    for (const p of ['/api/headless/stop', '/api/headless/seen', '/api/headless/cancel']) { expect(NEW_SESSION_ROUTES.has(p), p).toBe(false); expect(rebootGate(p, false), p).toBeNull(); }
   });
   test('la commande `sd` des sessions ne lance pas de tâche : une session ne se donne pas les droits d\'un autre type', () => {
     expect(readFileSync(new URL('../src/sd.ts', import.meta.url), 'utf8')).not.toContain('/api/headless');
@@ -251,7 +251,7 @@ describe('routes des tâches sans terminal (headless.ts)', () => {
     expect(peerRelayed('GET', 'headless')).toBe(true);
     expect(peerRoute('/api/peer/poste/headless/file')).toEqual({ name: 'poste', op: 'headless/file' });
     expect(peerRelayed('GET', 'headless/file')).toBe(true);
-    for (const p of ['headless/new', 'headless/stop', 'headless/seen', 'headless/resume', 'headless/answer']) {
+    for (const p of ['headless/new', 'headless/stop', 'headless/seen', 'headless/resume', 'headless/answer', 'headless/cancel', 'headless/launch']) {
       expect(peerRoute(`/api/peer/poste/${p}`), p).toEqual({ name: 'poste', op: p });
       expect(peerRelayed('POST', p), p).toBe(true); expect(peerRelayed('GET', p), p).toBe(false);
       expect(PEER_DEEP.has(p), p).toBe(true);
@@ -259,9 +259,9 @@ describe('routes des tâches sans terminal (headless.ts)', () => {
     // Comme /api/new et /api/reopen, déjà relayées : lancer là-bas, y rouvrir une conversation dans un onglet.
     for (const p of ['new', 'reopen', 'close']) expect(peerRelayed('POST', p), p).toBe(true);
     // Rien d'autre sous `headless/` ; les ordres d'un automate, eux, restent sur leur poste.
-    for (const p of ['headless/kinds', 'headless/args', 'headless/new/x', 'headless/answer/x', 'headless/answers', 'automations/order', 'automations/seen']) expect(peerRoute(`/api/peer/poste/${p}`), p).toBeNull();
+    for (const p of ['headless/kinds', 'headless/args', 'headless/new/x', 'headless/answer/x', 'headless/answers', 'headless/cancel/x', 'headless/schedule', 'headless/now', 'automations/order', 'automations/seen']) expect(peerRoute(`/api/peer/poste/${p}`), p).toBeNull();
     // Le poste qui REÇOIT garde ses refus : ni tâche neuve, ni reprise, ni réponse pendant un redémarrage prévu, d'où qu'elles viennent.
-    for (const p of ['/api/headless/new', '/api/headless/resume', '/api/headless/answer']) expect(rebootGate(p, byHandOf({ peer: true, hand: '1' })), p).not.toBeNull();
+    for (const p of ['/api/headless/new', '/api/headless/resume', '/api/headless/answer', '/api/headless/launch']) expect(rebootGate(p, byHandOf({ peer: true, hand: '1' })), p).not.toBeNull();
   });
 });
 

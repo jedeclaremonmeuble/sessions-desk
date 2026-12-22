@@ -950,6 +950,28 @@ signature.**
   forced redraw gives the focus back (`htFocusKept`, `htFocusBack`). `htTurns` (pure) is the history the detail
   lists; `htFarTasks` brings the dates of the turns to this machine's clock; `htView` counts a running turn from
   `turnAt` plus `worked`, never the wait.
+  **Several at once, and later** (server: `Tasks.start` with `texts` and `at`, `batchTexts`, `atRefusal`, `dueOf`,
+  all pure; `#create`, `#fire`, `#drop`, `cancel`, `launchNow`, `tick`). One request may carry up to `MAX_BATCH`
+  instructions: every check (kind, folder, model, frame, the list, the time) passes before any task is created;
+  after that each task has its own folder and start, and one whose folder cannot be written is returned in
+  `failed` with its rank. A scheduled task is written with `at` (the planned time) and `pending: true`; its state
+  is `scheduled` (`taskState`), nothing is spawned, `recover` does not follow it and `sweep` never removes it.
+  `Tasks.tick(now, hold)` — called by the loop of the server that holds the tasks, with `hold` = a planned
+  restart is set — starts the due ones: `#fire` reads the kind again (removed, refused, frame unreadable →
+  `#drop` as `nostart` with the reason, which notifies), writes `pending: false` and the new `startedAt` **before**
+  spawning, and spawns only if that write succeeded. That order is what forbids two starts: a server stopped
+  between the write and the spawn finds, at its next start, a task with no `pending`, no pid and no output, and
+  `recover` reports it `interrupted`. `dueOf` is the catch-up rule: late by `LATE_MS` (six hours) at most → start,
+  beyond → `nostart` "time missed". `cancel` ends it as `cancelled` (never under "Yours", no notice);
+  `launchNow` is `#fire` now. The view carries `at` on each task and `later` (`maxTasks`, `maxMs`, `lateMs`):
+  the page offers "One task per line" and "When" only for a machine whose view has it, since an older machine
+  would ignore `at` and start the task at once. Page: `htLines`, `htWhenRead`, `htWhenValue`, `htWhen`,
+  `htGoLabel`, `htStarted`, `htFormPlan` (pure); `htSection` returns `scheduled`, `htSections` and `htCounts`
+  have a `scheduled` entry (a cancelled task is not "finished today"), `htCell` ignores them but for a line of
+  its tooltip, `htActs` gives `cancel` and `now` (the row shows only Cancel), `htGroupOf` gives no session to a
+  task that never started. Routes `/api/headless/cancel` and `/api/headless/launch` are actions, allowed
+  remotely and relayed (`PEER_DEEP`); `launch` is in `NEW_SESSION_ROUTES`, `cancel` is not. A draft keeps the
+  box (`lines`, `drafts.ts`), not the time.
   **The form**: `openNew` calls `htNewInit`, which decides the mode (`newFormMode`, pure: never for a source
   session; a draft keeps its own; otherwise the last one chosen, `cc.newmode`); `renderNew`, `launchNew` and
   `saveDraft` hand over to `htRenderNew`, `htLaunch`, `htSaveDraft` when it is on, and the core's form gets the

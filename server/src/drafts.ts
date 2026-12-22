@@ -23,10 +23,12 @@ export interface Draft {
   /** Case « Démarrer en mode plan » cochée : la page ouvrira le premier message par `/plan` au lancement. */
   plan?: true;
   /** Formulaire en mode « Sans terminal » (module « headless ») : le brouillon est celui d'une tâche — `prompt` est sa
-   *  consigne, `kind` son type, `notify` la case « Me prévenir à la fin ». Le lancement refait les contrôles du type. */
+   *  consigne, `kind` son type, `notify` la case « Me prévenir à la fin », `lines` la case « Une tâche par ligne ».
+   *  Le lancement refait les contrôles du type. L'heure d'un lancement différé n'est pas gardée : elle se choisit au lancement. */
   headless?: true;
   kind?: string;
   notify?: true;
+  lines?: true;
   createdAt: number; updatedAt: number;
 }
 
@@ -70,7 +72,7 @@ export function cleanDraft(raw: unknown): Omit<Draft, 'id' | 'createdAt' | 'upda
   if (headless && forkFrom) return T('une tâche sans terminal ne part pas d\'une session source', 'a task without a terminal does not start from a source session');
   if (!cwd && !prompt.trim() && !attachments.length && !forkFrom) return T('brouillon vide', 'empty draft');
   return { cwd, prompt, model, branch, forkFrom, forkTitle, tags, attachments, ...(host ? { host } : {}), ...(forkFrom && o.forkNote === true ? { forkNote: true as const } : {}), ...(forkFrom && o.forkReport === true ? { forkReport: true as const } : {}), ...(o.plan === true ? { plan: true as const } : {}),
-    ...(headless ? { headless: true as const, ...(kind ? { kind } : {}), ...(o.notify === true ? { notify: true as const } : {}) } : {}) };
+    ...(headless ? { headless: true as const, ...(kind ? { kind } : {}), ...(o.notify === true ? { notify: true as const } : {}), ...(o.lines === true ? { lines: true as const } : {}) } : {}) };
 }
 
 /** Fichier des brouillons (liste, du plus récemment modifié au plus ancien). Relu s'il a changé (autre serveur du poste). */
@@ -122,6 +124,7 @@ export class Drafts {
       if (!c.headless) delete d.headless;                 // mode changé depuis : idem pour le mode, le type et l'avis
       if (!c.kind) delete d.kind;
       if (!c.notify) delete d.notify;
+      if (!c.lines) delete d.lines;
       this.#list.splice(i, 1); this.#list.unshift(d);
       this.#write(); return { id: d.id };
     }

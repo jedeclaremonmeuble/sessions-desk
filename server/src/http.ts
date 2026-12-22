@@ -153,7 +153,7 @@ export function peerRelayed(method: string, op: string): boolean {
   if (method === 'GET') return REMOTE_OK.has(path);
   return method === 'POST' && !REMOTE_NEVER.has(path);
 }
-export const ACTIONS = new Set(['/api/account/moves/save', '/api/environments/release', '/api/environments/refresh', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/launcher/ask', '/api/focus', '/api/reopen', '/api/copy-follow', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/relaunch', '/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/reboot-planned', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/owed-off', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/notion-seen', '/api/notion-link', '/api/notion-followup', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-validation-hold', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/automations/stop', '/api/automations/propose', '/api/automations/seen', '/api/headless/new', '/api/headless/stop', '/api/headless/seen', '/api/headless/resume', '/api/headless/answer', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/merge', '/api/merge-note', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
+export const ACTIONS = new Set(['/api/account/moves/save', '/api/environments/release', '/api/environments/refresh', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/launcher/ask', '/api/focus', '/api/reopen', '/api/copy-follow', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/relaunch', '/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/reboot-planned', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/owed-off', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/notion-seen', '/api/notion-link', '/api/notion-followup', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-validation-hold', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/automations/stop', '/api/automations/propose', '/api/automations/seen', '/api/headless/new', '/api/headless/stop', '/api/headless/seen', '/api/headless/resume', '/api/headless/answer', '/api/headless/cancel', '/api/headless/launch', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/merge', '/api/merge-note', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/detach', '/api/merge', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher/ask', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/delivery-diff', '/api/launcher/answer', '/api/test-launcher-alerts']);
@@ -165,10 +165,11 @@ export function headlessRefusal(task: boolean): string {
     : T('automate sans terminal (claude -p) : il se pilote depuis son lanceur', 'automation without a terminal (claude -p): drive it from its launcher');
 }
 /** Module « headless » (headless.ts) : les tâches sans terminal lancées à la demande — la liste et un fichier (des
- *  lectures), lancer, arrêter, marquer vue, reprendre dans un terminal, répondre à une tâche qui bute (des actions). Toutes se relaient vers un
+ *  lectures), lancer (tout de suite ou à une heure dite, une ou plusieurs), arrêter, marquer vue, reprendre dans un terminal, répondre à une tâche
+ *  qui bute, annuler une tâche programmée ou la lancer sans attendre (des actions). Toutes se relaient vers un
  *  autre poste du propriétaire (peers.ts, `PEER_DEEP`) : c'est le poste qui reçoit qui applique ses types, son refus
  *  pendant un redémarrage prévu et ses règles d'accès distant. */
-export const HEADLESS_ROUTES = new Set(['/api/headless', '/api/headless/file', '/api/headless/new', '/api/headless/stop', '/api/headless/seen', '/api/headless/resume', '/api/headless/answer']);
+export const HEADLESS_ROUTES = new Set(['/api/headless', '/api/headless/file', '/api/headless/new', '/api/headless/stop', '/api/headless/seen', '/api/headless/resume', '/api/headless/answer', '/api/headless/cancel', '/api/headless/launch']);
 const DEPLOYMENT_ROUTES = new Set(['/api/deployments']);
 const GESTURE_ROUTES = new Set(['/api/gestures']);
 export const CONNECTION_ROUTES = new Set(['/api/connections/login']);
@@ -1295,7 +1296,9 @@ export class Server {
             // Automates « prompt » (automation-run.ts) : le créneau dû est lancé ici, la passe tourne détachée de la boucle.
             // Redémarrage prévu : aucune passe ne démarre (reboot-planned.ts) ; le créneau manqué suit la règle de l'automate.
             if (this.automations.runner && !this.rebootPlan.active) try { await this.automations.runTick(now); } catch { /* idem */ }
-            this.headless?.tick(now);   // garde des dossiers de tâches, une fois par jour
+            // Garde des dossiers de tâches, une fois par jour ; tâches programmées dont l'heure est venue — aucune ne part
+            // pendant un redémarrage prévu (reboot-planned.ts) : elles attendent, et le rattrapage dit ce qu'il en advient.
+            this.headless?.tick(now, this.rebootPlan.active);
             // Réglage `autoAccountCopy` : le dialogue de reprise sous un autre compte, validé seul (account-copy.ts).
             if (this.cfg.primary && this.cfg.allowWrite && this.cfg.autoAccountCopy) try { await this.accountCopy.tick((st as { sessions: never[] }).sessions, now); } catch (e) { this.logError(`reprise sous un autre compte : ${(e as Error).message}`); }
             // Copie à la reprise sous un autre compte, validée par le serveur ou à la main : la copie hérite (resume-copy.ts).
@@ -1682,14 +1685,16 @@ export class Server {
           if (!isObjBody(j)) { status = 400; body = '{}'; break; }
           const by = launchedBy({ peer: header(req, PEER_HEADER) !== undefined, page: header(req, 'sec-fetch-site')?.trim().toLowerCase() === 'same-origin',
             remote: header(req, 'tailscale-user-login') !== undefined || header(req, 'x-forwarded-for') !== undefined || !isLoopback(req.socket.remoteAddress) });
-          const r = path === '/api/headless/answer' ? this.headless!.answer(psString(pget(j, 'id')), psString(pget(j, 'text')), by) : await this.headless!.start({ kind: psString(pget(j, 'kind')), text: psString(pget(j, 'text')), cwd: psString(pget(j, 'cwd')), model: psString(pget(j, 'model')), notify: pget(j, 'notify') === true }, by);
+          const r = path === '/api/headless/answer' ? this.headless!.answer(psString(pget(j, 'id')), psString(pget(j, 'text')), by) : await this.headless!.start({ kind: psString(pget(j, 'kind')), text: psString(pget(j, 'text')), cwd: psString(pget(j, 'cwd')), model: psString(pget(j, 'model')), notify: pget(j, 'notify') === true, texts: pget(j, 'texts'), at: pget(j, 'at') }, by);
           status = r.status; body = JSON.stringify(r.body);
           break;
         }
-        case '/api/headless/stop': case '/api/headless/seen': {   // arrêter (l'ordre part, la fin est constatée ensuite) ; « Vu »
+        // Arrêter (l'ordre part, la fin est constatée ensuite) ; « Vu » ; annuler une tâche programmée, ou la lancer sans attendre son heure.
+        case '/api/headless/stop': case '/api/headless/seen': case '/api/headless/cancel': case '/api/headless/launch': {
           const j = await payload();
           if (!isObjBody(j)) { status = 400; body = '{}'; break; }
-          const r = path === '/api/headless/stop' ? this.headless!.stop(psString(pget(j, 'id'))) : this.headless!.seen(psString(pget(j, 'id')));
+          const id = psString(pget(j, 'id'));
+          const r = path === '/api/headless/stop' ? this.headless!.stop(id) : path === '/api/headless/seen' ? this.headless!.seen(id) : path === '/api/headless/cancel' ? this.headless!.cancel(id) : this.headless!.launchNow(id);
           status = r.status; body = JSON.stringify(r.body);
           break;
         }

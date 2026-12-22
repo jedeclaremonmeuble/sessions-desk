@@ -98,7 +98,9 @@ sessions you can work with from here:
   task answered is on the page, on the screen "Without a terminal". Point the user there. A task that is stuck on
   a question is answered there too, by the user: you never answer one.
 - This command does not start tasks, and you never start one by another way: a task is the user's gesture, from
-  the form of the page.
+  the form of the page. The same holds for several tasks at once (one per line) and for a task scheduled for
+  later: the user sets them from the form, and cancels a scheduled one from the screen. If the user wants
+  something done at a given time, point them to the "When" field of that form; do not wait or loop to do it.
 - **If you are such a task** — your prompt starts with "Task WITHOUT a terminal, started on request from Sessions
   Desk" — nobody will answer you and nobody watches you work: do not use this command, wait for no approval, take
   a refused tool call as final (do not look for another way to do the same thing), and end by returning the object

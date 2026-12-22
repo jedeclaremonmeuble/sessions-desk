@@ -331,6 +331,50 @@ Ce que cela change aux lots : le lot 4 reprend une tâche avec les options de so
 les calcule** (pour « Comme une session », `kind.args` ne porte que le mode) ; le lot 6 n'attend plus une décision
 de droits (voir les questions ouvertes).
 
+### Lot 5 (22/12/2026) : plusieurs à la fois, et plus tard
+
+50. **Plusieurs d'un coup : une seule demande, tout ou rien sur les contrôles.** La case « Une tâche par ligne » fait
+    de chaque ligne non vide une tâche (même type, dossier, modèle, poste, « me prévenir »). La page envoie les
+    consignes en UNE demande (`texts`), pas une demande par ligne : le serveur du poste contrôle tout — type,
+    dossier, modèle, cadre, liste, heure — avant de créer quoi que ce soit, et un relais ou un refus (redémarrage
+    prévu) vaut pour toutes. **Vingt consignes au plus** ; au-delà, refus avec la raison, rien ne part. Une fois
+    les contrôles passés, chaque tâche a son dossier et son lancement : celle dont le dossier ne s'écrit pas est
+    rendue avec son rang (`failed`), celle dont le lancement échoue se lit « lancement impossible » sur sa ligne ;
+    les autres partent. Pas de limite au nombre de tâches en même temps (décision 6) : la borne de vingt est celle
+    d'une demande, pas du poste.
+51. **Plus tard : une heure, et rien d'autre.** « Quand » vaut maintenant, ou une date et une heure dans les **sept
+    jours** (heure du navigateur, envoyée en millisecondes, contrôlée à l'horloge du poste : refusée si elle n'est
+    pas un nombre, passée de plus d'une minute, ou trop lointaine). « Quand le quota se libère » n'est pas codé :
+    la question reste ouverte.
+52. **Une tâche programmée existe dès la demande** : dossier, `task.json` avec l'heure (`at`) et `pending`, état
+    `scheduled`. Rien n'est lancé. Elle se lit dans la section « Programmées », entre « En cours » et
+    « Terminées », avec son heure et « Annuler » ; son détail ajoute « Lancer maintenant ». Elle ne compte ni « en
+    cours » ni « à toi » (tuile à part ; la case des signaux ne la compte pas).
+53. **Le type est relu à l'heure du lancement** (comme pour une réponse, décision 40) : options, délai et cadre sont
+    ceux de ce moment. Type retiré ou refusé depuis, cadre illisible : elle ne part pas, finit `nostart` avec la
+    raison, va dans « À toi » et prévient. Le dossier et le modèle restent ceux de la demande.
+54. **Rattrapage : six heures.** Un poste éteint ou un serveur arrêté à l'heure dite lance la tâche à son retour si
+    le retard est de six heures au plus, comme le créneau d'une passe ; au-delà elle ne part pas (`nostart`,
+    « heure dépassée »), va dans « À toi », et se relance par « Relancer ». Pendant un redémarrage prévu elle
+    attend ; la règle des six heures s'applique quand il est levé.
+55. **Jamais deux lancements : l'état sur disque fait foi.** `pending` est retiré de `task.json` AVANT le lancement,
+    et rien n'est lancé si cette écriture échoue (le tour de boucle suivant réessaie). Un serveur arrêté entre
+    l'écriture et le lancement retrouve une tâche partie sans process : il la dit `interrupted` (« À toi »), il ne
+    la relance pas. On préfère une tâche à relancer à la main à une tâche jouée deux fois (un ticket créé deux fois).
+56. **Annuler est un état, pas une suppression** : `cancelled`, lisible dans « Terminées », jamais « À toi », sans
+    avis, avec « Relancer ». Pas de confirmation : rien n'a tourné. Deux routes, `cancel` et `launch`, plutôt que
+    `stop` étendu : « lancer maintenant » lance un process et se refuse pendant un redémarrage prévu, « annuler »
+    non. Les deux sont permises à distance et relayées ; une tâche programmée chez un autre poste y est créée par
+    le relais, et c'est lui qui la lance.
+57. **Un poste d'une version d'avant ne propose ni l'un ni l'autre.** Il ignorerait `at` et lancerait tout de suite
+    une tâche qu'on voulait différer : la page ne montre la case et « Quand » que pour un poste dont la liste dit
+    `later`.
+58. **Programmer est refusé pendant un redémarrage prévu**, comme lancer : c'est la même route. Une tâche déjà
+    programmée, elle, attend (décision 54).
+59. **Le brouillon garde la case, pas l'heure** : une heure enregistrée serait souvent passée à la réouverture.
+60. **« Me prévenir à la fin » ne change pas** : l'avis part à la fin réelle. Une tâche programmée qui ne peut pas
+    partir prévient, comme tout lancement impossible.
+
 ## 4. L'interface
 
 ### Le formulaire
@@ -355,7 +399,9 @@ de droits (voir les questions ouvertes).
 - **La ligne « Ce type peut »** résume les droits en clair, à partir d'un champ `can` du type (un texte écrit par
   celui qui déclare le type) : les `args` eux-mêmes ne sortent pas du serveur.
 - « Lancer » ferme le formulaire et dit, en bas de page, « Tâche lancée », avec un lien vers sa ligne.
-- Lot 5 : « Quand » (maintenant, ou une heure) et « une tâche par ligne ».
+- Lot 5 (codé) : sous la consigne, « ☐ Une tâche par ligne » (le compte suit la saisie, le bouton dit « Lancer
+  5 tâches ») ; avant « Me prévenir », « Quand ( Maintenant ) ( Plus tard ) » et, pour plus tard, un champ date et
+  heure (le bouton dit « Programmer »).
 
 ### L'écran « Sans terminal »
 
@@ -377,7 +423,8 @@ de droits (voir les questions ouvertes).
 ```
 
 - **Quatre sections, dans cet ordre** : « À toi » (bute, ou en échec et pas encore vue), « En cours »,
-  « Programmées », « Terminées » (48 heures ; le reste par « Voir plus »).
+  « Programmées » (la prochaine à partir d'abord ; toutes, quelle que soit la fenêtre), « Terminées » (48 heures ; le
+  reste par « Voir plus » ; une tâche annulée s'y lit).
 - **Une ligne, la même forme pour les trois origines** : état, type ou origine, début de la consigne, ce qu'elle
   fait maintenant ou son résumé, liens rendus, durée, coût, gestes.
 - **Le détail d'une tâche à la demande** s'ouvre à droite, comme celui d'une session : consigne entière, type et ce
@@ -460,6 +507,9 @@ Quatre pull requests ; le lot est fini quand la dernière est livrée.
 
 - « Une tâche par ligne » dans le formulaire (cas 8). « Quand » : une heure ; la tâche attend dans « Programmées »,
   la boucle du serveur principal la lance, rattrapée six heures après un poste éteint, comme une passe (cas 10).
+- Codé le 22/12/2026 : décisions 50 à 60. `POST /api/headless/new` accepte `texts` (vingt au plus) et `at` ;
+  `POST /api/headless/cancel { id }` et `/api/headless/launch { id }` pour une tâche programmée. « Quand le quota
+  se libère » n'est pas codé (question ouverte, ci-dessous).
 - **Recette** : cinq lignes donnent cinq tâches ; une tâche programmée part à l'heure, une autre s'annule.
 
 ### Lot 6 — les tâches qui écrivent dans un dépôt

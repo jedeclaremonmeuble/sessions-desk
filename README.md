@@ -2915,11 +2915,43 @@ starts and follows the tasks of all — also from a machine where the module is 
   machine that runs it declares — a request names a kind, never options — and that machine applies its own
   refusals (restart planned, read-only server, untrusted folder). Its end is notified by the machine that ran it.
 
-Routes: `GET /api/headless[?hours=]` (kinds without their `args`, refused kinds, tasks of the last 48 hours),
-`GET /api/headless/file?id=&name=`, and the actions `POST /api/headless/new` `{ kind, text, cwd?, model?, notify? }`,
-`/api/headless/stop`, `/api/headless/seen`, `/api/headless/resume` `{ id }`, `/api/headless/answer`
+**Several at once, and later.** The form has a box **One task per line**: ticked, every non-empty line of the
+instruction becomes a task of its own — same kind, same folder, same model, same machine, same "Notify me". The
+button says how many ("Launch 5 tasks"). Twenty lines at most: beyond that the request is refused with the reason
+and nothing starts. Everything is checked before anything starts; once the checks pass, a line whose task cannot
+be created is reported with its rank and the others still start. The message after the launch says how many
+started and leads to the screen. A draft keeps the box.
+
+The form also has **When**: now, or a date and a time within 7 days (the time of the browser). A scheduled task
+exists as soon as it is asked for — its folder, its `task.json`, the state `scheduled` — but nothing is started. It
+waits in the section **Scheduled** of the screen, between "Running" and "Finished", with its time and a **Cancel**
+button; its detail also has **Start now**. The loop of the main server of the machine starts it at its time, with
+the kind **read again at that moment**: a kind removed or refused since, or a frame that can no longer be read,
+and the task does not start — it goes under "Yours" as "could not start", with the reason, and notifies. **Catching
+up**: a machine that was off, or a server that was stopped, at the planned time starts the task when it is back if
+the delay is six hours at most; beyond that the task does not start ("time missed") and goes under "Yours", with
+"Run again". While a restart is planned on the machine the task waits. A task is never started twice: the mark
+"scheduled" is removed from `task.json` before the process is started, and what is on disk is what counts — a
+server stopped between that write and the start finds a task that left without a process and reports it as
+interrupted. A cancelled task (`cancelled`) reads under "Finished" and asks for nothing. Scheduled tasks have their
+own figure at the top of the screen; they count neither as running nor as yours, in the figures and in the cell of
+the signals line. "Notify me at the end" still fires at the real end. The two combine: five lines and a time give
+five scheduled tasks. Both are offered only on a machine whose list says it knows them (`later`): a machine of an
+earlier version shows neither. A task scheduled on another machine is created there through the relay, and that
+machine starts it. Starting when the quota frees up is not a condition: a time is the only one.
+
+Routes: `GET /api/headless[?hours=]` (kinds without their `args`, refused kinds, tasks of the last 48 hours and
+every scheduled one, `later`: `{ maxTasks, maxMs, lateMs }`),
+`GET /api/headless/file?id=&name=`, and the actions `POST /api/headless/new`
+`{ kind, text, cwd?, model?, notify?, texts?, at? }` (`texts`: several instructions instead of `text`, one task
+each, 20 at most, all checked before any starts — answers `{ id, ids, failed }`; `at`: the start time in
+milliseconds, refused when it is not a number, is past by more than a minute or is more than 7 days ahead),
+`/api/headless/stop`, `/api/headless/seen`, `/api/headless/resume` `{ id }`, `/api/headless/cancel` and
+`/api/headless/launch` `{ id }` (a scheduled task: cancel it, or start it now; 404: unknown task; 409: it is no
+longer scheduled, or it cannot start, with the reason), `/api/headless/answer`
 `{ id, text }` (404: unknown task; 409 with the reason: it waits for no answer, or cannot get one from this server;
-it returns as soon as the session is restarted). All of them are relayed to another
+it returns as soon as the session is restarted). While a restart is planned, `new` (scheduled or not), `resume`,
+`answer` and `launch` are refused; `cancel` is not. All of them are relayed to another
 machine of the owner (`/api/peer/<machine>/headless…`). `POST /api/automations/stop` belongs to the `automations`
 module and is not relayed.
 
