@@ -18,7 +18,7 @@ const CONCLUSIONS: readonly string[] = ['fix', 'manual', 'none'];
 /** Où en est le run affiché : process vivant ; noté `running` par le lanceur sans résultat publié ; soldé. */
 export type RunState = 'running' | 'unsettled' | 'settled';
 /** Ce que la demande attend de l'utilisateur (pastille « à toi »), hors cartes de questions (ajoutées par la page). */
-export type Todo = { kind: 'pr' | 'refused' | 'go' | 'close' | 'manual' | 'send' | 'scope' | 'other'; stage: string };
+export type Todo = { kind: 'pr' | 'refused' | 'go' | 'close' | 'manual' | 'send' | 'scope' | 'answer' | 'other'; stage: string };
 /** Question posée à un COLLÈGUE par le dernier diagnostic, publiée par le lanceur à côté de l'étape : à qui (`referent`),
  *  sur quel sujet, et par quel canal — `card` : la question est partie, sa réponse relance le lanceur ; `teams` : elle
  *  est rédigée, il reste à l'utilisateur à l'envoyer. */
@@ -28,6 +28,12 @@ export function askOf(v: unknown): Ask | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
   const o = v as Record<string, unknown>, referent = str(o.referent).trim().slice(0, 80), subject = str(o.subject).trim().slice(0, 60);
   return referent && (o.channel === 'card' || o.channel === 'teams') ? { referent, subject, channel: o.channel } : null;
+}
+/** Questions que le dernier diagnostic pose à l'UTILISATEUR (`techAnswer: { questions: n }`, publié à côté de l'étape) :
+ *  leur nombre, borné. 0 : aucune, lanceur plus ancien, ou forme inattendue. */
+export function answersOf(v: unknown): number {
+  const n = v && typeof v === 'object' ? Number((v as Record<string, unknown>).questions) : 0;
+  return Number.isInteger(n) && n > 0 ? Math.min(n, 99) : 0;
 }
 /** Numéro d'une demande, sans préfixe. */
 const SCOPING_RE = /^[1-9]\d{3,9}$/;
@@ -156,6 +162,8 @@ export type ViewInput = {
   flagsOff?: unknown; flagsOn?: unknown;
   /** Question posée à un collègue (`Ask`), telle que le lanceur la publie avec l'étape ; absente : personne n'est attendu. */
   ask?: unknown;
+  /** Questions posées à l'utilisateur par la dernière note (`answersOf`) ; absent : aucune, ou lanceur plus ancien. */
+  techAnswer?: unknown;
   /** Numéro de la demande de cadrage ouverte depuis celle-ci (`scopingOf`) ; absent : aucune. */
   scoping?: unknown;
   /** PR liée à la demande dans l'outil de tickets et MERGÉE (outside-prs.ts) ; absente : aucune, ou pas encore lue.
@@ -201,6 +209,9 @@ export type RequestView = {
   /** Le diagnostic a posé ses questions au DEMANDEUR, et le lanceur attend sa réponse (`waitingOn: requester` sur une
    *  étape qui conclut) : le feu vert reste offert, il n'est plus ce que la demande attend. */
   asked: boolean;
+  /** Nombre de questions que le diagnostic pose à l'utilisateur, encore sans réponse : c'est elle qui est attendue, pas
+   *  un feu vert. Connu même quand le poste ne peut pas lire les cartes de la demande. 0 : aucune. */
+  answers: number;
   /** Un cadrage a été ouvert depuis la demande (numéro de la demande de cadrage), seulement à une étape qui porte une
    *  conclusion : c'est lui qui est attendu, pas un feu vert. null : aucun. */
   scoping: string | null;
@@ -353,10 +364,14 @@ export function requestView(i: ViewInput): RequestView {
   // Le lanceur dit attendre le DEMANDEUR (questions posées dans sa note) : annoncer « feu vert attendu » invitait à
   // lancer un correctif sans ses réponses. Rien n'est « à toi » ; le feu vert reste offert, et la page dit ce qui attend.
   const asked = !!spec?.concludes && !closed && str(i.waitingOn) === 'requester';
+  // Le diagnostic demande à l'utilisateur de TRANCHER : « feu vert attendu » (ou « à clore », « geste manuel ») sautait
+  // sa question. Le feu vert reste offert. La page le savait par la carte, mais seulement si le poste peut la lire.
+  const answers = spec?.concludes && !closed ? answersOf(i.techAnswer) : 0;
   let todo: Todo | null = null;
   if (run === 'settled' && stage && !closed && str(i.waitingOn) !== 'recap') {
     if (spec?.todo === 'pr') todo = { kind: w && w.refusalKind ? 'refused' : 'pr', stage };
     else if (spec?.todo === 'go' && asked && !ask && !scoping && base.includes('go')) todo = null;
+    else if (spec?.todo === 'go' && answers && !scoping && base.includes('go')) todo = { kind: 'answer', stage };
     else if (spec?.todo === 'go' && ask && base.includes('go')) todo = ask.channel === 'teams' ? { kind: 'send', stage } : null;
     else if (spec?.todo === 'go' && scoping && base.includes('go')) todo = { kind: 'scope', stage };
     // Feu vert : seulement si le détail PROPOSE l'ordre — une demande restée « diagnostic posé » après une étape
@@ -374,7 +389,7 @@ export function requestView(i: ViewInput): RequestView {
   const on = str(w?.waitingOn) || str(i.waitingOn);
   const ball: Ball = held || (w && w.dropped) ? 'launcher' : todo ? 'user' : closed || bandLook === 'prod' ? 'done'
     : bandLook === 'dark' ? 'other' : on === 'runner' ? 'launcher' : on === 'recap' ? 'done' : ask || (on && on !== 'actor') ? 'other' : 'none';
-  return { stage, known, run, held, orders, abandon, rediag, todo, look: runLook(i, run, spec), band: kind ? { look: bandLook!, kind, ...(kind === 'merged-outside' ? { pr: shipped! } : {}), ...(flagsOff.length ? { flagsOff } : {}), ...(flagsOn.length ? { flagsOn } : {}) } : null, conclusion, fixKinds, fixFlags, ask, asked, scoping, ball,
+  return { stage, known, run, held, orders, abandon, rediag, todo, look: runLook(i, run, spec), band: kind ? { look: bandLook!, kind, ...(kind === 'merged-outside' ? { pr: shipped! } : {}), ...(flagsOff.length ? { flagsOff } : {}), ...(flagsOn.length ? { flagsOn } : {}) } : null, conclusion, fixKinds, fixFlags, ask, asked, answers, scoping, ball,
     standing: standingOffered(i.stage, w) && !closed && str(i.waitingOn) !== 'recap', closed };
 }
 

@@ -338,7 +338,7 @@ function renderLauncher() {
 // main vient de la vue du serveur (run.view.ball) ; la page y ajoute ce qu'elle seule sait : le « à toi » des cartes
 // (it.todo), le sujet repris dans une session (it.carried) et la carte répondue que le lanceur n'a pas encore lue
 // (it.answered) : elle lui rend la main, même sur une demande en production.
-const TODO_ORDER = ['question', 'refused', 'pr', 'go', 'scope', 'close', 'manual', 'other'];
+const TODO_ORDER = ['question', 'answer', 'refused', 'pr', 'go', 'scope', 'close', 'manual', 'other'];
 function inboxOf(items, now) {
   const mine = [], moving = [], others = [], rest = [];
   for (const it of items || []) {
@@ -918,6 +918,8 @@ function runTodo(it, goGiven) {
     || it.taken || ((it.runs || []).find(x => x.taken) || {}).taken);
   if (tab) return { kind:'resumed', text:T('↪ Reprise en session', '↪ Taken over in a session'), sid: tab };
   if (t.kind === 'manual') return goGiven ? null : { kind:'manual', text:T('🔧 Geste manuel à faire', '🔧 Manual action needed') };
+  // Le diagnostic pose des questions à l'utilisateur, et la carte n'est pas lisible d'ici (sinon elle serait passée devant).
+  if (t.kind === 'answer') { const n = r.view.answers; return goGiven ? null : { kind:'answer', text: n > 1 ? T('⚖️ ' + n + ' décisions attendues', '⚖️ ' + n + ' decisions awaited') : T('⚖️ Décision attendue', '⚖️ Decision awaited') }; }
   // Question rédigée pour un collègue, pas encore partie (la vue la porte : `ask`) : c'est l'envoi qui est attendu.
   if (t.kind === 'send') { const to = r.view.ask && r.view.ask.referent; return goGiven ? null : { kind:'send', text:T('✉️ Question à envoyer' + (to ? ' à ' + to : ''), '✉️ Question to send' + (to ? ' to ' + to : '')) }; }
   return { kind:'other', text:'👉 ' + (STAGE_FR[t.stage] || t.stage) };
@@ -1180,6 +1182,7 @@ function guideOf(g) {
         : T('Le diagnostic ne conclut à aucun correctif à lancer. Lis la fin de sa note, qui peut demander une vérification ou une réponse, puis clos la demande : ton mot prévient le demandeur.', 'The diagnosis concludes there is no fix to start. Read the end of its note, which may ask for a check or an answer, then close the request: your note tells the requester.'),
       manual: T('Un geste est à faire à la main (réglage, donnée…), pas un correctif de code. S’il revient à quelqu’un d’autre, « Confier le geste à quelqu’un » ouvre une session qui lui prépare le message. Une fois fait, « Geste fait — clore la demande » la clôt et ton mot prévient le demandeur.', 'A manual action is needed (setting, data…), not a code fix. If it is someone else’s to do, "Hand the action to someone" opens a session that drafts the message to them. Once done, "Action done — close the request" closes it and your note tells the requester.'),
       other: T('Décide de la suite : relancer un correctif, reprendre le sujet dans une session, ou abandonner.', 'Decide what comes next: start a fix again, take the subject over in a session, or drop it.'),
+      answer: T('Le diagnostic te demande de trancher avant la suite : réponds aux questions sous sa dernière note, dans la demande. Le lanceur reprend à partir de ta réponse. Le feu vert reste possible, il partirait sans elle.', 'The diagnosis asks you to decide before going on: answer the questions under its last note, in the request. The launcher takes over from your answer. The go-ahead stays possible, it would start without it.'),
       send: T('La question' + askAbout(g.ask) + ' est rédigée dans la dernière note de la demande, rien n’est parti : envoie-la, puis pose la réponse en note sur la demande — le lanceur reprend à partir d’elle.', 'The question' + askAbout(g.ask) + ' is written in the last note of the request, nothing was sent: send it, then put the answer in a note on the request — the launcher takes over from it.'),
     }[g.todo.kind] || '';
     const next = g.modes ? chainAfter(g.todo.kind, g.modes, !!g.armed) : '';
@@ -2173,7 +2176,7 @@ function decidedHolds(kind, dec) {
   if (!dec) return null;
   if (dec.effect === 'none') return !kind ? 'pending' : null;
   if (!kind) return dec.state === 'pending' ? 'pending' : null;
-  return kind === 'other' || ((dec.effect || dec.state === 'pending') && ['go', 'manual', 'close', 'send'].includes(kind)) ? dec.state : null;
+  return kind === 'other' || ((dec.effect || dec.state === 'pending') && ['go', 'manual', 'close', 'send', 'answer'].includes(kind)) ? dec.state : null;
 }
 // Les AUTRES demandes qu'une décision cite (option qui en vise une, ou « HD-… » dans le choix ou la précision), trois
 // au plus : « relancer le développement sur l'autre demande » se suit là-bas, pas ici. PURE (testée, idem).

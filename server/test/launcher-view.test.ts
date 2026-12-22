@@ -176,6 +176,23 @@ describe('« à toi » : ce que la demande attend de l’utilisateur', () => {
     // Texte borné : ce qui s'affiche vient d'un fichier écrit ailleurs.
     expect(held({ ...card, referent: 'x'.repeat(200), subject: 'y'.repeat(200) }).ask).toEqual({ referent: 'x'.repeat(80), subject: 'y'.repeat(60), channel: 'card' });
   });
+  test('questions posées à l’utilisateur par le diagnostic : une décision est attendue, pas un feu vert', () => {
+    const held = (o: Partial<ViewInput> = {}) => view({ stage: 'diagnosis-held', conclusion: 'fix', waitingOn: 'actor', techAnswer: { questions: 2 }, ...o });
+    expect(held()).toMatchObject({ answers: 2, todo: { kind: 'answer', stage: 'diagnosis-held' }, ball: 'user', orders: ['go', 'verdict'], abandon: true });
+    // Quelle que soit la conclusion : ni « à clore » ni « geste manuel » avant sa réponse.
+    for (const conclusion of ['none', 'manual', null]) expect(held({ conclusion }).todo?.kind, String(conclusion)).toBe('answer');
+    // Elle passe devant la question d'un collègue ; un cadrage ouvert depuis passe devant elle.
+    expect(held({ ask: { referent: 'Alex Martin', subject: 'Facturation', channel: 'card' } })).toMatchObject({ todo: { kind: 'answer' }, ball: 'user' });
+    expect(held({ scoping: '222222' }).todo?.kind).toBe('scope');
+    // Feu vert déjà pris, run en cours, demande close ailleurs, correctif en route : plus rien à trancher ici.
+    expect(held({ phase: 'go' }).todo).toBeNull();
+    expect(held({ running: true }).todo).toBeNull();
+    expect(held({ waitingOn: 'recap' })).toMatchObject({ answers: 0, todo: null, ball: 'done' });
+    expect(view({ phase: 'dev', stage: 'dev-running', techAnswer: { questions: 2 } }).answers).toBe(0);
+    // Forme inattendue, ou lanceur plus ancien : comme avant.
+    for (const bad of [undefined, null, 2, 'deux', {}, { questions: 0 }, { questions: -1 }, { questions: 1.5 }])
+      expect(held({ techAnswer: bad }), JSON.stringify(bad)).toMatchObject({ answers: 0, todo: { kind: 'go' } });
+  });
   test('cadrage ouvert depuis la demande : c’est lui qui est attendu, le feu vert reste offert', () => {
     const held = (o: Partial<ViewInput> = {}) => view({ stage: 'diagnosis-held', conclusion: 'fix', waitingOn: 'actor', scoping: '222222', ...o });
     expect(held()).toMatchObject({ scoping: '222222', todo: { kind: 'scope', stage: 'diagnosis-held' }, ball: 'user', orders: ['go', 'verdict'], abandon: true });
