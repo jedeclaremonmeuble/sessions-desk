@@ -6,6 +6,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { headlessRefusal } from '../src/http.ts';
+import { PEER_HEADER } from '../src/peers.ts';
+import { HAND_HEADER } from '../src/reboot-planned.ts';
 import { buildFixture, call, post, startServer, TS_ORIGIN, TS_OWNER, type Fixture, type Srv } from './parity/harness.ts';
 
 let fx: Fixture; let s: Srv | null = null;
@@ -31,6 +33,10 @@ describe('module « headless » éteint', () => {
     expect((await call(s, '/api/state')).json().modules.headless).toBe(false);
     for (const p of READS) expect((await call(s, p)).code, p).toBe(404);
     for (const p of WRITES) expect((await post(s, p, { id: ID, kind: 'read', text: 'x' })).code, p).toBe(404);
+    // Demandé par un autre poste du propriétaire (relais) : la même réponse — c'est elle qui fait dire « non proposé sur ce poste ».
+    const relayed = { origin: TS_ORIGIN, headers: { ...owner, [PEER_HEADER]: '1' } };
+    expect((await call(s, '/api/headless', { headers: relayed.headers })).code).toBe(404);
+    expect((await post(s, '/api/headless/new', { kind: 'read', text: 'x' }, relayed)).code).toBe(404);
     await s.stop(); s = null;
   }, 60000);
 });
@@ -84,11 +90,38 @@ describe('module « headless » allumé', () => {
     for (const p of ['/api/headless/stop', '/api/headless/seen', '/api/headless/resume']) expect((await post(s!, p, { id: ID })).code, p).toBe(409);
     expect((await call(s!, '/api/headless')).json().tasks).toEqual([]);
   });
+  test('vers un autre poste : un poste inconnu n\'existe pas ; une demande déjà relayée ne l\'est pas une seconde fois', async () => {
+    for (const p of READS) expect((await call(s!, '/api/peer/inconnu' + p.slice(4))).code, p).toBe(404);
+    for (const p of WRITES) expect((await post(s!, '/api/peer/inconnu' + p.slice(4), { id: ID, kind: 'read', text: 'x' })).code, p).toBe(404);
+    for (const p of WRITES) expect((await post(s!, '/api/peer/inconnu' + p.slice(4), { id: ID }, { headers: { [PEER_HEADER]: '1' } })).code, p).toBe(403);
+    // À distance : le propriétaire seulement, pour un relais comme pour le reste.
+    expect((await call(s!, '/api/peer/inconnu/headless', { headers: intrus })).code).toBe(403);
+    expect((await post(s!, '/api/peer/inconnu/headless/new', { kind: 'read', text: 'x' }, { origin: TS_ORIGIN, headers: intrus })).code).toBe(403);
+    // Une route de plus sous headless/ n'est pas un relais : ce n'est pas une action de ce serveur, elle est refusée.
+    expect((await post(s!, '/api/peer/inconnu/headless/args', {})).code).toBe(403);
+  });
+  test('reçu d\'un autre poste (relais) : les règles d\'accès distant de CE poste s\'appliquent — son propriétaire, avec son origine', async () => {
+    const relayed = { ...owner, [PEER_HEADER]: '1', [HAND_HEADER]: '1' };
+    // Lectures : le propriétaire passe, un autre membre du tailnet non.
+    expect((await call(s!, '/api/headless', { headers: relayed })).code).toBe(200);
+    expect((await call(s!, '/api/headless', { headers: { ...intrus, [PEER_HEADER]: '1' } })).code).toBe(403);
+    for (const p of WRITES) {
+      const body = p.endsWith('/new') ? { kind: 'read', text: 'x', cwd: fx.work } : { id: ID };
+      // Passe les contrôles d'accès et arrive au module, qui répond (ce serveur de test ne tient pas les tâches : 409).
+      expect((await post(s!, p, body, { origin: TS_ORIGIN, headers: relayed })).code, p).toBe(409);
+      expect((await post(s!, p, body, { origin: TS_ORIGIN, headers: { ...intrus, [PEER_HEADER]: '1' } })).code, p).toBe(403);
+      expect((await post(s!, p, body, { origin: 'https://ailleurs.example.com', headers: relayed })).code, p).toBe(403);
+    }
+  });
   test('redémarrage prévu : une tâche neuve est refusée avant tout', async () => {
     const page = { headers: { 'sec-fetch-site': 'same-origin' } };
     await post(s!, '/api/reboot-planned', { on: true }, page);
     const r = await post(s!, '/api/headless/new', { kind: 'read', text: 'x', cwd: fx.work }, page);
     expect(r.code).toBe(409); expect(r.json()).toMatchObject({ rebootPlanned: true });
+    // Relayée d'un autre poste, tapée dans SA page : refusée aussi, comme reprendre dans un terminal ; arrêter et « Vu » passent la garde.
+    const relayed = { origin: TS_ORIGIN, headers: { ...owner, [PEER_HEADER]: '1', [HAND_HEADER]: '1' } };
+    for (const p of ['/api/headless/new', '/api/headless/resume']) expect((await post(s!, p, { kind: 'read', text: 'x', cwd: fx.work, id: ID }, relayed)).json(), p).toMatchObject({ rebootPlanned: true });
+    for (const p of ['/api/headless/stop', '/api/headless/seen']) expect((await post(s!, p, { id: ID }, relayed)).json(), p).not.toHaveProperty('rebootPlanned');
     await post(s!, '/api/reboot-planned', { on: false }, page);
   });
 });

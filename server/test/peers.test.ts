@@ -44,6 +44,74 @@ describe('automates d’un pair', () => {
   });
 });
 
+describe('tâches sans terminal d’un pair', () => {
+  const ID = 'aaaaaaaa-0000-4000-8000-00000000beef';
+  test('l’état d’un pair dit s’il a le module, rien de plus : ni types, ni tâches, ni options', () => {
+    const h = peerHost({ now: 1, modules: { headless: true }, headless: { kinds: [{ id: 'ticket', args: ['--mcp-config', 'C:\\secret.json'] }], tasks: [{ id: ID }] } }, new Set<string>(), 1)!;
+    expect(h.headless).toBe(true);
+    expect(JSON.stringify(h)).not.toMatch(/secret|kinds|tasks|args/);
+    for (const st of [{ now: 1 }, { now: 1, modules: { headless: false } }, { now: 1, modules: { headless: 'oui' } }, { now: 1, modules: { headless: {} } }, { now: 1, modules: [] }]) expect(peerHost(st, new Set<string>(), 1)!).not.toHaveProperty('headless');
+  });
+  test('ses sessions sans terminal ne deviennent toujours pas des sessions de la liste', () => {
+    expect(peerSessions('portable', { now: 1, sessions: [session({ headless: true, sessionId: ID })] }, 1)).toEqual([]);
+  });
+  test('la liste et un fichier se lisent par le relais ; lancer, arrêter, marquer vue et reprendre s’y commandent', () => {
+    expect(peerRoute('/api/peer/Portable/headless')).toEqual({ name: 'portable', op: 'headless' });
+    expect(peerRelayed('GET', 'headless')).toBe(true); expect(peerRelayed('POST', 'headless')).toBe(true);   // le pair n'a pas de POST sur la liste : il refuse
+    expect(peerRoute('/api/peer/portable/headless/file')).toEqual({ name: 'portable', op: 'headless/file' });
+    expect(peerRelayed('GET', 'headless/file')).toBe(true);
+    for (const op of ['headless/new', 'headless/stop', 'headless/seen', 'headless/resume']) {
+      expect(peerRoute('/api/peer/portable/' + op), op).toEqual({ name: 'portable', op });
+      expect(peerRelayed('POST', op), op).toBe(true); expect(peerRelayed('GET', op), op).toBe(false);
+    }
+    // Rien d'autre sous `headless/` : une route à deux segments de plus ne passe qu'ajoutée à la liste fermée.
+    for (const p of ['headless/kinds', 'headless/args', 'headless/file/x', 'headless/', 'headless/new/x']) expect(peerRoute('/api/peer/portable/' + p), p).toBeNull();
+  });
+  test('la liste : même route chez le pair, fenêtre gardée, pas d’Origin', async () => {
+    const view = { now: 5, canRun: true, kinds: [{ id: 'read' }], tasks: [{ id: ID, state: 'running' }], ids: [ID] };
+    const { peers, calls } = make(['portable'], () => answer(view));
+    const r = await peers.forward('portable', peerRoute('/api/peer/portable/headless')!.op, 'GET', 'hours=168', '', 'fr');
+    expect(calls[0]!.url).toBe('https://portable.example.ts.net/api/headless?hours=168');
+    expect(calls[0]!.init.headers).toEqual({ [PEER_HEADER]: '1', 'x-sd-lang': 'fr' });
+    expect(JSON.parse(r.body.toString('utf8'))).toEqual(view);
+  });
+  test('un fichier : nom et identifiant gardés, type rendu tel quel', async () => {
+    const { peers, calls } = make(['portable'], () => answer('# Compte rendu', 200, 'text/plain; charset=utf-8'));
+    const r = await peers.forward('portable', peerRoute('/api/peer/portable/headless/file')!.op, 'GET', `id=${ID}&name=report.md`, '', undefined);
+    expect(calls[0]!.url).toBe(`https://portable.example.ts.net/api/headless/file?id=${ID}&name=report.md`);
+    expect(calls[0]!.init.method).toBe('GET');
+    expect([r.status, r.type, r.body.toString('utf8')]).toEqual([200, 'text/plain; charset=utf-8', '# Compte rendu']);
+  });
+  test.each([['headless/new', { kind: 'ticket', text: 'Crée le ticket HD-111111', cwd: '', model: '', notify: true }], ['headless/stop', { id: ID }], ['headless/seen', { id: ID }], ['headless/resume', { id: ID }]] as const)(
+    '« %s » : posté chez le pair avec SON origine, la marque du relais et le corps tel quel', async (route, sent) => {
+      const { peers, calls } = make(['portable'], () => answer({ ok: true, id: ID }));
+      const body = JSON.stringify(sent);
+      const r = await peers.forward('portable', peerRoute('/api/peer/portable/' + route)!.op, 'POST', '', body, undefined, true);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.url).toBe('https://portable.example.ts.net/api/' + route);
+      const h = calls[0]!.init.headers as Record<string, string>;
+      // La marque du relais : c'est elle qui fait noter « lancée d'un autre poste » par le pair (headless.ts, launchedBy).
+      expect(h).toMatchObject({ [PEER_HEADER]: '1', origin: 'https://portable.example.ts.net', 'content-type': 'application/json', 'x-sd-hand': '1' });
+      expect(calls[0]!.init.method).toBe('POST'); expect(calls[0]!.init.body).toBe(body);
+      expect(JSON.parse(r.body.toString('utf8'))).toEqual({ ok: true, id: ID });
+    });
+  test('pair sans le module, ou d’une version plus ancienne : son 404 revient tel quel ; son refus aussi', async () => {
+    const none = make(['portable'], () => answer({}, 404));
+    expect((await none.peers.forward('portable', 'headless', 'GET', 'hours=48', '', undefined)).status).toBe(404);
+    expect((await none.peers.forward('portable', 'headless/new', 'POST', '', '{}', undefined)).status).toBe(404);
+    const held = make(['portable'], () => answer({ error: 'redémarrage prévu sur ce poste', rebootPlanned: true }, 409));
+    const r = await held.peers.forward('portable', 'headless/new', 'POST', '', '{"kind":"read","text":"x"}', undefined);
+    expect(r.status).toBe(409); expect(JSON.parse(r.body.toString('utf8'))).toMatchObject({ rebootPlanned: true });
+  });
+  test('pair injoignable : 502 et la raison, sans lever', async () => {
+    const { peers } = make(['portable'], () => { throw Object.assign(new Error('fetch failed'), { cause: { code: 'ENOTFOUND' } }); });
+    for (const [op, m] of [['headless', 'GET'], ['headless/stop', 'POST']] as const) {
+      const r = await peers.forward('portable', op, m, '', m === 'POST' ? '{}' : '', undefined);
+      expect(r.status, op).toBe(502); expect(JSON.parse(r.body.toString('utf8')).error, op).toMatch(/portable.*injoignable.*ENOTFOUND/);
+    }
+  });
+});
+
 describe('filiation d’un pair', () => {
   test('gardée pour ses sessions listées seulement', () => {
     const h = peerHost({ now: 1, lineage: { fille: 'mere', autre: 'mere' } }, new Set(['fille']), 1)!;
@@ -71,9 +139,9 @@ describe('routes relayées', () => {
     for (const p of ['/api/peer/portable/-x', '/api/peer/portable/x-', '/api/peer/portable/a--b']) expect(peerRoute(p), p).toBeNull();
     for (const p of ['/api/peer/portable', '/api/peer/portable/', '/api/peer//screen', '/api/peer/portable/screen/x', '/api/screen', '/peer/portable/screen']) expect(peerRoute(p), p).toBeNull();
   });
-  test('à deux segments, seules les routes du lanceur d’un autre poste et les lectures de ses automates : liste fermée', () => {
+  test('à deux segments, seules les routes du lanceur d’un autre poste, les lectures de ses automates et ses tâches sans terminal : liste fermée', () => {
     expect(peerRoute('/api/peer/Fixe/launcher/order')).toEqual({ name: 'fixe', op: 'launcher/order' });
-    expect([...PEER_DEEP].sort()).toEqual(['automations/details', 'automations/file', 'automations/history', 'automations/propose', 'launcher/abandon-reason', 'launcher/answer', 'launcher/ask', 'launcher/cards', 'launcher/delivery-diff', 'launcher/file', 'launcher/hd', 'launcher/order', 'launcher/standing']);
+    expect([...PEER_DEEP].sort()).toEqual(['automations/details', 'automations/file', 'automations/history', 'automations/propose', 'headless/file', 'headless/new', 'headless/resume', 'headless/seen', 'headless/stop', 'launcher/abandon-reason', 'launcher/answer', 'launcher/ask', 'launcher/cards', 'launcher/delivery-diff', 'launcher/file', 'launcher/hd', 'launcher/order', 'launcher/standing']);
     for (const op of ['launcher/file', 'launcher/hd', 'launcher/cards', 'launcher/delivery-diff']) { expect(peerRoute('/api/peer/fixe/' + op), op).toEqual({ name: 'fixe', op }); expect(peerRelayed('GET', op), op).toBe(true); }
     for (const op of ['launcher/order', 'launcher/ask', 'launcher/answer', 'launcher/standing', 'launcher/abandon-reason']) { expect(peerRoute('/api/peer/fixe/' + op), op).toEqual({ name: 'fixe', op }); expect(peerRelayed('POST', op), op).toBe(true); expect(peerRelayed('GET', op), op).toBe(false); }
     expect(peerRelayed('GET', 'launcher')).toBe(true);

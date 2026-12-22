@@ -15,6 +15,8 @@ const SRC = {
   htSpan: cut('htSpan', 'seconds'), htLinks: cut('htLinks', 't'), htLook: cut('htLook', 't'), htView: cut('htView', 't, now'), htActs: cut('htActs', 't, write, live'),
   htAgain: cut('htAgain', 't'), htCell: cut('htCell', 'tasks, since'), htGroupOf: cut('htGroupOf', 'tasks, ids, open'), newFormMode: cut('newFormMode', 'offered, fork, prefill, cwd, want, kept'),
   htDraft: cut('htDraft', 'f, id'), htKindPick: cut('htKindPick', 'kinds, want'), headlessBanner: cut('headlessBanner', 'entrypoint, task'),
+  htFarTasks: cut('htFarTasks', 'machine, tasks, shift, at, down'), htMerge: cut('htMerge', 'own, far'), htShown: cut('htShown', 'tasks, pick'), htLive: cut('htLive', 'tasks'),
+  htSpread: cut('htSpread', 'tasks, since, hosts'), htHostChoices: cut('htHostChoices', 'here, peers, no, keep'),
 };
 /** La fonction `name`, avec celles dont elle se sert (`deps`), et `T` en français. */
 function load(name: keyof typeof SRC, ...deps: (keyof typeof SRC)[]): (...a: unknown[]) => any {
@@ -36,6 +38,12 @@ const newFormMode = load('newFormMode');
 const htDraft = load('htDraft');
 const htKindPick = load('htKindPick');
 const headlessBanner = load('headlessBanner');
+const htFarTasks = load('htFarTasks');
+const htMerge = load('htMerge', 'htFarTasks');
+const htShown = load('htShown');
+const htLive = load('htLive');
+const htSpread = load('htSpread', 'htSection', 'htCounts');
+const htHostChoices = load('htHostChoices');
 
 const NOW = Date.UTC(2026, 10, 20, 14, 0); const M = 60000; const DAY = NOW - 14 * 60 * M;   // « minuit » : 14 h plus tôt
 const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -163,9 +171,10 @@ describe('gestes d’une tâche', () => {
     expect(htActs(task({ state: 'resumed' }), false, true)).toEqual(['session']);
     expect(htActs(null, true, false)).toEqual([]);
   });
-  test('relancer : même type, même consigne, même dossier ; prévient quand la tentative a déjà créé quelque chose', () => {
+  test('relancer : même poste, même type, même consigne, même dossier ; prévient quand la tentative a déjà créé quelque chose', () => {
     const a = htAgain(task({ created: [{ label: 'HD-111111', url: 'https://tickets.example.com/t/111111' }, { label: '  ' }], notify: true }));
-    expect(a.form).toEqual({ kind: 'ticket', text: 'L’export oublie les avoirs', cwd: 'C:\\src\\app', model: 'sonnet', notify: true });
+    expect(a.form).toEqual({ host: '', kind: 'ticket', text: 'L’export oublie les avoirs', cwd: 'C:\\src\\app', model: 'sonnet', notify: true });
+    expect(htAgain(task({ machine: 'portable' })).form.host).toBe('portable');
     expect(a.made).toEqual(['HD-111111']);
     expect(htAgain(task({})).made).toEqual([]);
   });
@@ -210,6 +219,84 @@ describe('une session n’apparaît qu’une fois', () => {
     expect([...htGroupOf([task({ id: ID(1) })], undefined, open).absorbed]).toEqual([ID(1)]);
     const none = htGroupOf(null, null, open);
     expect([none.items, [...none.absorbed], [...none.ids]]).toEqual([[], [], []]);
+  });
+});
+
+describe('tâches de plusieurs postes', () => {
+  const own = { now: NOW, tasks: [task({ id: ID(1), state: 'running', endedAt: null }), task({ id: ID(2), state: 'blocked' })], ids: [ID(1), ID(2), ID(7)] };
+  const far = (tasks: unknown[], o: Record<string, unknown> = {}) => ({ view: { now: NOW, tasks, ids: (tasks as { id: string }[]).map((t) => t.id) }, at: NOW, down: false, shift: 0, ...o });
+  test('une tâche d’ailleurs porte son poste, la date de son relevé, et ses dates à l’horloge d’ici', () => {
+    const [t] = htFarTasks('portable', [task({ id: ID(3), startedAt: 1000, endedAt: 2000, seenAt: null, resumedAt: 3000 }), null, { state: 'done' }], 500, NOW, false);
+    expect(t).toMatchObject({ id: ID(3), machine: 'portable', far: { at: NOW, down: false }, startedAt: 1500, endedAt: 2500, seenAt: null, resumedAt: 3500 });
+    expect(htFarTasks('portable', [task({ id: ID(3), endedAt: null })], NaN, NOW, true)[0]).toMatchObject({ endedAt: null, startedAt: NOW - 10 * M, far: { down: true } });
+    expect(htFarTasks('portable', null, 0, NOW, false)).toEqual([]);
+    expect(JSON.stringify(htFarTasks('portable', [task({ id: ID(3) })], 0, NOW, false))).not.toContain('args');
+  });
+  test('fusion : celles d’ici d’abord, puis les postes par ordre de nom ; tous les identifiants gardés ; un poste par vue lue', () => {
+    const m = htMerge(own, { portable: far([task({ id: ID(4), state: 'failed' })]), fixe: far([task({ id: ID(5) }), task({ id: ID(1) })], { down: true, at: NOW - 5 * M }), jamais: null, vide: { view: null } });
+    expect(m.tasks.map((t: any) => [t.id, t.machine || ''])).toEqual([[ID(1), ''], [ID(2), ''], [ID(5), 'fixe'], [ID(4), 'portable']]);   // ID(1) d'un autre poste : pas redit
+    expect(m.ids).toEqual([ID(1), ID(2), ID(7), ID(5), ID(1), ID(4)]);
+    expect(m.hosts).toEqual([{ name: '', n: 2, at: 0, down: false }, { name: 'fixe', n: 1, at: NOW - 5 * M, down: true }, { name: 'portable', n: 1, at: NOW, down: false }]);
+    expect(m.tasks[2].far).toEqual({ at: NOW - 5 * M, down: true });
+  });
+  test('module éteint ici : les tâches des autres postes seulement ; rien de lu : rien', () => {
+    const m = htMerge(null, { portable: far([task({ id: ID(4) })]) });
+    expect(m.tasks.map((t: any) => t.machine)).toEqual(['portable']); expect(m.hosts.map((h: any) => h.name)).toEqual(['portable']);
+    expect(htMerge(null, {})).toEqual({ tasks: [], ids: [], hosts: [] });
+    expect(htMerge({ tasks: [task({})] }, null).hosts).toEqual([{ name: '', n: 1, at: 0, down: false }]);
+  });
+  const all = htMerge(own, { portable: far([task({ id: ID(4), state: 'failed' }), task({ id: ID(6), state: 'running', endedAt: null })]), fixe: far([task({ id: ID(5), state: 'unread' })], { down: true }) });
+  test('filtre par poste : tous, celui-ci, ou un autre', () => {
+    expect(htShown(all.tasks, null)).toHaveLength(5); expect(htShown(all.tasks, undefined)).toHaveLength(5);
+    expect(htShown(all.tasks, '').map((t: any) => t.id)).toEqual([ID(1), ID(2)]);
+    expect(htShown(all.tasks, 'portable').map((t: any) => t.id)).toEqual([ID(4), ID(6)]);
+    expect(htShown(all.tasks, 'absent')).toEqual([]); expect(htShown(null, 'portable')).toEqual([]);
+  });
+  test('les compteurs ne comptent que les postes qui répondent ; le dernier relevé d’un poste muet reste affiché', () => {
+    expect(htLive(all.tasks).map((t: any) => t.id)).toEqual([ID(1), ID(2), ID(4), ID(6)]);
+    expect(htCounts(htLive(all.tasks), DAY)).toMatchObject({ running: 2, mine: 2, failed: 1 });
+    expect(htSections(htShown(all.tasks, 'fixe')).mine.map((t: any) => t.id)).toEqual([ID(5)]);
+    expect(htLive(null)).toEqual([]);
+    // La case des signaux, tous postes joignables confondus.
+    expect(htCell(htLive(all.tasks), DAY)).toMatchObject({ big: '2 en cours, 2 à toi', level: 'waiting' });
+  });
+  test('répartition par poste, pour le survol : celui-ci d’abord ; un poste sans rien n’est pas dit ; un poste muet l’est, sans chiffres', () => {
+    expect(htSpread(htLive(all.tasks), DAY, all.hosts)).toEqual(['ce poste : 1 en cours, 1 à toi', '🖧 fixe : ne répond plus', '🖧 portable : 1 en cours, 1 à toi']);
+    const calm = htMerge(own, { portable: far([task({ id: ID(4), state: 'done' })]) });
+    expect(htSpread(calm.tasks, DAY, calm.hosts)).toEqual(['ce poste : 1 en cours, 1 à toi']);
+    expect(htSpread(own.tasks, DAY, htMerge(own, {}).hosts)).toEqual([]);   // un seul poste : rien à répartir
+    expect(htSpread([], DAY, null)).toEqual([]);
+  });
+  test('dans la liste : la tâche d’un autre poste porte ce poste (conversation par le relais) ; reprise là-bas, elle renvoie à la session de ce poste', () => {
+    const g = htGroupOf(all.tasks, all.ids, [{ sessionId: ID(1), pid: 11, headless: true }, { sessionId: ID(4), pid: 44, machine: 'portable', headless: false }]);
+    const by = (id: string) => g.items.find((i: any) => i.key === 'task:' + id);
+    expect(by(ID(1))).not.toHaveProperty('machine');
+    expect(by(ID(4))).toMatchObject({ machine: 'portable', resumed: ID(4), sessionId: ID(4) });
+    expect(by(ID(6))).toMatchObject({ machine: 'portable', resumed: null, running: true });
+    expect([...g.absorbed]).toEqual([ID(1)]);
+  });
+});
+
+describe('postes du formulaire', () => {
+  const peers = [{ name: 'portable', ok: true, host: { headless: true } }, { name: 'ancien', ok: true, host: { server: { version: '1.0.0' } } }, { name: 'eteint', ok: false, host: null }, null, { ok: true }];
+  test('celui-ci, puis chaque autre poste qui répond ; sans le module ou plus ancien : listé, non proposé', () => {
+    expect(htHostChoices(true, peers, [], '')).toEqual([{ host: '', ok: true, offered: true }, { host: 'portable', ok: true, offered: true }, { host: 'ancien', ok: true, offered: false }]);
+  });
+  test('module éteint ici : ce poste reste listé, non proposé — on lance chez un autre', () => {
+    const c = htHostChoices(false, peers, [], '');
+    expect(c[0]).toEqual({ host: '', ok: true, offered: false });
+    expect(c.find((x: any) => x.offered)).toEqual({ host: 'portable', ok: true, offered: true });
+  });
+  test('un poste qui annonce le module et dont la liste n’existe pas (404) n’est pas proposé', () => {
+    expect(htHostChoices(true, peers, ['portable'], '').find((x: any) => x.host === 'portable')).toEqual({ host: 'portable', ok: true, offered: false });
+  });
+  test('le poste d’un brouillon reste listé quand il ne répond plus, ou n’est plus configuré', () => {
+    expect(htHostChoices(true, peers, [], 'eteint').at(-1)).toEqual({ host: 'eteint', ok: false, offered: false });
+    expect(htHostChoices(true, peers, [], 'retire').at(-1)).toEqual({ host: 'retire', ok: false, offered: false });
+    expect(htHostChoices(true, null, null, '')).toEqual([{ host: '', ok: true, offered: true }]);
+  });
+  test('le brouillon garde le poste', () => {
+    expect(htDraft({ host: 'portable', kind: 'ticket', text: 'q' }, 'd1')).toMatchObject({ id: 'd1', host: 'portable', headless: true, kind: 'ticket' });
   });
 });
 

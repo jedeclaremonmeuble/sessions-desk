@@ -144,8 +144,8 @@ export const PEER_LOCAL = new Set(['state', 'ping', 'push', 'peer', 'upload', 'a
  *  lecture de REMOTE_OK, une écriture hors de REMOTE_NEVER —, moins PEER_LOCAL et la configuration du poste. Pas de
  *  liste tenue ici route par route : le pair applique de toute façon ses propres refus (lecture seule, module éteint,
  *  route inconnue de sa version). `op` est un seul segment (peerRoute) : les routes à plusieurs segments (équipe,
- *  comptes, configuration) ne se relaient pas, hormis la liste fermée `PEER_DEEP` (peers.ts : les lectures des automates, la session d'un geste proposé et le lanceur d'un autre
- *  poste). PURE. */
+ *  comptes, configuration) ne se relaient pas, hormis la liste fermée `PEER_DEEP` (peers.ts : les lectures des automates, la session d'un geste proposé, le lanceur d'un autre
+ *  poste et ses tâches sans terminal). PURE. */
 export function peerRelayed(method: string, op: string): boolean {
   const path = `/api/${op}`;
   if (PEER_LOCAL.has(op) || CONFIG_ROUTES.has(path)) return false;
@@ -164,7 +164,9 @@ export function headlessRefusal(task: boolean): string {
     : T('automate sans terminal (claude -p) : il se pilote depuis son lanceur', 'automation without a terminal (claude -p): drive it from its launcher');
 }
 /** Module « headless » (headless.ts) : les tâches sans terminal lancées à la demande — la liste et un fichier (des
- *  lectures), lancer, arrêter, marquer vue, reprendre dans un terminal (des actions). */
+ *  lectures), lancer, arrêter, marquer vue, reprendre dans un terminal (des actions). Toutes se relaient vers un
+ *  autre poste du propriétaire (peers.ts, `PEER_DEEP`) : c'est le poste qui reçoit qui applique ses types, son refus
+ *  pendant un redémarrage prévu et ses règles d'accès distant. */
 export const HEADLESS_ROUTES = new Set(['/api/headless', '/api/headless/file', '/api/headless/new', '/api/headless/stop', '/api/headless/seen', '/api/headless/resume']);
 const DEPLOYMENT_ROUTES = new Set(['/api/deployments']);
 const GESTURE_ROUTES = new Set(['/api/gestures']);
@@ -999,7 +1001,7 @@ export class Server {
     // Ce poste relaie ce que SA page a demandé : le pair le saura (reboot-planned.ts, envois tapés à la main).
     const hand = post && byHandOf({ site: header(req, 'sec-fetch-site') });
     const r = await this.peers.forward(peer.name, peer.op, post ? 'POST' : 'GET', url.searchParams.toString(), raw, header(req, 'x-sd-lang'), hand);
-    if (peer.op === 'image') res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (peer.op === 'image' || peer.op === 'headless/file') res.setHeader('X-Content-Type-Options', 'nosniff');   // comme servi d'ici
     if (peer.op === 'file') {   // mêmes garde-fous que servi d'ici : jamais exécuté sur cette origine
       const name = (url.searchParams.get('name') ?? '').split(/[\\/]/).pop() ?? '';
       for (const [k, v] of Object.entries(fileHeaders(r.type, r.status === 200 ? name : '', url.searchParams.get('dl') === '1'))) if (k !== 'Content-Type') res.setHeader(k, v);
