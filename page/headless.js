@@ -13,15 +13,32 @@
 // la ligne de la tâche y renvoie. Dans la vue d'ensemble, les tâches n'ajoutent aucune ligne : une case de la ligne des
 // signaux les compte (htCell).
 //
-// POSTE. Tout ce qui parle au serveur prend le poste en paramètre (`host`, '' = celui-ci ; htApi) : pour l'instant seul
-// ce poste lance et liste des tâches (htOffered).
-let htMode = false, htData = null, htAsked = false;
+// AUTRES POSTES. Chaque poste tient ses tâches ; la page de n'importe lequel les montre toutes, et en lance sur chacun.
+// Un poste qui a le module le dit dans son état (`host.headless`, serveur : peers.ts) ; ses types et ses tâches sont lus
+// par le relais (/api/peer/<poste>/headless), et tout geste sur une tâche s'adresse au poste qui la porte (htHostOf,
+// htApi). Ce script est donc servi dès que le poste a des pairs, module éteint ici compris : on lance alors chez un
+// autre. Chaque poste est lu à part : un poste lent ne retarde pas les tâches des autres ; un poste qui ne répond plus
+// garde son dernier relevé lu par cette page, dit comme tel, et sort des compteurs.
+let htMode = false, htData = null, htAsked = false;   // htData : les tâches de tous les postes, une fois le premier tour de lecture fini
 let htHours = 48;         // fenêtre des « Terminées », en heures : « Voir plus » l'agrandit (30 jours au plus)
-let htAt = 0, htLoading = false;
-const headlessOff = () => !(data && data.modules && data.modules.headless);
+let htAt = 0;
+let htOwn = null;         // la vue de ce poste (/api/headless) au dernier relevé ; null : module éteint ici, ou pas encore lue
+const htFar = {};         // autres postes : nom → { view, at, down, shift } — shift : ce qu'il faut ajouter à ses dates pour l'horloge d'ici
+const htNo = new Set();   // postes qui annoncent le module et dont la liste n'existe pas (404) : pas proposés, sans erreur
+const htBusy = new Set(); // postes dont la lecture est en route ('' : celui-ci)
+let htAll = null;         // les tâches de tous les postes déjà lus (htMerge) ; null tant qu'aucun n'a répondu
+let htPick = null;        // filtre par poste de l'écran : null = tous, '' = celui-ci, sinon le nom d'un poste
+const htHere = () => !!(data && data.modules && data.modules.headless);
+const htHosts = () => ((data && data.peers) || []).filter(p => p && p.name && ((p.ok && p.host && p.host.headless) || htFar[p.name]));
+const headlessOff = () => !htHere() && !htHosts().length;
 const htApi = (host, path) => sx(host ? { machine: host } : null, path);
-const htOffered = host => !headlessOff() && !host;
 const htHostOf = t => (t && t.machine) || '';
+// La vue d'un poste (types, refusés, s'il lance) : la sienne, lue chez lui.
+const htViewOf = host => (host ? (htFar[host] && htFar[host].view) || null : htOwn);
+const htChoices = () => htHostChoices(htHere(), data && data.peers, [...htNo], htForm ? htForm.host : '');
+const htOffered = host => htChoices().some(c => c.host === (host || '') && c.offered);
+// Le premier poste où une tâche peut partir : celui-ci s'il a le module, sinon un autre ; null : aucun.
+const htFirst = () => { const c = htChoices().find(c => c.offered); return c ? c.host : null; };
 
 // ── Fonctions PURES (testées par server/test/headless-page.test.ts) ──────────────────────────────────────────────────
 // htSection : la section d'une tâche. « À toi » (mine) : elle bute, sa fin est à lire, ou elle a échoué (échec,
@@ -132,11 +149,72 @@ function htActs(t, write, live) {
   if (write) out.push('again');
   return out;
 }
-// htAgain : « Relancer » — le formulaire prérempli (même type, même consigne, même dossier, même modèle), et de quoi
-// prévenir d'abord (`made`) quand la tentative précédente a déjà créé quelque chose : relancer le créerait deux fois.
+// htAgain : « Relancer » — le formulaire prérempli (même poste, même type, même consigne, même dossier, même modèle), et
+// de quoi prévenir d'abord (`made`) quand la tentative précédente a déjà créé quelque chose : relancer le créerait deux fois.
 function htAgain(t) {
   const made = ((t && t.created) || []).map(l => l && typeof l.label === 'string' ? l.label.trim() : '').filter(Boolean);
-  return { form: { kind: (t.kind && t.kind.id) || '', text: t.text || '', cwd: t.cwd || '', model: t.model || '', notify: !!t.notify }, made };
+  return { form: { host: (t && t.machine) || '', kind: (t.kind && t.kind.id) || '', text: t.text || '', cwd: t.cwd || '', model: t.model || '', notify: !!t.notify }, made };
+}
+// htFarTasks : les tâches d'un autre poste telles que la page les range avec celles d'ici — chacune porte son poste
+// (`machine` : c'est à lui que ses gestes s'adressent), la date du relevé et si le poste ne répond plus (`far`), et
+// ses dates sont ramenées à l'horloge d'ici (`shift`, en ms : deux postes n'ont pas la même heure à la seconde).
+function htFarTasks(machine, tasks, shift, at, down) {
+  const d = Number.isFinite(shift) ? shift : 0, mv = v => (typeof v === 'number' && v ? v + d : v);
+  return (tasks || []).filter(t => t && t.id).map(t => ({ ...t, machine, far: { at, down: !!down }, startedAt: mv(t.startedAt), endedAt: mv(t.endedAt), seenAt: mv(t.seenAt), resumedAt: mv(t.resumedAt) }));
+}
+// htMerge : les tâches de tous les postes lus. `own` : la vue de ce poste (null : module éteint ici, ou pas encore lue) ;
+// `far` : nom → { view, at, down, shift }. Celles d'ici d'abord, puis les postes par ordre de nom ; un identifiant déjà
+// rendu n'est pas redit. `ids` : tous les identifiants de tâches gardés, de tous les postes ; `hosts` : un par poste lu
+// ('' : celui-ci), avec le nombre de ses tâches, la date de son relevé et s'il ne répond plus.
+function htMerge(own, far) {
+  const tasks = [], ids = [], hosts = [], seen = new Set();
+  const add = (name, list, all, at, down) => {
+    let n = 0;
+    for (const t of list || []) { if (!t || !t.id || seen.has(t.id)) continue; seen.add(t.id); tasks.push(t); n++; }
+    for (const id of all || []) ids.push(id);
+    hosts.push({ name, n, at, down });
+  };
+  if (own) add('', own.tasks, own.ids, 0, false);
+  for (const name of Object.keys(far || {}).sort()) { const f = far[name]; if (f && f.view) add(name, htFarTasks(name, f.view.tasks, f.shift, f.at, f.down), f.view.ids, f.at, !!f.down); }
+  return { tasks, ids, hosts };
+}
+// htShown : les tâches que l'écran montre sous le filtre par poste. `pick` : null = tous, '' = celui-ci, sinon un nom.
+function htShown(tasks, pick) {
+  return pick == null ? (tasks || []) : (tasks || []).filter(t => ((t && t.machine) || '') === pick);
+}
+// htLive : les tâches que les compteurs comptent — celles des postes qui répondent. Le dernier relevé d'un poste qui
+// ne répond plus reste affiché, mais rien ne dit qu'il est encore vrai.
+function htLive(tasks) {
+  return (tasks || []).filter(t => t && !(t.far && t.far.down));
+}
+// htSpread : la répartition par poste, pour le survol des compteurs — une ligne par poste qui a une tâche en cours ou
+// « à toi », celui-ci d'abord. `hosts` : ceux de htMerge. Rien à dire avec un seul poste ; un poste qui ne répond plus
+// est dit, sans chiffres.
+function htSpread(tasks, since, hosts) {
+  if ((hosts || []).length < 2) return [];
+  const out = [];
+  for (const h of hosts) {
+    const who = h.name ? '🖧 ' + h.name : T('ce poste', 'this machine');
+    if (h.down) { out.push(who + T(' : ne répond plus', ': no longer answers')); continue; }
+    const c = htCounts((tasks || []).filter(t => t && ((t.machine || '') === h.name)), since);
+    if (!c.running && !c.mine) continue;
+    out.push(who + ' : ' + [c.running ? T(c.running + ' en cours', c.running + ' running') : null, c.mine ? T(c.mine + ' à toi', c.mine + ' for you') : null].filter(Boolean).join(', '));
+  }
+  return out;
+}
+// htHostChoices : les postes du formulaire — celui-ci, puis chaque autre poste qui répond. `ok` : il répond ;
+// `offered` : il a le module (`here` pour celui-ci ; `host.headless` dans l'état d'un autre, sauf s'il a refusé la
+// lecture de sa liste : `no`). Un poste plus ancien, ou sans le module, est listé « non proposé », jamais une erreur.
+// `keep` : le poste que le formulaire porte déjà (brouillon) reste listé même s'il ne répond plus.
+function htHostChoices(here, peers, no, keep) {
+  const out = [{ host: '', ok: true, offered: !!here }];
+  for (const p of peers || []) {
+    if (!p || !p.name || out.some(c => c.host === p.name)) continue;
+    if (p.ok) out.push({ host: p.name, ok: true, offered: !!(p.host && p.host.headless === true) && !(no || []).includes(p.name) });
+    else if (p.name === keep) out.push({ host: p.name, ok: false, offered: false });
+  }
+  if (keep && !out.some(c => c.host === keep)) out.push({ host: keep, ok: false, offered: false });
+  return out;
 }
 // htCell : la case des tâches dans la ligne des signaux — « n en cours, m à toi ». Orange quand une tâche attend dans
 // « À toi », rouge sur un échec non vu ; null quand il n'y a rien à dire (rien en cours, rien à toi).
@@ -155,7 +233,9 @@ function htCell(tasks, since) {
 // d'une tâche est absorbée par elle (`absorbed`) ; une session INTERACTIVE du même identifiant (tâche reprise dans un
 // terminal) ne l'est jamais — elle reste visible, et l'élément de la tâche y renvoie (`resumed`). `ids` écarte aussi
 // ces identifiants de « Fermées ». Un élément par tâche lue (`items`, clé « task:<id> ») : il ne figure dans aucun
-// groupe de la liste, il sert au détail.
+// groupe de la liste, il sert au détail. La tâche d'un autre poste porte ce poste (`machine`) : sa conversation se lit
+// par le relais, comme celle d'une session de là-bas ; `open` contient alors aussi les sessions des autres postes
+// (jamais sans terminal : peers.ts les écarte), pour y trouver celle d'une tâche reprise dans un terminal là-bas.
 function htGroupOf(tasks, ids, open) {
   const all = new Set(ids || []), absorbed = new Set(), live = new Map(), auto = new Map();
   for (const t of tasks || []) if (t && t.id) all.add(t.id);
@@ -165,7 +245,7 @@ function htGroupOf(tasks, ids, open) {
   }
   const items = (tasks || []).filter(t => t && t.id).map(t => {
     const s = auto.get(t.id) || null, k = t.kind || {};
-    return { kind: 'task', key: 'task:' + t.id, task: t, running: t.state === 'running', look: htLook(t), sessionId: t.state === 'nostart' ? null : t.id,
+    return { kind: 'task', key: 'task:' + t.id, task: t, running: t.state === 'running', look: htLook(t), sessionId: t.state === 'nostart' ? null : t.id, ...(t.machine ? { machine: t.machine } : {}),
       title: (k.icon ? k.icon + ' ' : '') + (k.label || k.id || '') + ' · ' + (t.head || ''), at: t.startedAt, since: t.endedAt || t.startedAt,
       model: (s && s.model) || t.model || null, tokens: s ? s.tokens || null : null, resumed: live.has(t.id) ? t.id : null };
   });
@@ -173,8 +253,8 @@ function htGroupOf(tasks, ids, open) {
 }
 // Sous-titre d'une tâche dans une liste de la page (« Consultées récemment ») : son état, puis ce qu'elle dit.
 function taskSub(it) { const v = htView(it.task, Date.now() - skew); return v.word + (v.text ? ' · ' + v.text : ''); }
-// newFormMode : le formulaire « Nouvelle session » s'ouvre-t-il en mode sans terminal ? `offered` : le module est
-// allumé sur le poste visé. Jamais pour une session source (copie d'une conversation, session fille). Un brouillon
+// newFormMode : le formulaire « Nouvelle session » s'ouvre-t-il en mode sans terminal ? `offered` : une tâche peut
+// partir — le module est allumé sur le poste visé, ou sur un autre quand aucun n'est demandé. Jamais pour une session source (copie d'une conversation, session fille). Un brouillon
 // garde son mode ; une demande explicite (`want` : « ＋ Nouvelle tâche », « Relancer ») l'impose ; un formulaire
 // prérempli ou dans un dossier imposé reste dans un terminal ; sinon, le mode retenu la dernière fois (`kept`).
 function newFormMode(offered, fork, prefill, cwd, want, kept) {
@@ -185,7 +265,7 @@ function newFormMode(offered, fork, prefill, cwd, want, kept) {
   return kept === 'headless';
 }
 // htDraft : le brouillon d'un formulaire en mode sans terminal, tel que /api/draft-save le garde — le mode
-// (`headless`), le type (`kind`), la consigne, le dossier, le modèle, « me prévenir ».
+// (`headless`), le poste (`host`), le type (`kind`), la consigne, le dossier, le modèle, « me prévenir ».
 function htDraft(f, id) {
   return { id: id || '', cwd: f.cwd || '', host: f.host || '', prompt: f.text || '', model: f.model || '', branch: '', forkFrom: '', forkTitle: '', tags: [], attachments: [],
     headless: true, kind: f.kind || '', notify: !!f.notify };
@@ -198,34 +278,65 @@ function htKindPick(kinds, want) {
 
 // ── Lecture ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 let htPending = new URLSearchParams(location.search).get('task');   // ?task=<id> (notification) : ouverte une fois la liste lue
-async function loadHeadless(force) {
-  if (headlessOff()) { htData = null; return; }
-  if (document.visibilityState === 'hidden' && htData && !force) return;
-  // Rien ne tourne et rien n'est regardé : une lecture toutes les 30 s suffit.
-  const watched = htMode || (selected && /^task:/.test(selected)) || (htData && (htData.tasks || []).some(t => t.state === 'running'));
-  if (!force && htData && !watched && Date.now() - htAt < 30000) return;
-  if (htLoading) return;
-  htLoading = true; htAsked = true;
-  try {
-    const r = await fetch(htApi('', '/api/headless?hours=' + htHours), { cache:'no-store' });
-    if (r.ok) htData = await r.json();
-  } catch { /* le dernier relevé reste */ }
-  htLoading = false; htAt = Date.now();
+const HT_READ_MS = 15000;   // une lecture sans réponse est abandonnée : le poste est dit injoignable, son dernier relevé reste
+// La liste d'un poste ('' : celui-ci), lue à part des autres et montrée dès qu'elle arrive.
+async function htRead(host) {
+  if (htBusy.has(host)) return;
+  htBusy.add(host);
+  // undefined : pas de réponse (le dernier relevé reste) ; null : la liste n'existe pas là-bas (module éteint, version plus ancienne).
+  let v; try { const r = await fetch(htApi(host, '/api/headless?hours=' + htHours), { cache:'no-store', signal: AbortSignal.timeout(HT_READ_MS) }); v = r.ok ? await r.json() : r.status === 404 ? null : undefined; } catch { v = undefined; }
+  htBusy.delete(host);
+  if (!host) { if (v !== undefined) htOwn = v; }
+  else if (v) { htNo.delete(host); htFar[host] = { view: v, at: Date.now(), down: false, shift: typeof v.now === 'number' ? Date.now() - skew - v.now : 0 }; }
+  else if (v === null) { htNo.add(host); delete htFar[host]; }
+  else if (htFar[host]) htFar[host].down = true;
+  htAdopt();
+}
+// Ce qui vient d'être lu, montré : la liste (une session absorbée la quitte), l'écran ou le détail, les compteurs.
+function htAdopt() {
+  htAll = htOwn || Object.keys(htFar).length ? htMerge(htOwn, htFar) : null;
+  if (!htBusy.size || htData) htData = htAll;           // « lu » pour le reste de la page : une fois le premier tour fini
   if (!data) return;
   htBadge();
-  renderList();                                                 // la liste aussi : une session absorbée la quitte
-  if (newMode && htNew && !$('nf-kinds')) renderDetail(true);   // formulaire ouvert avant la première lecture
+  renderList();
+  if (newMode && htNewOn() && htRenderNew.sig !== htFormSig()) { htFormRead(); renderDetail(true); }   // le poste du formulaire vient d'être lu, ou ne propose plus rien
   else if (htMode) renderHeadless(); else renderDetail();
   try { renderSignals(); renderStatus(); } catch (e) { console.log('[sessions] signaux :', e); }
-  if (htPending && htData) { const id = htPending; htPending = null; openTask(id); }
+  // ?task=<id> : ouverte dès que sa tâche est lue ; introuvable une fois tous les postes lus, l'écran s'ouvre.
+  if (htPending && htAll && (htAll.tasks.some(t => t.id === htPending) || !htBusy.size)) { const id = htPending; htPending = null; openTask(id); }
 }
-const htTasks = () => (htData && htData.tasks) || [];
-const htGroup = () => headlessOff() || !htData ? { items: [], absorbed: new Set(), ids: new Set() } : htGroupOf(htData.tasks, htData.ids, data ? data.sessions : []);
-const headlessCell = () => headlessOff() || !htData ? null : htCell(htData.tasks, midnight());
-// Le bouton ⚙ de la barre : montré quand le module est allumé, avec le nombre de tâches « à toi ».
+async function loadHeadless(force) {
+  if (headlessOff()) { htData = null; htAll = null; htOwn = null; return; }
+  if (document.visibilityState === 'hidden' && htData && !force) return;
+  // Rien ne tourne et rien n'est regardé : une lecture toutes les 30 s suffit.
+  const watched = htMode || (newMode && htNewOn()) || (selected && /^task:/.test(selected)) || htTasks().some(t => t.state === 'running');
+  if (!force && htData && !watched && Date.now() - htAt < 30000) return;
+  htAsked = true; htAt = Date.now();
+  const hosts = htHosts();
+  for (const n of Object.keys(htFar)) if (!hosts.some(p => p.name === n)) delete htFar[n];   // poste retiré de la configuration
+  if (!htHere()) htOwn = null;
+  // Un poste qui ne répond pas à ce serveur n'est pas demandé : son dernier relevé reste, dit comme tel.
+  for (const p of hosts) if (!p.ok && htFar[p.name]) htFar[p.name].down = true;
+  const runs = [...(htHere() ? [htRead('')] : []), ...hosts.filter(p => p.ok).map(p => htRead(p.name))];
+  if (runs.length) await Promise.all(runs); else htAdopt();
+}
+const htTasks = () => (htAll && htAll.tasks) || [];
+// Les sessions où chercher celle d'une tâche : celles d'ici, et celles des autres postes (tâche reprise dans un terminal là-bas).
+const htOpen = () => (data ? data.sessions : []).concat(...((data && data.peers) || []).map(p => (p && p.ok && p.sessions) || []));
+const htGroup = () => headlessOff() || !htAll ? { items: [], absorbed: new Set(), ids: new Set() } : htGroupOf(htAll.tasks, htAll.ids, htOpen());
+// La case des signaux compte les postes qui répondent ; son survol dit la répartition quand il y en a plusieurs.
+function headlessCell() {
+  if (headlessOff() || !htAll) return null;
+  const live = htLive(htAll.tasks), c = htCell(live, midnight());
+  if (!c) return null;
+  const spread = htSpread(live, midnight(), htAll.hosts);
+  if (spread.length) { const l = c.tip.split('\n'); l.splice(l.length - 1, 0, ...spread); c.tip = l.join('\n'); }
+  return c;
+}
+// Le bouton ⚙ de la barre : montré quand un poste a le module, avec le nombre de tâches « à toi », tous postes joignables.
 function htBadge() {
   const b = $('headbtn'), n = $('headn'); if (!b || !n) return;
-  const c = htCounts(htTasks(), midnight());
+  const c = htCounts(htLive(htTasks()), midnight());
   n.textContent = c.mine ? String(c.mine) : ''; n.className = 'badge' + (c.failed ? ' red' : '');
 }
 // Un message de la page suivi d'un lien (« Tâche lancée — voir sa ligne ») : dans la ligne d'état et dans le message
@@ -268,10 +379,21 @@ function htLinkEls(t) {
     return a;
   });
 }
-const htByText = by => ({ page:T('la page de ce poste', 'the page of this machine'), remote:T('à distance, par le relais', 'remotely, through the relay'), peer:T('un autre de tes postes', 'another of your machines'), local:T('un process de ce poste, sans navigateur (script ou session)', 'a process of this machine, without a browser (script or session)') })[by] || by || '';
-// Les boutons d'une tâche. `short` : sur une ligne de l'écran (libellés courts).
+// D'où une tâche a été lancée, vu de SON poste (`far` : elle tourne sur un autre que celui-ci).
+const htByText = (by, far) => ({ page:far ? T('la page de son poste', 'the page of its machine') : T('la page de ce poste', 'the page of this machine'), remote:T('à distance, par le relais', 'remotely, through the relay'), peer:T('un autre de tes postes', 'another of your machines'),
+  local:far ? T('un process de son poste, sans navigateur (script ou session)', 'a process of its machine, without a browser (script or session)') : T('un process de ce poste, sans navigateur (script ou session)', 'a process of this machine, without a browser (script or session)') })[by] || by || '';
+const htDown = t => !!(t && t.far && t.far.down);
+// Le poste d'une tâche d'ailleurs, en puce ; son survol dit de quand date ce qu'on en lit s'il ne répond plus.
+function htHostEl(t) {
+  const h = htHostOf(t); if (!h) return null;
+  const x = el('span', 'hthost' + (htDown(t) ? ' down' : ''), '🖧 ' + h + (htDown(t) ? T(' · ne répond plus', ' · no longer answers') : ''));
+  x.title = htDown(t) ? T('Le poste « ' + h + ' » ne répond plus : ce qui se lit ici date de son dernier relevé, il y a ' + ago(Date.now() - t.far.at) + '. Rien ne s’y commande tant qu’il ne répond pas.', 'Machine "' + h + '" no longer answers: what reads here dates from its last reading, ' + ago(Date.now() - t.far.at) + ' ago. Nothing can be ordered there until it answers.')
+    : T('Cette tâche tourne sur le poste « ' + h + ' » : ses gestes, ses fichiers et sa conversation passent par lui.', 'This task runs on machine "' + h + '": its actions, its files and its conversation go through it.');
+  return x;
+}
+// Les boutons d'une tâche. `short` : sur une ligne de l'écran (libellés courts). Aucun ordre vers un poste qui ne répond plus.
 function htActEls(t, short) {
-  const live = htGroup().items.find(x => x.task.id === t.id), acts = htActs(t, canWrite, !!(live && live.resumed)), out = [];
+  const live = htGroup().items.find(x => x.task.id === t.id), acts = htActs(t, canWrite && !htDown(t), !!(live && live.resumed)), out = [];
   for (const a of acts) {
     if (a === 'stopping') { out.push(el('span', 'meta htstopping', T('arrêt demandé…', 'stop requested…'))); continue; }
     const b = el('button', a === 'seen' ? 'aseen' : a === 'resume' && !short ? 'primary' : null,
@@ -289,13 +411,15 @@ function htActEls(t, short) {
   return out;
 }
 function htRowEl(t, now) {
-  const v = htView(t, now), r = el('div', 'htrow ' + v.look + (htFlash === t.id ? ' flash' : '')); r.dataset.task = t.id;
+  const v = htView(t, now), r = el('div', 'htrow ' + v.look + (htFlash === t.id ? ' flash' : '') + (htDown(t) ? ' stale' : '')); r.dataset.task = t.id;
   r.onclick = () => select('task:' + t.id, true);
   r.title = T('Ouvrir le détail de cette tâche : consigne, compte rendu, conversation', 'Open the detail of this task: instruction, report, conversation');
   const l1 = el('div', 'htl1'), st = el('span', 'htst'); st.append(el('span', 'htmk', v.mark), ' ' + v.word);
   const hd = el('span', 'hthd', v.head ? '« ' + v.head + ' »' : ''); hd.title = t.text || '';
   const cost = htCost(t, LOCALE);
-  l1.append(st, el('b', 'htkind', v.kind), hd, el('span', 'htmeta', [v.span, cost, v.by].filter(Boolean).join(' · ')));
+  l1.append(st, el('b', 'htkind', v.kind));
+  { const h = htHostEl(t); if (h) l1.append(h); }
+  l1.append(hd, el('span', 'htmeta', [v.span, cost, v.by].filter(Boolean).join(' · ')));
   const acts = el('span', 'htacts'); acts.append(...htActEls(t, true)); if (acts.childNodes.length) l1.append(acts);
   r.append(l1);
   const l2 = el('div', 'htl2');
@@ -306,8 +430,10 @@ function htRowEl(t, now) {
   return r;
 }
 function renderHeadless(force) {
-  const main = $('main'), D = htData, now = Date.now() - skew;
-  const sig = JSON.stringify([D ? D.tasks : null, D ? [D.canRun, D.why] : null, Math.floor(now / 30000), htHours, canWrite, htFlash, (data ? data.sessions : []).filter(s => !s.headless && D && (D.ids || []).includes(s.sessionId)).map(s => s.sessionId)]);
+  const main = $('main'), D = htAll || (htBusy.size ? null : { tasks: [], ids: [], hosts: [] }), now = Date.now() - skew;
+  // Le filtre ne vaut que pour un poste lu : un poste retiré depuis rend l'écran à tous les postes.
+  if (htPick != null && D && !D.hosts.some(h => h.name === htPick)) htPick = null;
+  const sig = JSON.stringify([D ? D.tasks : null, D ? D.hosts : null, htOwn ? [htOwn.canRun, htOwn.why] : null, htPick, Math.floor(now / 30000), htHours, canWrite, htFlash, htOpen().filter(s => !s.headless && D && (D.ids || []).includes(s.sessionId)).map(s => s.sessionId)]);
   if (detailKey === '__headless__' && !force && renderHeadless.sig === sig) return;
   renderHeadless.sig = sig; detailKey = '__headless__';
   const keepScroll = main.scrollTop; main.replaceChildren();
@@ -319,9 +445,23 @@ function renderHeadless(force) {
   }
   main.append(top, el('div', 'meta', T('Les tâches lancées à la demande : une consigne, un type qui fixe ce qu’elle peut faire, aucun onglet. Personne n’approuve rien en route ; une tâche qui bute s’arrête et le dit ici.', 'Tasks started on request: an instruction, a kind that sets what it may do, no tab. Nobody approves anything on the way; a task that gets stuck stops and says so here.')));
   if (!D) { main.append(loader(null, true)); return; }
-  if (!D.canRun && D.why) main.append(el('div', 'banner', D.why));
-  const S = htSections(D.tasks), c = htCounts(D.tasks, midnight());
-  const tiles = el('div', 'tiles'), tile = (look, big, text) => { const x = el('div', 'tile ' + look); x.append(el('b', null, big), el('span', null, text)); tiles.append(x); };
+  if (htOwn && !htOwn.canRun && htOwn.why) main.append(el('div', 'banner', htOwn.why));
+  // Filtre par poste : seulement quand il y en a plusieurs. Chaque puce dit combien de tâches ce poste montre.
+  if (D.hosts.length > 1) {
+    const bar = el('div', 'hthosts'); bar.setAttribute('role', 'radiogroup'); bar.setAttribute('aria-label', T('Poste', 'Machine'));
+    const chip = (pick, lab, n, tip, down) => {
+      const b = el('button', 'quick' + (htPick === pick ? ' on' : '') + (down ? ' down' : ''), lab); b.type = 'button'; b.append(el('span', 'n', n)); b.title = tip; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(htPick === pick));
+      b.onclick = () => { htPick = pick; renderHeadless(true); }; bar.append(b);
+    };
+    chip(null, T('Tous les postes', 'Every machine'), D.tasks.length, T('Les tâches de tous les postes lus', 'The tasks of every machine read'), false);
+    for (const h of D.hosts) chip(h.name, h.name ? '🖧 ' + h.name : T('Ce poste', 'This machine'), h.n,
+      h.down ? T('« ' + h.name + ' » ne répond plus : son dernier relevé, il y a ' + ago(Date.now() - h.at), '"' + h.name + '" no longer answers: its last reading, ' + ago(Date.now() - h.at) + ' ago') : h.name ? T('Seulement les tâches du poste « ' + h.name + ' »', 'Only the tasks of machine "' + h.name + '"') : T('Seulement les tâches de ce poste', 'Only the tasks of this machine'), h.down);
+    main.append(bar);
+  }
+  // Les compteurs : les tâches montrées, sans celles d'un poste qui ne répond plus ; leur survol dit la répartition.
+  const shown = htShown(D.tasks, htPick), S = htSections(shown), c = htCounts(htLive(shown), midnight());
+  const spread = htPick == null ? htSpread(htLive(D.tasks), midnight(), D.hosts).join('\n') : '';
+  const tiles = el('div', 'tiles'), tile = (look, big, text) => { const x = el('div', 'tile ' + look); x.append(el('b', null, big), el('span', null, text)); if (spread) x.title = spread; tiles.append(x); };
   tile(c.running ? 'busy' : 'idle', c.running, T('en cours', 'running'));
   tile(c.failed ? 'waiting' : c.mine ? 'ask' : 'idle', c.mine, T('à toi', 'for you'));
   tile(c.today ? 'done' : 'idle', c.today, T(c.today > 1 ? 'finies aujourd’hui' : 'finie aujourd’hui', 'finished today'));
@@ -363,7 +503,8 @@ async function htStop(t) {
 }
 function htSeen(t) { return htPost(t, 'seen', null); }
 async function htResume(t) {
-  if (!await ask(T('Reprendre cette tâche dans un terminal ?\n\nSa conversation est rouverte dans un nouvel onglet (claude --resume), sur ce poste : tu peux lui répondre ou la poursuivre. La tâche dira « reprise dans un terminal ».', 'Resume this task in a terminal?\n\nIts conversation is reopened in a new tab (claude --resume), on this machine: you can answer it or carry on. The task will read "resumed in a terminal".'), T('Reprendre', 'Resume'))) return;
+  const h = htHostOf(t), where = h ? T('sur le poste « ' + h + ' », là où elle a tourné', 'on machine "' + h + '", where it ran') : T('sur ce poste', 'on this machine');
+  if (!await ask(T('Reprendre cette tâche dans un terminal ?\n\nSa conversation est rouverte dans un nouvel onglet (claude --resume), ' + where + ' : tu peux lui répondre ou la poursuivre. La tâche dira « reprise dans un terminal ».', 'Resume this task in a terminal?\n\nIts conversation is reopened in a new tab (claude --resume), ' + where + ': you can answer it or carry on. The task will read "resumed in a terminal".'), T('Reprendre', 'Resume'))) return;
   await htPost(t, 'resume', T('onglet ouvert — la session apparaît dans quelques secondes', 'tab opened — the session shows up in a few seconds'));
 }
 async function htRunAgain(t) {
@@ -390,9 +531,9 @@ async function htOpenFile(it, name) {
 }
 // « Ce type peut » : d'abord la liste d'outils que le serveur tire des options du type (c'est elle qui fait foi), puis
 // le texte écrit par celui qui a déclaré le type.
-function htCanBox(k) {
+function htCanBox(k, host) {
   const box = el('div', 'htcan');
-  if (!k) { box.append(el('span', 'meta', T('ce type n’est plus déclaré sur ce poste', 'this kind is no longer declared on this machine'))); return box; }
+  if (!k) { box.append(el('span', 'meta', host ? T('ce type n’est plus déclaré sur le poste « ' + host + ' »', 'this kind is no longer declared on machine "' + host + '"') : T('ce type n’est plus déclaré sur ce poste', 'this kind is no longer declared on this machine'))); return box; }
   const tl = el('div', 'httools');
   for (const x of k.tools || []) tl.append(el('code', null, x));
   if (!(k.tools || []).length) tl.append(el('span', 'meta', T('aucun outil annoncé', 'no tool announced')));
@@ -401,8 +542,8 @@ function htCanBox(k) {
   return box;
 }
 function renderTaskDetail(it, force) {
-  const main = $('main'), t = it.task, now = Date.now() - skew, v = htView(t, now), K = htData ? (htData.kinds || []).find(k => k.id === (t.kind && t.kind.id)) || null : null;
-  const sig = JSON.stringify([t.state, t.stopping, t.endedAt, t.seenAt, t.resumedAt, t.summary, t.question, t.error, t.files, t.created, t.links, it.resumed, canWrite, K]);
+  const main = $('main'), t = it.task, now = Date.now() - skew, v = htView(t, now), H = htHostOf(t), V = htViewOf(H), K = V ? (V.kinds || []).find(k => k.id === (t.kind && t.kind.id)) || null : null;
+  const sig = JSON.stringify([t.state, t.stopping, t.endedAt, t.seenAt, t.resumedAt, t.summary, t.question, t.error, t.files, t.created, t.links, it.resumed, canWrite, K, H, htDown(t)]);
   if (detailKey !== it.key || force || renderTaskDetail.sig !== sig) {
     if (detailKey !== it.key) htFile = null;
     renderTaskDetail.sig = sig; detailKey = it.key; main.replaceChildren();
@@ -418,10 +559,11 @@ function renderTaskDetail(it, force) {
     body.append(el('h2', null, T('Consigne', 'Instruction')), el('pre', 'lview httext', t.text || ''));
     const dl = el('dl', 'htfacts'), fact = (k, x) => { const dd = el('dd'); dd.append(x); dl.append(el('dt', null, k), dd); };
     fact(T('Type', 'Kind'), v.kind);
-    fact(T('Ce type peut', 'This kind may'), htCanBox(K));
+    if (H) fact(T('Poste', 'Machine'), htHostEl(t));
+    fact(T('Ce type peut', 'This kind may'), htCanBox(K, H));
     fact(T('Dossier', 'Folder'), t.cwd || '—');
     if (t.model) fact(T('Modèle', 'Model'), t.model);
-    fact(T('Lancée par', 'Started by'), htByText(t.by));
+    fact(T('Lancée par', 'Started by'), htByText(t.by, !!H));
     if (t.denials) fact(T('Refus', 'Denials'), T(t.denials + (t.denials > 1 ? ' outils refusés' : ' outil refusé') + ' en route : le type ne les permet pas', t.denials + ' tool call(s) denied on the way: the kind does not allow them'));
     if (t.notify) fact(T('Avis', 'Notice'), T('prévient à la fin', 'notifies at the end'));
     body.append(dl);
@@ -454,6 +596,7 @@ function renderTaskDetail(it, force) {
   head.append(back, el('div', 'dtitle', v.kind + (v.head ? ' · ' + v.head : '')));
   const chip = el('span', 'chip'); chip.append(el('span', 'dot'), v.mark + ' ' + v.word + (it.running ? T(' · depuis ', ' · for ') + v.span : t.endedAt ? T(' · il y a ' + ago(now - t.endedAt), ' · ' + ago(now - t.endedAt) + ' ago') : ''));
   head.append(chip);
+  { const h = htHostEl(t); if (h) head.append(h); }
   if (it.model) head.append(modelBadge(it.model));
   if (it.tokens) head.append(el('span', 'tok', T('  ·  contexte ', '  ·  context ')), ctxGauge(it.tokens));
   const live = it.running ? (v.apiError ? '⛔ ' + blockedLabel(v.apiError) : v.text) : '';
@@ -464,10 +607,12 @@ function renderTaskDetail(it, force) {
 }
 
 // ── Formulaire « Nouvelle session », mode sans terminal ──────────────────────────────────────────────────────────────
-// Un choix en tête du formulaire : « Dans un terminal | Sans terminal », montré quand le module est allumé sur le poste
-// visé, retenu d'une fois sur l'autre (par poste, dans ce navigateur). Sans terminal : le type, la consigne, le dossier
-// si le type le permet, le modèle, « me prévenir », et ce que le type peut faire ; rien de ce qui ne vaut que pour un
-// terminal (branche, session source, pièces jointes, tags, classe de tâche).
+// Un choix en tête du formulaire : « Dans un terminal | Sans terminal », montré quand un poste au moins a le module,
+// retenu d'une fois sur l'autre (par poste, dans ce navigateur). Sans terminal : le poste (celui-ci et chaque autre qui
+// répond), puis CE QUE CE POSTE PROPOSE — ses types, ceux que son réglage a refusés, ses dossiers, et s'il lance —, la
+// consigne, le modèle, « me prévenir », et ce que le type peut faire ; rien de ce qui ne vaut que pour un terminal
+// (branche, session source, pièces jointes, tags, classe de tâche). Un poste sans le module, ou d'une version plus
+// ancienne, est listé « non proposé sur ce poste » : ce n'est pas une erreur.
 let htNew = false;        // le formulaire ouvert est en mode sans terminal
 let htWant = null;        // ce que le prochain formulaire doit porter : { form, back } (« ＋ Nouvelle tâche », « Relancer »)
 let htForm = null;        // le formulaire affiché : { host, kind, text, cwd, model, notify, error, back }
@@ -476,27 +621,33 @@ const htKeptKey = host => 'cc.newmode' + (host ? ':' + host : '');
 const htKept = host => { try { return localStorage.getItem(htKeptKey(host)) || ''; } catch { return ''; } };
 const htKeep = (host, on) => { try { if (on) localStorage.setItem(htKeptKey(host), 'headless'); else localStorage.removeItem(htKeptKey(host)); } catch {} };
 const htKeptKind = () => { try { return localStorage.getItem('cc.htkind') || ''; } catch { return ''; } };
-// Les types proposés par un poste, et ceux que son réglage a refusés. Pour l'instant : ce poste seulement.
-const htKinds = host => (!host && htData ? htData.kinds || [] : []);
-const htRefused = host => (!host && htData ? htData.refused || [] : []);
-// Appelé par openNew : dans quel mode s'ouvre le formulaire, et avec quoi.
+// Les types proposés par un poste, et ceux que son réglage a refusés : lus chez lui.
+const htKinds = host => { const v = htViewOf(host); return v ? v.kinds || [] : []; };
+const htRefused = host => { const v = htViewOf(host); return v ? v.refused || [] : []; };
+// Appelé par openNew : dans quel mode s'ouvre le formulaire, et avec quoi. Le poste : celui demandé s'il propose des
+// tâches ; sinon, quand aucun n'est demandé (ou sur « ＋ Nouvelle tâche », « Relancer »), le premier qui en propose.
+// Un brouillon garde le sien, même s'il ne répond plus : le formulaire le dit.
 function htNewInit(fork, prefill, cwd, host) {
-  const want = htWant; htWant = null;
+  const want = htWant; htWant = null; htForm = null;
   const d = prefill && prefill.draft ? prefill.draft : null;
-  htNew = newFormMode(htOffered(host), fork, prefill, cwd, want, htKept(host));
+  const asked = want && want.form && want.form.host ? want.form.host : host || '';
+  const target = htOffered(asked) ? asked : !host || want ? htFirst() : null;
+  htNew = newFormMode(d ? htFirst() !== null : target !== null, fork, prefill, cwd, want, htKept(host));
   const f = want && want.form ? want.form : d ? { kind: d.kind || '', text: d.prompt || '', cwd: d.cwd || '', model: d.model || '', notify: !!d.notify } : null;
-  htForm = htNew ? { host: host || '', kind: f ? f.kind : htKeptKind(), text: f ? f.text : '', cwd: f ? f.cwd : '', model: f ? f.model : '', notify: f ? !!f.notify : false, error: '', back: !!(want && want.back) } : null;
+  // Le dossier d'une tâche relancée ne vaut que sur son poste.
+  const moved = !!(want && want.form) && (want.form.host || '') !== (target || '');
+  htForm = htNew ? { host: d ? d.host || '' : target || '', kind: f ? f.kind : htKeptKind(), text: f ? f.text : '', cwd: f && !moved ? f.cwd : '', model: f ? f.model : '', notify: f ? !!f.notify : false, error: '', back: !!(want && want.back) } : null;
   htDirs = null;
 }
 const htNewOn = () => htNew && !!htForm;
 // « ＋ Nouvelle tâche » et « Relancer » : le formulaire, en mode sans terminal. `back` : revenir à l'écran après le lancement.
 function openTaskForm(form, back) { if (headlessOff()) return; htWant = { form: form || null, back: !!back }; openNew(); }
-// Le choix du mode, en tête du formulaire. Absent quand le module n'est pas allumé sur le poste visé, ou pour une
-// session source (sa conversation se copie dans un terminal).
+// Le choix du mode, en tête du formulaire. Absent quand aucun poste ne propose de tâche, ou pour une session source
+// (sa conversation se copie dans un terminal). En mode sans terminal il reste toujours : c'est par lui qu'on en sort.
 function htModeBar() {
   if (headlessOff() || newFork) return null;
   const bar = el('div', 'htmode'); bar.id = 'nf-mode'; bar.setAttribute('role', 'radiogroup'); bar.setAttribute('aria-label', T('Mode de la session', 'Mode of the session'));
-  bar.hidden = !htOffered(newHost);
+  bar.hidden = !htNew && htFirst() === null;
   for (const [on, lab, tip] of [[false, T('Dans un terminal', 'In a terminal'), T('Une session interactive, dans un onglet de terminal : tu la suis et tu lui réponds', 'An interactive session, in a terminal tab: you follow it and answer it')],
     [true, T('Sans terminal', 'Without a terminal'), T('Une tâche sans onglet : une consigne, un type qui fixe ses droits, un compte rendu à la fin', 'A task without a tab: an instruction, a kind that sets its rights, a report at the end')]]) {
     const b = el('button', htNew === on ? 'sel' : null, lab); b.type = 'button'; b.title = tip; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(htNew === on));
@@ -504,17 +655,21 @@ function htModeBar() {
   }
   return bar;
 }
-// Le poste du formulaire a changé : le choix du mode n'est offert que là où le module est allumé.
-function htModeSync() { const b = $('nf-mode'); if (b) b.hidden = !htOffered(newHost); }
+// Le poste du formulaire a changé : le choix du mode reste offert tant qu'un poste propose des tâches.
+function htModeSync() { const b = $('nf-mode'); if (b) b.hidden = !htNew && htFirst() === null; }
 function htSetMode(on) {
   if (on === htNew || launching) return;
   if (htNew) htFormRead();
   const pr = $('nf-prompt'), text = htNew && htForm ? htForm.text : pr ? pr.value : '', cw = $('nf-cwd');
   htKeep(newHost, on);
   if (on) {
-    htForm = { host: newHost || '', kind: htKeptKind(), text, cwd: cw && !cw.disabled ? cw.value : '', model: '', notify: false, error: '', back: false };
+    // Le poste déjà choisi s'il propose des tâches (son dossier vaut encore), sinon le premier qui en propose.
+    const host = htOffered(newHost) ? newHost || '' : htFirst() || '';
+    htForm = { host, kind: htKeptKind(), text, cwd: cw && !cw.disabled && host === (newHost || '') ? cw.value : '', model: '', notify: false, error: '', back: false };
     htNew = true; htDirs = null; renderDetail(true);
   } else {
+    // Le formulaire d'un terminal s'ouvre sur le poste choisi ici, s'il répond.
+    const c = htForm ? htChoices().find(x => x.host === htForm.host) : null; if (c && c.ok) newHost = c.host;
     htNew = false; htForm = null; renderDetail(true);
     const p = $('nf-prompt'); if (p && p.value !== text) { p.value = text; p.dispatchEvent(new Event('input')); }
   }
@@ -535,16 +690,45 @@ async function htLoadDirs(host) {
   mine.list = list;
   if (newMode && htNewOn() && htForm.host === host && $('nf-kinds')) { htFormRead(); renderDetail(true); }
 }
+// Ce dont dépend le formulaire hors de ses champs : son poste répond-il, propose-t-il des tâches, sa vue est-elle lue,
+// lance-t-il, quels types. Redessiné quand cela change (htAdopt).
+function htFormSig() {
+  const F = htForm; if (!F) return '';
+  const v = htViewOf(F.host);
+  return JSON.stringify([htChoices(), v ? [v.canRun, v.why, (v.kinds || []).map(k => k.id), (v.refused || []).length] : null]);
+}
 function htRenderNew() {
-  detailKey = '__new__'; const main = $('main'), F = htForm, D = htData, draft = newPrefill && newPrefill.draft;
+  detailKey = '__new__'; const main = $('main'), F = htForm, draft = newPrefill && newPrefill.draft;
+  htRenderNew.sig = htFormSig();
   const focus = document.activeElement && document.activeElement.id === 'nf-prompt' ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
   main.replaceChildren();
   main.append(el('div', 'dtitle', draft ? T('Brouillon — ', 'Draft — ') + newPrefill.title : T('Nouvelle tâche sans terminal', 'New task without a terminal')),
     el('div', 'meta', (draft ? T('Enregistré il y a ' + ago(Date.now() - draft.updatedAt) + '. ', 'Saved ' + ago(Date.now() - draft.updatedAt) + ' ago. ') : '') + T('Part tout de suite, sans onglet de terminal. Personne n’approuve rien en route : le type choisi fixe ce qu’elle peut faire. Elle se suit sur l’écran « Sans terminal ».', 'Starts right away, with no terminal tab. Nobody approves anything on the way: the chosen kind sets what it may do. Follow it on the "Without a terminal" screen.')));
   const mb = htModeBar(); if (mb) main.append(mb);
-  if (!D) { main.append(loader(T('types de tâche…', 'task kinds…'), true)); if (!htLoading) loadHeadless(true); return; }
-  const kinds = htKinds(F.host), K = htKindPick(kinds, F.kind); if (K) F.kind = K.id;
   const f = el('div'); f.id = 'newform'; f.classList.add('htform');
+  // Poste : celui-ci, et chaque autre poste qui répond. Tout ce qui suit est ce que LE POSTE CHOISI propose.
+  const choices = htChoices(), C = choices.find(c => c.host === F.host) || { host: F.host, ok: false, offered: false };
+  const named = F.host ? T('le poste « ' + F.host + ' »', 'machine "' + F.host + '"') : T('ce poste', 'this machine');
+  const hostWhy = !C.ok ? T('« ' + F.host + ' » ne répond pas', '"' + F.host + '" does not answer') : !C.offered ? T('les tâches sans terminal ne sont pas proposées sur ' + named, 'tasks without a terminal are not offered on ' + named) : '';
+  if (choices.length > 1) {
+    const hs = el('select'); hs.id = 'nf-host';
+    const now = (data && data.now) || Date.now();
+    for (const c of choices) {
+      const o = el('option', null, hostLabel(c.host ? '🖧 ' + c.host : T('Ce poste', 'This machine'), c.ok ? hostQuota(c.host ? hostOf({ machine: c.host }, data).quota : data && data.quota, now) : '')
+        + (!c.ok ? T('   ·   ne répond pas', '   ·   does not answer') : !c.offered ? T('   ·   non proposé sur ce poste', '   ·   not offered on this machine') : ''));
+      o.value = c.host; o.disabled = !c.offered && c.host !== F.host; hs.append(o);
+    }
+    hs.value = F.host;
+    hs.title = T('Le poste où la tâche tourne : ses types, ses dossiers, son compte et son quota. Le pourcentage est la part du quota hebdomadaire déjà consommée par le compte connecté là-bas.', 'The machine where the task runs: its kinds, its folders, its account and its quota. The percentage is the share of the weekly quota already used by the account signed in there.');
+    hs.onchange = () => { htFormRead(); F.host = hs.value; F.cwd = ''; F.model = ''; F.error = ''; htDirs = null; renderDetail(true); if (htOffered(F.host) && !htBusy.has(F.host)) loadHeadless(true); };
+    f.append(el('label', null, T('Poste', 'Machine')), hs);
+    if (F.host && !hostWhy) f.append(el('div', 'hint', T('Sur un autre poste : la tâche tourne LÀ-BAS, sous un type que ce poste déclare, dans un dossier qu’il propose, avec son compte et son quota. Elle se suit d’ici ; le brouillon reste sur ce poste-ci.', 'On another machine: the task runs THERE, under a kind that machine declares, in a folder it offers, with its account and its quota. Follow it from here; the draft stays on this machine.')));
+  }
+  const D = hostWhy ? null : htViewOf(F.host);
+  if (!hostWhy && !D) {            // poste qui propose des tâches, pas encore lu : ses types arrivent
+    main.append(f, loader(T('types de tâche…', 'task kinds…'), true)); if (!htBusy.has(F.host)) loadHeadless(true); return;
+  }
+  const kinds = D ? htKinds(F.host) : [], K = htKindPick(kinds, F.kind); if (K) F.kind = K.id;
   // Types, en puces : icône et libellé. Les types refusés à la lecture du réglage se lisent dessous, discrètement.
   const kb = el('div', 'htkinds'); kb.id = 'nf-kinds'; kb.setAttribute('role', 'radiogroup'); kb.setAttribute('aria-label', T('Type de tâche', 'Kind of task'));
   for (const k of kinds) {
@@ -553,14 +737,13 @@ function htRenderNew() {
     b.onclick = () => { htFormRead(); F.kind = k.id; F.model = ''; F.error = ''; try { localStorage.setItem('cc.htkind', k.id); } catch {} renderDetail(true); };
     kb.append(b);
   }
-  if (!kinds.length) kb.append(el('span', 'meta', T('aucun type de tâche proposé sur ce poste', 'no kind of task offered on this machine')));
+  if (!kinds.length) kb.append(el('span', 'meta', hostWhy || T('aucun type de tâche proposé sur ' + named, 'no kind of task offered on ' + named)));
   f.append(el('label', null, T('Type', 'Kind')), kb);
   const ref = htRefused(F.host);
   if (ref.length) { const h = el('div', 'hint htrefused'); h.append(T('Types écartés à la lecture du réglage : ', 'Kinds set aside when the setting was read: ')); ref.forEach((r, i) => { const x = el('span', null, (i ? ' ; ' : '') + r.id + ' — ' + r.why); h.append(x); }); f.append(h); }
   const pr = el('textarea'); pr.id = 'nf-prompt'; pr.maxLength = 20000; pr.spellcheck = true; pr.value = F.text; pr.rows = 6;
   pr.placeholder = T('Ce que la tâche doit faire, en entier : personne ne lui répondra en route', 'What the task must do, in full: nobody will answer it on the way');
   f.append(el('label', null, T('Consigne', 'Instruction')), pr);
-  // Poste : seul celui-ci lance des tâches pour l'instant ; le champ reviendra avec les autres postes (F.host).
   if (K && K.cwdChoice) {
     const cw = el('select'); cw.id = 'nf-cwd';
     if (!htDirs || htDirs.host !== F.host) htLoadDirs(F.host);
@@ -573,13 +756,13 @@ function htRenderNew() {
         if (d.untrusted) o.disabled = true;      // `claude -p` saute le dialogue de confiance : le serveur refuse ce dossier
         cw.append(o);
       }
-      const want = (F.cwd || (K.builtin ? localStorage.getItem('cc.newcwd') || '' : '')).replace(/[\\/]+$/, '').toLowerCase();
+      const want = (F.cwd || (K.builtin && !F.host ? localStorage.getItem('cc.newcwd') || '' : '')).replace(/[\\/]+$/, '').toLowerCase();
       const same = [...cw.options].find(o => !o.disabled && o.value.toLowerCase() === want);
       if (same) cw.value = same.value; else if (K.builtin) { const first = [...cw.options].find(o => !o.disabled); if (first) cw.value = first.value; }
       if (!cw.options.length) { cw.append(el('option', null, T('aucun dossier proposé', 'no folder offered'))); cw.disabled = true; }
       else if (![...cw.options].some(o => !o.disabled)) { const o = el('option', null, T('— aucun dossier approuvé dans Claude Code —', '— no folder trusted in Claude Code —')); o.value = ''; cw.prepend(o); cw.value = ''; }
     }
-    f.append(el('label', null, T('Dossier', 'Folder')), cw, el('div', 'hint', T('Les dossiers que « Nouvelle session » propose. Un dossier pas encore approuvé dans Claude Code n’est pas pris : ouvre-y d’abord une session dans un terminal.', 'The folders "New session" offers. A folder not trusted in Claude Code yet is not taken: open a session in a terminal there first.')));
+    f.append(el('label', null, T('Dossier', 'Folder')), cw, el('div', 'hint', T('Les dossiers que « Nouvelle session » propose' + (F.host ? ' sur ce poste-là' : '') + '. Un dossier pas encore approuvé dans Claude Code n’est pas pris : ouvre-y d’abord une session dans un terminal.', 'The folders "New session" offers. A folder not trusted in Claude Code yet is not taken: open a session in a terminal there first.')));
   }
   const mo = el('select'); mo.id = 'nf-model';
   { const o = el('option', null, T('Celui du type', 'The one of the kind') + (K && K.model ? ' — ' + K.model : T(' — par défaut du poste', ' — default of the machine'))); o.value = ''; mo.append(o); }
@@ -587,14 +770,14 @@ function htRenderNew() {
   if (F.model && ![...mo.options].some(o => o.value === F.model)) { const o = el('option', null, F.model); o.value = F.model; mo.append(o); }
   mo.value = F.model || '';
   f.append(el('label', null, T('Modèle', 'Model')), mo);
-  f.append(el('label', null, T('Ce type peut', 'This kind may')), htCanBox(K));
+  if (K) f.append(el('label', null, T('Ce type peut', 'This kind may')), htCanBox(K, F.host));
   const nl = el('label', 'hint htnotify'), nc = el('input'); nc.type = 'checkbox'; nc.id = 'nf-notify'; nc.checked = !!F.notify;
   nl.append(nc, el('span', null, T(' 🔔 Me prévenir à la fin', ' 🔔 Notify me at the end')));
   nl.title = T('Une tâche qui échoue ou qui bute prévient toujours. Cochée : elle prévient aussi quand elle finit sans rien à signaler.', 'A task that fails or gets stuck always notifies. Ticked: it also notifies when it ends with nothing to report.');
   f.append(nl);
   const err = el('div', 'hint warn'); err.id = 'nf-err'; err.textContent = F.error || ''; err.hidden = !F.error; f.append(err);
   const go = el('button', 'primary', T('Lancer', 'Launch')); go.id = 'nf-go'; go.type = 'button'; go.onclick = () => htLaunch();
-  const why = !canWrite ? T('lecture seule à distance', 'read-only remotely') : !D.canRun ? D.why || T('ce serveur ne lance pas de tâche', 'this server starts no task') : !K ? T('aucun type de tâche proposé', 'no kind of task offered') : '';
+  const why = !canWrite ? T('lecture seule à distance', 'read-only remotely') : hostWhy ? hostWhy : !D.canRun ? D.why || T('ce serveur ne lance pas de tâche', 'this server starts no task') : !K ? T('aucun type de tâche proposé', 'no kind of task offered') : '';
   go.disabled = !!why; go.title = why || T('Lance la tâche tout de suite  ( Ctrl+Entrée )', 'Starts the task right away  ( Ctrl+Enter )');
   const save = el('button', null, draft ? T('💾 Mettre à jour le brouillon', '💾 Update the draft') : T('💾 Enregistrer en brouillon', '💾 Save as draft')); save.id = 'nf-save'; save.type = 'button';
   save.title = T('Garder ce formulaire sans lancer la tâche : il t’attend en tête de liste, avec son mode et son type  ( Ctrl+S )', 'Keep this form without starting the task: it waits at the top of the list, with its mode and its kind  ( Ctrl+S )');
@@ -612,7 +795,7 @@ function htRenderNew() {
 function htFormClose() { const back = htForm && htForm.back; htNew = false; htForm = null; if (back) { newPrefill = null; openHeadless(); } else closeNew(); }
 function htFormError(text) { if (htForm) htForm.error = text; const e = $('nf-err'); if (e) { e.textContent = text; e.hidden = !text; } }
 async function htLaunch() {
-  const F = htForm, D = htData; if (!F || !D || launching) return;
+  const F = htForm, D = F && htOffered(F.host) ? htViewOf(F.host) : null; if (!F || !D || launching) return;
   htFormRead();
   if (!canWrite) return htFormError(T('lecture seule à distance', 'read-only remotely'));
   if (!D.canRun) return htFormError(D.why || T('ce serveur ne lance pas de tâche', 'this server starts no task'));
@@ -631,6 +814,7 @@ async function htLaunch() {
   try { localStorage.setItem('cc.htkind', K.id); if (K.cwdChoice && F.cwd && !F.host) localStorage.setItem('cc.newcwd', F.cwd); } catch {}
   if (draft) { try { await fetch('/api/draft-delete', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ id: draft.id }) }); } catch { /* le brouillon reste : il se supprime à la main */ } }
   const id = r.id; newPrefill = null; htFormClose();
+  if (htPick != null && htPick !== F.host) htPick = null;      // la tâche lancée se voit : le filtre d'un autre poste tombe
   await loadHeadless(true); tick();
   htSay(T('Tâche lancée', 'Task started'), T('voir sa ligne', 'see its row'), () => openTaskRow(id));
 }

@@ -9,8 +9,8 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { accountLoginScript, Actions, SEMICOLON_REFUSED } from '../src/actions.ts';
 import { parseArgs } from '../src/config.ts';
 import { ACTIONS, CONFIG_ROUTES, DATADOG_ROUTES, ENVIRONMENT_ROUTES, HEADLESS_ROUTES, MAX_BODY, peerRelayed, PROMPT_ROUTES, PROMPTS_DRAFT, PUSH_ROUTES, readBody, relayHostOk, REMOTE_NEVER, REMOTE_OK, TASK_CLASS, vendorFile } from '../src/http.ts';
-import { peerRoute } from '../src/peers.ts';
-import { NEW_SESSION_ROUTES, rebootGate } from '../src/reboot-planned.ts';
+import { PEER_DEEP, peerRoute } from '../src/peers.ts';
+import { byHandOf, NEW_SESSION_ROUTES, rebootGate } from '../src/reboot-planned.ts';
 import { claudeArgsOk, loadSettings, parseClaudeArgs } from '../src/modules.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-securite-'));
@@ -238,8 +238,21 @@ describe('routes des tâches sans terminal (headless.ts)', () => {
   test('la commande `sd` des sessions ne lance pas de tâche : une session ne se donne pas les droits d\'un autre type', () => {
     expect(readFileSync(new URL('../src/sd.ts', import.meta.url), 'utf8')).not.toContain('/api/headless');
   });
-  test('pas encore relayées vers un autre poste : les routes à plusieurs segments attendent leur liste fermée', () => {
-    for (const p of ['headless/new', 'headless/stop', 'headless/file']) expect(peerRoute(`/api/peer/poste/${p}`), p).toBeNull();
+  test('relayées vers un autre poste du propriétaire : une tâche est une session qu’il lance, comme /api/new', () => {
+    expect(peerRelayed('GET', 'headless')).toBe(true);
+    expect(peerRoute('/api/peer/poste/headless/file')).toEqual({ name: 'poste', op: 'headless/file' });
+    expect(peerRelayed('GET', 'headless/file')).toBe(true);
+    for (const p of ['headless/new', 'headless/stop', 'headless/seen', 'headless/resume']) {
+      expect(peerRoute(`/api/peer/poste/${p}`), p).toEqual({ name: 'poste', op: p });
+      expect(peerRelayed('POST', p), p).toBe(true); expect(peerRelayed('GET', p), p).toBe(false);
+      expect(PEER_DEEP.has(p), p).toBe(true);
+    }
+    // Comme /api/new et /api/reopen, déjà relayées : lancer là-bas, y rouvrir une conversation dans un onglet.
+    for (const p of ['new', 'reopen', 'close']) expect(peerRelayed('POST', p), p).toBe(true);
+    // Rien d'autre sous `headless/` ; les ordres d'un automate, eux, restent sur leur poste.
+    for (const p of ['headless/kinds', 'headless/args', 'headless/new/x', 'automations/order', 'automations/seen']) expect(peerRoute(`/api/peer/poste/${p}`), p).toBeNull();
+    // Le poste qui REÇOIT garde ses refus : ni tâche neuve ni reprise pendant un redémarrage prévu, d'où qu'elles viennent.
+    for (const p of ['/api/headless/new', '/api/headless/resume']) expect(rebootGate(p, byHandOf({ peer: true, hand: '1' })), p).not.toBeNull();
   });
 });
 

@@ -2742,9 +2742,29 @@ list. The signals line gets a cell "n running, m yours" (orange when a task wait
 have not seen, absent when there is nothing to say), and a notification of kind `headless` opens the task, not a
 session. On a phone the screen is one column; the sections fold, "Yours" open.
 
+**On another machine.** With [several machines](#several-machines) configured, the page of any of them
+starts and follows the tasks of all — also from a machine where the module is off, as long as one peer has it:
+
+- in the form, **Machine** lists this machine and every other one that answers. What follows is what the chosen
+  machine offers: its kinds, the kinds its configuration refused, its folders, and whether it can start tasks. The
+  task runs there, with that machine's account and quota. A machine without the module, or running an older
+  version, is listed as "not offered on this machine" and cannot be chosen; it is not an error. A draft keeps the
+  machine;
+- the screen shows the tasks of every machine in the same sections, each with the name of its machine when it is
+  not this one, and a filter by machine at the top when there is more than one. Stop, ✓ Seen, Resume in a terminal
+  (the tab opens on the machine of the task), the files, the report and the live conversation go to that machine;
+- the figures, the ⚙ badge and the cell of the signals line count every machine that answers; their tooltip gives
+  the split by machine. A machine that stops answering keeps the tasks last read from it, greyed and marked "no
+  longer answers", out of the figures and without gestures, until it answers again. Each machine is read apart: a
+  slow one delays nothing;
+- a task started from another machine says so ("started from another machine"); the kind is always the one the
+  machine that runs it declares — a request names a kind, never options — and that machine applies its own
+  refusals (restart planned, read-only server, untrusted folder). Its end is notified by the machine that ran it.
+
 Routes: `GET /api/headless[?hours=]` (kinds without their `args`, refused kinds, tasks of the last 48 hours),
 `GET /api/headless/file?id=&name=`, and the actions `POST /api/headless/new` `{ kind, text, cwd?, model?, notify? }`,
-`/api/headless/stop`, `/api/headless/seen`, `/api/headless/resume` `{ id }`.
+`/api/headless/stop`, `/api/headless/seen`, `/api/headless/resume` `{ id }`. All of them are relayed to another
+machine of the owner (`/api/peer/<machine>/headless…`).
 
 #### The signals line
 

@@ -16,6 +16,16 @@
 // seule s'ouvre d'ici la session d'un geste qu'une passe propose (`automations/propose`), sur le poste de la passe :
 // rien de plus que `new`, qui y lance déjà une session, et le prompt est celui que la passe a écrit là-bas.
 //
+// Les TÂCHES SANS TERMINAL d'un autre poste (module « headless », headless.ts) se lancent et se pilotent d'ici, toutes :
+// la liste (`headless`), un fichier (`headless/file`), lancer, arrêter, marquer vue, reprendre dans un terminal
+// (`headless/new`, `-/stop`, `-/seen`, `-/resume`). La règle « les ordres d'un automate restent sur leur poste » ne vaut
+// pas pour elles : un automate tourne seul, à son heure, sur le poste qui le déclare ; une tâche est une SESSION que
+// le propriétaire lance lui-même, comme `new` — déjà relayée —, et qu'il arrête ou rouvre comme il ferme ou rouvre une
+// session de là-bas (`close`, `reopen`). Le pair garde tout le contrôle : ses types et leurs droits (jamais envoyés
+// d'ici : la demande nomme un type, le pair l'applique ou le refuse), ses dossiers, son refus pendant un redémarrage
+// prévu, et la provenance qu'il note lui-même (`peer`). `host.headless` dit qu'un poste a le module, rien de plus :
+// types et tâches se lisent par le relais, sans jamais les options d'un type.
+//
 // Module « teams » sur plusieurs postes (teams-watcher.ts, `hub`) : `teams-graph` fait lire Teams par le poste veilleur,
 // `teams-share` lui dit ce que les sessions d'ici ont écrit et attendent. Deux LECTURES ; la remise reste à chaque poste.
 // `teams-room` lui fait créer le fil dédié d'une session d'ici (lui seul a le jeton) : un chat vide, jamais un message.
@@ -87,12 +97,14 @@ export function peerOrigin(name: string, selfOrigin: string | null): string | nu
   return `https://${name}.${m[2]!.toLowerCase()}`;
 }
 
-/** Routes à DEUX segments qui se relaient, les seules : celles du lanceur d'un autre poste, les lectures de ses automates et la session d'un geste qu'une de leurs passes propose. Une route à deux segments
+/** Routes à DEUX segments qui se relaient, les seules : celles du lanceur d'un autre poste, les lectures de ses automates, la session d'un geste qu'une de leurs passes propose, et ses tâches sans terminal. Une route à deux segments
  *  de plus ne se relaie que si elle est ajoutée ici — `peerRelayed` (http.ts) lui applique ensuite la règle commune. */
 export const PEER_DEEP: ReadonlySet<string> = new Set(['launcher/file', 'launcher/hd', 'launcher/cards', 'launcher/delivery-diff', 'launcher/order', 'launcher/ask', 'launcher/answer', 'launcher/standing', 'launcher/abandon-reason',
   // Les automates d'un autre poste se LISENT d'ici (historique, compte rendu, fichiers d'une passe) ; leurs ordres ne se relaient
   // pas. La session d'un geste proposé par une passe, elle, s'ouvre d'ici sur le poste de la passe (`automations/propose`).
-  'automations/file', 'automations/details', 'automations/history', 'automations/propose']);
+  'automations/file', 'automations/details', 'automations/history', 'automations/propose',
+  // Les tâches sans terminal d'un autre poste : des sessions que le propriétaire lance et pilote, comme `new` (en-tête).
+  'headless/file', 'headless/new', 'headless/stop', 'headless/seen', 'headless/resume']);
 /** `/api/peer/<poste>/<route>` ⇒ poste et route ; null si le chemin n'a pas cette forme. Un seul segment, ou une des
  *  routes de `PEER_DEEP`. */
 export function peerRoute(path: string): { name: string; op: string } | null {
@@ -156,6 +168,7 @@ export function peerHost(state: unknown, ids: Set<string>, now: number): Record<
   const cc = readClaudeCode(st.claudeCode);   // absent d'un pair plus ancien
   if (cc) out.claudeCode = { ...cc, ...(cc.at ? { at: cc.at + skew } : {}), ...(cc.update ? { update: { ...cc.update, at: cc.update.at + skew } } : {}) };
   if (obj(st.modules)?.automations === true) out.automations = true;   // ce poste a des automates : la page les lit par le relais
+  if (obj(st.modules)?.headless === true) out.headless = true;         // ce poste a le module « headless » : types et tâches se lisent par le relais
   const sv = obj(st.server);
   if (obj(st.launcherVersion)) out.launcherVersion = st.launcherVersion;   // version du lanceur de ce poste-là (launcher-versions.ts)
   if (sv) out.server = { version: typeof sv.version === 'string' ? sv.version : null, commit: typeof sv.commit === 'string' ? sv.commit : null };
