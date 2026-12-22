@@ -76,10 +76,10 @@ export class Watch {
   #emit(kind: string, sessionId: string | null, title: string, text: string, hd?: string, pass?: string, extra: Partial<SdEvent> = {}): void {
     const entries = this.d.cfg.modules.events;
     // Navigateurs abonnés (module « push ») : le même lien que la page, relatif — chaque appareil l'ouvre sur l'adresse où il s'est abonné.
-    if (this.push) this.push.emit(this.d.cfg.modules.push, { kind, title, text, at: nowMs(), q: pass ? `?pass=${encodeURIComponent(pass)}` : hd ? `?run=${hd}` : kind === 'launcher' ? '?view=launcher' : sessionId ? `?sel=${encodeURIComponent(sessionId)}` : '' });
+    if (this.push) this.push.emit(this.d.cfg.modules.push, { kind, title, text, at: nowMs(), q: pageQuery(kind, sessionId, hd, pass) });
     if (this.events && entries.length) {
       // Le lien de la page (pas cc-focus://, qui n'ouvre rien ailleurs que sur ce poste).
-      const q = pass ? `?pass=${encodeURIComponent(pass)}` : hd ? `?run=${hd}` : kind === 'launcher' ? '?view=launcher' : sessionId ? `?sel=${encodeURIComponent(sessionId)}` : '';
+      const q = pageQuery(kind, sessionId, hd, pass);
       const remote = this.remoteOrigin();
       this.events.emit(entries, { ...extra, kind, at: nowMs(), title, text, sessionId, url: this.d.cfg.url + q, remoteUrl: remote ? `${remote.replace(/\/+$/, '')}/${q}` : null, machine: hostname() });
     }
@@ -412,6 +412,16 @@ export function waitingNote(s: Record<string, unknown>, label: string, detail: s
   return { title: `${label} : aparté /btw ouvert`, text: `Tant qu'il est ouvert, aucun message ne parvient à la session : ferme-le une fois lu. — ${detail}` };
 }
 
+/** L'écran de la page qu'une notification ouvre (navigateurs abonnés, commandes d'événement) : la passe, le run, le
+ *  lanceur, la tâche sans terminal (`?task=`, jamais une session : elle n'en a pas à montrer), sinon la session. Pure. */
+export function pageQuery(kind: string, sessionId: string | null, hd?: string, pass?: string): string {
+  if (pass) return `?pass=${encodeURIComponent(pass)}`;
+  if (hd) return `?run=${hd}`;
+  if (kind === 'launcher') return '?view=launcher';
+  if (kind === 'headless') return sessionId ? `?task=${encodeURIComponent(sessionId)}` : '?view=headless';
+  return sessionId ? `?sel=${encodeURIComponent(sessionId)}` : '';
+}
+
 /** Ce qu'ouvre le clic sur un toast : la page (passe, run, lanceur, accueil), ou l'onglet de la session par
  *  `cc-focus://<pid>/<id de session>` — l'identifiant sert quand la session s'est fermée depuis : focus-session.ps1
  *  ouvre alors la page sur elle. Sans process (session déjà fermée) : la page, directement. Pure. */
@@ -422,6 +432,7 @@ export function toastLaunch(url: string, kind: string, session: { sessionId: str
   if (kind === 'point') return `${url}?view=points`;
   if (kind === 'reply') return `${url}?view=chats`;   // un collègue a répondu à un prompt rapide : l'écran des conversations
   if (kind === 'environment') return `${url}?view=envs`;   // emplacements tous pris, libération en échec : l'écran des environnements   // un point peut être repris : l'écran des points, où il est marqué
+  if (kind === 'headless') return url + pageQuery(kind, session.sessionId && /^[0-9a-f-]{36}$/i.test(session.sessionId) ? session.sessionId : null);   // une tâche sans terminal : sa ligne sur l'écran « Sans terminal »
   if (kind === 'launch' || kind === 'handoff' || kind === 'connection') return url;
   const sid = session.sessionId && /^[0-9a-f-]{36}$/i.test(session.sessionId) ? session.sessionId : null;
   if (!(session.pid > 0)) return sid ? `${url}?sel=${sid}` : url;

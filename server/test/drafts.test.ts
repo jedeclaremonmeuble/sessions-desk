@@ -63,6 +63,20 @@ describe('Drafts', () => {
     t = 2000; a.save({ ...FORM, id: ID1 });
     expect(a.list()[0]).not.toHaveProperty('plan');
   });
+  test('mode sans terminal : le brouillon garde le mode, le type et « me prévenir » ; revenu dans un terminal, il les perd', () => {
+    expect(cleanDraft({ prompt: 'une phrase', headless: true, kind: 'ticket', notify: true })).toMatchObject({ headless: true, kind: 'ticket', notify: true, prompt: 'une phrase' });
+    expect(cleanDraft({ prompt: 'a', headless: true })).toMatchObject({ headless: true });
+    expect(cleanDraft({ prompt: 'a', headless: true })).not.toHaveProperty('kind');
+    for (const k of ['kind', 'notify', 'headless']) expect(cleanDraft({ prompt: 'a', kind: 'ticket', notify: true }), k).not.toHaveProperty(k);   // sans le mode, ni type ni avis
+    expect(cleanDraft({ prompt: 'a', headless: 'oui', kind: 'ticket' })).not.toHaveProperty('headless');
+    expect(typeof cleanDraft({ prompt: 'a', headless: true, kind: 'Pas Un Id' })).toBe('string');
+    expect(typeof cleanDraft({ prompt: 'a', headless: true, kind: 'x'.repeat(41) })).toBe('string');
+    expect(typeof cleanDraft({ prompt: 'a', headless: true, kind: 'read', forkFrom: ID2 })).toBe('string');
+    const a = store(); a.save({ ...FORM, headless: true, kind: 'ticket', notify: true });
+    expect(store().list()[0]).toMatchObject({ headless: true, kind: 'ticket', notify: true });
+    t = 2000; a.save({ ...FORM, id: ID1 });
+    for (const k of ['kind', 'notify', 'headless']) expect(a.list()[0], k).not.toHaveProperty(k);
+  });
   test('id inconnu (lancé ou supprimé ailleurs) : un brouillon neuf, rien de perdu', () => {
     const a = store(); expect(a.save({ id: ID2, prompt: 'texte tapé' })).toEqual({ id: ID1 });
   });

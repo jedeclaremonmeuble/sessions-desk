@@ -65,6 +65,7 @@ function applyStaticText() {
   set('wtbtn', 'title', 'Worktrees du poste : ce qui est en cours, ce qui est livré et peut être supprimé  ( w )', 'Worktrees on this machine: what is in progress, what is delivered and can be removed  ( w )');
   set('promptsbtn', 'title', 'Prompt rapide : dicte ou tape ce que tu veux dire, un petit modèle le rédige, tu relis, puis il part — un message Teams à un collègue, par exemple  ( q )', 'Quick prompt: dictate or type what you mean, a small model drafts it, you review, then it goes — a Teams message to a colleague, for instance  ( q )');
   set('envsbtn', 'title', 'Environnements de test : les emplacements pris et libres, ce que chacun porte, lesquels libérer', 'Test environments: the slots taken and free, what each one holds, which to release'); set('lb-envsbtn', '', 'Environnements', 'Environments');
+  set('headbtn', 'title', 'Sans terminal : les tâches lancées à la demande, sans onglet — ce qui t’attend, ce qui tourne, ce qui a fini', 'Without a terminal: the tasks started on request, with no tab — what waits for you, what runs, what finished');
   set('deploybtn', 'title', 'Déploiements : ce que la production porte, ce qui attend d’y partir, ce qui vient d’y arriver  ( y )', 'Deployments: what production runs, what awaits deployment, what just arrived  ( y )');
   set('launchbtn', 'title', 'Demandes du lanceur : ce qui t’attend, ce qu’il travaille, ce que tu as répondu ; puis son état et ses runs  ( l )', 'Launcher requests: what waits for you, what it works on, what you answered; then its status and runs  ( l )');
   set('mosbtn', 'title', 'Mosaïque : tout ce qui t’attend, en tuiles, dans sa propre fenêtre à poser sur un autre écran — Maj+clic ou g : dans cette fenêtre', 'Mosaic: everything waiting for you, as tiles, in its own window to put on another screen — Shift+click or g: in this window');
@@ -334,7 +335,7 @@ function soundTick() {
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && !box.hidden) { e.stopImmediatePropagation(); show(false); btn.focus(); } });
   } }
 
-const LABEL = { waiting:T('bloquée sur une question', 'waiting on a question'), ask:T('attend ta décision', 'waiting for your decision'), done:T('terminé, à relire', 'done, to review'), busy:T('travaille', 'working'), shell:T('attend sa commande en arrière-plan', 'waiting on a background command'), idle:T('inactive', 'idle'), auto:T('automate sans terminal (claude -p)', 'automation without a terminal (claude -p)'), teams:T('attend un retour Teams', 'waiting for a Teams reply'), blocked:T('empêchée', 'blocked'), sched:T('reprendra seule', 'will resume by itself'), later:T('remise à plus tard', 'put off until later'), draft:T('brouillon à envoyer', 'draft to send'), leaving:T('sa réponse part seule', 'its reply leaves by itself'), closed:T('fermée', 'closed') };
+const LABEL = { htask:T('tâche sans terminal', 'task without a terminal'), waiting:T('bloquée sur une question', 'waiting on a question'), ask:T('attend ta décision', 'waiting for your decision'), done:T('terminé, à relire', 'done, to review'), busy:T('travaille', 'working'), shell:T('attend sa commande en arrière-plan', 'waiting on a background command'), idle:T('inactive', 'idle'), auto:T('automate sans terminal (claude -p)', 'automation without a terminal (claude -p)'), teams:T('attend un retour Teams', 'waiting for a Teams reply'), blocked:T('empêchée', 'blocked'), sched:T('reprendra seule', 'will resume by itself'), later:T('remise à plus tard', 'put off until later'), draft:T('brouillon à envoyer', 'draft to send'), leaving:T('sa réponse part seule', 'its reply leaves by itself'), closed:T('fermée', 'closed') };
 const GROUPS = [
   { key:'todo',   title:T('À traiter', 'To handle'),  states:['waiting','ask','done'], asc:true },
   // Sessions au repos (ou fermées) dont un email préparé attend dans les brouillons : personne n'a rien reçu, c'est à
@@ -1238,10 +1239,13 @@ function signalsNow() {
   const vers = versionCells({ launcher: launcherOff() ? null : data && hostOf({ machine: data.launcherHost }, data).launcherVersion,
     desk: srv && srv.version ? { version: srv.version, commit: srv.commit, deployedAt: srv.deployedAt,
       peers: ((data && data.peers) || []).filter(p => p && p.name).map(p => { const s = peerSrv(p).server || {}; return { name: p.name, ok: !!p.ok, version: s.version || '', deployedAt: s.deployedAt }; }) } : null }, Date.now() - skew);
-  if (!vers.length) return v;
+  // Tâches sans terminal (module « headless ») : une case en fin de ligne, seulement quand il y a quelque chose à dire.
+  const hc = headlessCell();
+  if (!vers.length && !hc) return v;
   const cells = v ? v.cells.slice() : []; let i = 0;
   while (i < cells.length && /^(health:|deploy$)/.test(cells[i].key)) i++;
   cells.splice(i, 0, ...vers);
+  if (hc) cells.push(hc);
   return { cells };
 }
 // Terminal ouvert sur la commande de connexion d'un outil, sur CE poste (serveur : /api/connections/login).
@@ -1267,7 +1271,7 @@ function renderSignals() {
       b.onclick = e => { e.stopPropagation(); const open = pop.hidden; closeActionMenus(); pop.hidden = !open; b.setAttribute('aria-expanded', String(open)); };
       wrap.append(b, pop); box.append(wrap); continue;
     }
-    b.onclick = () => { if (c.go.pass) openPass(c.go.pass); else if (c.go.view === 'deploys') openDeploys(); else if (c.go.view === 'envs') openEnvs(); else if (c.go.view === 'hosts') openHosts(); else if (c.go.view === 'launcher') openLauncher(); else if (c.go.url) window.open(c.go.url, '_blank', 'noopener');
+    b.onclick = () => { if (c.go.pass) openPass(c.go.pass); else if (c.go.view === 'deploys') openDeploys(); else if (c.go.view === 'envs') openEnvs(); else if (c.go.view === 'headless') openHeadless(); else if (c.go.view === 'hosts') openHosts(); else if (c.go.view === 'launcher') openLauncher(); else if (c.go.url) window.open(c.go.url, '_blank', 'noopener');
       else if (c.go.session) { if (byKey(c.go.session)) select(c.go.session, true); }
       else if (c.go.login && !REMOTE && canWrite) void openLogin(c.go.login, c.go.copy);
       else if (c.go.copy) navigator.clipboard.writeText(c.go.copy).then(() => say(T('commande copiée : ', 'command copied: ') + c.go.copy), () => say(T('copie refusée par le navigateur', 'copy refused by the browser'))); };
@@ -1364,7 +1368,7 @@ function renderQuota() {
       mc.title = T('Quota hebdomadaire propre au modèle ' + m.name, 'Weekly quota of the ' + m.name + ' model');
       mc.append(mt, el('span', 'qx'), quotaBar(m)); d.append(mc);
     }
-    d.onclick = () => { if (!v.active) sessionStorage.setItem('cc.qmore', '1');   /* un autre compte : sa carte repliée s'ouvre */ findMode = newMode = bcMode = boardMode = chatsMode = notionMode = mosaicMode = deployMode = envsMode = wtMode = histMode = memMode = hostsMode = pointsMode = cfgMode = reviewMode = false; if (launchMode) closeLauncher(); selected = null; sessionStorage.removeItem('cc.sel'); renderList(); renderDetail(true); };
+    d.onclick = () => { if (!v.active) sessionStorage.setItem('cc.qmore', '1');   /* un autre compte : sa carte repliée s'ouvre */ findMode = newMode = bcMode = boardMode = chatsMode = notionMode = mosaicMode = deployMode = envsMode = htMode = wtMode = histMode = memMode = hostsMode = pointsMode = cfgMode = reviewMode = false; if (launchMode) closeLauncher(); selected = null; sessionStorage.removeItem('cc.sel'); renderList(); renderDetail(true); };
     box.append(d);
   }
   if (wait) {                                                                   // juste après un /login : dire qu'on mesure, ne rien emprunter à l'ancien compte
@@ -1914,6 +1918,13 @@ const GUESS_TIP = () => T('Réponse probable, devinée par le petit modèle à p
 // EMPÊCHÉE : session ouverte, au repos, dont la dernière réponse est une erreur de l'API écrite par Claude Code à la
 // place de l'agent (`apiError` de l'état : rate_limit, authentication_failed, server_error…). Rend la sorte, ou null.
 // Dès qu'elle retravaille, ou qu'une vraie réponse suit, elle n'est plus empêchée. PURE (testée : blocked.test.ts).
+// Bandeau du détail d'une session SANS TERMINAL : une tâche lancée à la demande (`task` : son identifiant est celui d'une
+// tâche, ou son classement dit « demande ») se pilote depuis l'écran « Sans terminal » ; tout autre claude -p, depuis ce
+// qui l'a lancé. PURE (testée : server/test/headless-page.test.ts).
+function headlessBanner(entrypoint, task) {
+  if (task) return T('Tâche sans terminal, lancée à la demande : elle n’a ni onglet, ni écran, et ne lit pas de réponse. Elle se pilote depuis l’écran « Sans terminal » (arrêter, reprendre dans un terminal, relancer). On voit ici son avancement (derniers prompts, dernier message, git).', 'Task without a terminal, started on request: it has no tab, no screen, and reads no reply. Drive it from the "Without a terminal" screen (stop, resume in a terminal, run again). Here you see its progress (recent prompts, last message, git).');
+  return T('Automate sans terminal : ce claude -p a été lancé par un script (' + (entrypoint || 'sdk') + '), par exemple le diagnostic automatique. Il n’a ni onglet, ni écran, et ne lit pas de réponse : il se pilote depuis son lanceur. On voit ici son avancement (derniers prompts, dernier message, git).', 'Automation without a terminal: this claude -p was started by a script (' + (entrypoint || 'sdk') + '), for example the automatic diagnosis. It has no tab, no screen, and reads no reply: it is driven from its launcher. Here you see its progress (recent prompts, last message, git).');
+}
 function blockedOf(it) {
   return it && (it.kind === 'open' || it.kind === 'peer') && !it.headless && it.status === 'idle' && typeof it.apiError === 'string' && it.apiError ? it.apiError : null;
 }
@@ -1926,7 +1937,7 @@ function blockedLabel(kind) {
     : kind === 'prompt_too_long' ? T('contexte trop long', 'context too long')
     : T('erreur de l’API', 'API error');
 }
-const stateOf = it => it.kind === 'closed' ? 'closed' : it.kind === 'pass' ? 'auto:' + it.auto.id : it.kind === 'run' && it.cards && it.cards.length && !it.run.running ? 'ask' : it.kind === 'run' || it.headless ? 'auto' : blockedOf(it) ? 'blocked' : it.status === 'idle' ? (it.done ? (asksOf(it) ? 'ask' : 'done') : 'idle')
+const stateOf = it => it.kind === 'closed' ? 'closed' : it.kind === 'task' ? 'htask' : it.kind === 'pass' ? 'auto:' + it.auto.id : it.kind === 'run' && it.cards && it.cards.length && !it.run.running ? 'ask' : it.kind === 'run' || it.headless ? 'auto' : blockedOf(it) ? 'blocked' : it.status === 'idle' ? (it.done ? (asksOf(it) ? 'ask' : 'done') : 'idle')
   : it.status === 'shell' ? (asksOf(it) && !it.shellSeen ? 'ask' : 'shell') : (LABEL[it.status] ? it.status : 'idle');
 function prTags(it) {
   const p = it.prInfo; if (!p || !it.pr) return [];
@@ -2248,7 +2259,7 @@ function memCards(main, V, several, now) {
   main.append(box);
 }
 const memPath = (machine, path) => machine ? '/api/peer/' + encodeURIComponent(machine) + path.slice(4) : path;
-function openMem() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); memMode = true; setPane(true);
+function openMem() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; htMode = false; wtMode = false; histMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); memMode = true; setPane(true);
   renderList(); renderDetail(true); loadMem(); clearInterval(memTimer); memTimer = setInterval(loadMem, 60000); }
 function closeMem() { memMode = false; clearInterval(memTimer); memTimer = null; setPane(false); renderDetail(true); }
 // Ce poste, et chaque autre poste par le relais. Un poste qui ne répond pas, ou qui ne connaît pas encore cette
@@ -2429,7 +2440,7 @@ let hostsMode = false, pointsMode = false, cfgMode = false, cfgTab = 'file';   /
 const hostsOff = () => !(data && Array.isArray(data.peers) && data.peers.length) && datadogOff();   // un tableau de bord (module « datadog ») vaut l'écran, même pour un seul poste
 // Nom de ce poste sur le tailnet (relais), sinon celui de l'adresse quand la page est lue à distance ; '' : inconnu.
 const selfHostName = () => { const m = /^https:\/\/([^./]+)\./.exec((data && data.server && data.server.relay && data.server.relay.url) || ''); return m ? m[1].toLowerCase() : remoteHost(location.hostname).split('.')[0]; };
-function openHosts() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; reviewMode = false; chatsMode = false; notionMode = false; pointsMode = false; cfgMode = false; selected = null; sessionStorage.removeItem('cc.sel'); hostsMode = true; setPane(true);
+function openHosts() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; htMode = false; wtMode = false; histMode = false; memMode = false; reviewMode = false; chatsMode = false; notionMode = false; pointsMode = false; cfgMode = false; selected = null; sessionStorage.removeItem('cc.sel'); hostsMode = true; setPane(true);
   renderList(); renderDetail(true); }
 function closeHosts() { hostsMode = false; cfgMode = false; pointsMode = false; setPane(false); renderDetail(true); }
 // Ce que l'écran lit de l'état : une entrée par poste, celui-ci d'abord, avec le poste (`host`) dont viennent quota,
@@ -2529,12 +2540,13 @@ function allItems() {
   const off = owedOffRead(owedOffRaw());   // « rien à répondre » : les réponses attendues écartées à la main
   const rg = runGroup();          // runs du lanceur : la session headless d'un run en cours est absorbée par lui
   const ag = autoGroup();         // passes des automates : idem pour la passe en cours
-  const open = data.sessions.filter(s => !rg.absorbed.has(s.sessionId) && !ag.absorbed.has(s.sessionId)).map(s => ({ ...s, kind:'open', key:s.sessionId, since:s.statusSince }));
+  const hg = htGroup();           // tâches sans terminal : idem ; une session INTERACTIVE du même identifiant (tâche reprise dans un terminal) reste
+  const open = data.sessions.filter(s => !rg.absorbed.has(s.sessionId) && !ag.absorbed.has(s.sessionId) && !hg.absorbed.has(s.sessionId)).map(s => ({ ...s, kind:'open', key:s.sessionId, since:s.statusSince }));
   const ids = new Set(data.sessions.map(s => s.sessionId));
-  const runIds = new Set(rg.items.flatMap(it => it.runs || [it]).concat(ag.items).map(it => it.sessionId).filter(Boolean));     // un run « ↻ repris » n'est pas aussi une fermée
+  const runIds = new Set(rg.items.flatMap(it => it.runs || [it]).concat(ag.items).map(it => it.sessionId).filter(Boolean).concat([...hg.ids]));     // un run « ↻ repris » n'est pas aussi une fermée ; une tâche, même ancienne, non plus
   const closed = closedData.closed.filter(c => !ids.has(c.sessionId) && !runIds.has(c.sessionId)).map(c => ({ ...c, kind:'closed', key:c.sessionId, since:c.lastActivity }));
   const seenOwed = it => owesYou(it, stateOf(it), isLive(it) && asksFirm(it), owedOffHas(off, it.key, it.reply));
-  return folderCanon(open.concat(peerItems(data.peers, ids), closed, rg.items, ag.items).map(it => ({ ...it, ...(seenOwed(it) ? { owed: true } : {}), state: seenOwed(it) ? 'ask' : draftOwed(stateOf(it), teamsWaitsOf(it)) ? 'draft' : teamsHeld(stateOf(it), teamsWaitsOf(it)) ? 'teams' : replyHandled(stateOf(it), teamsRepliesOf(it), teamsWaitsOf(it), lastPromptAt(it.prompts)) || stateOf(it), fav: favs.has(it.key), folder: folderOf(it), hidden: it.kind === 'closed' && hiddenSet.has(it.key),
+  return folderCanon(open.concat(peerItems(data.peers, ids), closed, rg.items, ag.items, hg.items).map(it => ({ ...it, ...(seenOwed(it) ? { owed: true } : {}), state: seenOwed(it) ? 'ask' : draftOwed(stateOf(it), teamsWaitsOf(it)) ? 'draft' : teamsHeld(stateOf(it), teamsWaitsOf(it)) ? 'teams' : replyHandled(stateOf(it), teamsRepliesOf(it), teamsWaitsOf(it), lastPromptAt(it.prompts)) || stateOf(it), fav: favs.has(it.key), folder: folderOf(it), hidden: it.kind === 'closed' && hiddenSet.has(it.key),
     hay: norm([it.title, it.name, it.pr ? '#' + it.pr + ' pr ' + it.pr : '', it.sessionId, it.cwd, it.reply, it.suggestion, it.outcome, it.run ? (it.runs || [it]).map(x => x.run.phase + ' ' + (x.run.detail || '')).join(' ') : '', it.kind === 'pass' ? it.auto.label + ' ' + (it.pass ? it.pass.summary + ' ' + (PASS_FR[it.pass.status] || '') : T('en cours', 'running')) : '', (it.prompts || []).map(p => p.text).join(' '), tagHay(it), it.machine ? it.machine + ' poste:' + it.machine + ' machine:' + it.machine : ''].join(' ')) }))
     .map(it => it.state === 'ask' && isLive(it) && it.askedAt ? { ...it, since: it.askedAt } : it)
     .map(it => owedIdle(it, isLive(it) && asksOf(it)) ? (owedOffHas(off, it.key, it.reply) ? { ...it, owedOff: true } : { ...it, owed: true }) : it)
@@ -2614,7 +2626,7 @@ function owedFirst(a, b) {
 // ── Tags de l'étiqueteur ──
 // Puces par axe sous la ligne ; clic = filtre « axe:valeur » ajouté à la recherche (« tag:valeur » cherche tous les axes).
 const TAG_AXES = ['domaine', 'outil', 'fonction', 'origine', 'hd', 'demandeur', 'responsable'];
-const ORIGINE_FR = { 'lanceur-diag':T('lanceur · diagnostic', 'launcher · diagnosis'), 'lanceur-dev':T('lanceur · dev', 'launcher · dev'), 'lanceur-relecture':T('lanceur · relecture', 'launcher · code review'), 'lanceur-recette':T('lanceur · recette', 'launcher · testing'), 'lanceur-reprise':T('lanceur · reprise', 'launcher · rework'),  'lanceur-conflit':T('lanceur · conflit', 'launcher · conflict'), automate:T('automate', 'automation'), interactive:T('interactive', 'interactive') };
+const ORIGINE_FR = { 'lanceur-diag':T('lanceur · diagnostic', 'launcher · diagnosis'), 'lanceur-dev':T('lanceur · dev', 'launcher · dev'), 'lanceur-relecture':T('lanceur · relecture', 'launcher · code review'), 'lanceur-recette':T('lanceur · recette', 'launcher · testing'), 'lanceur-reprise':T('lanceur · reprise', 'launcher · rework'),  'lanceur-conflit':T('lanceur · conflit', 'launcher · conflict'), automate:T('automate', 'automation'), demande:T('à la demande', 'on request'), interactive:T('interactive', 'interactive') };
 const tagSlug = v => norm(v).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const tagToken = t => t.axis + ':' + tagSlug(t.v);
 const isTagToken = s => /^(domaine|outil|fonction|origine|hd|demandeur|responsable|tag):/i.test(s);
@@ -4258,7 +4270,7 @@ function searchSuggest(value, items, L) {
 // Axes proposés, dans l'ordre affiché ; « etat »/« state », « poste »/« machine » et « dossier »/« folder » : deux mots pour le même filtre.
 const SEARCH_AXES = () => [
   { name: 'domaine', desc: T('domaine métier', 'business domain') }, { name: 'outil', desc: T('outil, technologie', 'tool, technology') },
-  { name: 'fonction', desc: T('fonctionnalité', 'feature') }, { name: 'origine', desc: T('lanceur, automate, interactive', 'launcher, automation, interactive') },
+  { name: 'fonction', desc: T('fonctionnalité', 'feature') }, { name: 'origine', desc: T('lanceur, automate, à la demande, interactive', 'launcher, automation, on request, interactive') },
   { name: 'hd', desc: T('numéro de ticket', 'ticket number') }, { name: 'demandeur', desc: T('qui a ouvert le ticket', 'who opened the ticket') }, { name: 'responsable', desc: T('à qui le ticket est confié', 'who the ticket is assigned to') }, { name: 'tag', desc: T('tous les axes de tags', 'all tag axes') },
   { name: T('etat', 'state'), desc: T('état de la session', 'session state') }, { name: 'poste', desc: T('machine qui porte la session', 'machine running the session') }, { name: T('dossier', 'folder'), desc: T('dossier où la session est rangée', 'folder the session is filed in') }];
 const SEARCH_ALIAS = { state: 'etat', machine: 'poste', folder: 'dossier' };
@@ -4580,7 +4592,7 @@ function pointsBoard(items, closed, caveatsOf) {
   const pts = rows.flatMap(r => r.points), cav = rows.reduce((n, r) => n + r.caveats.length, 0);
   return { rows, total: pts.length + cav, open: pts.length, caveats: cav, waiting: pts.filter(p => p.wait).length, ready: pts.filter(ready).length, closed: rows.filter(r => r.kind === 'closed').length };
 }
-function openPoints() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); pointsMode = true; setPane(true);
+function openPoints() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; htMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); pointsMode = true; setPane(true);
   renderList(); renderDetail(true); }
 function closePoints() { pointsMode = false; setPane(false); renderDetail(true); }
 const pointsNow = () => pointsBoard(data ? allItems() : [], data && data.pointsClosed, it => attentionRows(attentionOf(it)).filter(r => r.open));
@@ -5698,7 +5710,7 @@ function stageOf(it) {
   return 'cadrer';
 }
 let boardMode = false, mosaicMode = false;   // mosaicMode : vue « Mosaïque », plus bas
-function openBoard() { mosaicMode = false; findMode = false; newMode = false; bcMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); boardMode = true; setPane(true); renderList(); renderDetail(true); }
+function openBoard() { mosaicMode = false; findMode = false; newMode = false; bcMode = false; launchMode = false; deployMode = false; envsMode = false; htMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); boardMode = true; setPane(true); renderList(); renderDetail(true); }
 function closeBoard() { boardMode = false; setPane(false); renderDetail(true); }
 function boardCards() {
   const week = data.now - 7 * 86400000;
@@ -6120,7 +6132,7 @@ function mosaicBar(force) {
 const mosaicKinds = () => (data && data.teams && data.teams.enabled ? ['say', 'stall'] : []).concat(['session'], canWrite ? ['sug'] : [], launcherOff() ? [] : ['run'], chatsOff() ? [] : ['chat']);
 let mosaicBack = false, mosaicChatsAt = null, mosaicChatsTry = 0;
 const mosaicNodes = new Map();   // clé → { sig, node } : une tuile inchangée garde son nœud (et son défilement)
-function openMosaic(layout) { if (layout) queueMode = layout === 'queue'; findMode = false; newMode = false; bcMode = false; boardMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); mosaicBack = false; mosaicMode = true; setPane(true); renderList(); renderDetail(true); if (winChan) winChan.postMessage({ t:'hello' }); }
+function openMosaic(layout) { if (layout) queueMode = layout === 'queue'; findMode = false; newMode = false; bcMode = false; boardMode = false; launchMode = false; deployMode = false; envsMode = false; htMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); mosaicBack = false; mosaicMode = true; setPane(true); renderList(); renderDetail(true); if (winChan) winChan.postMessage({ t:'hello' }); }
 function closeMosaic() { mosaicMode = false; setPane(false); renderDetail(true); }
 // Quitter le détail d'une session : retour à la mosaïque si c'est une tuile qui l'avait ouvert, sinon à la vue d'ensemble.
 function leaveDetail() { if (mosaicBack) openMosaic(); else select(null); }
@@ -7003,7 +7015,7 @@ async function loadWorktrees() {
   try { const r = await fetch('/api/worktrees', { cache:'no-store' }); if (!r.ok) return; const raw = await r.text(), same = raw.replace(/"now":\d+,?/, ''); if (same === wtRaw) return; wtRaw = same; wtData = JSON.parse(raw); } catch { return; }
   if (wtMode) renderWorktrees();
 }
-function openWorktrees() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); wtMode = true; setPane(true);
+function openWorktrees() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; htMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); wtMode = true; setPane(true);
   renderList(); renderDetail(true); loadWorktrees(); clearInterval(wtTimer); wtTimer = setInterval(loadWorktrees, 5000); }
 function closeWorktrees() { wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; clearInterval(wtTimer); setPane(false); renderDetail(true); }
 async function removeWorktree(w) {
@@ -7204,7 +7216,7 @@ function histSorts(h, stats) {
   return out;
 }
 function histSave() { try { const { page, ...keep } = histQ; localStorage.setItem('sd.hist', JSON.stringify(keep)); } catch {} }
-function openHist() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); histMode = true; setPane(true);
+function openHist() { findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; htMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); histMode = true; setPane(true);
   renderList(); renderDetail(true); loadHist(); }
 function closeHist() { histMode = false; memMode = false; setPane(false); renderDetail(true); }
 async function loadHist() {
@@ -7520,7 +7532,7 @@ const rvTargetItem = () => { const l = rvSessions(); return l.find(it => it.key 
 const rvSession = () => rvTargetItem();
 function openReview(dir, from, pick, pr) {
   if (!dir) { select(null); return; }
-  findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; chatsMode = false; notionMode = false; clearInterval(wtTimer);
+  findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; htMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; chatsMode = false; notionMode = false; clearInterval(wtTimer);
   // La session d'origine survit au rechargement de la page (même onglet, même dossier).
   if (from && from.sel) { try { sessionStorage.setItem('sd.rv.from', JSON.stringify({ dir, sel: from.sel })); } catch {} }
   else if (!from) { try { const f = JSON.parse(sessionStorage.getItem('sd.rv.from') || 'null'); if (f && f.sel && rvSameDir(f.dir, dir)) from = { sel: f.sel }; } catch {} }
@@ -8182,7 +8194,7 @@ function renderList() {
     if (!isCollapsed) for (const d of drafts) {
       const row = el('div', 'row-s draft' + (newMode && newPrefill && newPrefill.draft && newPrefill.draft.id === d.id ? ' sel' : ''));
       row.append(el('span', 'dot'), el('span', 't', draftTitle(d)), el('span', 'age', ago(data.now - d.updatedAt)));
-      row.append(el('span', 'sub', [short(d.cwd) || T('dossier à choisir', 'folder to choose'), d.branch && '⎇ ' + d.branch, d.forkFrom && (d.forkNote ? '↘ ' : '⑂ ') + (d.forkTitle || d.forkFrom.slice(0, 8)), d.attachments.length && '📎 ' + d.attachments.length].filter(Boolean).join(' · ')));
+      row.append(el('span', 'sub', [short(d.cwd) || T('dossier à choisir', 'folder to choose'), d.branch && '⎇ ' + d.branch, d.forkFrom && (d.forkNote ? '↘ ' : '⑂ ') + (d.forkTitle || d.forkFrom.slice(0, 8)), d.attachments.length && '📎 ' + d.attachments.length, d.headless && '⚙ ' + T('sans terminal', 'without a terminal')].filter(Boolean).join(' · ')));
       row.title = d.prompt.slice(0, 600) || draftTitle(d); row.onclick = () => openDraft(d);
       list.append(row);
     }
@@ -8205,7 +8217,7 @@ function renderList() {
         const row = el('div', 'row-s ' + (it.look || it.state) + (it.key === selected ? ' sel' : ''));
         const tt = el('span', 't'); if (it.fav) tt.append(el('span', 'star', '★ ')); { const mt = mandateTagEl(it, 'tag'); if (mt) tt.append(mt); } tt.append(label(it)); { const rc = roomChip(it); if (rc) tt.append(' ', rc); } { const nc = notionChip(it); if (nc) tt.append(' ', nc); }
         row.append(el('span', 'dot'), tt, el('span', 'age', T('vue il y a ' + ago(Math.max(0, Date.now() - skew - r.at)), 'viewed ' + ago(Math.max(0, Date.now() - skew - r.at)) + ' ago')));
-        row.append(todoPill(el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : (it.kind === 'closed' ? T('fermée — terminal disparu', 'closed — terminal gone') : stateText(it)) + (it.lastPrompt ? ' · ' + deskBrief(it.lastPrompt) : '')), it));
+        row.append(todoPill(el('span', 'sub', it.kind === 'run' ? runSub(it) : it.kind === 'pass' ? passSub(it) : it.kind === 'task' ? taskSub(it) : (it.kind === 'closed' ? T('fermée — terminal disparu', 'closed — terminal gone') : stateText(it)) + (it.lastPrompt ? ' · ' + deskBrief(it.lastPrompt) : '')), it));
         row.title = label(it); rowOpens(row, it); row.ondblclick = () => primary(it);
         list.append(row);
       }
@@ -8653,13 +8665,13 @@ function setMobileTitle(text, state) {
 }
 
 // ── Navigation : l'adresse dit l'écran ouvert ──────────────────────────────────────────────────────────────────────
-// Chaque écran a son adresse : ?sel=<clé> (session, run, passe), ?view=board|launcher|deploys|chats|sessions|new|bc, ?view=find&q=…,
+// Chaque écran a son adresse : ?sel=<clé> (session, run, passe, tâche), ?view=board|launcher|deploys|headless|chats|sessions|new|bc, ?view=find&q=…,
 // ?view=config[&tab=folders|claude] (configuration du poste : changer d'onglet remplace l'entrée),
 // rien pour la vue d'ensemble. Changer d'écran ajoute une entrée d'historique : Précédent / Suivant (bouton, souris,
 // Alt+←, téléphone) parcourent les écrans, F5 rouvre le même, l'adresse se copie. Un seul point d'écriture, syncRoute,
 // appelé par renderDetail : les open*/close*/select n'ont rien à faire. Revenir à l'écran juste d'avant (Échap, Fermer,
 // « ← Sessions ») RECULE dans l'historique au lieu d'empiler un doublon ; affiner une recherche remplace l'entrée.
-// ?run= et ?pass= (notifications) restent des points d'entrée : une fois ouverts, l'adresse devient ?sel=.
+// ?run=, ?pass= et ?task= (notifications) restent des points d'entrée : une fois ouverts, l'adresse devient ?sel=.
 function routeUrl(r) {
   const p = new URLSearchParams();
   if (r.view) p.set('view', r.view);
@@ -8673,7 +8685,7 @@ function routeParse(search) {
   const p = new URLSearchParams(search), v = p.get('view');
   if (v === 'review' && p.get('dir')) return /^[1-9]\d{0,8}$/.test(p.get('pr') || '') ? { view: v, dir: p.get('dir'), pr: Number(p.get('pr')) } : { view: v, dir: p.get('dir') };
   if (v === 'config') return { view: v, tab: ['folders', 'claude'].includes(p.get('tab')) ? p.get('tab') : 'file' };
-  if (v && ['board', 'launcher', 'deploys', 'envs', 'worktrees', 'hosts', 'chats', 'points', 'notion', 'new', 'bc', 'find', 'mosaic', 'queue', 'sessions', 'memory'].includes(v)) return v === 'find' ? { view: v, q: p.get('q') || '' } : { view: v };
+  if (v && ['board', 'launcher', 'deploys', 'envs', 'worktrees', 'hosts', 'chats', 'points', 'notion', 'new', 'bc', 'find', 'mosaic', 'queue', 'sessions', 'memory', 'headless'].includes(v)) return v === 'find' ? { view: v, q: p.get('q') || '' } : { view: v };
   return p.get('sel') ? { sel: p.get('sel') } : {};
 }
 // Que faire de l'historique pour aller à url, l'entrée courante étant st (history.state) et stack l'adresse de chaque
@@ -8703,7 +8715,7 @@ let navAt = history.state && history.state.sd ? history.state.idx : 0, navBounce
 function routeNow() {
   if (reviewMode) return rvPr ? { view: 'review', dir: rvDir || '', pr: rvPr } : { view: 'review', dir: rvDir || '' };
   if (cfgMode) return { view: 'config', tab: cfgTab };
-  const v = mosaicMode ? (queueMode ? 'queue' : 'mosaic') : launchMode ? 'launcher' : deployMode ? 'deploys' : envsMode ? 'envs' : wtMode ? 'worktrees' : histMode ? 'sessions' : memMode ? 'memory' : hostsMode ? 'hosts' : pointsMode ? 'points' : chatsMode ? 'chats' : notionMode ? 'notion' : boardMode ? 'board' : newMode ? 'new' : bcMode ? 'bc' : findMode ? 'find' : null;
+  const v = mosaicMode ? (queueMode ? 'queue' : 'mosaic') : launchMode ? 'launcher' : deployMode ? 'deploys' : envsMode ? 'envs' : htMode ? 'headless' : wtMode ? 'worktrees' : histMode ? 'sessions' : memMode ? 'memory' : hostsMode ? 'hosts' : pointsMode ? 'points' : chatsMode ? 'chats' : notionMode ? 'notion' : boardMode ? 'board' : newMode ? 'new' : bcMode ? 'bc' : findMode ? 'find' : null;
   return v ? { view: v, q: v === 'find' ? findQ : '' } : { sel: selected || '' };
 }
 function syncRoute() {
@@ -8722,7 +8734,7 @@ function syncRoute() {
 function applyRoute(r, push) {
   navApplying = true;
   try {
-    if (r.view === 'launcher') openLauncher(); else if (r.view === 'deploys') openDeploys(); else if (r.view === 'envs') openEnvs(); else if (r.view === 'worktrees') openWorktrees(); else if (r.view === 'sessions') openHist(); else if (r.view === 'memory') openMem(); else if (r.view === 'hosts') openHosts(); else if (r.view === 'points') openPoints(); else if (r.view === 'chats') openChats(); else if (r.view === 'notion') openNotion(); else if (r.view === 'board') openBoard();
+    if (r.view === 'launcher') openLauncher(); else if (r.view === 'deploys') openDeploys(); else if (r.view === 'envs') openEnvs(); else if (r.view === 'headless') openHeadless(); else if (r.view === 'worktrees') openWorktrees(); else if (r.view === 'sessions') openHist(); else if (r.view === 'memory') openMem(); else if (r.view === 'hosts') openHosts(); else if (r.view === 'points') openPoints(); else if (r.view === 'chats') openChats(); else if (r.view === 'notion') openNotion(); else if (r.view === 'board') openBoard();
     else if (r.view === 'new') openNew(); else if (r.view === 'bc') openBc(); else if (r.view === 'mosaic') openMosaic('grid'); else if (r.view === 'queue') openMosaic('queue'); else if (r.view === 'review') openReview(r.dir, undefined, false, r.pr); else if (r.view === 'config') openCfg(r.tab);
     else if (r.view === 'find') { $('q').value = r.q; renderList(); if (r.q) runFind(r.q); }
     else select(r.sel || null);
@@ -9431,7 +9443,7 @@ document.addEventListener('mousedown', e => { if (e.button === 1 && tabBgKey(e.t
 document.addEventListener('auxclick', e => { const k = e.button === 1 ? tabBgKey(e.target) : null; if (k) { e.preventDefault(); e.stopPropagation(); tabOpen(k); } }, true);
 // Le nom des écrans (barre du téléphone, titre de la fenêtre, onglets), par leur nom dans l'adresse.
 function screenName(view) {
-  return ({ review: T('Relecture du diff', 'Diff review'), mosaic: T('Mosaïque', 'Mosaic'), launcher: T('Lanceur', 'Launcher'), deploys: T('Déploiements', 'Deployments'), envs: T('Environnements de test', 'Test environments'), worktrees: T('Worktrees', 'Worktrees'), sessions: T('Toutes les sessions', 'All sessions'), memory: T('Mémoires', 'Memories'), hosts: T('Postes', 'Machines'), points: T('Points à traiter', 'Points to handle'), config: T('Configuration du poste', 'Configuration of this machine'), chats: T('Conversations Teams', 'Teams conversations'), notion: T('Tâches Notion', 'Notion tasks'), board: T('Tableau par projet', 'Board by project'), new: T('Nouvelle session', 'New session'), bc: T('Message à plusieurs sessions', 'Message to several sessions'), find: T('Recherche dans les conversations', 'Search in conversations') })[view] || null;
+  return ({ review: T('Relecture du diff', 'Diff review'), mosaic: T('Mosaïque', 'Mosaic'), launcher: T('Lanceur', 'Launcher'), deploys: T('Déploiements', 'Deployments'), envs: T('Environnements de test', 'Test environments'), headless: T('Sans terminal', 'Without a terminal'), worktrees: T('Worktrees', 'Worktrees'), sessions: T('Toutes les sessions', 'All sessions'), memory: T('Mémoires', 'Memories'), hosts: T('Postes', 'Machines'), points: T('Points à traiter', 'Points to handle'), config: T('Configuration du poste', 'Configuration of this machine'), chats: T('Conversations Teams', 'Teams conversations'), notion: T('Tâches Notion', 'Notion tasks'), board: T('Tableau par projet', 'Board by project'), new: T('Nouvelle session', 'New session'), bc: T('Message à plusieurs sessions', 'Message to several sessions'), find: T('Recherche dans les conversations', 'Search in conversations') })[view] || null;
 }
 function tabView(url, all) {
   const r = routeParse(url);
@@ -9533,7 +9545,7 @@ function renderTabs() {
 function select(key, scroll) {
   clearTimeout(recentTimer);
   if (key) recentTimer = setTimeout(() => { if (selected === key) { touchRecent(key); renderList(); } }, 1500);
-  selected = key; lastScreen = null; mosaicBack = false; newMode = false; findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false;
+  selected = key; lastScreen = null; mosaicBack = false; newMode = false; findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; htMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false;
   setPane(!!key);
   key ? sessionStorage.setItem('cc.sel', key) : sessionStorage.removeItem('cc.sel');
   chainNote();
@@ -9572,7 +9584,7 @@ let cfgBase = null, cfgLoaded = '', cfgHas = false;
   } }
 function openCfg(tab) {
   if (!canWrite) return;
-  findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel');
+  findMode = false; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; htMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel');
   cfgMode = true; cfgTab = CFG_TABS.includes(tab) ? tab : 'file'; setPane(true);
   renderList(); renderDetail(true);
   void cfgLoad(false);
@@ -11465,6 +11477,7 @@ function notifClick(nf, it, write) {
   if (nf.pass) return 'pass';
   if (nf.hd) return 'run';
   if (nf.kind === 'launcher') return 'launcher';
+  if (nf.kind === 'headless') return nf.sessionId ? 'task' : 'none';   // une tâche sans terminal : sa ligne, jamais une session à rouvrir
   if (nf.kind === 'connection' || !nf.sessionId) return 'none';
   if (it && it.kind !== 'closed') return 'select';
   if (write && nf.kind !== 'auto') return 'reopen';
@@ -11515,7 +11528,7 @@ function followReopen() {
 }
 const resumeCmd = it => (it.cwd ? 'cd "' + it.cwd + '"; ' : '') + 'claude --dangerously-skip-permissions --resume ' + it.sessionId;
 async function copyCmd(it) { try { await navigator.clipboard.writeText(resumeCmd(it)); say(T('commande de reprise copiée', 'resume command copied')); } catch { say(T('copie refusée par le navigateur', 'copy refused by the browser')); } }
-const primary = it => { touchRecent(it.key); if (it.kind === 'pass' || it.kind === 'peer') return undefined; return it.kind === 'run' ? (!it.run.running && it.resumed ? select(it.resumed, true) : !it.run.running && it.run.sessionId && !it.run.cwdGone ? openRunConversation(it.run) : undefined) : it.kind === 'open' ? openTab(it) : reopen(it); };
+const primary = it => { touchRecent(it.key); if (it.kind === 'pass' || it.kind === 'peer' || it.kind === 'task') return undefined; return it.kind === 'run' ? (!it.run.running && it.resumed ? select(it.resumed, true) : !it.run.running && it.run.sessionId && !it.run.cwdGone ? openRunConversation(it.run) : undefined) : it.kind === 'open' ? openTab(it) : reopen(it); };
 // ── BOUTONS D'ACTION SELON L'ÉTAT. actionsFor est PURE (testée) : ce que la session ou le run permet MAINTENANT.
 // Règles : une action qui n'a pas de sens dans cet état est ABSENTE ; une action qui en aura plus tard est GRISÉE avec sa
 // raison en infobulle ; il y a UNE seule action principale. ctx : { noTab, canWrite, remote }.
@@ -11913,7 +11926,7 @@ function scheduleFind() {
 }
 async function runFind(q) {
   const seq = ++findSeq;
-  if (!findMode) { findMode = true; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; findRes = null; findQ = q; renderDetail(true); }
+  if (!findMode) { findMode = true; newMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; htMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; findRes = null; findQ = q; renderDetail(true); }
   try {
     const r = await (await fetch('/api/find?q=' + encodeURIComponent(q), { cache:'no-store' })).json();
     if (seq !== findSeq) return;                   // une frappe plus récente a relancé la recherche
@@ -12064,7 +12077,7 @@ const autoKept = () => { try { return localStorage.getItem('cc.newhost') === 'au
 const autoKeep = on => { try { if (on) localStorage.setItem('cc.newhost', 'auto'); else localStorage.removeItem('cc.newhost'); } catch {} };
 let newMode = false, launching = false, newFork = null, newPrefill = null, newCwd = null;   // newCwd : dossier imposé (« + Session ici » d'un worktree)
 // « Auto » retenu du dernier lancement : seulement pour un formulaire libre — ni session source, ni poste demandé, ni dossier imposé, ni brouillon.
-function openNew(fork = null, prefill = null, cwd = null, host = '') { newHost = (fork && fork.machine) || host || ''; newCwdHost = newHost; newAuto = !fork && !host && !cwd && !(prefill && prefill.draft) && autoKept(); newFork = fork; newPrefill = prefill; newCwd = cwd; newTags = prefill ? prefill.tags.map(t => ({ ...t })) : forkTags(fork); findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); newMode = true; setPane(true); renderList(); renderDetail(true); }
+function openNew(fork = null, prefill = null, cwd = null, host = '') { newHost = (fork && fork.machine) || host || ''; newCwdHost = newHost; newAuto = !fork && !host && !cwd && !(prefill && prefill.draft) && autoKept(); newFork = fork; newPrefill = prefill; newCwd = cwd; newTags = prefill ? prefill.tags.map(t => ({ ...t })) : forkTags(fork); htNewInit(fork, prefill, cwd, newHost); findMode = false; bcMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; htMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); newMode = true; setPane(true); renderList(); renderDetail(true); }
 function closeNew() { if (newPrefill && newPrefill.draft) clearAttachments('new'); newMode = false; newPrefill = null; setPane(false); renderList(); renderDetail(true); }
 // ── Brouillons : le formulaire enregistré sans être lancé (serveur : drafts.ts, gardé sur le poste) ──
 // Rouvert, il préremplit tout ; « Lancer » refait les contrôles du lancement et supprime le brouillon s'il réussit.
@@ -12081,6 +12094,7 @@ function openDraft(d) {
   openNew(fork, { title: draftTitle(d), prompt: d.prompt, tags: d.tags, draft: d }, null, d.host || '');
 }
 async function saveDraft() {
+  if (htNewOn()) return htSaveDraft();   // mode sans terminal : le brouillon garde le mode et le type
   const cwd = $('nf-cwd'), pr = $('nf-prompt'), mo = $('nf-model'), br = $('nf-branch');
   if (!pr || launching) return;
   if (attBusy('new')) return say(T('pièce jointe en cours d’envoi — un instant', 'attachment still uploading — one moment'));
@@ -12141,7 +12155,7 @@ const bcSessions = () => allItems().filter(it => isLive(it) && !it.headless && i
 const bcCannot = s => T('« ' + s.label + ' » ne peut pas recevoir de message pour l’instant : ' + (LABEL[s.it.state] || s.it.state), '"' + s.label + '" cannot receive a message for now: ' + (LABEL[s.it.state] || s.it.state));
 const bcEligible = () => allItems().filter(it => isLive(it) && !it.headless && (it.status === 'idle' || it.status === 'shell'));
 // `o` : { from: clé de la session d'où l'on écrit, to: clé de la session à qui écrire, text: message prérempli }.
-function openBc(o) { findMode = false; newMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); bcMode = true; bcSeed = o || null; bcFrom = (o && o.from) || null; bcQ = ''; bcIdx = -1; setPane(true); renderList(); renderDetail(true); }
+function openBc(o) { findMode = false; newMode = false; boardMode = false; mosaicMode = false; launchMode = false; deployMode = false; envsMode = false; htMode = false; wtMode = false; histMode = false; memMode = false; hostsMode = false; cfgMode = false; pointsMode = false; reviewMode = false; chatsMode = false; notionMode = false; selected = null; sessionStorage.removeItem('cc.sel'); bcMode = true; bcSeed = o || null; bcFrom = (o && o.from) || null; bcQ = ''; bcIdx = -1; setPane(true); renderList(); renderDetail(true); }
 function closeBc() {
   const back = bcFrom; bcMode = false; bcFrom = null;
   if (back && byKey(back)) { select(back); return; }
@@ -12514,6 +12528,7 @@ function folderCanon(items) {
   return (items || []).map(it => it && it.folder && names.get(it.folder.toLowerCase()) !== it.folder ? { ...it, folder: names.get(it.folder.toLowerCase()) } : it);
 }
 function renderNew() {
+  if (htNewOn()) return htRenderNew();   // mode sans terminal (module « headless ») : un autre formulaire, celui d'une tâche
   detailKey = '__new__'; const main = $('main'); main.replaceChildren();
   const fork = newFork, draft = newPrefill && newPrefill.draft;
   if (draft) main.append(el('div', 'dtitle', T('Brouillon — ', 'Draft — ') + newPrefill.title),
@@ -12521,6 +12536,7 @@ function renderNew() {
   else main.append(el('div', 'dtitle', T(fork && fork.note ? 'Session fille de « ' + (fork.title || fork.sessionId.slice(0, 8)) + ' »' : fork ? 'Nouvelle session à partir de « ' + (fork.title || fork.sessionId.slice(0, 8)) + ' »' : newPrefill ? 'Nouvelle session — ' + newPrefill.title : 'Nouvelle session', fork && fork.note ? 'Child session of "' + (fork.title || fork.sessionId.slice(0, 8)) + '"' : fork ? 'New session from "' + (fork.title || fork.sessionId.slice(0, 8)) + '"' : newPrefill ? 'New session — ' + newPrefill.title : 'New session')),
               el('div', 'meta', T('S’ouvre dans un nouvel onglet de la fenêtre Windows Terminal la plus récente, puis apparaît dans la liste.', 'Opens in a new tab of the most recent Windows Terminal window, then appears in the list.')));
   if (fork) main.append(sourceBox(fork));
+  { const mb = htModeBar(); if (mb) main.append(mb); }   // « Dans un terminal | Sans terminal », quand le module « headless » est allumé
   const f = el('div'); f.id = 'newform';
   const cwd = el('select'); cwd.id = 'nf-cwd'; cwd.append(el('option', null, T('chargement des dossiers…', 'loading folders…'))); cwd.disabled = true;
   // Poste où lancer : celui-ci, ou un autre poste du propriétaire qui répond (relais du serveur). Dossiers, amorces et
@@ -12805,7 +12821,7 @@ function renderNew() {
   const reloadHost = () => { cwd.disabled = true; cwd.replaceChildren(el('option', null, T('chargement des dossiers…', 'loading folders…'))); trustHint(); loadStarters(); loadFolders(); };
   host.onchange = () => {
     // Le choix est retenu d'un formulaire à l'autre : « Auto », ou rien (ce poste-ci à l'ouverture).
-    newAuto = host.value === AUTO_HOST && !!auto; newHost = newAuto ? auto.host : host.value; autoKeep(newAuto); newMandateHint(); byHand = true; clearTask();
+    newAuto = host.value === AUTO_HOST && !!auto; newHost = newAuto ? auto.host : host.value; autoKeep(newAuto); newMandateHint(); byHand = true; clearTask(); htModeSync();
     reloadHost();
   };
   newFoldersChanged = () => { if (!newHost) loadFolders(); };   // liste des dossiers de ce poste modifiée (cfgFolderOp, dans un autre onglet du navigateur : événement « storage »)
@@ -12852,6 +12868,7 @@ function newMandateHint() {
 }
 // quiet (« Lancer sans ouvrir ») : une fois la session partie, retour à la vue d'ensemble, sans écran d'attente.
 async function launchNew(quiet = false) {
+  if (htNewOn()) return htLaunch();   // mode sans terminal : la tâche part par /api/headless/new
   const cwd = $('nf-cwd'), pr = $('nf-prompt'), mo = $('nf-model'), br = $('nf-branch');
   if (!cwd || cwd.disabled || launching) return;
   if (attBusy('new')) return say(T('pièce jointe en cours d’envoi — un instant', 'attachment still uploading — one moment'));
@@ -12953,16 +12970,16 @@ function renderAwaiting(force) {
 function awaitCount() { const n = $('awn'); if (n && relaunching) n.textContent = Math.round((Date.now() - relaunching.at) / 1000) + ' s'; }
 
 // Un run (hd:, run:) ou une passe (pass:) vient d'une lecture à part : tant qu'elle n'a pas eu lieu, la clé n'est pas « disparue ».
-const sourcePending = key => (/^(hd|run):/.test(key) && !runsRead && !launcherOff()) || (/^pass:/.test(key) && !autoData && !automationsOff());
+const sourcePending = key => (/^(hd|run):/.test(key) && !runsRead && !launcherOff()) || (/^pass:/.test(key) && !autoData && !automationsOff()) || (/^task:/.test(key) && !htData && !headlessOff());
 function renderDetail(force) {
   spinPhase();
   keepDraft();   // avant tout re-rendu : la zone de réponse peut être recréée (ou quittée)
   syncRoute(); renderTabs();
   $('newbtn').classList.toggle('on', newMode); $('bcbtn').classList.toggle('on', bcMode); $('boardbtn').classList.toggle('on', boardMode); $('mosbtn').classList.toggle('on', mosaicMode && !queueMode); $('queuebtn').classList.toggle('on', mosaicMode && queueMode);
   document.body.classList.toggle('mosaic', mosaicMode); document.body.classList.toggle('queue', mosaicMode && queueMode); winAnnounce();
-  $('launchbtn').classList.toggle('on', launchMode); $('deploybtn').classList.toggle('on', deployMode); $('envsbtn').classList.toggle('on', envsMode); $('wtbtn').classList.toggle('on', wtMode); $('histbtn').classList.toggle('on', histMode); $('membtn').classList.toggle('on', memMode); $('hostsbtn').classList.toggle('on', hostsMode); $('pointsbtn').classList.toggle('on', pointsMode); $('cfgbtn').classList.toggle('on', cfgMode);
+  $('launchbtn').classList.toggle('on', launchMode); $('deploybtn').classList.toggle('on', deployMode); $('headbtn').classList.toggle('on', htMode); $('envsbtn').classList.toggle('on', envsMode); $('wtbtn').classList.toggle('on', wtMode); $('histbtn').classList.toggle('on', histMode); $('membtn').classList.toggle('on', memMode); $('hostsbtn').classList.toggle('on', hostsMode); $('pointsbtn').classList.toggle('on', pointsMode); $('cfgbtn').classList.toggle('on', cfgMode);
   { const n = data ? pointsNow().total : 0; $('lb-pointsbtn').textContent = T('Points à traiter', 'Points to handle') + (n ? ' · ' + n : ''); } $('chatsbtn').classList.toggle('on', chatsMode); $('notionbtn').classList.toggle('on', notionMode);
-  { const sig = [selected || '', newMode, bcMode, boardMode, launchMode, deployMode, envsMode, wtMode, histMode, memMode, hostsMode, pointsMode, cfgMode, chatsMode, notionMode, mosaicMode, reviewMode].join('|');   // une session ou un écran vient de s'ouvrir : la colonne dépliée par-dessus se replie
+  { const sig = [selected || '', newMode, bcMode, boardMode, launchMode, deployMode, envsMode, htMode, wtMode, histMode, memMode, hostsMode, pointsMode, cfgMode, chatsMode, notionMode, mosaicMode, reviewMode].join('|');   // une session ou un écran vient de s'ouvrir : la colonne dépliée par-dessus se replie
     if (railPeek && railSig !== null && sig !== railSig) setPeek(false); railSig = sig; }
   $('morebtn').classList.toggle('on', bcMode || deployMode || envsMode || wtMode || histMode || memMode || hostsMode || pointsMode || cfgMode);   // un écran du menu est ouvert : « ⋯ » le dit
   document.body.classList.toggle('finding', findMode);
@@ -12971,6 +12988,7 @@ function renderDetail(force) {
   if (launchMode) { if (detailKey !== '__launch__' || force) renderLauncher(); return; }   // rafraîchie par son propre minuteur (10 s)
   if (deployMode) { if (detailKey !== '__deploys__' || force) renderDeploys(); return; }   // redessinée à chaque relevé lu (30 s)
   if (envsMode) { renderEnvs(force); return; }   // redessiné quand l'état du module change
+  if (htMode) { renderHeadless(force); return; }   // redessiné quand la liste des tâches change (relue par son minuteur)
   if (reviewMode) { if (detailKey !== '__review__' || force) renderReview(); return; }   // redessinée à chaque lecture (liste, fichier) ; pas de minuteur
   if (wtMode) { if (detailKey !== '__worktrees__' || force) renderWorktrees(); return; }   // redessinée à chaque relevé qui change (5 s)
   if (histMode) { if (detailKey !== '__hist__' || force) renderHist(); return; }   // redessiné à chaque réponse du serveur, et quand la page redessine tout
@@ -12995,6 +13013,7 @@ function renderDetail(force) {
   }
   if (it.kind === 'run') return renderRunDetail(pickRun(it), force);
   if (it.kind === 'pass') return renderPassDetail(it, force);
+  if (it.kind === 'task') return renderTaskDetail(it, force);
   if (detailKey !== it.key || force) {
     if (detailKey !== it.key) mobileToConv(it.key);
     detailKey = it.key; main.replaceChildren(); headFolded = headHeld = false;
@@ -13312,7 +13331,7 @@ function renderDetail(force) {
   }
   ctxSync(it.key);
   if (it.headless) {
-    head.append(el('div', 'banner', T('Automate sans terminal : ce claude -p a été lancé par un script (' + (it.entrypoint || 'sdk') + '), par exemple le diagnostic automatique. Il n’a ni onglet, ni écran, et ne lit pas de réponse : il se pilote depuis son lanceur. On voit ici son avancement (derniers prompts, dernier message, git).', 'Automation without a terminal: this claude -p was started by a script (' + (it.entrypoint || 'sdk') + '), for example the automatic diagnosis. It has no tab, no screen, and reads no reply: it is driven from its launcher. Here you see its progress (recent prompts, last message, git).')));
+    head.append(el('div', 'banner', headlessBanner(it.entrypoint, htGroup().ids.has(it.sessionId) || (it.tags || []).some(t => t.axis === 'origine' && t.v === 'demande'))));
     actionBar($('dacts'), it, actionsFor(it, actionCtx(it))); fitStick(); fitTags();
     return renderPromptsOnly(it);
   }
@@ -13633,17 +13652,17 @@ function notifPanel() {
   if (!all.length) { const b = el('div', 'ovbody'); b.append(el('div', 'empty', T('Aucune notification envoyée pour l\'instant.', 'No notification sent yet.'))); sec.append(b); return sec; }
   const today = new Date(data.now).toDateString();
   const row = nf => {
-    const d = el('div', 'ovrow ' + (nf.kind === 'waiting' || nf.kind === 'automation' || nf.kind === 'event' || nf.kind === 'connection' ? 'waiting' : nf.kind === 'launcher' ? 'ask' : 'done'));
+    const d = el('div', 'ovrow ' + (nf.kind === 'waiting' || nf.kind === 'automation' || nf.kind === 'event' || nf.kind === 'connection' ? 'waiting' : nf.kind === 'launcher' || nf.kind === 'headless' ? 'ask' : 'done'));
     const at = new Date(nf.at), t = el('span', 'ovt', (nf.kind === 'launcher' ? '🤖 ' : '') + nf.title), x = el('span', 'ovx', nf.text); x.title = nf.text;
     const w = el('span', 'ovw', at.toDateString() === today ? at.toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }) : at.toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' })); w.title = at.toLocaleString(LOCALE);
     d.append(el('span', 'dot'), t, x, w);
     const does = notifClick(nf, nf.sessionId ? byKey(nf.sessionId) : null, canWrite);
-    t.title = nf.title + ({ pass: T('\nOuvrir cette passe', '\nOpen this pass'), run: T('\nOuvrir le dernier run de ', '\nOpen the last run of ') + refOf(nf.hd), launcher: T('\nOuvrir la vue Lanceur', '\nOpen the Launcher view'), none: '',
+    t.title = nf.title + ({ pass: T('\nOuvrir cette passe', '\nOpen this pass'), run: T('\nOuvrir le dernier run de ', '\nOpen the last run of ') + refOf(nf.hd), launcher: T('\nOuvrir la vue Lanceur', '\nOpen the Launcher view'), task: T('\nOuvrir cette tâche sans terminal', '\nOpen this task without a terminal'), none: '',
       select: T('\nSélectionner la session', '\nSelect the session'), reopen: T('\nSession fermée : la rouvrir dans un nouvel onglet et l’afficher', '\nClosed session: reopen it in a new tab and show it'), gone: T('\nCette session n’est plus listée', '\nThis session is no longer listed') }[does] || '');
     if (does === 'none') d.classList.add('still');
     d.onclick = () => {
       const it = nf.sessionId ? byKey(nf.sessionId) : null, act = notifClick(nf, it, canWrite);   // relu au clic : la session a pu se fermer depuis le dessin
-      if (act === 'pass') openPass(nf.pass); else if (act === 'run') openRun(nf.hd); else if (act === 'launcher') openLauncher();
+      if (act === 'pass') openPass(nf.pass); else if (act === 'run') openRun(nf.hd); else if (act === 'launcher') openLauncher(); else if (act === 'task') openTask(nf.sessionId);
       else if (act === 'select') select(nf.sessionId, true);
       else if (act === 'reopen') { if (it) select(nf.sessionId, true); void reopen(it || { sessionId: nf.sessionId, title: nf.title }); }
       else if (act === 'gone') say(T('cette session n\'est plus listée', 'this session is no longer listed'));
@@ -15873,7 +15892,7 @@ function convSugLine(x) {
 // PURE (testée).
 function convFollows(it, c) {
   if (!it || !c || c.key !== it.key || c.id !== it.sessionId) return false;
-  return it.kind === 'open' || it.kind === 'peer' || (it.kind === 'run' && !!it.run && !!(it.run.running || it.resumed)) || (it.kind === 'pass' && !!it.running);
+  return it.kind === 'open' || it.kind === 'peer' || (it.kind === 'run' && !!it.run && !!(it.run.running || it.resumed)) || (it.kind === 'pass' && !!it.running) || (it.kind === 'task' && !!it.running);
 }
 function refreshConv() {
   const it = pickRun(selected && byKey(selected)), w = $('conv');
@@ -15983,7 +16002,7 @@ async function tick() {
     ticking = false; return;
   }
   try {
-    data = srv; skew = data.now ? Date.now() - data.now : 0; pushSync(); adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); adoptRecent(data.recent); adoptShared(data.memory); adoptDocs(data.docs, data.now); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); $('envsbtn').hidden = envsOff(); $('promptsbtn').hidden = promptsOff(); if (envsMode && envsOff()) closeEnvs(); $('hostsbtn').hidden = hostsOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge(); notionBadge();
+    data = srv; skew = data.now ? Date.now() - data.now : 0; pushSync(); adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); adoptRecent(data.recent); adoptShared(data.memory); adoptDocs(data.docs, data.now); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); $('headbtn').hidden = headlessOff(); if (htMode && headlessOff()) closeHeadless(); $('envsbtn').hidden = envsOff(); $('promptsbtn').hidden = promptsOff(); if (envsMode && envsOff()) closeEnvs(); $('hostsbtn').hidden = hostsOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge(); notionBadge();
     if (linkUp(data.server)) return;
     followClose(); followRestart(); followRunOpen(); followReopen(); soundTick(); accountTick();
     chainNote(); renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); } try { renderSignals(); } catch (e) { console.log('[sessions] signaux :', e); } try { renderStatus(); } catch (e) { console.log('[sessions] ligne d’état :', e); } try { applyRail(); } catch (e) { console.log('[sessions] colonne réduite :', e); }
@@ -15993,6 +16012,7 @@ async function tick() {
     if (!deployAsked && !deploysOff()) loadDeploys();
     if (!gestAsked && !gesturesOff()) loadGestures();
     if (!autoAsked && !automationsOff()) loadAutomations();                               // module annoncé par l'état : première lecture
+    if (!htAsked && !headlessOff()) loadHeadless();
     live.className = ''; if (!notice) { live.textContent = T('à jour · ', 'up to date · ') + new Date().toLocaleTimeString(LOCALE); live.title = ''; }
   } catch (e) {
     console.error('[sessions] erreur de rendu :', e);
@@ -16166,6 +16186,7 @@ function palEntries() {
   if (!hostsOff()) view('🖧', T('Postes', 'Machines'), 'o', () => openHosts(), 'postes machines peers hosts ordinateurs computers');
   if (!launcherOff()) view('🤖', T('Lanceur', 'Launcher'), 'l', () => openLauncher(), 'launcher lanceur demandes requests runs');
   if (!deploysOff()) view('🚀', T('Déploiements', 'Deployments'), 'y', () => openDeploys(), 'deployments deploiements production');
+  if (!headlessOff()) view('⚙', T('Sans terminal', 'Without a terminal'), '', () => openHeadless(), 'sans terminal headless taches tasks claude -p demande request');
   if (!promptsOff()) view('⚡', T('Prompt rapide', 'Quick prompt'), 'q', () => void openPrompts(), T('prompt rapide message teams ecrire rediger dicter collegue appel appeler telephoner', 'quick prompt teams message write draft dictate colleague call phone'));
   if (!envsOff()) view('🧪', T('Environnements de test', 'Test environments'), '', () => openEnvs(), 'environnements environments slots emplacements recette test branche liberer release');
   if (!chatsOff()) view('💬', T('Conversations Teams', 'Teams conversations'), 'm', () => openChats(), 'teams chats conversations');
@@ -16255,7 +16276,7 @@ document.addEventListener('mouseup', e => {
 $('q').addEventListener('input', () => { renderList(); scheduleFind(); });
 qAttach();
 $('bell').onclick = () => { sharedSet('cc.notifSeen', String(Date.now())); select(null); setPane(true); $('main').scrollTop = 0; };
-$('mback').onclick = () => { if (selected) leaveDetail(); else if (reviewMode) closeReview(); else if (mosaicMode) closeMosaic(); else if (launchMode) closeLauncher(); else if (deployMode) closeDeploys(); else if (envsMode) closeEnvs(); else if (wtMode) closeWorktrees(); else if (histMode) closeHist(); else if (memMode) closeMem(); else if (hostsMode) closeHosts(); else if (pointsMode) closePoints(); else if (cfgMode) closeCfg(); else if (chatsMode) closeChats(); else if (notionMode) closeNotion(); else if (boardMode) closeBoard(); else if (newMode) closeNew(); else if (bcMode) closeBc(); else setPane(false); };
+$('mback').onclick = () => { if (selected) leaveDetail(); else if (reviewMode) closeReview(); else if (mosaicMode) closeMosaic(); else if (launchMode) closeLauncher(); else if (deployMode) closeDeploys(); else if (envsMode) closeEnvs(); else if (htMode) closeHeadless(); else if (wtMode) closeWorktrees(); else if (histMode) closeHist(); else if (memMode) closeMem(); else if (hostsMode) closeHosts(); else if (pointsMode) closePoints(); else if (cfgMode) closeCfg(); else if (chatsMode) closeChats(); else if (notionMode) closeNotion(); else if (boardMode) closeBoard(); else if (newMode) closeNew(); else if (bcMode) closeBc(); else setPane(false); };
 $('mfind').onclick = () => setPane(true);
 $('newbtn').onclick = () => newMode ? closeNew() : openNew();
 $('cfgbtn').hidden = !canWrite; $('cfgbtn').onclick = () => cfgMode ? closeCfg() : openCfg();   // à distance : montré quand /api/whoami accorde l'écriture
@@ -16268,6 +16289,7 @@ $('queuebtn').onclick = () => { mosaicMode && queueMode ? closeMosaic() : openMo
 $('launchbtn').onclick = () => launchMode ? closeLauncher() : openLauncher();
 $('deploybtn').onclick = () => deployMode ? closeDeploys() : openDeploys();
 $('envsbtn').onclick = () => envsMode ? closeEnvs() : openEnvs();
+$('headbtn').onclick = () => htMode ? closeHeadless() : openHeadless();
 $('promptsbtn').onclick = () => void openPrompts();
 $('wtbtn').onclick = () => wtMode ? closeWorktrees() : openWorktrees();
 $('histbtn').onclick = () => histMode ? closeHist() : openHist();

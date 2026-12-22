@@ -4,7 +4,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
-import { toastLaunch } from '../src/watch.ts';
+import { pageQuery, toastLaunch } from '../src/watch.ts';
 
 const URL0 = 'http://localhost:1/', SID = '11111111-1111-1111-1111-111111111111';
 
@@ -23,6 +23,20 @@ describe('toastLaunch', () => {
     expect(toastLaunch(URL0, 'launcher', { sessionId: null, pid: 0 }, '111111')).toBe(`${URL0}?run=111111`);
     expect(toastLaunch(URL0, 'launcher', { sessionId: null, pid: 0 })).toBe(`${URL0}?view=launcher`);
     for (const k of ['launch', 'handoff', 'connection']) expect(toastLaunch(URL0, k, { sessionId: SID, pid: 7 })).toBe(URL0);
+  });
+  test('tâche sans terminal : sa ligne sur l’écran « Sans terminal », jamais une session', () => {
+    expect(toastLaunch(URL0, 'headless', { sessionId: SID, pid: 0 })).toBe(`${URL0}?task=${SID}`);
+    expect(toastLaunch(URL0, 'headless', { sessionId: SID, pid: 4242 })).toBe(`${URL0}?task=${SID}`);
+    expect(toastLaunch(URL0, 'headless', { sessionId: 'pas-un-id', pid: 0 })).toBe(`${URL0}?view=headless`);
+  });
+  test('le même écran pour les navigateurs abonnés et les commandes d’événement', () => {
+    expect(pageQuery('headless', SID)).toBe(`?task=${SID}`);
+    expect(pageQuery('headless', null)).toBe('?view=headless');
+    expect(pageQuery('done', SID)).toBe(`?sel=${SID}`);
+    expect(pageQuery('done', null)).toBe('');
+    expect(pageQuery('launcher', null)).toBe('?view=launcher');
+    expect(pageQuery('launcher', null, '111111')).toBe('?run=111111');
+    expect(pageQuery('automation', SID, undefined, 'auto:2026')).toBe('?pass=auto%3A2026');
   });
 });
 
