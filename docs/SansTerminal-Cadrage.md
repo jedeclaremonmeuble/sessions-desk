@@ -139,6 +139,72 @@ Prises ici, parce qu'elles ont un défaut évident :
 22. **Le lanceur n'est pas touché.** Le ticket créé est pris par l'orchestrateur comme n'importe quel ticket. Quand
     le module `launcher` est allumé et qu'il liste ce ticket, la ligne de la tâche montre où il en est (lot 3).
 
+### Relecture du 22/12/2026 : ce qui corrige les décisions ci-dessus
+
+Une relecture indépendante a confronté le document au code et à l'aide de la CLI (version 2.1.355). Les décisions
+ci-dessous **remplacent** ce qu'elles citent.
+
+23. **« Lecture seule » se construit, elle ne se déclare pas** (corrige 10). `--allowedTools` pré-approuve des outils
+    et n'en retire aucun ; `-p` saute le dialogue de confiance du dossier ; les réglages du poste (hooks, permissions,
+    serveurs MCP, plugins) s'ajoutent à tout. Le type intégré part donc avec `--tools "Read,Grep,Glob"`,
+    `--strict-mcp-config`, `--permission-prompts none` et `--restricted` (réglages utilisateur, projet et locaux
+    ignorés, outils de fichiers confinés au dossier). Il refuse un dossier marqué non sûr (`untrusted`). À essayer
+    au lot 1 : la session s'authentifie-t-elle sous `--restricted` ; sinon `--setting-sources` vide et `--tools`.
+24. **Un type déclaré dit tout ce qu'il charge** (corrige 3 et 9). Ses `args` doivent porter `--tools` (ou
+    `--restricted`), un mode de permission ou `--permission-prompts none`, et `--strict-mcp-config` dès qu'il nomme
+    un serveur : sans cela le type est refusé à la lecture du réglage, avec la raison. `--dangerously-skip-permissions`
+    et le mode `bypassPermissions` sont refusés. La ligne « Ce type peut » affiche **la liste d'outils tirée des
+    `args`**, puis le texte `can` : le texte seul ne prouve rien. Un plafond `--max-budget-usd` par type est conseillé
+    dans le README.
+25. **Qui peut lancer** (complète 16). Un process du poste peut appeler la route comme la page : l'en-tête d'origine
+    ne distingue pas les deux. Une session interactive, ou une tâche qui aurait un outil de commande, peut donc
+    lancer une tâche d'un autre type. Parades : chaque lancement est journalisé avec sa provenance (page, relais,
+    pair, sans navigateur) et l'écran la montre ; la commande `sd` des sessions ne reçoit pas ce lancement ; le README
+    dit de ne jamais donner un outil de commande large à un type.
+26. **Ce qu'une tâche lit est une donnée** (ajoute un risque). Un ticket voisin, une pull request, une page viennent
+    de tiers. La consigne de fin le dit ; un type qui lit du contenu tiers ne reçoit que l'outil d'écriture qu'il lui
+    faut ; les `links` rendus n'acceptent que `http(s)` et montrent leur hôte.
+27. **L'arrêt vise la session, pas un nom de process** (corrige 15). Un pid se réattribue, et sur un poste où
+    tournent des dizaines de `claude` le contrôle par le nom ne protège pas une session interactive. Le témoin garde
+    l'identifiant de session ; « en vie » et « à arrêter » exigent que le fichier de session de ce pid porte cet
+    identifiant. L'arrêt tue l'arbre (sous Windows `taskkill /T /F`), hors de la file des actions.
+28. **L'état d'une tâche vient de son dossier** (corrige 8 et 14). Dossier nommé par l'identifiant de session (deux
+    tâches dans la même seconde ne se marchent pas dessus). `task.json`, écrit avant le lancement : type, consigne,
+    session, dossier, modèle, poste, provenance, avis demandé. La reprise après redémarrage le relit : un type retiré
+    du réglage depuis n'empêche pas de finir la tâche. La sortie d'erreur va dans un fichier du dossier.
+29. **Ce qui est commun avec les automatisations est petit** (corrige 8) : le lancement détaché, la vie et l'arrêt
+    d'un pid, la lecture de la sortie. `#busy`, l'historique par automate, `passLine` et les créneaux restent dans
+    `automation-run.ts`. L'extraction est une pull request à part, sans changement de comportement.
+30. **Pas de verdict n'est pas un échec** (corrige 11). Une tâche peut avoir créé son ticket et oublié la dernière
+    ligne : l'afficher ✗ ferait relancer, et créer deux fois. La fin se lit par `--json-schema` (état, résumé,
+    `created`, `links`, `question`), à essayer au lot 1 ; à défaut, la dernière ligne `TASK`. Sans l'un ni l'autre :
+    état « finie, à lire », réponse affichée, jamais « échec ».
+31. **Le ticket créé est celui que la tâche nomme `created`** (corrige 12) : la réponse cite aussi les voisins
+    qu'elle a lus, le motif du module `tickets` ne dit pas lequel est le sien. Lu dès le lot 1.
+32. **Une tâche reprise dans un terminal reste visible** (corrige 18) : la reprise garde l'identifiant, donc la
+    session interactive n'est pas absorbée par la ligne de la tâche (la règle que le lanceur applique déjà à un run
+    repris). La ligne dit « reprise dans un terminal ». « Répondre » (lot 4) est refusé tant qu'un onglet tient la
+    conversation. Les identifiants des tâches sont aussi écartés de la liste « Fermées ».
+33. **États d'une tâche** : en attente de lancement, en cours, finie, bute, finie à lire, échec, lancement
+    impossible, arrêtée, interrompue (poste redémarré), reprise dans un terminal. Une erreur de l'API (quota épuisé,
+    compte déconnecté) se lit dans l'état de la session et s'affiche sur la ligne, au lieu d'attendre le délai.
+34. **Un seul serveur tient les tâches** : le serveur principal, en écriture, hors `--no-background`, comme pour les
+    passes. L'instance en lecture seule lit les dossiers. Lancement différé et réponse passent la garde du
+    redémarrage planifié.
+35. **Entre postes** (précise 17). Les routes relayées sont nommées dans `PEER_DEEP` : `new`, `stop`, `seen`,
+    `resume`, `file`. La règle « les ordres d'un automate restent sur leur poste » ne s'applique pas : une tâche
+    est une session que le propriétaire lance, comme `/api/new`, déjà relayée. L'état d'un pair expose ses types
+    (identifiant, libellé, icône, outils, `can`, `cwdChoice`), jamais leurs `args` ; `/api/headless` rend par tâche
+    son état, son dernier message et sa durée, puisque l'état d'un pair ne liste pas ses sessions sans terminal. Le
+    script de page est servi dès qu'un pair a le module.
+36. **Le coût se lit à la fin.** Rien ne le donne en cours de tâche ; une tâche arrêtée ou hors délai lit le sien
+    dans le transcript. La cellule de signaux monte au lot 1 : c'est la parade d'une tâche qui bute.
+37. **Textes et classement** : le bandeau « lancé par un script, se pilote depuis son lanceur » et le refus 409 sont
+    réécrits pour une tâche ; l'en-tête du prompt porte une marque que le classement des sessions reconnaît (origine
+    « à la demande »), pour que la mesure ne mélange pas tâches et automates. `docs/ARCHITECTURE.md` et la skill
+    `sessions-desk` sont mis à jour dans chaque lot.
+38. **Le brouillon du formulaire garde le mode et le type.**
+
 ## 4. L'interface
 
 ### Le formulaire
@@ -174,7 +240,7 @@ Prises ici, parce qu'elles ont un défaut évident :
  À TOI
   ❓ 🎫 Créer un ticket   « Le rapprochement bancaire… »   bute : deux tickets voisins   [ Reprendre ] [ Vu ]
  EN COURS
-  ⏳ 📋 Revue             pull request 412 · lit les tests · 4 min · 0,21 $               [ Arrêter ]
+  ⏳ 📋 Revue             pull request 412 · lit les tests · 4 min                        [ Arrêter ]
   ⏳ 🩺 Veille des coûts  automatisation · passe de 08:30 · 2 min                         [ Arrêter ]
  PROGRAMMÉES
   🕗 🔎 Libre             « Quelles routes ne sont pas… »   à 22:00                       [ Annuler ]
@@ -210,25 +276,32 @@ jamais `claude` : ils injectent le lancement, comme `automation-run.test.ts`.
 ### Lot 1 — lancer une tâche sans terminal et la voir finir
 
 Apporte seul : le besoin de départ, créer un ticket d'une phrase depuis le formulaire, sur n'importe quel poste.
-Deux pull requests ; le lot est fini quand la seconde est livrée.
+Quatre pull requests ; le lot est fini quand la dernière est livrée.
 
-- **1a, sur le poste.** Fichier commun sorti de `automation-run.ts` (décision 8), sans changement de comportement
-  pour les automatisations. Module `headless` : types déclarés (décision 9) et type intégré (décision 10),
-  `Tasks` (`headless.ts`) : lancer, lister, arrêter, reprendre après redémarrage, garder 30 jours. Routes
-  `new`, liste, `file`, `stop`, `seen`, `resume` (décision 16). Formulaire : le choix du mode, le type, « Ce type
-  peut ». Écran « Sans terminal » avec les seules tâches à la demande : sections, détail, liens du ticket
-  (décision 12), notification (décision 19).
-- **1b, les autres postes.** Types et tâches d'un pair lus par le relais, lancement et arrêt relayés
-  (décision 17) ; le poste dans le formulaire et dans le filtre de l'écran.
-- **Tests** : fonctions pures (prompt, verdict `TASK`, bloc `task-json`, tri des sections, résumé des droits),
-  cycle d'une tâche avec un lancement injecté, reprise après redémarrage, arrêt d'un pid réattribué,
-  `security.test.ts`, `page-syntax.test.ts` pour le remplaçant.
-- **Mesure** : dans le journal du serveur, par tâche, le type, la durée, le coût, l'issue, et le plus grand nombre
-  de tâches en même temps.
+- **1a, l'extraction.** Le lancement détaché, la vie et l'arrêt d'un pid, la lecture de la sortie sortent de
+  `automation-run.ts` dans un fichier commun (décision 29). Aucun changement de comportement :
+  `automation-run.test.ts` reste vert sans être touché.
+- **1b, le serveur.** Module `headless` (`modules.ts`, schéma, exemple, README, `PROTECTED`, `restartKeys`) :
+  types déclarés et leur contrôle (décision 24), type intégré (décision 23). `Tasks` (`headless.ts`) : lancer,
+  lister, arrêter (décision 27), reprendre après redémarrage (décision 28), états (décision 33), fin lue par schéma
+  (décisions 30 et 31), garder 30 jours, journal de provenance (décision 25). Routes `new`, liste, `file`, `stop`,
+  `seen`, `resume`, dans les ensembles de `http.ts` et `security.test.ts`. Les essais de la CLI se font ici
+  (`--session-id` avec `-p`, `--restricted`, `--json-schema`) : ce qu'ils disent corrige ce document.
+- **1c, la page.** Formulaire : le mode, le type, « Ce type peut », brouillon (décision 38). Écran « Sans
+  terminal » avec les tâches à la demande : sections, détail, ticket créé en lien, reprise dans un terminal
+  (décision 32), cellule de signaux (décision 36), notification (décision 19), textes (décision 37).
+- **1d, les autres postes.** Décision 35 ; le poste dans le formulaire et dans le filtre de l'écran ; un pair d'une
+  version plus ancienne répond 404 et l'écran le dit.
+- **Tests** : fonctions pures (prompt, lecture de la fin, contrôle d'un type, tri des sections, outils tirés des
+  `args`), cycle d'une tâche avec un lancement injecté, deux tâches dans la même seconde, type retiré pendant une
+  tâche, reprise après redémarrage, arrêt d'un pid réattribué à un autre `claude`, `security.test.ts`,
+  `page-syntax.test.ts` pour le remplaçant.
+- **Mesure** : dans le journal du serveur, par tâche, le type, la provenance, la durée, le coût, l'issue, et le plus
+  grand nombre de tâches en même temps.
 - **Recette** : depuis le formulaire, une phrase et le type « créer un ticket » ; la ligne passe de « En cours » à
-  « Terminées » avec le numéro en lien, sans onglet ouvert. Une question « libre, lecture seule » rend sa réponse.
-  Une tâche arrêtée le dit. Un redémarrage du serveur en cours de tâche ne la perd pas. La même chose lancée vers un
-  autre poste.
+  « Terminées » avec le numéro en lien, sans onglet ouvert. Une question « libre, lecture seule » rend sa réponse, et
+  ne peut ni écrire ni lire hors de son dossier. Une tâche arrêtée le dit, et rien d'autre n'est arrêté. Un
+  redémarrage du serveur en cours de tâche ne la perd pas. La même chose lancée vers un autre poste.
 
 ### Lot 2 — l'écran unique
 
@@ -276,8 +349,12 @@ Deux pull requests ; le lot est fini quand la seconde est livrée.
 - **Un classement faux, créé sans relecture** (décision 5). Parade : le compte rendu dit le classement choisi ; il
   se corrige sur le ticket.
 - **Une tâche qui bute sans que personne le voie.** Parade : section « À toi », notification, cellule des signaux.
-- **Un serveur MCP déconnecté** fait échouer la tâche. Parade : l'échec le dit ; la cellule des serveurs MCP existe
-  déjà.
+- **Un serveur MCP déconnecté, un compte déconnecté, un quota épuisé** font échouer la tâche. Parade : la ligne le
+  dit (décision 33) et la sortie d'erreur est gardée dans son dossier ; la cellule des serveurs MCP ne regarde pas
+  les sessions sans terminal.
+- **Une consigne cachée dans ce que la tâche lit** (ticket, pull request, page). Parade : décision 26.
+- **Les consignes globales du poste** (fichier d'instructions de l'utilisateur) s'appliquent à un type qui charge
+  les réglages utilisateur. Parade : un type dit quelles sources il charge (décision 24).
 - **Arrêter le mauvais process** après une réattribution de pid. Parade : la vérification du nom avant de tuer.
 
 Ce qu'on ne fera pas : un mode libre qui écrit ; s'attacher au terminal d'une tâche en cours (on la reprend une fois
@@ -292,4 +369,5 @@ attendre à une tâche la réponse d'une personne ; proposer d'office le mode sa
 | « Quand le quota se libère » doit-il être une condition de lancement, en plus d'une heure ? | l'utilisateur, avant le lot 5 | une lecture du quota dans la boucle de lancement différé |
 | Le pic de tâches en même temps gêne-t-il ? | la mesure du lot 1, après deux semaines | un réglage de limite, avec file d'attente visible |
 | Le formulaire doit-il suggérer le mode sans terminal quand le petit modèle juge la consigne assez simple ? | l'utilisateur, après deux semaines du lot 1 | une réponse de plus de `task-class.ts`, appliquée comme une suggestion |
-| `claude -p` accepte-t-il `--session-id`, et `--resume` garde-t-il les droits passés en options ? | l'essai du lot 1, puis du lot 4 | décision 13 (lecture en direct dès le début, ou à la fin) ; forme du lot 4 |
+| `-p` avec `--session-id`, `--restricted` et `--json-schema` se comporte-t-il comme l'aide le dit ; `--resume` demande-t-il de repasser les droits ? | les essais du lot 1b, puis du lot 4 | décisions 13, 23 et 30 ; forme du lot 4 |
+| Une session peut-elle confier une tâche sans terminal et en recevoir le compte rendu (commande `sd`) ? | l'utilisateur, après le lot 1 | décision 25 : aujourd'hui non |
