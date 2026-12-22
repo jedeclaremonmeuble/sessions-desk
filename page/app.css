@@ -1857,6 +1857,7 @@ select.modelpick.sending { cursor:progress; color:var(--shell); }
 /* Tâches de plusieurs postes : le filtre en tête de l'écran, la puce du poste sur une tâche d'ailleurs, et la ligne d'un poste qui ne répond plus. */
 .hthosts { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; } .hthosts button .n { margin-left:6px; padding:0 6px; border-radius:999px; background:var(--sel); color:var(--ink); font-variant-numeric:tabular-nums; }
 .hthosts button.on { background:var(--ink); color:var(--bg); border-color:var(--ink); } .hthosts button.down { border-style:dashed; }
+.hthosts { align-items:center; } .hthosts .htflab { flex:none; min-width:58px; color:var(--mute); font-size:12px; }
 .hthost { flex:none; white-space:nowrap; padding:0 7px; border:1px solid var(--line); border-radius:999px; color:var(--mute); font-size:calc(12px * var(--subk, 1)); } .hthost.down { border-style:dashed; color:var(--waiting); }
 .htrow.stale { --c:var(--idle); } .htrow.stale .htl1 > :not(.hthost):not(.htacts), .htrow.stale .htl2 { opacity:.6; }
 .htmode { display:inline-flex; margin-top:12px; border:1px solid var(--line); border-radius:6px; overflow:hidden; background:var(--card); } .htmode[hidden] { display:none; }

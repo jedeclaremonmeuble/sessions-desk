@@ -325,3 +325,91 @@ describe('reprise après un redémarrage du serveur', () => {
     expect(readdirSync(join(root, 'runs', readdirSync(join(root, 'runs'))[0]!))).toEqual([]);
   });
 });
+
+describe('arrêter la passe en cours (POST /api/automations/stop)', () => {
+  const lineOf = (a: AutomationDef): { pass: Record<string, unknown> } & Record<string, unknown> => JSON.parse(readFileSync(a.history, 'utf8').trim());
+  /** Un poste où tourne la passe lancée par `runner` : sa session sans terminal (pid 777) et la ligne de commande de ce pid. */
+  const place = (name: string, o: { cmd?: (runDir: string) => string; headless?: boolean } = {}) => {
+    const root = join(dir, name); mkdirSync(root, { recursive: true });
+    const a = def({ history: join(root, 'h.jsonl'), runs: join(root, 'runs'), run: run({ promptFile: join(root, 'p.md'), cwd: root }) });
+    writeFileSync(a.run!.promptFile, 'p');
+    const st: { runDir: string; release: ((end: RunEnd) => void) | null; procs: number } = { runDir: '', release: null, procs: 0 };
+    const runner = new PromptRunner('claude', { spawn: (_e, args, _c, _p, _t, runDir, pid) => new Promise((ok) => { st.runDir = runDir; pid!(777); void args; st.release = ok; }) });
+    const dash = { cfg: { modules: { automations: [a] }, temp: dir },
+      openSessions: async () => (st.runDir ? [{ pid: 777, sessionId: '0f8fad5b-d9cb-469f-a165-70867728950e', headless: o.headless ?? true, startedAt: Date.now() }] : []),
+      driver: { call: async () => { st.procs++; return st.runDir ? [{ pid: 777, commandLine: (o.cmd ?? ((d) => `claude -p --output-format json --add-dir ${d}`))(st.runDir) }] : []; } } } as unknown as Dashboard;
+    const autos = new Automations(dash); autos.runner = runner;
+    const killed: number[] = []; autos.kill = async (pid) => { killed.push(pid); return true; };
+    return { a, autos, runner, st, killed };
+  };
+  test('la passe s\'arrête : témoin marqué, arbre du process tué, ligne « stopped » sans échec ni alerte', async () => {
+    const { a, autos, runner, st, killed } = place('arret');
+    expect((await autos.order('couts', 'run')).status).toBe(200);
+    const before = st.procs;
+    expect(await autos.stop('couts')).toEqual({ status: 200, body: { id: 'couts', run: st.runDir.split(/[\\/]/).pop(), stopping: true } });
+    expect(st.procs).toBeGreaterThan(before);                                        // ligne de commande relue à l'instant, pas celle d'il y a 10 s
+    expect(killed).toEqual([777]);
+    expect(readMark(readFileSync(join(st.runDir, '.pass.json'), 'utf8'))).toMatchObject({ id: 'couts', pid: 777, stopped: true });
+    expect(runner.stopping(st.runDir)).toBe(true);
+    const v = await autos.view(Date.now() - H) as { automations: { prompt: boolean; running: { stopping?: boolean } | null }[] };
+    expect(v.automations[0]).toMatchObject({ prompt: true, running: { stopping: true } });
+    // Un second clic ne tue rien de plus.
+    expect((await autos.stop('couts')).status).toBe(200);
+    expect(killed).toEqual([777]);
+    // Le process tué ne répond rien : la passe est dite arrêtée, niveau ok.
+    st.release!({ code: 1, out: '', timedOut: false }); await new Promise((ok) => setTimeout(ok, 20));
+    expect(lineOf(a).pass).toMatchObject({ status: 'stopped', level: 'ok', quiet: false });
+    expect(String(lineOf(a).pass.summary)).toMatch(/arrêtée|stopped/);
+    expect(runner.busy).toBeNull(); expect(runner.stopping(st.runDir)).toBe(false);
+    expect(passOf(lineOf(a))).toMatchObject({ status: 'stopped', level: 'ok' });      // un état que l'historique sait lire
+  });
+  test('la session a répondu avant de mourir : son verdict fait foi', async () => {
+    const { a, autos, st } = place('arret-tard');
+    await autos.order('couts', 'run');
+    expect((await autos.stop('couts')).status).toBe(200);
+    st.release!({ code: 0, out: out('# Rapport\n\nPASS stable | fini juste avant'), timedOut: false }); await new Promise((ok) => setTimeout(ok, 20));
+    expect(lineOf(a)).toMatchObject({ state: 'stable', pass: { status: 'ok', summary: 'fini juste avant' } });
+  });
+  test('rien n\'est arrêté : automate inconnu ou sans prompt, serveur sans lanceur, aucune passe en cours', async () => {
+    const { autos, killed } = place('arret-refus');
+    expect((await autos.stop('inconnu')).status).toBe(404);
+    expect((await autos.stop('couts')).status).toBe(409);                             // rien ne tourne
+    const script = new Automations({ cfg: { modules: { automations: [def({ run: null })] }, temp: dir }, openSessions: async () => [], driver: { call: async () => [] } } as unknown as Dashboard);
+    expect((await script.stop('couts')).status).toBe(400);
+    const noRunner = new Automations({ cfg: { modules: { automations: [def()] }, temp: dir }, openSessions: async () => [], driver: { call: async () => [] } } as unknown as Dashboard);
+    expect((await noRunner.stop('couts')).status).toBe(409);
+    expect(killed).toEqual([]);
+  });
+  test('rien n\'est arrêté : le pid ne cite plus le dossier de la passe (pid réattribué), ou n\'est pas une session sans terminal', async () => {
+    for (const [name, o] of [['arret-autre-pid', { cmd: () => 'claude --resume autre-chose' }], ['arret-terminal', { headless: false }]] as const) {
+      const { autos, st, killed } = place(name, o);
+      await autos.order('couts', 'run');
+      const r = await autos.stop('couts');
+      expect(r.status, name).toBe(409); expect(killed, name).toEqual([]);
+      expect(readMark(readFileSync(join(st.runDir, '.pass.json'), 'utf8'))!.stopped, name).toBeUndefined();
+      st.release!({ code: 0, out: out('PASS stable | ok'), timedOut: false }); await new Promise((ok) => setTimeout(ok, 20));
+    }
+  });
+  test('rien n\'est arrêté : le dossier cité n\'a pas le témoin de cet automate (passe que ce module n\'a pas lancée)', async () => {
+    const { autos, st, killed } = place('arret-sans-temoin');
+    await autos.order('couts', 'run');
+    writeFileSync(join(st.runDir, '.pass.json'), JSON.stringify({ id: 'autre', startedAt: 1, pid: 777, timeoutMs: 1000 }));
+    const r = await autos.stop('couts');
+    expect(r.status).toBe(409); expect(String(r.body.error)).toMatch(/pas été lancée|not started/); expect(killed).toEqual([]);
+    rmSync(join(st.runDir, '.pass.json'));
+    expect((await autos.stop('couts')).status).toBe(409); expect(killed).toEqual([]);
+    st.release!({ code: 0, out: out('PASS stable | ok'), timedOut: false }); await new Promise((ok) => setTimeout(ok, 20));
+  });
+  test('arrêt demandé, puis serveur redémarré : la passe reprise et disparue est dite arrêtée, pas interrompue', async () => {
+    const root = join(dir, 'arret-redemarre'); const runDir = join(root, 'runs', '20260115-080000'); mkdirSync(runDir, { recursive: true });
+    const a = def({ history: join(root, 'h.jsonl'), runs: join(root, 'runs'), run: run({ promptFile: join(root, 'p.md'), cwd: root }) });
+    writeFileSync(join(runDir, '.pass.json'), JSON.stringify({ id: a.id, startedAt: Date.now() - 60000, pid: 4242, timeoutMs: 30 * 60000, stopped: true }));
+    await Promise.all(new PromptRunner('claude', { alive: () => false }).recover([a]));
+    expect(lineOf(a).pass).toMatchObject({ status: 'stopped', level: 'ok' });
+  });
+  test('passLine : un arrêt sans verdict est « stopped » ; sans arrêt demandé, la même fin reste un échec', () => {
+    const end: RunEnd = { code: 1, out: '', timedOut: false };
+    expect(passLine(def(), 0, 60000, 'd', end, [], true).line).toMatchObject({ pass: { status: 'stopped', level: 'ok', quiet: false } });
+    expect(passLine(def(), 0, 60000, 'd', end, []).line).toMatchObject({ pass: { status: 'failed', level: 'error' } });
+  });
+});

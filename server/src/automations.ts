@@ -7,7 +7,8 @@
 //             "minutes": 2.4, "runDir": "C:\\…\\runs\\20261120-080001", "sessionId": "…", "costUsd": 2.48,
 //             "files": ["recap.md"], "quiet": false, "dryRun": false,
 //             "details": [{"title": "Supprimés", "items": ["…"], "open": true}]}}
-// - status : ok (la passe a agi), nothing (rien à faire), dry-run, conflict, rejected, failed ;
+// - status : ok (la passe a agi), nothing (rien à faire), dry-run, conflict, rejected, failed, stopped (arrêtée
+//            depuis la page, écrit par le serveur pour un automate « prompt ») ;
 // - level  : santé de la PASSE (ok, warn, error), pas celle de ce qu'elle surveille ; la page notifie sur error ;
 // - quiet  : passe sans effet ni problème, résumée dans l'en-tête du groupe au lieu d'une ligne ;
 // - files  : noms de fichiers présents dans runDir, les seuls que GET /api/automations/file accepte de servir ;
@@ -39,16 +40,24 @@
 // AUTOMATE « PROMPT ». Déclaré avec `run`, l'automate n'a pas de script : le serveur principal joue son fichier de
 // prompt en `claude -p` aux heures dites et écrit lui-même la ligne d'historique (automation-run.ts). `runTick` le
 // lance, l'ordre « run » aussi ; `healthAlerts` notifie ce que ses passes disent de ce qu'il surveille.
+//
+// ARRÊTER UNE PASSE. POST /api/automations/stop {id} arrête la passe en cours d'un automate « prompt » (l'écran « Sans
+// terminal » de la page le propose). Rien n'est arrêté à l'aveugle : le process visé est celui d'une session sans
+// terminal dont la ligne de commande, RELUE À L'INSTANT, cite le dossier d'une passe de cet automate, et ce dossier
+// porte encore le témoin que le lanceur y a écrit (`PromptRunner.stop`). L'arbre du process est tué (`killTree`), sans
+// attendre : la route répond tout de suite, la fin (`stopped`) est constatée ensuite. Comme tout ordre d'un automate,
+// il reste sur son poste : jamais relayé vers un autre (peers.ts).
 import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import type { AutomationDef, AutomationHealth } from './modules.ts';
 import type { Dashboard } from './state.ts';
 import { dueSlot, nextSlot, type PromptRunner } from './automation-run.ts';
+import { killTree } from './detached-run.ts';
 import { nowMs, setContentAtomic } from './util.ts';
 import { T } from './i18n.ts';
 
-const STATUSES = new Set(['ok', 'nothing', 'dry-run', 'conflict', 'rejected', 'failed']);
+const STATUSES = new Set(['ok', 'nothing', 'dry-run', 'conflict', 'rejected', 'failed', 'stopped']);
 const LEVELS = new Set(['ok', 'warn', 'error']);
 const DAY = 24 * 3600e3;
 /** Historique gardé en mémoire : 8 jours (la carte compte sur 7). */
@@ -385,7 +394,7 @@ export function seenOf(text: string): Record<string, number> {
 
 /** Vue d'un automate (GET /api/automations). Pure : historique et passe en cours sont donnés. `seenAt` : l'heure du
  *  dernier « vu » (0 : jamais). */
-export function automationView(d: AutomationDef, passes: Pass[], present: boolean, running: RunningPass | null, since: number, now: number, seenAt = 0) {
+export function automationView(d: AutomationDef, passes: Pass[], present: boolean, running: RunningPass | null, since: number, now: number, seenAt = 0, stopping = false) {
   const today = passes.filter((p) => p.at >= since);
   const loud = today.filter((p) => !p.quiet && !(running && p.run === running.run));
   const week = passes.filter((p) => p.at >= now - 7 * DAY);
@@ -397,9 +406,11 @@ export function automationView(d: AutomationDef, passes: Pass[], present: boolea
     // Ce que l'automate surveille, d'après sa dernière passe qui le dit (null : automate sans `health`, ou rien dit en 8 jours).
     health: seen ? { ...seen.health!, at: seen.at, run: seen.run, summary: seen.summary, dryRun: seen.dryRun } : null,
     id: d.id, label: d.label, icon: d.icon, everyMinutes: d.everyMinutes, present, files: !!d.runs, seenAt,
+    // Automate « prompt » : sa passe est un `claude -p` que ce serveur lance, et peut arrêter (`stop`).
+    prompt: !!d.run,
     orders: [...(d.run ? [{ id: 'run', label: T('Lancer maintenant', 'Run now'), confirm: '', session: false }] : []),
       ...d.orders.map((o) => ({ id: o.id, label: o.label, confirm: o.confirm, session: !!o.session }))],
-    running: running ? { run: running.run, sessionId: running.sessionId, pid: running.pid, at: running.at } : null,
+    running: running ? { run: running.run, sessionId: running.sessionId, pid: running.pid, at: running.at, ...(stopping ? { stopping: true } : {}) } : null,
     passes: loud.slice(-MAX_PASSES).reverse().map(passView),
     quietToday: today.length - loud.length,
     last: last ? passView(last) : null,
@@ -429,6 +440,8 @@ export class Automations {
   openSession: ((cwd: string, prompt: string, name: string) => Promise<string | null>) | null = null;
   /** Lance les automates « prompt » (automation-run.ts). Posé par le serveur principal, en écriture, hors --no-background. */
   runner: PromptRunner | null = null;
+  /** Arrête l'arbre du process `pid` : appelé seulement après les contrôles de `stop`. */
+  kill: (pid: number) => Promise<boolean> = killTree;
   #runTickAt = 0;
 
   constructor(d: Dashboard) {
@@ -457,7 +470,7 @@ export class Automations {
   async view(since: number): Promise<unknown> {
     const now = nowMs(); const run = await this.running();
     const seen = this.#readSeen();
-    return { now, since, automations: this.defs.map((a) => { const t = this.#tail(a.id); return automationView(a, t.passes, t.present, run.get(a.id) ?? null, since, now, seen[a.id] ?? 0); }) };
+    return { now, since, automations: this.defs.map((a) => { const t = this.#tail(a.id); const r = run.get(a.id) ?? null; return automationView(a, t.passes, t.present, r, since, now, seen[a.id] ?? 0, !!r && !!this.runner?.stopping(r.runDir)); }) };
   }
 
   /** Les « vu », relus à chaque vue : le serveur en lecture seule du poste lit le fichier que le principal écrit. */
@@ -533,6 +546,24 @@ export class Automations {
     const r = this.runner.start(a, this.#previousReport(a));
     this.#cmd.at = 0;
     return r.error;
+  }
+
+  /** « Arrêter » la passe en cours d'un automate « prompt ». Le process visé est celui d'une session sans terminal
+   *  dont la ligne de commande, relue à l'instant (un pid se réattribue), cite le dossier d'une passe de CET automate ;
+   *  et ce dossier porte encore le témoin du lanceur (`PromptRunner.stop`). L'ordre part sans attendre : la fin
+   *  (`stopped`) est constatée quand le process a disparu. 409 quand rien n'est arrêté, avec la raison. */
+  async stop(id: string): Promise<{ status: number; body: Record<string, unknown> }> {
+    const a = this.defs.find((x) => x.id === id);
+    if (!a) return { status: 404, body: { error: T('automate inconnu', 'unknown automation') } };
+    if (!a.run) return { status: 400, body: { error: T('cet automate n\'est pas un prompt : sa passe ne s\'arrête pas d\'ici', 'this automation is not a prompt: its pass cannot be stopped from here') } };
+    if (!this.runner) return { status: 409, body: { error: T('arrêt indisponible sur ce serveur', 'cannot stop on this server') } };
+    this.#cmd.at = 0;
+    const r = (await this.running()).get(id);
+    if (!r) return { status: 409, body: { error: T('rien n\'est arrêté : aucune passe de cet automate ne tourne, ou sa session n\'est pas encore visible — réessaie dans un instant', 'nothing was stopped: no pass of this automation is running, or its session is not visible yet — try again in a moment') } };
+    if (this.runner.stopping(r.runDir)) return { status: 200, body: { id, run: r.run, stopping: true } };
+    if (!this.runner.stop(a, r.runDir)) return { status: 409, body: { error: T('rien n\'est arrêté : cette passe n\'a pas été lancée par ce serveur', 'nothing was stopped: this pass was not started by this server') } };
+    void this.kill(r.pid).catch(() => false);
+    return { status: 200, body: { id, run: r.run, stopping: true } };
   }
 
   /** Créneaux des automates « prompt » : au plus toutes les 30 s, une passe lancée par appel. Ne lève rien. */

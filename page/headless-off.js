@@ -11,8 +11,9 @@ function closeHeadless() { htMode = false; }
 function renderHeadless() {}
 // Liste : aucune session absorbée par une tâche, aucun identifiant écarté de « Fermées ».
 const htGroup = () => ({ items: [], absorbed: new Set(), ids: new Set() });
-// Ligne des signaux : pas de case.
+// Ligne des signaux : pas de case ; bouton ⚙ : pas de compte.
 const headlessCell = () => null;
+function htBadge() {}
 // Détail et notification : aucune tâche à ouvrir.
 function openTask() {}
 function renderTaskDetail() {}

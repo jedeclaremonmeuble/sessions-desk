@@ -45,6 +45,16 @@ async function loadAutomations() {
   if (data) { renderList(); renderDetail(); autoRowsDraw(); autoFicheDraw(); }
   if (pendingPass && autoData) { const p = pendingPass; pendingPass = null; openPass(p); }
 }
+// Les automates de tous les postes, lus depuis `since` plutôt que depuis minuit : l'écran « Sans terminal » y prend les
+// passes d'avant minuit de sa fenêtre (headless.js, htWider). Ne touche pas au relevé de la page ; null : rien de lu.
+async function automationsSince(since) {
+  if (automationsOff()) return null;
+  const read = async url => { try { const r = await fetch(url, { cache:'no-store' }); return r.ok ? await r.json() : null; } catch { return null; } };
+  const hosts = autoHosts().filter(p => p.ok);
+  const [own, ...far] = await Promise.all([autoHere() ? read('/api/automations?since=' + since) : null, ...hosts.map(p => read('/api/peer/' + encodeURIComponent(p.name) + '/automations?since=' + since))]);
+  if (!own && !far.some(Boolean)) return null;
+  return (own ? own.automations || [] : []).concat(...hosts.map((p, i) => far[i] ? farAutomations(p.name, far[i].automations || [], Date.now(), false) : []));
+}
 // automationGroups est PURE (testée par server/test/automations-page.test.ts) : vue du serveur → un groupe par
 // automate et ses éléments de liste. La session sans terminal de la passe en cours (même sessionId, ou même pid) est
 // ABSORBÉE par la ligne de la passe : elle ne figure plus seule dans la liste. La passe d'un automate d'un autre poste
@@ -53,7 +63,7 @@ async function loadAutomations() {
 // `keep` : clés de passes à garder quand même (la passe sélectionnée, celle qu'un lien de notification ouvre).
 // Couleur (look) : en cours = busy · passe en erreur = waiting · alerte = ask · à blanc = idle · réussie = done.
 function automationGroups(autos, open, keep) {
-  const look = p => p.level === 'error' ? 'waiting' : p.level === 'warn' ? 'ask' : p.status === 'dry-run' ? 'idle' : 'done';
+  const look = p => p.level === 'error' ? 'waiting' : p.level === 'warn' ? 'ask' : p.status === 'dry-run' || p.status === 'stopped' ? 'idle' : 'done';
   const groups = [], items = [], absorbed = new Set();
   for (const a of autos || []) {
     const name = (a.icon ? a.icon + ' ' : '') + a.label;
@@ -85,7 +95,7 @@ function withPick(autos, pick) {
 const autoGroup = () => automationGroups(withPick(autoData ? autoData.automations : [], histPick), data ? data.sessions : [], [selected, passKeep, histPick ? 'pass:' + histPick.id + ':' + histPick.pass.run : null]);
 // Groupes de la liste : ceux de la page, plus un par automate, juste avant « Fermées ».
 const groupList = () => { const ag = autoGroup().groups; if (!ag.length) return GROUPS; const i = GROUPS.findIndex(g => g.key === 'closed'); return GROUPS.slice(0, i).concat(ag, GROUPS.slice(i)); };
-const PASS_FR = { ok:T('a agi', 'acted'), nothing:T('rien à faire', 'nothing to do'), 'dry-run':T('à blanc', 'dry run'), conflict:T('conflit', 'conflict'), rejected:T('refusée', 'rejected'), failed:T('échec', 'failed'), unknown:T('issue inconnue', 'unknown outcome') };
+const PASS_FR = { ok:T('a agi', 'acted'), nothing:T('rien à faire', 'nothing to do'), 'dry-run':T('à blanc', 'dry run'), conflict:T('conflit', 'conflict'), rejected:T('refusée', 'rejected'), failed:T('échec', 'failed'), stopped:T('arrêtée', 'stopped'), unknown:T('issue inconnue', 'unknown outcome') };
 function passSub(it) {
   if (it.running) return [T('travaille' + (it.at ? ' depuis ' + ago(Date.now() - it.at) : ''), 'working' + (it.at ? ' for ' + ago(Date.now() - it.at) : '')), it.reply ? lastLine(it.reply) : null].filter(Boolean).join(' · ');
   const p = it.pass;
@@ -106,7 +116,7 @@ function autoGroupTitle(a) {
 // dépliée de la vue d'ensemble — couleur, résumé de la dernière passe, et les lignes « dernière passe », « prochaine », « 7 jours »,
 // « dernier échec ».
 function automationCard(a, now) {
-  const fr = { ok:T('a agi', 'acted'), nothing:T('rien à faire', 'nothing to do'), 'dry-run':T('à blanc', 'dry run'), conflict:T('conflit', 'conflict'), rejected:T('refusée', 'rejected'), failed:T('échec', 'failed'), unknown:T('issue inconnue', 'unknown outcome') };
+  const fr = { ok:T('a agi', 'acted'), nothing:T('rien à faire', 'nothing to do'), 'dry-run':T('à blanc', 'dry run'), conflict:T('conflit', 'conflict'), rejected:T('refusée', 'rejected'), failed:T('échec', 'failed'), stopped:T('arrêtée', 'stopped'), unknown:T('issue inconnue', 'unknown outcome') };
   const since = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') : Math.floor(m / 1440) + T(' j', ' d'); };
   const usd = v => (Math.round(v * 100) / 100).toLocaleString(LOCALE) + ' $';
   const l = a.last, w = a.week || {};
@@ -269,7 +279,7 @@ function automationOrderTiles(a) {
 // automate — [valeur, libellé] : dernière passe (ou celle en cours), prochaine (ou le retard), passes, échecs et
 // alertes, coût des 7 jours.
 function automationFiche(a, now) {
-  const fr = { ok:T('a agi', 'acted'), nothing:T('rien à faire', 'nothing to do'), 'dry-run':T('à blanc', 'dry run'), conflict:T('conflit', 'conflict'), rejected:T('refusée', 'rejected'), failed:T('échec', 'failed'), unknown:T('issue inconnue', 'unknown outcome') };
+  const fr = { ok:T('a agi', 'acted'), nothing:T('rien à faire', 'nothing to do'), 'dry-run':T('à blanc', 'dry run'), conflict:T('conflit', 'conflict'), rejected:T('refusée', 'rejected'), failed:T('échec', 'failed'), stopped:T('arrêtée', 'stopped'), unknown:T('issue inconnue', 'unknown outcome') };
   const since = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? m + ' min' : m < 2880 ? Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') : Math.floor(m / 1440) + T(' j', ' d'); };
   const usd = v => (Math.round(v * 100) / 100).toLocaleString(LOCALE) + ' $';
   const l = a.last, w = a.week || {}, out = [];

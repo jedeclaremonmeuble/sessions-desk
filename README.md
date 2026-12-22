@@ -2526,7 +2526,8 @@ The `automations` module reads one key per history line, written by your script:
                       {"title": "Kept — still in use", "items": ["C:\…\wt-feature"]}]}}
 ```
 
-`status` is `ok`, `nothing`, `dry-run`, `conflict`, `rejected` or `failed`; `level` (`ok`, `warn`, `error`) is the
+`status` is `ok`, `nothing`, `dry-run`, `conflict`, `rejected`, `failed` or `stopped` (a pass of a `run` automation
+stopped from the page, written by the server with the level `ok`: no notification); `level` (`ok`, `warn`, `error`) is the
 health of the pass itself and drives notifications (every `error`, a second `warn` in a row); `quiet` passes get no
 row, only a count in the group header; `files` are the only files of `runDir` the page may open, and `runDir` must be
 under `runs`. A running `claude -p` whose command line cites a folder under `runs` is shown as the running pass.
@@ -2742,6 +2743,32 @@ list. The signals line gets a cell "n running, m yours" (orange when a task wait
 have not seen, absent when there is nothing to say), and a notification of kind `headless` opens the task, not a
 session. On a phone the screen is one column; the sections fold, "Yours" open.
 
+**Everything that runs without a terminal.** When the `automations` or the `launcher` module is on, the same
+screen also lists the passes of the automations and the runs of the launcher, in the same sections and with the
+same row: state, automation or request, duration, cost, what the pass or the run says.
+
+- A pass or a run that is running is under **Running**, an ended one under **Ended** (48 hours; "See more" goes
+  back as far as the history is kept, 8 days for automations; launcher runs are those its own screen has loaded).
+  It is under **Yours** only when its own screen already holds it as to handle: a failed pass the automation's
+  **✓ Seen** has not covered, a last pass in alert, the latest run of a request that waits for you. There is no
+  second "seen" here: it is marked on its own screen. Passes with no effect (`quiet`) and the scripted steps of the
+  launcher have no row.
+- A click opens the pass on the automations screen, or the run in its request on the launcher screen. Their
+  gestures stay there. The one gesture added here is **Stop** on the running pass of a `run` automation of this
+  machine: `POST /api/automations/stop` `{ id }` stops its process tree, after checking afresh that the process is
+  a headless session whose command line cites a pass folder of that automation and that this server started that
+  pass. The pass ends as `stopped`, which is not a failure; the next one starts at its time. The route is an
+  action, refused remotely and never relayed: a pass of another machine, a scheduled script and a launcher run
+  have no Stop button.
+- A filter **Origin** (All / On request / Automations / Launcher) appears above the machine filter when one of the
+  two modules is on or has rows; both filters combine, and the four figures follow them.
+- The figures, the ⚙ badge and the cell of the signals line count the three origins; their tooltip gives the split
+  by origin, then by machine. Automations keep their own cell (the state they watch) and their own figures on the
+  overview: nothing is removed there.
+- Passes of the automations of the other machines are listed too, with the name of their machine, read as the
+  automations screen reads them. Launcher runs are those of the machine that hosts the launcher.
+- With both modules off, the screen is what it was: tasks on request only, no origin filter.
+
 **On another machine.** With [several machines](#several-machines) configured, the page of any of them
 starts and follows the tasks of all — also from a machine where the module is off, as long as one peer has it:
 
@@ -2764,7 +2791,8 @@ starts and follows the tasks of all — also from a machine where the module is 
 Routes: `GET /api/headless[?hours=]` (kinds without their `args`, refused kinds, tasks of the last 48 hours),
 `GET /api/headless/file?id=&name=`, and the actions `POST /api/headless/new` `{ kind, text, cwd?, model?, notify? }`,
 `/api/headless/stop`, `/api/headless/seen`, `/api/headless/resume` `{ id }`. All of them are relayed to another
-machine of the owner (`/api/peer/<machine>/headless…`).
+machine of the owner (`/api/peer/<machine>/headless…`). `POST /api/automations/stop` belongs to the `automations`
+module and is not relayed.
 
 #### The signals line
 

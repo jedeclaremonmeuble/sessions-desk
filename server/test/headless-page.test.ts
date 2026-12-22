@@ -17,6 +17,8 @@ const SRC = {
   htDraft: cut('htDraft', 'f, id'), htKindPick: cut('htKindPick', 'kinds, want'), headlessBanner: cut('headlessBanner', 'entrypoint, task'),
   htFarTasks: cut('htFarTasks', 'machine, tasks, shift, at, down'), htMerge: cut('htMerge', 'own, far'), htShown: cut('htShown', 'tasks, pick'), htLive: cut('htLive', 'tasks'),
   htSpread: cut('htSpread', 'tasks, since, hosts'), htHostChoices: cut('htHostChoices', 'here, peers, no, keep'),
+  htPassRows: cut('htPassRows', 'autos, open, since, locale'), htWider: cut('htWider', 'autos, wide'), htRunRows: cut('htRunRows', 'items, ref'), htOtherView: cut('htOtherView', 't, now'),
+  htRecent: cut('htRecent', 'rows, from'), htByOrigin: cut('htByOrigin', 'rows, origin'), htOrigins: cut('htOrigins', 'rows, on'), htOriginSpread: cut('htOriginSpread', 'rows, since'), htHostsOf: cut('htHostsOf', 'hosts, rows'),
 };
 /** La fonction `name`, avec celles dont elle se sert (`deps`), et `T` en français. */
 function load(name: keyof typeof SRC, ...deps: (keyof typeof SRC)[]): (...a: unknown[]) => any {
@@ -44,6 +46,15 @@ const htShown = load('htShown');
 const htLive = load('htLive');
 const htSpread = load('htSpread', 'htSection', 'htCounts');
 const htHostChoices = load('htHostChoices');
+const htPassRows = load('htPassRows');
+const htWider = load('htWider');
+const htRunRows = load('htRunRows');
+const htOtherView = load('htOtherView', 'htSpan');
+const htRecent = load('htRecent');
+const htByOrigin = load('htByOrigin');
+const htOrigins = load('htOrigins');
+const htOriginSpread = load('htOriginSpread', 'htSection', 'htCounts');
+const htHostsOf = load('htHostsOf');
 
 const NOW = Date.UTC(2026, 10, 20, 14, 0); const M = 60000; const DAY = NOW - 14 * 60 * M;   // « minuit » : 14 h plus tôt
 const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -334,5 +345,164 @@ describe('bandeau d’une session sans terminal', () => {
     expect(headlessBanner('sdk-cli', true)).not.toMatch(/lanceur/);
     expect(headlessBanner('sdk-cli', false)).toMatch(/Automate sans terminal.*\(sdk-cli\).*depuis son lanceur/);
     expect(headlessBanner(undefined, false)).toMatch(/\(sdk\)/);
+  });
+});
+
+// ── L'écran unique : les passes des automatisations et les runs du lanceur dans la même liste ──────────────────────────
+describe('écran unique : passes des automatisations et runs du lanceur', () => {
+  const hm = (at: number) => new Date(at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  const pass = (o: Record<string, unknown>) => ({ run: '20261120-083000', at: NOW - 30 * M, status: 'ok', level: 'ok', summary: 'deux factures en hausse', minutes: 2, costUsd: 0.4, sessionId: null, files: [], quiet: false, dryRun: false, health: null, ...o });
+  const auto = (o: Record<string, unknown>) => ({ id: 'couts', label: 'Veille des coûts', icon: '🩺', prompt: true, seenAt: 0, running: null, passes: [], last: null, orders: [{ id: 'run' }], ...o });
+  const ok = pass({}), failed = pass({ run: 'r-echec', at: NOW - 20 * M, status: 'failed', level: 'error', summary: 'délai dépassé, passe arrêtée', costUsd: null });
+  const warn = pass({ run: 'r-alerte', at: NOW - 10 * M, level: 'warn', summary: 'un coût à surveiller' });
+  const rows = (a: Record<string, unknown>, open: unknown[] = []) => htPassRows([a], open, DAY, 'fr-FR') as any[];
+
+  test('une passe finie : même forme qu’une tâche — état, automate, heure de la passe, résumé, durée, coût', () => {
+    const [r] = rows(auto({ passes: [ok], last: ok }));
+    expect(r).toMatchObject({ origin: 'auto', id: 'pass:couts:20261120-083000', auto: 'couts', run: '20261120-083000', machine: '', kind: '🩺 Veille des coûts', state: 'ok', mark: '✓', word: 'a agi', look: 'done',
+      startedAt: NOW - 30 * M, endedAt: NOW - 28 * M, seconds: 120, costUsd: 0.4, summary: 'deux factures en hausse', mine: false, bad: false });
+    expect(r.head).toBe('automatisation · passe de ' + hm(NOW - 30 * M));
+    expect(htSection(r)).toBe('done');
+    expect(htOtherView(r, NOW)).toMatchObject({ look: 'done', mark: '✓', word: 'a agi', kind: '🩺 Veille des coûts', text: 'deux factures en hausse', bad: false, span: '2 min', by: '', apiError: null });
+    expect(htCost(r, 'fr-FR')).toBe('0,40 $');
+    expect(htActs(r, true, false)).toEqual([]);                                       // ses gestes restent sur son écran
+  });
+  test('une passe d’avant minuit porte son jour ; une passe sans effet n’a pas de ligne', () => {
+    const old = pass({ run: 'r-hier', at: DAY - 3 * 60 * M });
+    const d = new Date(DAY - 3 * 60 * M), two = (n: number) => String(n).padStart(2, '0');
+    expect(rows(auto({ passes: [old, pass({ run: 'r-calme', status: 'nothing', quiet: true })] })).map((r) => r.head)).toEqual([`automatisation · passe du ${two(d.getDate())}/${two(d.getMonth() + 1)} à ${hm(d.getTime())}`]);
+  });
+  test('passe en cours : « En cours », son dernier message ; « Arrêter » pour un automate « prompt » de ce poste seulement', () => {
+    const running = { run: 'r-cours', sessionId: ID(9), pid: 4242, at: NOW - 2 * M };
+    const open = [{ sessionId: ID(9), pid: 4242, headless: true, reply: 'Je lis les factures\n**Trois postes** en hausse' }, { sessionId: ID(8), pid: 1, headless: false, reply: 'autre' }];
+    const [r] = rows(auto({ running, passes: [pass({ run: 'r-cours' })] }), open);    // la passe en cours n'est pas redite comme finie
+    expect(rows(auto({ running, passes: [pass({ run: 'r-cours' })] }), open)).toHaveLength(1);
+    expect(r).toMatchObject({ id: 'pass:couts:r-cours', state: 'running', look: 'busy', stop: true, stopping: false, startedAt: NOW - 2 * M, endedAt: null });
+    expect(htSection(r)).toBe('running');
+    expect(htOtherView(r, NOW)).toMatchObject({ mark: '⏳', word: 'en cours', text: 'Trois postes en hausse', span: '2 min', bad: false });
+    expect(htCost(r, 'fr-FR')).toBe('');
+    expect(htActs(r, true, false)).toEqual(['stop']); expect(htActs(r, false, false)).toEqual([]);
+    // Arrêt demandé : dit, sans bouton.
+    const [s] = rows(auto({ running: { ...running, stopping: true } }), open);
+    expect(htActs(s, true, false)).toEqual(['stopping']); expect(htOtherView(s, NOW).text).toBe('arrêt demandé…');
+    // Un script planifié (pas un prompt) : sa passe ne s'arrête pas d'ici.
+    expect(htActs(rows(auto({ running, prompt: false }))[0], true, false)).toEqual([]);
+    // Un autre poste : jamais d'arrêt (les ordres d'un automate restent chez lui), et pas de dernier message lu d'ici.
+    const [f] = rows(auto({ id: 'couts@fixe', label: 'Veille des coûts · fixe', running, far: { machine: 'fixe', id: 'couts', at: NOW - M, down: false } }), open);
+    expect(f).toMatchObject({ machine: 'fixe', far: { at: NOW - M, down: false }, kind: '🩺 Veille des coûts', stop: false, reply: '', auto: 'couts@fixe' });
+    expect(htActs(f, true, false)).toEqual([]);
+  });
+  test('« À toi » seulement si l’écran des automates la tient pour à regarder : échec plus récent que le « vu », alerte de la dernière passe', () => {
+    const [f] = rows(auto({ passes: [failed], last: failed }));
+    expect(f).toMatchObject({ state: 'failed', mine: true, bad: true, look: 'waiting', mark: '✗', word: 'échec' });
+    expect(htSection(f)).toBe('mine');
+    // Vue sur l'écran des automates : « Terminées », son échec toujours visible.
+    const [seen] = rows(auto({ passes: [failed], last: failed, seenAt: NOW - M }));
+    expect(seen).toMatchObject({ mine: false, bad: true, look: 'idle', word: 'échec' });
+    expect(htSection(seen)).toBe('done'); expect(htOtherView(seen, NOW).bad).toBe(true);
+    // Alerte : celle de la dernière passe seulement.
+    const w = rows(auto({ passes: [warn, pass({ run: 'r-alerte-2', at: NOW - 50 * M, level: 'warn' })], last: warn }));
+    expect(w.map((r) => [r.run, r.mine, r.look, r.bad])).toEqual([['r-alerte', true, 'ask', false], ['r-alerte-2', false, 'idle', false]]);
+    // Arrêtée depuis la page : ni échec ni « à toi ».
+    const [st] = rows(auto({ passes: [pass({ status: 'stopped', summary: 'arrêtée depuis la page' })] }));
+    expect(st).toMatchObject({ state: 'stopped', mark: '■', word: 'arrêtée', look: 'idle', mine: false, bad: false });
+    expect(htPassRows(null, null, DAY, 'fr-FR')).toEqual([]);
+  });
+  test('passes d’avant minuit : ajoutées à celles que l’écran des automates tient, sans rien redire', () => {
+    const a = auto({ passes: [ok], seenAt: 5 }), old = pass({ run: 'r-hier', at: DAY - 60 * M });
+    const w = htWider([a, auto({ id: 'autre' })], [auto({ passes: [pass({ summary: 'relu' }), old], seenAt: 0 }), auto({ id: 'inconnu', passes: [old] })]) as any[];
+    expect(w[0].passes.map((p: any) => [p.run, p.summary])).toEqual([['20261120-083000', 'deux factures en hausse'], ['r-hier', 'deux factures en hausse']]);
+    expect(w[0].seenAt).toBe(5); expect(w[1].id).toBe('autre'); expect(w).toHaveLength(2);
+    expect(htWider([a], null)).toEqual([a]); expect(htWider(null, [a])).toEqual([]);
+  });
+
+  const ref = (hd: unknown) => 'HD-' + hd;
+  const run = (o: Record<string, unknown>) => ({ hd: 111111, dir: 'd1', phase: 'diagnostic', title: 'Export des factures', at: NOW - 20 * M, running: false, minutes: 12, costUsd: 1.5, ...o });
+  const item = (r: Record<string, unknown>, o: Record<string, unknown> = {}) => ({ kind: 'run', key: 'run:' + r.dir, run: r, look: 'done', outcome: 'diagnostic rendu', reply: null, scripted: false, ...o });
+  test('un run du lanceur : ticket et étape, résultat, durée, coût ; une étape scriptée n’est pas un claude -p', () => {
+    const d1 = item(run({})), go = item(run({ dir: 'd0', phase: 'go' }), { scripted: true });
+    const [r, ...more] = htRunRows([{ ...d1, key: 'hd:111111', runs: [d1, go] }], ref) as any[];
+    expect(more).toEqual([]);
+    expect(r).toMatchObject({ origin: 'run', id: 'run:d1', hd: 111111, dir: 'd1', machine: '', kind: '🤖 Lanceur', head: 'HD-111111 · diagnostic — Export des factures', state: 'done', look: 'done', mark: '✓',
+      startedAt: NOW - 20 * M, endedAt: NOW - 8 * M, seconds: 720, costUsd: 1.5, summary: 'diagnostic rendu', mine: false, bad: false });
+    expect(htSection(r)).toBe('done'); expect(htActs(r, true, false)).toEqual([]);
+    expect(htOtherView(r, NOW)).toMatchObject({ text: 'diagnostic rendu', span: '12 min', bad: false });
+  });
+  test('run en cours ; run en échec ; « À toi » quand l’écran du lanceur dit que la demande t’attend, sur le run qu’elle reprend', () => {
+    const live = item(run({ hd: 222222, dir: 'd2', phase: 'dev', running: true, minutes: null, costUsd: null, at: NOW - 4 * M }), { look: 'busy', outcome: 'en cours', reply: 'lit les tests' });
+    const old = item(run({ hd: 222222, dir: 'd1', at: NOW - 60 * M }));
+    const [a, b] = htRunRows([{ ...live, key: 'hd:222222', runs: [live, old], todo: { kind: 'go', text: '👉 Feu vert' }, machine: 'fixe' }], ref) as any[];
+    expect(a).toMatchObject({ state: 'running', look: 'busy', mine: false, machine: 'fixe', endedAt: null, reply: 'lit les tests' });   // en cours : jamais « à toi »
+    expect(htOtherView(a, NOW)).toMatchObject({ mark: '⏳', text: 'lit les tests', span: '4 min' });
+    expect(b).toMatchObject({ id: 'run:d1', mine: false, machine: 'fixe' });           // un run plus ancien de la demande ne t'attend pas
+    const wait = item(run({ dir: 'd3', phase: 'relecture' }), { look: 'done' });
+    const [m] = htRunRows([{ ...wait, key: 'hd:111111', look: 'ask', todo: { kind: 'pr', text: '👉 PR à valider' }, runs: [wait] }], ref) as any[];
+    expect(m).toMatchObject({ mine: true, bad: false, look: 'ask', summary: '👉 PR à valider', mark: '👉', state: 'done' });
+    expect(htSection(m)).toBe('mine');
+    const ko = item(run({ dir: 'd4', phase: 'dev' }), { look: 'waiting', outcome: 'échec · tests rouges' });
+    const [f] = htRunRows([{ ...ko, key: 'hd:111111', runs: [ko] }], ref) as any[];     // en échec sans rien demander : « Terminées », échec visible
+    expect(f).toMatchObject({ mine: false, bad: true, state: 'failed', mark: '✗', word: 'échec', summary: 'échec · tests rouges' });
+    expect(htSection(f)).toBe('done');
+    expect(htRunRows([{ ...ko, key: 'hd:111111', runs: [ko], todo: { kind: 'other', text: '👉 À toi' } }], ref)[0]).toMatchObject({ mine: true, bad: true });
+    expect(htRunRows(null, ref)).toEqual([]); expect(htRunRows([item(run({}))], ref)).toHaveLength(1);   // un élément sans `runs` est son propre run
+  });
+
+  // Trois origines, deux postes.
+  const T1 = task({ id: ID(1), state: 'running', endedAt: null }), T2 = task({ id: ID(2), state: 'blocked' }), T3 = task({ id: ID(3), machine: 'fixe', far: { at: NOW, down: false } });
+  const P = htPassRows([auto({ running: { run: 'r-cours', sessionId: ID(9), pid: 1, at: NOW - M }, passes: [failed, ok], last: ok }),
+    auto({ id: 'veille@fixe', label: 'Veille · fixe', passes: [pass({ run: 'r-fixe' })], far: { machine: 'fixe', id: 'veille', at: NOW, down: false } })], [], DAY, 'fr-FR') as any[];
+  const R = htRunRows([item(run({ dir: 'd9', running: true, minutes: null }), { look: 'busy' })], ref) as any[];
+  const ALL = [T1, T2, T3, ...P, ...R];
+  test('sections et compteurs : les trois origines ensemble', () => {
+    const S = htSections(ALL);
+    expect(S.running.map((t: any) => t.id)).toEqual(['run:d9', ID(1), 'pass:couts:r-cours']);   // la plus ancienne d'abord
+    expect(S.mine.map((t: any) => t.id)).toEqual([ID(2), 'pass:couts:r-echec']);
+    expect(S.done.map((t: any) => t.id)).toEqual([ID(3), 'pass:couts:20261120-083000', 'pass:veille@fixe:r-fixe']);
+    expect(htCounts(ALL, DAY)).toMatchObject({ running: 3, mine: 2, failed: 1, today: 5 });
+    expect(htCounts(ALL, DAY).cost).toBeCloseTo(0.06 * 2 + 0.4 * 2);                // coûts connus des lignes finies aujourd'hui (l'échec n'en a pas)
+    expect(htCell(ALL, DAY)).toMatchObject({ big: '3 en cours, 2 à toi', level: 'waiting' });
+    expect(htCell(ALL, DAY)!.tip).toMatch(/^Tout ce qui tourne sans terminal/);
+    expect(htCell(ALL, DAY)!.tip).toMatch(/1 en échec, pas encore vue\n1 t’attend/);
+    expect(htCell([T1], DAY)!.tip).toMatch(/^Tâches sans terminal, lancées à la demande\./);   // sans passe ni run : la case d'avant
+  });
+  test('filtre par origine, seul et combiné au filtre par poste', () => {
+    expect(htByOrigin(ALL, null)).toHaveLength(8);
+    expect(htByOrigin(ALL, 'task').map((t: any) => t.id)).toEqual([ID(1), ID(2), ID(3)]);
+    expect(htByOrigin(ALL, 'auto')).toHaveLength(4); expect(htByOrigin(ALL, 'run').map((t: any) => t.id)).toEqual(['run:d9']);
+    expect(htByOrigin(htShown(ALL, 'fixe'), 'auto').map((t: any) => t.id)).toEqual(['pass:veille@fixe:r-fixe']);
+    expect(htByOrigin(htShown(ALL, ''), 'task').map((t: any) => t.id)).toEqual([ID(1), ID(2)]);
+    expect(htByOrigin(htShown(ALL, 'fixe'), 'run')).toEqual([]); expect(htByOrigin(null, 'auto')).toEqual([]);
+    // Les compteurs suivent les filtres.
+    expect(htCounts(htByOrigin(htShown(ALL, ''), 'auto'), DAY)).toMatchObject({ running: 1, mine: 1, failed: 1, today: 2 });
+    expect(htCounts(htByOrigin(htShown(ALL, 'fixe'), null), DAY)).toMatchObject({ running: 0, mine: 0, today: 2 });
+  });
+  test('le filtre n’existe que s’il y a plus d’une origine : un module allumé, ou une de ses lignes', () => {
+    expect(htOrigins([T1, T2], { auto: false, run: false })).toEqual([]);              // modules éteints : l'écran d'avant
+    expect(htOrigins([], null)).toEqual([]);
+    expect(htOrigins([T1], { auto: true, run: false })).toEqual([{ origin: 'task', n: 1 }, { origin: 'auto', n: 0 }]);
+    expect(htOrigins(ALL, { auto: true, run: true })).toEqual([{ origin: 'task', n: 3 }, { origin: 'auto', n: 4 }, { origin: 'run', n: 1 }]);
+    expect(htOrigins(R, { auto: false, run: false })).toEqual([{ origin: 'task', n: 0 }, { origin: 'run', n: 1 }]);
+  });
+  test('répartition par origine, pour le survol ; rien à dire avec une seule', () => {
+    expect(htOriginSpread(ALL, DAY)).toEqual(['à la demande : 1 en cours, 1 à toi', 'automatisations : 1 en cours, 1 à toi', 'lanceur : 1 en cours']);
+    expect(htOriginSpread([T1, T2], DAY)).toEqual([]); expect(htOriginSpread(null, DAY)).toEqual([]);
+    expect(htOriginSpread([T3, ...R], DAY)).toEqual(['lanceur : 1 en cours']);         // une origine sans rien en cours ni à toi n'est pas dite
+    // Par poste : les lignes des trois origines comptent pour leur poste.
+    expect(htSpread(ALL, DAY, htHostsOf([{ name: '', n: 2, at: 0, down: false }], ALL))).toEqual(['ce poste : 3 en cours, 2 à toi']);
+  });
+  test('postes de l’écran : ceux des tâches, plus ceux que seules les passes ou les runs amènent ; le compte suit les lignes données', () => {
+    const base = [{ name: '', n: 2, at: 0, down: false }, { name: 'portable', n: 0, at: NOW, down: true }];
+    expect(htHostsOf(base, ALL)).toEqual([{ name: '', n: 6, at: 0, down: false }, { name: 'fixe', n: 2, at: NOW, down: false }, { name: 'portable', n: 0, at: NOW, down: true }]);
+    expect(htHostsOf(htHostsOf(base, ALL), htByOrigin(ALL, 'run')).map((h: any) => [h.name, h.n])).toEqual([['', 1], ['fixe', 0], ['portable', 0]]);
+    expect(htHostsOf(null, P.slice(-1))).toEqual([{ name: 'fixe', n: 1, at: NOW, down: false }]);
+    expect(htHostsOf(null, null)).toEqual([]);
+    // Le relevé d'un poste qui ne répond plus reste affiché, hors compteurs.
+    const down = htPassRows([auto({ id: 'v@fixe', label: 'V · fixe', passes: [failed], last: failed, far: { machine: 'fixe', id: 'v', at: NOW - 9 * M, down: true } })], [], DAY, 'fr-FR') as any[];
+    expect(htLive(down)).toEqual([]); expect(htHostsOf([], down)).toEqual([{ name: 'fixe', n: 1, at: NOW - 9 * M, down: true }]);
+  });
+  test('fenêtre de l’écran : en cours, « à toi », ou finie depuis le début de la fenêtre', () => {
+    const oldFail = { ...P[1], endedAt: NOW - 100 * 60 * M }, oldOk = { ...P[2], endedAt: NOW - 100 * 60 * M };
+    expect(htRecent([P[0], oldFail, oldOk, P[2]], NOW - 48 * 60 * M).map((t: any) => t.id)).toEqual(['pass:couts:r-cours', 'pass:couts:r-echec', 'pass:couts:20261120-083000']);
+    expect(htRecent(null, 0)).toEqual([]);
   });
 });

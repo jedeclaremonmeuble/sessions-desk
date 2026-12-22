@@ -727,6 +727,14 @@ function openRun(hd) {
   runPick.delete(it.key);
   select(it.key, true);
 }
+// Un run PRÉCIS d'une demande (ligne de l'écran « Sans terminal », headless.js) : la demande s'ouvre, sur ce run-là
+// plutôt que sur celui qu'elle reprend. Run inconnu de la demande : elle s'ouvre comme d'habitude.
+function openRunAt(hd, dir) {
+  openRun(hd);
+  const it = byKey('hd:' + hd); if (!it || !it.runs || selected !== it.key) return;
+  const head = (it.runs.find(i => i.run.running) || it.runs[0]).run.dir;
+  if (dir && dir !== head && it.runs.some(i => i.run.dir === dir)) { runPick.set(it.key, dir); runFile = null; renderDetail(true); }
+}
 // Session OUVERTE (onglet) qui porte une demande de cadrage : son numéro est cité dans le titre, le sujet actuel ou les
 // derniers messages tapés. PURE (testée par server/test/page-pure.test.ts) : numéro de la demande de cadrage, sessions
 // ouvertes → l'identifiant de la session, ou null. Un numéro plus long qui commence pareil n'est pas le même.

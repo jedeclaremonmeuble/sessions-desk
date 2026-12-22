@@ -952,6 +952,25 @@ signature.**
   draft keeps the host. `htData` stays the name the core tests for "tasks read": set once the first round of
   reads is over. A `headless` notification is raised by the machine that ran the task and reaches that machine's
   page only; `?task=<id>` opens a task of any machine once it is read.
+  **The single screen**: automation passes and launcher runs become rows of the same shape,
+  built on the page from what the other modules already loaded — `htPassRows` (pure, from `autoData.automations`,
+  peers included) and `htRunRows` (pure, from `runGroup().items`; scripted runs left out). An origin row carries
+  `origin` (`auto` or `run`), `mine` and `bad`, decided from the other screen's own state (`seenAt` of the
+  automation, `todo` of the request): `htSection`, `htCounts` and `htActs` read those instead of the task state,
+  and there is no "seen" for them. `htOtherRows` memoizes them (5 s); `htReadWide` reads
+  `GET /api/automations?since=` through `automationsSince` (`automations.js`) while the screen is open, for the
+  passes before midnight (`htWider`, pure). `htByOrigin`, `htOrigins`, `htOriginSpread`, `htHostsOf` and
+  `htRecent` (all pure) give the origin filter, its visibility, the tooltip lines and the machines of the filter.
+  `htOpenRow` opens a row where it lives: `openPass`, `openRunAt` (`launcher.js`) or the task. `htBadge` is called
+  by `renderList`, so the ⚙ badge follows the other modules' reads. The core and the other modules reach these
+  through stand-ins: `htBadge` (`headless-off.js`), `automationsSince` (`automations-off.js`), `openRunAt`
+  (`launcher-off.js`).
+  **Stopping a pass**: `POST /api/automations/stop {id}` (an action, in `AUTOMATION_ROUTES`, not in `REMOTE_OK`
+  nor `PEER_DEEP`) → `Automations.stop`: the running pass is read afresh (`running()`: a headless session whose
+  command line cites a folder under `runs`), `PromptRunner.stop` requires the `.pass.json` mark of that folder to
+  name the automation and writes `stopped: true` into it, then `killTree(pid)` (injectable: `Automations.kill`).
+  `#finish` — or `recover` after a restart — then writes a `stopped` pass (`passLine`, level `ok`) instead of a
+  `failed` one; a verdict already printed wins. A server started with `--no-background` holds no pass: 409.
   **Signals**: `headlessCell` (`htCell`, pure) is appended by `signalsNow`.
   **Notifications**: `pageQuery` (pure, `watch.ts`) gives a `headless` notification the address `?task=<id>`,
   `notifClick` answers `task`, and both end in `openTask`. `headlessBanner` (pure, core) and `headlessRefusal`

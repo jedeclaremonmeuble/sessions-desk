@@ -1,4 +1,4 @@
-// HEADLESS — la partie de la page propre au module « headless » : les tâches sans terminal lancées à la demande — le mode « Sans terminal » du formulaire « Nouvelle session », l'écran « Sans terminal », le détail d'une tâche et la case de la ligne des signaux. Chargé après le cœur (app.js)
+// HEADLESS — la partie de la page propre au module « headless » : les tâches sans terminal lancées à la demande — le mode « Sans terminal » du formulaire « Nouvelle session », l'écran « Sans terminal » (qui liste aussi les passes des automatisations et les runs du lanceur), le détail d'une tâche et la case de la ligne des signaux. Chargé après le cœur (app.js)
 // et avant le démarrage (start.js), dans la même portée ; le serveur ne l'envoie que si le module est allumé — sinon la
 // même adresse sert headless-off.js, qui définit à vide ce que le reste de la page en appelle (server/src/page-modules.ts,
 // server/test/page-syntax.test.ts).
@@ -19,6 +19,18 @@
 // htApi). Ce script est donc servi dès que le poste a des pairs, module éteint ici compris : on lance alors chez un
 // autre. Chaque poste est lu à part : un poste lent ne retarde pas les tâches des autres ; un poste qui ne répond plus
 // garde son dernier relevé lu par cette page, dit comme tel, et sort des compteurs.
+//
+// L'ÉCRAN UNIQUE. L'écran liste TOUT ce qui tourne en `claude -p` sur les postes : les tâches à la demande, et, quand
+// leur module est allumé, les passes des automatisations (module « automations ») et les runs du lanceur (module
+// « launcher »). Ces deux origines ne sont pas relues ici : leurs lignes sont tirées de ce que leurs écrans chargent
+// déjà (`autoData`, `runGroup()` — htPassRows, htRunRows), plus, écran ouvert, les passes d'avant minuit demandées à la
+// route des automates sur la fenêtre de l'écran (`automationsSince`). Une telle ligne a la forme d'une tâche (`origin` :
+// 'auto' ou 'run' ; une tâche n'en porte pas) : sections, compteurs, filtres et répartition la traitent comme une autre.
+// Un clic mène à SON écran (la passe, le run) : ses gestes y restent. Seul geste ajouté ici : arrêter la passe en cours
+// d'un automate « prompt » de ce poste (POST /api/automations/stop — jamais relayé : les ordres d'un automate restent
+// sur son poste). « À toi » ne crée aucune seconde notion de « vu » : une passe y va quand son automate la tient pour
+// « à regarder » (échec plus récent que son « vu », alerte de sa dernière passe), un run quand sa demande t'attend sur
+// l'écran du lanceur ; sinon l'une et l'autre vont dans « Terminées », leur échec visible.
 let htMode = false, htData = null, htAsked = false;   // htData : les tâches de tous les postes, une fois le premier tour de lecture fini
 let htHours = 48;         // fenêtre des « Terminées », en heures : « Voir plus » l'agrandit (30 jours au plus)
 let htAt = 0;
@@ -28,6 +40,9 @@ const htNo = new Set();   // postes qui annoncent le module et dont la liste n'e
 const htBusy = new Set(); // postes dont la lecture est en route ('' : celui-ci)
 let htAll = null;         // les tâches de tous les postes déjà lus (htMerge) ; null tant qu'aucun n'a répondu
 let htPick = null;        // filtre par poste de l'écran : null = tous, '' = celui-ci, sinon le nom d'un poste
+let htOrigin = null;      // filtre par origine de l'écran : null = toutes, 'task' (à la demande), 'auto' (automatisations), 'run' (lanceur)
+let htWide = null;        // automates relus sur la fenêtre de l'écran (passes d'avant minuit) ; null : pas lus
+let htWideAt = 0, htWideHours = 0;
 const htHere = () => !!(data && data.modules && data.modules.headless);
 const htHosts = () => ((data && data.peers) || []).filter(p => p && p.name && ((p.ok && p.host && p.host.headless) || htFar[p.name]));
 const headlessOff = () => !htHere() && !htHosts().length;
@@ -45,6 +60,7 @@ const htFirst = () => { const c = htChoices().find(c => c.offered); return c ? c
 // lancement impossible, délai dépassé, interrompue), tant qu'elle n'a pas été marquée « vue ».
 function htSection(t) {
   if (t.state === 'running') return 'running';
+  if (t.origin) return t.mine ? 'mine' : 'done';   // passe ou run : c'est son écran qui dit si elle t'attend (htPassRows, htRunRows)
   return ['blocked', 'unread', 'failed', 'nostart', 'timeout', 'interrupted'].includes(t.state) && !t.seenAt ? 'mine' : 'done';
 }
 // htSections : les tâches rangées par section. « À toi » et « Terminées » : la fin la plus récente d'abord ; « En
@@ -66,7 +82,7 @@ function htCounts(tasks, since) {
     if (!t || !t.id) continue;
     const s = htSection(t);
     if (s === 'running') { c.running++; continue; }
-    if (s === 'mine') { c.mine++; if (t.state !== 'blocked' && t.state !== 'unread') c.failed++; }
+    if (s === 'mine') { c.mine++; if (t.origin ? t.bad : t.state !== 'blocked' && t.state !== 'unread') c.failed++; }
     if ((t.endedAt || 0) >= since) { c.today++; if (typeof t.costUsd === 'number') c.cost = (c.cost || 0) + t.costUsd; }
   }
   return c;
@@ -142,6 +158,8 @@ function htView(t, now) {
 // conversation ; « Vu » dans « À toi » ; « Relancer ».
 function htActs(t, write, live) {
   if (!t) return [];
+  // Passe ou run : ses gestes restent sur son écran, sauf l'arrêt de la passe en cours d'un automate « prompt » d'ici (`stop`).
+  if (t.origin) return t.origin === 'auto' && t.state === 'running' && t.stop ? (t.stopping ? ['stopping'] : write ? ['stop'] : []) : [];
   if (t.state === 'running') return t.stopping ? ['stopping'] : write ? ['stop'] : [];
   const out = [];
   if (live) out.push('session'); else if (write && t.state !== 'nostart') out.push('resume');
@@ -154,6 +172,123 @@ function htActs(t, write, live) {
 function htAgain(t) {
   const made = ((t && t.created) || []).map(l => l && typeof l.label === 'string' ? l.label.trim() : '').filter(Boolean);
   return { form: { host: (t && t.machine) || '', kind: (t.kind && t.kind.id) || '', text: t.text || '', cwd: t.cwd || '', model: t.model || '', notify: !!t.notify }, made };
+}
+// ── Les deux autres origines : passes des automatisations, runs du lanceur ───────────────────────────────────────────
+// htPassRows : les passes des automates, en lignes de l'écran. `autos` : la vue des automates telle que leur écran la
+// tient (ceux d'un autre poste portent `far`) ; `open` : les sessions ouvertes d'ici (dernier message de la passe en
+// cours) ; `since` : minuit (une passe d'avant porte son jour) ; `locale` : pour l'heure. Une ligne par passe en cours
+// et par passe finie qui a quelque chose à dire — une passe sans effet (`quiet`) n'en a pas, comme sur l'écran des
+// automates. `mine` : l'automate la tient pour « à regarder » — passe en échec plus récente que son « vu » (`bad`), ou
+// alerte de sa dernière passe. `stop` : sa passe en cours peut s'arrêter d'ici (automate « prompt » de ce poste).
+function htPassRows(autos, open, since, locale) {
+  const out = [], two = n => String(n).padStart(2, '0');
+  const hm = at => new Date(at).toLocaleTimeString(locale, { hour:'2-digit', minute:'2-digit' });
+  const when = at => { const d = new Date(at); return at >= since ? T('passe de ' + hm(at), 'pass of ' + hm(at)) : T('passe du ' + two(d.getDate()) + '/' + two(d.getMonth() + 1) + ' à ' + hm(at), 'pass of ' + two(d.getDate()) + '/' + two(d.getMonth() + 1) + ' at ' + hm(at)); };
+  const word = { ok:T('a agi', 'acted'), nothing:T('rien à faire', 'nothing to do'), 'dry-run':T('à blanc', 'dry run'), conflict:T('conflit', 'conflict'), rejected:T('refusée', 'rejected'), stopped:T('arrêtée', 'stopped'), unknown:T('issue inconnue', 'unknown outcome') };
+  for (const a of autos || []) {
+    if (!a || !a.id) continue;
+    const far = a.far || null, machine = far ? far.machine : '', tail = ' · ' + machine;
+    const label = far && String(a.label || '').endsWith(tail) ? a.label.slice(0, -tail.length) : a.label || a.id;
+    const base = { origin: 'auto', machine, ...(far ? { far: { at: far.at, down: !!far.down } } : {}), kind: (a.icon ? a.icon + ' ' : '') + label, auto: a.id };
+    const seen = a.seenAt || 0, r = a.running || null;
+    if (r) {
+      const s = far ? null : (open || []).find(x => x && x.headless && (x.sessionId === r.sessionId || (r.pid && x.pid === r.pid))) || null;
+      out.push({ ...base, id: 'pass:' + a.id + ':' + r.run, run: r.run, state: 'running', startedAt: r.at, endedAt: null, head: T('automatisation · ', 'automation · ') + when(r.at), mine: false, bad: false,
+        stopping: !!r.stopping, stop: !far && a.prompt === true, reply: (s && s.reply) || '', apiError: (s && s.apiError) || null, mark: '⏳', word: T('en cours', 'running'), look: 'busy' });
+    }
+    for (const p of a.passes || []) {
+      if (!p || !p.run || p.quiet || (r && p.run === r.run)) continue;
+      const err = p.level === 'error', warn = p.level === 'warn', mine = p.at > seen && (err || (warn && !!a.last && a.last.run === p.run));
+      const secs = typeof p.minutes === 'number' ? Math.round(p.minutes * 60) : null;
+      out.push({ ...base, id: 'pass:' + a.id + ':' + p.run, run: p.run, state: err ? 'failed' : p.status || 'unknown', startedAt: p.at, endedAt: p.at + (secs || 0) * 1000, seconds: secs,
+        costUsd: typeof p.costUsd === 'number' ? p.costUsd : null, head: T('automatisation · ', 'automation · ') + when(p.at), summary: p.summary || '', mine, bad: err,
+        mark: err ? '✗' : warn ? '⚠' : p.status === 'stopped' ? '■' : p.status === 'ok' ? '✓' : '·', word: err ? T('échec', 'failed') : warn ? T('alerte', 'warning') : word[p.status] || String(p.status || ''),
+        look: err ? (mine ? 'waiting' : 'idle') : warn ? (mine ? 'ask' : 'idle') : p.status === 'ok' ? 'done' : 'idle' });
+    }
+  }
+  return out;
+}
+// htWider : les automates de l'écran, où chacun reçoit en plus ses passes d'avant minuit lues sur une fenêtre plus
+// large (`wide` : la même vue, demandée depuis plus loin). Ce que l'écran des automates tient (passe en cours, « vu »,
+// poste qui ne répond plus) reste ce qui fait foi ; un automate absent de `wide` est rendu tel quel.
+function htWider(autos, wide) {
+  const by = new Map((wide || []).filter(a => a && a.id).map(a => [a.id, a]));
+  return (autos || []).map(a => {
+    const w = a && by.get(a.id); if (!w) return a;
+    const have = new Set((a.passes || []).map(p => p.run)), more = (w.passes || []).filter(p => p && !have.has(p.run));
+    return more.length ? { ...a, passes: (a.passes || []).concat(more) } : a;
+  });
+}
+// htRunRows : les runs du lanceur, en lignes de l'écran. `items` : les demandes telles que la liste les tient (une par
+// ticket, avec tous ses runs : `runs`, sa couleur, et `todo` quand elle t'attend) ; `ref` : le numéro d'un ticket en
+// clair. Une ligne par run qui est un `claude -p` — une étape scriptée (`scripted` : feu vert, livraison…) n'en est
+// pas un. `mine` : le run que sa demande reprend, quand l'écran du lanceur la dit « à toi » ; `bad` : il a échoué.
+function htRunRows(items, ref) {
+  const out = [];
+  for (const it of items || []) {
+    if (!it || !it.run) continue;
+    for (const x of it.runs || [it]) {
+      const r = x && x.run; if (!r || !r.dir || x.scripted) continue;
+      // La couleur du run est la sienne ; celle de la demande (« attend ta décision ») ne vaut que pour le run qu'elle reprend.
+      const head = r.dir === it.run.dir, running = !!r.running, own = x.look || 'idle';
+      const mine = !running && head && !!it.todo, bad = !running && own === 'waiting', look = running ? 'busy' : mine && !bad ? 'ask' : own;
+      const secs = typeof r.minutes === 'number' ? Math.round(r.minutes * 60) : null;
+      out.push({ origin: 'run', id: 'run:' + r.dir, machine: it.machine || '', hd: r.hd, dir: r.dir, kind: '🤖 ' + T('Lanceur', 'Launcher'), head: ref(r.hd) + ' · ' + r.phase + (r.title ? ' — ' + r.title : ''),
+        state: running ? 'running' : bad ? 'failed' : 'done', startedAt: r.at, endedAt: running ? null : r.at + (secs || 0) * 1000, seconds: secs, costUsd: typeof r.costUsd === 'number' ? r.costUsd : null,
+        reply: running ? x.reply || '' : '', summary: running ? '' : (mine && it.todo.text) || x.outcome || '', mine, bad,
+        mark: running ? '⏳' : bad ? '✗' : mine ? '👉' : look === 'done' ? '✓' : '·', word: running ? T('en cours', 'running') : bad ? T('échec', 'failed') : mine ? T('t’attend', 'waits for you') : look === 'done' ? T('fini', 'done') : T('terminé', 'ended'), look });
+    }
+  }
+  return out;
+}
+// htOtherView : ce qu'une ligne dit d'une passe ou d'un run — la même forme que htView pour une tâche.
+function htOtherView(t, now) {
+  const last = r => { const l = String(r || '').split('\n').map(x => x.trim()).filter(Boolean); return l.length ? l[l.length - 1].replace(/[*`#]/g, '').slice(0, 300) : ''; };
+  const running = t.state === 'running';
+  return { look: t.look || 'idle', mark: t.mark || '·', word: t.word || '', kind: t.kind || '', head: t.head || '',
+    text: running ? (t.stopping ? T('arrêt demandé…', 'stop requested…') : last(t.reply)) : t.summary || '', apiError: running ? t.apiError || null : null, bad: !running && !!t.bad,
+    span: running ? htSpan((now - t.startedAt) / 1000) : t.seconds != null ? htSpan(t.seconds) : '', by: '' };
+}
+// htRecent : les lignes d'une passe ou d'un run que la fenêtre de l'écran garde — en cours, « à toi », ou finie depuis `from`.
+function htRecent(rows, from) {
+  return (rows || []).filter(t => t && (t.state === 'running' || t.mine || (t.endedAt || t.startedAt || 0) >= from));
+}
+// htByOrigin : les lignes d'une origine. `origin` : null = toutes, 'task' (à la demande), 'auto', 'run'.
+function htByOrigin(rows, origin) {
+  return origin == null ? (rows || []) : (rows || []).filter(t => t && (t.origin || 'task') === origin);
+}
+// htOrigins : les origines que le filtre propose, avec le nombre de leurs lignes — « à la demande » toujours, les deux
+// autres quand leur module est allumé (`on` : { auto, run }) ou qu'elles ont une ligne. Une seule : pas de filtre ([]).
+function htOrigins(rows, on) {
+  const n = { task: 0, auto: 0, run: 0 };
+  for (const t of rows || []) if (t) n[t.origin || 'task']++;
+  const out = ['task', 'auto', 'run'].filter(o => o === 'task' || (on && on[o]) || n[o]).map(o => ({ origin: o, n: n[o] }));
+  return out.length > 1 ? out : [];
+}
+// htOriginSpread : la répartition par origine, pour le survol des compteurs — une ligne par origine qui a quelque chose
+// en cours ou « à toi ». Rien à dire quand une seule origine a des lignes.
+function htOriginSpread(rows, since) {
+  const name = { task: T('à la demande', 'on request'), auto: T('automatisations', 'automations'), run: T('lanceur', 'launcher') }, out = [];
+  const by = ['task', 'auto', 'run'].map(o => [o, (rows || []).filter(t => t && (t.origin || 'task') === o)]).filter(x => x[1].length);
+  if (by.length < 2) return [];
+  for (const [o, list] of by) {
+    const c = htCounts(list, since);
+    if (!c.running && !c.mine) continue;
+    out.push(name[o] + ' : ' + [c.running ? T(c.running + ' en cours', c.running + ' running') : null, c.mine ? T(c.mine + ' à toi', c.mine + ' for you') : null].filter(Boolean).join(', '));
+  }
+  return out;
+}
+// htHostsOf : les postes de l'écran et le nombre de lignes de chacun — ceux de htMerge (les tâches), plus ceux que
+// seules les passes ou les runs amènent (un poste qui a des automates sans le module des tâches). Celui-ci d'abord.
+function htHostsOf(hosts, rows) {
+  const out = (hosts || []).map(h => ({ ...h, n: 0 })), by = new Map(out.map(h => [h.name, h]));
+  for (const t of rows || []) {
+    if (!t) continue;
+    const name = t.machine || ''; let h = by.get(name);
+    if (!h) { h = { name, n: 0, at: t.far ? t.far.at : 0, down: !!(t.far && t.far.down) }; by.set(name, h); out.push(h); }
+    h.n++;
+  }
+  return out.sort((a, b) => (a.name === b.name ? 0 : a.name === '' ? -1 : b.name === '' ? 1 : a.name < b.name ? -1 : 1));
 }
 // htFarTasks : les tâches d'un autre poste telles que la page les range avec celles d'ici — chacune porte son poste
 // (`machine` : c'est à lui que ses gestes s'adressent), la date du relevé et si le poste ne répond plus (`far`), et
@@ -222,9 +357,10 @@ function htCell(tasks, since) {
   const c = htCounts(tasks, since);
   if (!c.running && !c.mine) return null;
   const parts = [c.running ? T(c.running + ' en cours', c.running + ' running') : null, c.mine ? T(c.mine + ' à toi', c.mine + ' for you') : null].filter(Boolean);
-  const tip = [T('Tâches sans terminal, lancées à la demande.', 'Tasks without a terminal, started on request.'),
+  const others = (tasks || []).some(t => t && t.origin);   // des passes ou des runs sont comptés : la case le dit
+  const tip = [others ? T('Tout ce qui tourne sans terminal : tâches à la demande, passes des automatisations, runs du lanceur.', 'Everything that runs without a terminal: tasks on request, passes of the automations, runs of the launcher.') : T('Tâches sans terminal, lancées à la demande.', 'Tasks without a terminal, started on request.'),
     c.failed ? T(c.failed + (c.failed > 1 ? ' en échec, pas encore vues' : ' en échec, pas encore vue'), c.failed + ' failed, not seen yet') : null,
-    c.mine > c.failed ? T((c.mine - c.failed) + (c.mine - c.failed > 1 ? ' butent ou sont à lire' : ' bute ou est à lire'), (c.mine - c.failed) + ' blocked or to read') : null,
+    c.mine > c.failed ? (others ? T((c.mine - c.failed) + (c.mine - c.failed > 1 ? ' t’attendent' : ' t’attend'), (c.mine - c.failed) + ' waiting for you') : T((c.mine - c.failed) + (c.mine - c.failed > 1 ? ' butent ou sont à lire' : ' bute ou est à lire'), (c.mine - c.failed) + ' blocked or to read')) : null,
     T('Clic : ouvrir l’écran « Sans terminal »', 'Click: open the "Without a terminal" screen')].filter(Boolean).join('\n');
   return { key: 'headless', icon: '⚙', label: T('sans terminal', 'no terminal'), big: parts.join(', '), level: c.failed ? 'waiting' : c.mine ? 'ask' : 'busy', stale: false, tip, go: { view: 'headless' } };
 }
@@ -317,26 +453,61 @@ async function loadHeadless(force) {
   if (!htHere()) htOwn = null;
   // Un poste qui ne répond pas à ce serveur n'est pas demandé : son dernier relevé reste, dit comme tel.
   for (const p of hosts) if (!p.ok && htFar[p.name]) htFar[p.name].down = true;
+  htReadWide();
   const runs = [...(htHere() ? [htRead('')] : []), ...hosts.filter(p => p.ok).map(p => htRead(p.name))];
   if (runs.length) await Promise.all(runs); else htAdopt();
 }
 const htTasks = () => (htAll && htAll.tasks) || [];
+// Écran ouvert : les passes d'avant minuit, demandées à la route des automates sur la fenêtre de l'écran (30 s au plus
+// tôt, ou dès que la fenêtre change). Le serveur ne garde que 8 jours de passes : « Voir plus » ne remonte pas au-delà.
+async function htReadWide() {
+  if (!htMode || automationsOff()) return;
+  if (htWide && htWideHours === htHours && Date.now() - htWideAt < 30000) return;
+  if (htReadWide.busy) return;
+  htReadWide.busy = true; const hours = htHours;
+  let list = null; try { list = await automationsSince(Date.now() - skew - hours * 3600e3); } catch { list = null; }
+  htReadWide.busy = false; htWideAt = Date.now();
+  if (list) { htWide = list; htWideHours = hours; htMemo = null; if (htMode) renderHeadless(); }
+}
+// Les lignes des deux autres origines, tirées de ce que leurs écrans tiennent déjà (voir en tête). Recalculées quand
+// l'un de ces relevés change, au plus tard toutes les 5 s (la fenêtre avance).
+let htMemo = null;
+function htOtherRows() {
+  if (!data) return [];
+  const m = htMemo, at = Date.now();
+  if (m && m.data === data && m.auto === autoData && m.run === runData && m.wide === htWide && m.hours === htHours && at - m.at < 5000) return m.rows;
+  const rows = [];
+  try {
+    if (!automationsOff() && autoData) rows.push(...htPassRows(htWider(autoData.automations, htWide), data.sessions, midnight(), LOCALE));
+    if (!launcherOff() && runData) rows.push(...htRunRows(runGroup().items, refOf));
+  } catch (e) { console.log('[sessions] sans terminal, autres origines :', e); }
+  htMemo = { data, auto: autoData, run: runData, wide: htWide, hours: htHours, at, rows: htRecent(rows, at - skew - htHours * 3600e3) };
+  return htMemo.rows;
+}
+// Tout ce que l'écran liste : les tâches de tous les postes lus, puis les passes et les runs.
+const htRows = () => htTasks().concat(htOtherRows());
 // Les sessions où chercher celle d'une tâche : celles d'ici, et celles des autres postes (tâche reprise dans un terminal là-bas).
 const htOpen = () => (data ? data.sessions : []).concat(...((data && data.peers) || []).map(p => (p && p.ok && p.sessions) || []));
 const htGroup = () => headlessOff() || !htAll ? { items: [], absorbed: new Set(), ids: new Set() } : htGroupOf(htAll.tasks, htAll.ids, htOpen());
 // La case des signaux compte les postes qui répondent ; son survol dit la répartition quand il y en a plusieurs.
+// Elle compte les trois origines ; le survol dit aussi la répartition par origine.
 function headlessCell() {
-  if (headlessOff() || !htAll) return null;
-  const live = htLive(htAll.tasks), c = htCell(live, midnight());
+  if (headlessOff()) return null;
+  const others = htOtherRows();
+  if (!htAll && !others.length) return null;
+  const live = htLive(htTasks().concat(others)), c = htCell(live, midnight());
   if (!c) return null;
-  const spread = htSpread(live, midnight(), htAll.hosts);
+  const spread = htOriginSpread(live, midnight()).concat(htSpread(live, midnight(), htHostsOf(htAll ? htAll.hosts : [], live)));
   if (spread.length) { const l = c.tip.split('\n'); l.splice(l.length - 1, 0, ...spread); c.tip = l.join('\n'); }
   return c;
 }
-// Le bouton ⚙ de la barre : montré quand un poste a le module, avec le nombre de tâches « à toi », tous postes joignables.
+// Le bouton ⚙ de la barre : montré quand un poste a le module, avec le nombre de lignes « à toi » — tâches, passes et
+// runs —, tous postes joignables. Redit à chaque dessin de la liste (renderList) : les passes et les runs changent sans
+// que les tâches soient relues.
 function htBadge() {
   const b = $('headbtn'), n = $('headn'); if (!b || !n) return;
-  const c = htCounts(htLive(htTasks()), midnight());
+  if (headlessOff()) return;
+  const c = htCounts(htLive(htRows()), midnight());
   n.textContent = c.mine ? String(c.mine) : ''; n.className = 'badge' + (c.failed ? ' red' : '');
 }
 // Un message de la page suivi d'un lien (« Tâche lancée — voir sa ligne ») : dans la ligne d'état et dans le message
@@ -391,31 +562,41 @@ function htHostEl(t) {
     : T('Cette tâche tourne sur le poste « ' + h + ' » : ses gestes, ses fichiers et sa conversation passent par lui.', 'This task runs on machine "' + h + '": its actions, its files and its conversation go through it.');
   return x;
 }
+// Une ligne s'ouvre : le détail d'une tâche ici ; une passe sur l'écran des automatisations, un run sur celui du lanceur.
+function htOpenRow(t) {
+  if (t.origin === 'auto') openPass(t.auto + ':' + t.run);
+  else if (t.origin === 'run') openRunAt(t.hd, t.dir);
+  else select('task:' + t.id, true);
+}
 // Les boutons d'une tâche. `short` : sur une ligne de l'écran (libellés courts). Aucun ordre vers un poste qui ne répond plus.
 function htActEls(t, short) {
-  const live = htGroup().items.find(x => x.task.id === t.id), acts = htActs(t, canWrite && !htDown(t), !!(live && live.resumed)), out = [];
+  const live = t.origin ? null : htGroup().items.find(x => x.task.id === t.id), acts = htActs(t, canWrite && !htDown(t), !!(live && live.resumed)), out = [];
   for (const a of acts) {
     if (a === 'stopping') { out.push(el('span', 'meta htstopping', T('arrêt demandé…', 'stop requested…'))); continue; }
     const b = el('button', a === 'seen' ? 'aseen' : a === 'resume' && !short ? 'primary' : null,
       a === 'stop' ? T('■ Arrêter', '■ Stop') : a === 'seen' ? T('✓ Vu', '✓ Seen') : a === 'again' ? T('↺ Relancer', '↺ Run again')
       : a === 'session' ? T('→ Session ouverte', '→ Open session') : short ? T('↻ Reprendre', '↻ Resume') : T('↻ Reprendre dans un terminal', '↻ Resume in a terminal'));
     b.type = 'button';
-    b.title = a === 'stop' ? T('Arrête cette tâche : son process et ce qu’il a lancé. Rien d’autre n’est arrêté.', 'Stops this task: its process and what it started. Nothing else is stopped.')
+    b.title = a === 'stop' && t.origin ? T('Arrête cette passe : son process et ce qu’il a lancé. Rien d’autre n’est arrêté ; la passe suivante partira à son heure.', 'Stops this pass: its process and what it started. Nothing else is stopped; the next pass will start at its time.')
+      : a === 'stop' ? T('Arrête cette tâche : son process et ce qu’il a lancé. Rien d’autre n’est arrêté.', 'Stops this task: its process and what it started. Nothing else is stopped.')
       : a === 'seen' ? T('Ne plus ranger cette tâche dans « À toi »', 'Stop listing this task under "For you"')
       : a === 'again' ? T('Ouvre le formulaire prérempli : même type, même consigne, même dossier. Rien n’est lancé sans toi.', 'Opens the form prefilled: same kind, same instruction, same folder. Nothing starts without you.')
       : a === 'session' ? T('Cette tâche a été reprise dans un terminal : ouvrir cette session', 'This task was resumed in a terminal: open that session')
       : 'claude --resume ' + t.id + T(' — rouvre sa conversation dans un onglet de terminal, pour lui répondre ou la poursuivre', ' — reopens its conversation in a terminal tab, to answer it or carry on');
-    b.onclick = e => { e.stopPropagation(); if (a === 'stop') htStop(t); else if (a === 'seen') htSeen(t); else if (a === 'again') htRunAgain(t); else if (a === 'session') select(t.id, true); else htResume(t); };
+    b.onclick = e => { e.stopPropagation(); if (a === 'stop' && t.origin) htStopPass(t); else if (a === 'stop') htStop(t); else if (a === 'seen') htSeen(t); else if (a === 'again') htRunAgain(t); else if (a === 'session') select(t.id, true); else htResume(t); };
     out.push(b);
   }
   return out;
 }
 function htRowEl(t, now) {
-  const v = htView(t, now), r = el('div', 'htrow ' + v.look + (htFlash === t.id ? ' flash' : '') + (htDown(t) ? ' stale' : '')); r.dataset.task = t.id;
-  r.onclick = () => select('task:' + t.id, true);
-  r.title = T('Ouvrir le détail de cette tâche : consigne, compte rendu, conversation', 'Open the detail of this task: instruction, report, conversation');
+  const v = t.origin ? htOtherView(t, now) : htView(t, now), r = el('div', 'htrow ' + v.look + (htFlash === t.id ? ' flash' : '') + (htDown(t) ? ' stale' : '')); r.dataset.task = t.id;
+  if (t.origin) r.dataset.origin = t.origin;
+  r.onclick = () => htOpenRow(t);
+  r.title = t.origin === 'auto' ? T('Ouvrir cette passe sur l’écran des automatisations : compte rendu, conversation, historique. Ses gestes sont là-bas.', 'Open this pass on the automations screen: report, conversation, history. Its actions are there.')
+    : t.origin === 'run' ? T('Ouvrir ce run sur l’écran du lanceur : sa demande, son résultat, sa conversation. Ses gestes sont là-bas.', 'Open this run on the launcher screen: its request, its result, its conversation. Its actions are there.')
+    : T('Ouvrir le détail de cette tâche : consigne, compte rendu, conversation', 'Open the detail of this task: instruction, report, conversation');
   const l1 = el('div', 'htl1'), st = el('span', 'htst'); st.append(el('span', 'htmk', v.mark), ' ' + v.word);
-  const hd = el('span', 'hthd', v.head ? '« ' + v.head + ' »' : ''); hd.title = t.text || '';
+  const hd = el('span', 'hthd', t.origin ? v.head : v.head ? '« ' + v.head + ' »' : ''); hd.title = t.origin ? v.head : t.text || '';
   const cost = htCost(t, LOCALE);
   l1.append(st, el('b', 'htkind', v.kind));
   { const h = htHostEl(t); if (h) l1.append(h); }
@@ -431,9 +612,13 @@ function htRowEl(t, now) {
 }
 function renderHeadless(force) {
   const main = $('main'), D = htAll || (htBusy.size ? null : { tasks: [], ids: [], hosts: [] }), now = Date.now() - skew;
-  // Le filtre ne vaut que pour un poste lu : un poste retiré depuis rend l'écran à tous les postes.
-  if (htPick != null && D && !D.hosts.some(h => h.name === htPick)) htPick = null;
-  const sig = JSON.stringify([D ? D.tasks : null, D ? D.hosts : null, htOwn ? [htOwn.canRun, htOwn.why] : null, htPick, Math.floor(now / 30000), htHours, canWrite, htFlash, htOpen().filter(s => !s.headless && D && (D.ids || []).includes(s.sessionId)).map(s => s.sessionId)]);
+  // Tout ce que l'écran liste : les tâches, puis les passes des automatisations et les runs du lanceur (modules allumés).
+  const others = htOtherRows(), all = D ? D.tasks.concat(others) : others, hosts = htHostsOf(D ? D.hosts : [], all);
+  const origins = htOrigins(all, { auto: !automationsOff(), run: !!data && !launcherOff() });
+  // Le filtre ne vaut que pour un poste lu : un poste retiré depuis rend l'écran à tous les postes. Idem pour une origine.
+  if (htPick != null && D && !hosts.some(h => h.name === htPick)) htPick = null;
+  if (htOrigin != null && !origins.some(o => o.origin === htOrigin)) htOrigin = null;
+  const sig = JSON.stringify([D ? D.tasks : null, D ? D.hosts : null, others, htOrigin, origins, htOwn ? [htOwn.canRun, htOwn.why] : null, htPick, Math.floor(now / 30000), htHours, canWrite, htFlash, htOpen().filter(s => !s.headless && D && (D.ids || []).includes(s.sessionId)).map(s => s.sessionId)]);
   if (detailKey === '__headless__' && !force && renderHeadless.sig === sig) return;
   renderHeadless.sig = sig; detailKey = '__headless__';
   const keepScroll = main.scrollTop; main.replaceChildren();
@@ -443,24 +628,45 @@ function renderHeadless(force) {
     nb.title = T('Ouvre le formulaire « Nouvelle session » en mode sans terminal', 'Opens the "New session" form in the mode without a terminal');
     nb.onclick = () => openTaskForm(null, true); top.append(nb);
   }
-  main.append(top, el('div', 'meta', T('Les tâches lancées à la demande : une consigne, un type qui fixe ce qu’elle peut faire, aucun onglet. Personne n’approuve rien en route ; une tâche qui bute s’arrête et le dit ici.', 'Tasks started on request: an instruction, a kind that sets what it may do, no tab. Nobody approves anything on the way; a task that gets stuck stops and says so here.')));
+  main.append(top, el('div', 'meta', T('Les tâches lancées à la demande : une consigne, un type qui fixe ce qu’elle peut faire, aucun onglet. Personne n’approuve rien en route ; une tâche qui bute s’arrête et le dit ici.', 'Tasks started on request: an instruction, a kind that sets what it may do, no tab. Nobody approves anything on the way; a task that gets stuck stops and says so here.')
+    + (origins.length ? T(' Les passes des automatisations et les runs du lanceur se lisent ici aussi : un clic mène à leur détail, sur leur écran.', ' The passes of the automations and the runs of the launcher read here too: a click leads to their detail, on their own screen.') : '')));
   if (!D) { main.append(loader(null, true)); return; }
   if (htOwn && !htOwn.canRun && htOwn.why) main.append(el('div', 'banner', htOwn.why));
+  // Filtre par origine : seulement quand il y en a plusieurs (un autre module allumé, ou une de ses lignes). Il se
+  // combine au filtre par poste : chaque puce dit combien de lignes elle montre sous l'autre filtre.
+  if (origins.length) {
+    const bar = el('div', 'hthosts htorigins'); bar.setAttribute('role', 'radiogroup'); bar.setAttribute('aria-label', T('Origine', 'Origin'));
+    bar.append(el('span', 'htflab', T('Origine', 'Origin')));
+    const under = htShown(all, htPick);
+    const chip = (pick, lab, n, tip) => {
+      const b = el('button', 'quick' + (htOrigin === pick ? ' on' : ''), lab); b.type = 'button'; b.dataset.origin = pick || 'all'; b.append(el('span', 'n', n)); b.title = tip; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(htOrigin === pick));
+      b.onclick = () => { htOrigin = pick; renderHeadless(true); }; bar.append(b);
+    };
+    const lab = { task: T('À la demande', 'On request'), auto: T('Automatisations', 'Automations'), run: T('Lanceur', 'Launcher') };
+    const tip = { task: T('Seulement les tâches lancées à la demande, depuis le formulaire', 'Only the tasks started on request, from the form'), auto: T('Seulement les passes des automatisations', 'Only the passes of the automations'), run: T('Seulement les runs du lanceur', 'Only the runs of the launcher') };
+    chip(null, T('Toutes', 'All'), under.length, T('Tout ce qui tourne sans terminal, des trois origines', 'Everything that runs without a terminal, from the three origins'));
+    for (const o of origins) chip(o.origin, lab[o.origin], htByOrigin(under, o.origin).length, tip[o.origin]);
+    main.append(bar);
+  }
   // Filtre par poste : seulement quand il y en a plusieurs. Chaque puce dit combien de tâches ce poste montre.
-  if (D.hosts.length > 1) {
+  if (hosts.length > 1) {
     const bar = el('div', 'hthosts'); bar.setAttribute('role', 'radiogroup'); bar.setAttribute('aria-label', T('Poste', 'Machine'));
+    if (origins.length) bar.append(el('span', 'htflab', T('Poste', 'Machine')));
+    const under = htByOrigin(all, htOrigin), counted = htHostsOf(hosts, under);
     const chip = (pick, lab, n, tip, down) => {
       const b = el('button', 'quick' + (htPick === pick ? ' on' : '') + (down ? ' down' : ''), lab); b.type = 'button'; b.append(el('span', 'n', n)); b.title = tip; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(htPick === pick));
       b.onclick = () => { htPick = pick; renderHeadless(true); }; bar.append(b);
     };
-    chip(null, T('Tous les postes', 'Every machine'), D.tasks.length, T('Les tâches de tous les postes lus', 'The tasks of every machine read'), false);
-    for (const h of D.hosts) chip(h.name, h.name ? '🖧 ' + h.name : T('Ce poste', 'This machine'), h.n,
+    chip(null, T('Tous les postes', 'Every machine'), under.length, T('Les tâches de tous les postes lus', 'The tasks of every machine read'), false);
+    for (const h of counted) chip(h.name, h.name ? '🖧 ' + h.name : T('Ce poste', 'This machine'), h.n,
       h.down ? T('« ' + h.name + ' » ne répond plus : son dernier relevé, il y a ' + ago(Date.now() - h.at), '"' + h.name + '" no longer answers: its last reading, ' + ago(Date.now() - h.at) + ' ago') : h.name ? T('Seulement les tâches du poste « ' + h.name + ' »', 'Only the tasks of machine "' + h.name + '"') : T('Seulement les tâches de ce poste', 'Only the tasks of this machine'), h.down);
     main.append(bar);
   }
-  // Les compteurs : les tâches montrées, sans celles d'un poste qui ne répond plus ; leur survol dit la répartition.
-  const shown = htShown(D.tasks, htPick), S = htSections(shown), c = htCounts(htLive(shown), midnight());
-  const spread = htPick == null ? htSpread(htLive(D.tasks), midnight(), D.hosts).join('\n') : '';
+  // Les compteurs : les lignes montrées sous les deux filtres, sans celles d'un poste qui ne répond plus ; leur survol
+  // dit la répartition par origine (sans filtre par origine), puis par poste (sans filtre par poste).
+  const shown = htByOrigin(htShown(all, htPick), htOrigin), S = htSections(shown), c = htCounts(htLive(shown), midnight());
+  const spread = (htOrigin == null ? htOriginSpread(htLive(htShown(all, htPick)), midnight()) : [])
+    .concat(htPick == null ? htSpread(htLive(htByOrigin(all, htOrigin)), midnight(), hosts) : []).join('\n');
   const tiles = el('div', 'tiles'), tile = (look, big, text) => { const x = el('div', 'tile ' + look); x.append(el('b', null, big), el('span', null, text)); if (spread) x.title = spread; tiles.append(x); };
   tile(c.running ? 'busy' : 'idle', c.running, T('en cours', 'running'));
   tile(c.failed ? 'waiting' : c.mine ? 'ask' : 'idle', c.mine, T('à toi', 'for you'));
@@ -502,6 +708,15 @@ async function htStop(t) {
   await htPost(t, 'stop', T('arrêt demandé…', 'stop requested…'));
 }
 function htSeen(t) { return htPost(t, 'seen', null); }
+// Arrêter la passe en cours d'un automate « prompt » de CE poste : même garde que pour une tâche, côté serveur
+// (automations.ts, `stop`). Jamais vers un autre poste : les ordres d'un automate restent chez lui.
+async function htStopPass(t) {
+  if (!canWrite || t.machine || t.origin !== 'auto') return;
+  if (!await ask(T('Arrêter cette passe ?\n\n', 'Stop this pass?\n\n') + t.kind + ' — ' + t.head + T('\n\nSon process est arrêté tout de suite. Ce qu’elle a déjà fait reste fait ; la passe suivante partira à son heure.', '\n\nIts process is stopped right away. What it already did stays done; the next pass will start at its time.'), T('Arrêter', 'Stop'), true)) return;
+  let x; try { x = await postJson('/api/automations/stop', { id: t.auto }); } catch { x = { error: T('échec de la demande', 'request failed') }; }
+  say(x && x.error ? T('refusé : ', 'refused: ') + x.error : T('arrêt demandé…', 'stop requested…'));
+  await loadAutomations();
+}
 async function htResume(t) {
   const h = htHostOf(t), where = h ? T('sur le poste « ' + h + ' », là où elle a tourné', 'on machine "' + h + '", where it ran') : T('sur ce poste', 'on this machine');
   if (!await ask(T('Reprendre cette tâche dans un terminal ?\n\nSa conversation est rouverte dans un nouvel onglet (claude --resume), ' + where + ' : tu peux lui répondre ou la poursuivre. La tâche dira « reprise dans un terminal ».', 'Resume this task in a terminal?\n\nIts conversation is reopened in a new tab (claude --resume), ' + where + ': you can answer it or carry on. The task will read "resumed in a terminal".'), T('Reprendre', 'Resume'))) return;

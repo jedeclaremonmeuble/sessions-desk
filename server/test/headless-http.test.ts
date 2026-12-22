@@ -33,6 +33,8 @@ describe('module « headless » éteint', () => {
     expect((await call(s, '/api/state')).json().modules.headless).toBe(false);
     for (const p of READS) expect((await call(s, p)).code, p).toBe(404);
     for (const p of WRITES) expect((await post(s, p, { id: ID, kind: 'read', text: 'x' })).code, p).toBe(404);
+    // Sans automate déclaré, l'arrêt d'une passe n'existe pas non plus.
+    expect((await post(s, '/api/automations/stop', { id: 'couts' })).code).toBe(404);
     // Demandé par un autre poste du propriétaire (relais) : la même réponse — c'est elle qui fait dire « non proposé sur ce poste ».
     const relayed = { origin: TS_ORIGIN, headers: { ...owner, [PEER_HEADER]: '1' } };
     expect((await call(s, '/api/headless', { headers: relayed.headers })).code).toBe(404);
@@ -48,9 +50,26 @@ describe('module « headless » allumé', () => {
       { id: 'ticket', label: 'Créer un ticket', icon: '🎫', cwd: fx.work, args: ['--tools', 'Read', '--mcp-config', join(fx.root, 'mcp-secret.json'), '--strict-mcp-config', '--permission-prompts', 'none'], can: 'créer des tickets' },
       { id: 'large', label: 'Trop large', cwd: fx.work, args: ['--dangerously-skip-permissions'] },
     ] };
+    // Un automate « prompt » et un script planifié : la route d'arrêt d'une passe (écran « Sans terminal ») existe.
+    cfg.modules.automations = [
+      { id: 'couts', label: 'Coûts', history: join(fx.root, 'auto', 'couts.jsonl'), runs: join(fx.root, 'auto', 'runs'), run: { promptFile: join(fx.root, 'auto', 'couts.md'), cwd: fx.work } },
+      { id: 'menage', label: 'Ménage', history: join(fx.root, 'auto', 'menage.jsonl') },
+    ];
     writeFileSync(file, JSON.stringify(cfg));
     s = await startServer('node', fx);
   }, 60000);
+
+  test('arrêter une passe : une action de ce poste — refusée sans rien arrêter ici (serveur qui ne lance pas), jamais relayée', async () => {
+    const view = (await call(s!, '/api/automations')).json();
+    expect(view.automations.map((a: { id: string; prompt: boolean }) => [a.id, a.prompt])).toEqual([['couts', true], ['menage', false]]);
+    expect((await post(s!, '/api/automations/stop', { id: 'inconnu' })).code).toBe(404);
+    expect((await post(s!, '/api/automations/stop', { id: 'menage' })).code).toBe(400);          // un script planifié ne s'arrête pas d'ici
+    const r = await post(s!, '/api/automations/stop', { id: 'couts' });                          // --no-background : ce serveur ne tient pas les passes
+    expect(r.code).toBe(409); expect(r.json().error).toMatch(/indisponible|cannot stop/);
+    expect((await post(s!, '/api/automations/stop', 'pas un objet' as unknown as Record<string, unknown>)).code).toBe(400);
+    // Vers un autre poste : la route n'est pas de celles que le relais connaît, l'ordre est refusé avant tout relais.
+    expect((await post(s!, '/api/peer/poste/automations/stop', { id: 'couts' })).code).toBe(403);
+  });
 
   test('l\'état le dit, et nomme le type refusé avec sa raison', async () => {
     const st = (await call(s!, '/api/state')).json();
