@@ -97,6 +97,8 @@ describe('étape delivering', () => {
     expect(deliveryState({ look: 'none', kind: 'nothing-to-fix' }, 'etape', null, null, ['usage'])!.text).toBe('✔ Pas de correctif à lancer — question d’usage : il reste à clore la demande');
     expect(say('none', 'nothing-to-fix', null)!.text).toBe('✔ Pas de correctif à lancer : il reste à clore la demande');
     expect(deliveryState({ look: 'none', kind: 'manual-fix' }, 'etape', null, null, ['config', 'data'])!.text).toBe('🔧 Pas de correctif de code — geste à faire à la main (configuration, données)');
+    // Correctif à nous, hors du code de l'outil (infrastructure, autre dépôt) : un geste à la main, nommé.
+    expect(deliveryState({ look: 'none', kind: 'manual-fix' }, 'etape', null, null, ['infra'])!.text).toBe('🔧 Pas de correctif de code — geste à faire à la main (infrastructure ou autre dépôt)');
     // Étape inconnue de cette version : dite telle quelle, rien n'est affirmé de la livraison.
     const withFlags = deliveryState as unknown as (b: unknown, st: string, pr: unknown, pend: unknown, kinds: string[], flags: string) => { text: string };
     expect(withFlags({ look: 'none', kind: 'manual-fix' }, 'etape', null, null, ['flag'], 'mon-flag — dev allumé').text).toBe('🔧 Pas de correctif de code — geste à faire à la main (feature flag : mon-flag — dev allumé)');

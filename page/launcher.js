@@ -1760,7 +1760,7 @@ function deliveryState(band, stage, pr, pend, kinds, flags, settings) {
     '📦 In production, inactive — code deployed, flag' + (off.length > 1 ? 's ' : ' ') + off.join(', ') + ' off in production') + toSet };
   // Diagnostic sans correctif de code : ce que la note annonce (types du lanceur), en mots. Type inconnu : tu.
   const kindFr = { none:T('rien à corriger dans l’outil', 'nothing to fix in the tool'), usage:T('question d’usage', 'usage question'), external:T('cause extérieure', 'external cause'),
-    config:T('configuration', 'configuration'), data:T('données', 'data'), metabase:'Metabase', flag:T('feature flag', 'feature flag') + (flags ? T(' : ', ': ') + flags : '') };
+    config:T('configuration', 'configuration'), data:T('données', 'data'), metabase:'Metabase', infra:T('infrastructure ou autre dépôt', 'infrastructure or another repository'), flag:T('feature flag', 'feature flag') + (flags ? T(' : ', ': ') + flags : '') };
   const why = (kinds || []).map(k => kindFr[k]).filter(Boolean).join(', ');
   if (band.kind === 'delivering' && pend) return { look:'ordered', text:T('✅ Livraison demandée' + (pend.at ? ' à ' + hhmm(pend.at) : '') + ' — ordre pris, en attente du lanceur (prochaine passe) · PR' + (pr ? ' #' + pr : '') + ' pas encore en production',
     '✅ Delivery requested' + (pend.at ? ' at ' + hhmm(pend.at) : '') + ' — order taken, waiting for the launcher (next pass) · PR' + (pr ? ' #' + pr : '') + ' not in production yet') };
