@@ -87,7 +87,7 @@ import { LoopWatch } from './loop-watch.ts';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { TEAMS_ATTACHMENT, TEAMS_DIRECT, TEAMS_GRAPH, TEAMS_PEOPLE, TEAMS_PIECES_READ, TEAMS_ROOM, TEAMS_ROUTES, TeamsHttp } from './teams-http.ts';
+import { TEAMS_ATTACHMENT, TEAMS_DIRECT, TEAMS_GRAPH, TEAMS_PEOPLE, TEAMS_PIECES_READ, TEAMS_PRESENCE, TEAMS_ROOM, TEAMS_ROUTES, TeamsHttp } from './teams-http.ts';
 import { Prompts } from './prompts.ts';
 import { TaskClassGuess } from './task-class.ts';
 import { claudeAskAsync } from './asks-judge.ts';
@@ -764,11 +764,11 @@ export class Server {
     if (method === 'POST' && path !== '/api/upload' && Number(header(req, 'content-length') ?? 0) > MAX_BODY) { tooBig(req, res); return; }
     const peer = peerRoute(path);
     if (peer) { await this.#peer(req, res, peer, method, origin, remote, url); return; }
-    if (path === TEAMS_GRAPH || path === TEAMS_ROOM || path === TEAMS_ATTACHMENT || path === TEAMS_PIECES_READ || path === TEAMS_DIRECT || path === TEAMS_PEOPLE) {   // lectures Teams, fil dédié ou pièces d'un message (demandés par un autre poste, ou par la carte d'un message) : hors de la file, ils attendent Microsoft
+    if (path === TEAMS_GRAPH || path === TEAMS_ROOM || path === TEAMS_ATTACHMENT || path === TEAMS_PIECES_READ || path === TEAMS_DIRECT || path === TEAMS_PEOPLE || path === TEAMS_PRESENCE) {   // lectures Teams, fil dédié ou pièces d'un message (demandés par un autre poste, ou par la carte d'un message) : hors de la file, ils attendent Microsoft
       const fromPage = origin !== undefined && (origin === this.cfg.origin || (remote && this.remoteOrigin !== null && origin === this.remoteOrigin));
       if (method !== 'POST' || !fromPage || !this.cfg.allowWrite) { req.resume(); json(res, 403, '{}'); return; }
       const raw = await readBody(req); if (raw === null) { tooBig(req, res); return; }
-      const r = path === TEAMS_PEOPLE ? await this.teams.people() : path === TEAMS_DIRECT ? await this.teams.direct(raw) : path === TEAMS_ROOM ? await this.teams.room(raw) : path === TEAMS_ATTACHMENT ? await this.teams.attachment(raw) : path === TEAMS_PIECES_READ ? await this.teams.readPieces(raw) : await this.teams.graph(raw); reply(res, r.status, JSON_TYPE, r.body); return;
+      const r = path === TEAMS_PRESENCE ? await this.teams.presence(raw) : path === TEAMS_PEOPLE ? await this.teams.people() : path === TEAMS_DIRECT ? await this.teams.direct(raw) : path === TEAMS_ROOM ? await this.teams.room(raw) : path === TEAMS_ATTACHMENT ? await this.teams.attachment(raw) : path === TEAMS_PIECES_READ ? await this.teams.readPieces(raw) : await this.teams.graph(raw); reply(res, r.status, JSON_TYPE, r.body); return;
     }
     if (path === PROMPTS_DRAFT) {   // rédaction d'un prompt rapide (prompts.ts) : hors de la file, elle attend le modèle
       const fromPage = origin !== undefined && (origin === this.cfg.origin || (remote && this.remoteOrigin !== null && origin === this.remoteOrigin));
@@ -1025,7 +1025,7 @@ export class Server {
       ...(paired ? { pairedBrowser: paired } : {}), ...(launcherVersion ? { launcherVersion } : {}), ...(this.cfg.modules.launcherHost ? { launcherHost: this.cfg.modules.launcherHost } : {}),
       // Sonde d'usage présente : la page offre « Remesurer » (/api/quota-refresh) et dit qu'une mesure tourne.
       ...(this.usageProbe ? { quotaProbe: { running: this.usageProbe.running, halted: this.usageProbe.halted } } : {}),
-      ...(this.peers.enabled ? { peers: this.peers.view(now) } : {}), ...(this.cfg.modules.team ? { team: { members: membersView(this.cfg.modules.team), receive: this.cfg.modules.team.receive, inbox: this.inbox.view(), out: this.transfers.view() } } : {}), ...(this.vitals?.view() ? { vitals: this.vitals.view() } : {}), ...(this.claudeCode?.view() ? { claudeCode: this.claudeCode.view() } : {}), ...(this.workflows ? { workflows: this.workflows.view((repo) => this.worktrees.mainOf(repo)) } : {}), ...(this.environments ? { environments: this.environments.view() } : {}), ...(this.cfg.modules.datadog ? { datadog: this.datadog.view(this.cfg.modules.datadog, this.cfg.primary && !this.cfg.noBackground) } : {}), ...(this.connections && this.cfg.modules.connections.length ? { connections: this.connections.view(this.cfg.modules.connections) } : {}) });
+      ...(this.peers.enabled ? { peers: this.peers.view(now) } : {}), ...(this.cfg.modules.team ? { team: { members: membersView(this.cfg.modules.team), receive: this.cfg.modules.team.receive, inbox: this.inbox.view(), out: this.transfers.view() } } : {}), ...(this.vitals?.view() ? { vitals: this.vitals.view() } : {}), ...(this.claudeCode?.view() ? { claudeCode: this.claudeCode.view() } : {}), ...(this.workflows ? { workflows: this.workflows.view((repo) => this.worktrees.mainOf(repo)) } : {}), ...(this.environments ? { environments: this.environments.view() } : {}), ...(this.cfg.modules.presence ? { presence: { people: this.cfg.modules.presence.people, every: this.cfg.modules.presence.everySeconds } } : {}), ...(this.cfg.modules.datadog ? { datadog: this.datadog.view(this.cfg.modules.datadog, this.cfg.primary && !this.cfg.noBackground) } : {}), ...(this.connections && this.cfg.modules.connections.length ? { connections: this.connections.view(this.cfg.modules.connections) } : {}) });
   }
 
   /** Empreinte des fichiers de la page (date + taille) : la page ouverte la compare à la sienne et se recharge, après

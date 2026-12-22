@@ -247,6 +247,10 @@
               "type": "boolean",
               "description": "Read the organization's directory (name and sign-in address of its accounts) so that the \"Quick prompt\" box completes anyone's name, not only the people you have a 1:1 chat with (asks User.ReadBasic.All)."
             },
+            "presence": {
+              "type": "boolean",
+              "description": "Let the watcher read the Teams availability, name and photo of the people a page names, for the contacts strip of the presence module (asks Presence.Read.All and User.ReadBasic.All). Set it on the machine that reads Teams."
+            },
             "markRead": {
               "type": "boolean",
               "description": "Mark a thread read in Teams once a session has read it, or once you marked it \"Seen\" in the conversations view (asks Chat.ReadWrite)."
@@ -318,6 +322,10 @@
               "maxLength": 400
             },
             "directoryScope": {
+              "type": "string",
+              "maxLength": 400
+            },
+            "presenceScope": {
               "type": "string",
               "maxLength": 400
             },
@@ -1184,6 +1192,29 @@
                 "medium": { "$ref": "#/$defs/riskWords" },
                 "high": { "$ref": "#/$defs/riskWords" }
               }
+            }
+          }
+        },
+        "presence": {
+          "description": "Contacts strip at the top of the sessions column: for each person named here, the photo, the Teams availability and a one-click audio call in Teams. Needs the teams module, and \"presence\": true in modules.teams on the machine that reads Teams. Read hot.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "people": {
+              "type": "array",
+              "maxItems": 24,
+              "description": "The people to show, in order: sign-in address or directory id of each.",
+              "items": {
+                "type": "string",
+                "maxLength": 250,
+                "pattern": "^\\s*([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}|[A-Za-z0-9][A-Za-z0-9._+-]{0,63}@[A-Za-z0-9][A-Za-z0-9.-]{0,180})\\s*$"
+              }
+            },
+            "everySeconds": {
+              "type": "integer",
+              "minimum": 30,
+              "maximum": 600,
+              "description": "Seconds between two readings asked by an open, visible page (default 60)."
             }
           }
         },

@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { T } from './i18n.ts';
 import { DeliveryKick, linkedPending, type KickSession, type KickSummary } from './teams-kick.ts';
-import { DIRECTORY_FRESH_MS, ROOM_ICONS, applyAction, directoryFile, type DirectoryList, followReply, repliesDue, replyFollowFile, saveReplyFollow, type ConvState, type ReplyFollow, attDir, conversationThread, conversationsView, dismissDigest, linkConversation, mandateJournal, markConversationSeen, moveSession, nameTicket, holdToolQuestion, sessionChats, setMandate, setOwnMandate, holdReply, type SessionChat, readDigests, sessionRooms, shareWaits, unlinkConversation } from './teams-watcher.ts';
+import { DIRECTORY_FRESH_MS, presenceKeys, type PresencePerson, ROOM_ICONS, applyAction, directoryFile, type DirectoryList, followReply, repliesDue, replyFollowFile, saveReplyFollow, type ConvState, type ReplyFollow, attDir, conversationThread, conversationsView, dismissDigest, linkConversation, mandateJournal, markConversationSeen, moveSession, nameTicket, holdToolQuestion, sessionChats, setMandate, setOwnMandate, holdReply, type SessionChat, readDigests, sessionRooms, shareWaits, unlinkConversation } from './teams-watcher.ts';
 import { exists, isObjBody, nowMs, pget, psArray as arr, psString, psTruthy, readJson } from './util.ts';
 
 /** Lectures Graph qu'un autre poste demande au poste veilleur : servie hors de la file (elle attend Microsoft). */
@@ -35,6 +35,12 @@ const DIRECT_TO = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
  *  sur le poste ; la route rend ce qui est gardé, relu chez Microsoft quand il a plus de DIRECTORY_FRESH_MS. Hors de la
  *  file : cette relecture attend Microsoft. */
 export const TEAMS_PEOPLE = '/api/teams-people';
+/** La présence Teams de quelques personnes (module « presence » de la page) : le veilleur la lit (réglage `presence`),
+ *  la route rend ce qu'il a lu il y a moins de PRESENCE_FRESH_MS. Hors de la file : cette lecture attend Microsoft. */
+export const TEAMS_PRESENCE = '/api/teams-presence';
+/** Une présence lue il y a moins longtemps n'est pas relue ; après un échec, pas de nouvel essai avant PRESENCE_RETRY_MS. */
+export const PRESENCE_FRESH_MS = 30_000, PRESENCE_RETRY_MS = 2 * 60_000, PRESENCE_LISTS = 8;
+interface PresenceHeld { at: number; people: PresencePerson[]; error: string | null; failAt: number; read: Promise<void> | null }
 /** Après un échec de lecture de l'annuaire (droit non accordé, jeton refusé), pas de nouvel essai avant ce délai. */
 export const PEOPLE_RETRY_MS = 5 * 60_000;
 const GRAPH_MAX = 8 * 1024 * 1024;
@@ -63,7 +69,7 @@ export function listPieces(root: string, sessionId: string, ids: readonly string
   return out;
 }
 /** Les routes du module : refusées par le serveur quand il est éteint (404), servies par `TeamsHttp.handle` sinon. */
-export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-validation-hold', '/api/teams-mandate', '/api/teams-mandates', '/api/teams-reply-queue', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', '/api/teams-room-icon', TEAMS_GRAPH, TEAMS_ROOM, TEAMS_ATTACHMENT, TEAMS_PIECES, TEAMS_PIECES_READ, TEAMS_DIRECT, TEAMS_PEOPLE]);
+export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-validation-hold', '/api/teams-mandate', '/api/teams-mandates', '/api/teams-reply-queue', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', '/api/teams-room-icon', TEAMS_GRAPH, TEAMS_ROOM, TEAMS_ATTACHMENT, TEAMS_PIECES, TEAMS_PIECES_READ, TEAMS_DIRECT, TEAMS_PEOPLE, TEAMS_PRESENCE]);
 
 /** Ce que le serveur donne au module. */
 export interface TeamsHttpDeps {
@@ -104,6 +110,8 @@ export class TeamsHttp {
   /** Lecture de l'annuaire en cours (une à la fois), et son dernier échec. */
   #peopleRead: Promise<string | null> | null = null;
   #peopleFail: { at: number; error: string } | null = null;
+  /** Présences lues, par liste demandée (ce poste et ceux qui lisent Teams par lui n'ont pas forcément la même). */
+  readonly #presence = new Map<string, PresenceHeld>();
   constructor(deps: TeamsHttpDeps) { this.#c = deps; }
   #dir(): string { return this.#c.dir(); }
 
@@ -294,6 +302,34 @@ export class TeamsHttp {
     }
     const people = (list?.people ?? []).filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string').map((p) => ({ id: p.id, name: p.name, upn: typeof p.upn === 'string' ? p.upn : '' }));
     return { status: 200, body: JSON.stringify({ at: list?.at ?? 0, people, ...(list?.more ? { more: true } : {}), error }) };
+  }
+
+  /** /api/teams-presence `{ people }` : la disponibilité Teams de ces personnes, leur nom et leur photo, lus par le
+   *  veilleur (commande `presence`, une lecture à la fois par liste). `off` : réglage `presence` éteint sur ce poste, rien
+   *  n'est lancé. Après un échec, la dernière lecture est rendue avec l'erreur. */
+  async presence(raw: string): Promise<{ status: number; body: string }> {
+    if (!this.#c.on()) return { status: 404, body: '{}' };
+    const say = (at: number, people: PresencePerson[], error: string | null, off = false) => ({ status: 200, body: JSON.stringify({ ...(off ? { off: true } : {}), at, people, error }) });
+    let j: unknown; try { j = JSON.parse(raw); } catch { j = null; }
+    const keys = presenceKeys(isObjBody(j) ? pget(j, 'people') : null);
+    if (!keys || !keys.length) return say(0, [], T('demande invalide', 'invalid request'));
+    const conf = readJson(this.#c.configFile) as { modules?: { teams?: { presence?: unknown } } } | undefined;
+    if (conf?.modules?.teams?.presence !== true) return say(0, [], null, true);
+    const id = keys.join(' ');
+    let held = this.#presence.get(id);
+    if (!held) {
+      if (this.#presence.size >= PRESENCE_LISTS) this.#presence.delete(this.#presence.keys().next().value!);
+      this.#presence.set(id, held = { at: 0, people: [], error: null, failAt: 0, read: null });
+    }
+    const h = held;
+    if (nowMs() - h.at > PRESENCE_FRESH_MS && nowMs() - h.failAt > PRESENCE_RETRY_MS) {
+      await (h.read ??= this.#ask(['presence'], JSON.stringify({ people: keys })).then((r) => {
+        let a: { people?: unknown; error?: unknown } | null; try { a = JSON.parse(r.body) as { people?: unknown; error?: unknown } | null; } catch { a = null; }
+        if (r.status === 200 && Array.isArray(a?.people)) { h.at = nowMs(); h.people = a.people as PresencePerson[]; h.error = null; h.failAt = 0; }
+        else { h.error = typeof a?.error === 'string' && a.error ? a.error : T('lecture impossible', 'could not be read'); h.failAt = nowMs(); }
+      }).finally(() => { h.read = null; }));
+    }
+    return say(h.at, h.people, h.error);
   }
 
   /** Une demande au veilleur installé, dont la réponse (JSON sur stdout) est rendue telle quelle ; 502 et son erreur sinon. */
