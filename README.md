@@ -1174,6 +1174,7 @@ machine itself, never remotely.
 | `tracking` | The tracking boards (dashboards) of what a session delivered, in its sheet: each board with its state (published, indicators proposed, being prepared, in review), since when, and the indicators that will tell whether the feature works, with their target; on its line, a 📊 link to the board once one is published, greyed until then. A command of yours reads them; nothing is written. | `command`: the program and its arguments, run by the server; it prints the boards as JSON (see [Tracking boards of a session](#tracking-boards-of-a-session)) · `everyMinutes` (default 10) |
 | `events` | Runs a command of yours when the server notifies — a session waits for an answer, a long turn is done — so that what reaches the desktop can reach a phone, with the page closed — see [Commands on events](#commands-on-events) | a list of `{ "label", "on", "command" }` |
 | `search` | Search in conversations through a Typesense server you run: typo tolerance, ranking by relevance, a ticket number found on its own. The local search stays and answers whenever that server does not — see [Search through Typesense](#search-through-typesense) | `url`: the address of the Typesense server · `keyFile`: a file that holds its API key · `machine`: the name of this machine in the index (default: its host name) |
+| `presence` | A strip of your usual contacts at the top of the sessions column: each one's photo, Teams availability and a one-click audio call in Teams — see [Contacts and their Teams availability](#contacts-and-their-teams-availability). Needs the `teams` module | `people`: sign-in address or directory id of each person, 24 at most · `everySeconds`: seconds between two readings (60; 30 to 600) |
 | `datadog` | This machine's figures (sessions by state, vitals, quota) sent to Datadog, and a Datadog dashboard in place of the list in the Machines view (🖧), with a switch between the two — see [Machines on a Datadog dashboard](#machines-on-a-datadog-dashboard) | `site`; `apiKeyFile`; `everySeconds`; `prefix`; `machine`; `tags`; `metrics`; `dashboard`: `url`, `embedUrl`, `credentialFile`, `definition`; `appKeyFile` |
 | `connections` | Whether the command-line tools your sessions rely on (a cloud, a code host, a registry…) are still signed in: one cell each in the signals line, and a notification when one loses its sign-in — see [Sign-in of command-line tools](#sign-in-of-command-line-tools) | a list of `{ "id", "label", "icon", "check", "login", "everyMinutes" }`, 12 at most |
 
@@ -2364,6 +2365,36 @@ inbox, tile) the same tag — for a delivered request, the one place where the b
 prints something else leaves the last reading in place, flagged. Module off: nothing is shown and nothing is run;
 the command is not run with `--no-background` either. `modules.tracking` is a protected setting; it applies
 without a restart.
+
+### Contacts and their Teams availability
+
+To know whether someone can be reached, you no longer have to open Teams. With `modules.presence`, the people you
+name show as a row of small round photos at the top of the sessions column, each with a dot: green (available), red
+(busy, in a call, in a meeting; with a bar: do not disturb, presenting), yellow (away, be right back), grey (offline),
+hollow (unknown). Someone without a photo shows their initials.
+
+```json
+"modules": {
+  "teams": { "enabled": true, "presence": true },
+  "presence": { "people": ["camille.martin@example.com", "alex.durand@example.com"], "everySeconds": 60 }
+}
+```
+
+- **A click on a photo calls the person**: it opens the Teams app on an audio call to them, and Teams asks before
+  dialling. Pointing at the photo, or reaching it with the keyboard, shows the name, the status in words ("In a
+  meeting", "Presenting"…) and two links: **Call** and **Chat**. Sessions Desk writes nothing in Teams and starts
+  no call by itself: both are links to the app (`msteams:`), so they work where Teams is installed.
+- **Who reads.** The machine that reads Teams does, with your own sign-in: set `"presence": true` in its
+  `modules.teams`, then `node teams-watcher.ts login` once there — it asks `Presence.Read.All` (the availability of
+  the organization's accounts) and `User.ReadBasic.All` (their name and photo), nothing else. A machine that reads
+  Teams through another one (`modules.teams.hub`) only needs `modules.presence`: its page asks the other machine.
+  Until the sign-in is done, a line under the strip says what is missing.
+- **How often.** An open, visible page asks every `everySeconds` (60 by default); a hidden tab asks nothing. The
+  machine that reads keeps an answer 30 seconds, so several pages cost one reading. A reading more than five minutes
+  old is shown dimmed. Names and photos are kept seven days in the watcher's state folder (`_presence.json`), the
+  availability never.
+- `people` takes 24 entries at most, in the order shown. `modules.presence` applies without a restart;
+  `modules.teams.presence` is a protected setting, as it widens what the sign-in asks.
 
 ### Machines on a Datadog dashboard
 

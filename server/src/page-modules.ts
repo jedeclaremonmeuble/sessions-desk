@@ -38,6 +38,7 @@ export const PAGE_MODULES: readonly PageModule[] = [
   { name: 'risk', script: 'risk.js', off: 'risk-off.js', on: (m) => !!m.risk },
   { name: 'prompts', script: 'prompts.js', off: 'prompts-off.js', on: (m) => !!m.prompts },
   { name: 'datadog', script: 'datadog.js', off: 'datadog-off.js', on: (m) => !!m.datadog },
+  { name: 'presence', script: 'presence.js', off: 'presence-off.js', on: (m) => !!m.presence },
 ];
 
 /** Les scripts de la page dans l'ordre où index.html les charge, tous modules allumés. */

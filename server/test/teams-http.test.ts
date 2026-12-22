@@ -23,7 +23,7 @@ const INVALID = { error: 'demande invalide' };
 
 describe('TeamsHttp : les routes du module teams', () => {
   test('les routes du module, et elles seules', () => {
-    expect([...TEAMS_ROUTES].sort()).toEqual(['/api/teams-attachment', '/api/teams-conversations', '/api/teams-digest', '/api/teams-direct', '/api/teams-graph', '/api/teams-link', '/api/teams-mandate', '/api/teams-mandates', '/api/teams-people', '/api/teams-pieces', '/api/teams-pieces-read', '/api/teams-reply', '/api/teams-reply-queue', '/api/teams-room', '/api/teams-room-icon', '/api/teams-seen', '/api/teams-share', '/api/teams-thread', '/api/teams-validation-hold', '/api/teams-validation-ticket', '/api/teams-wait']);
+    expect([...TEAMS_ROUTES].sort()).toEqual(['/api/teams-attachment', '/api/teams-conversations', '/api/teams-digest', '/api/teams-direct', '/api/teams-graph', '/api/teams-link', '/api/teams-mandate', '/api/teams-mandates', '/api/teams-people', '/api/teams-pieces', '/api/teams-pieces-read', '/api/teams-presence', '/api/teams-reply', '/api/teams-reply-queue', '/api/teams-room', '/api/teams-room-icon', '/api/teams-seen', '/api/teams-share', '/api/teams-thread', '/api/teams-validation-hold', '/api/teams-validation-ticket', '/api/teams-wait']);
   });
 
   test('lectures sur un dossier d\'état vide : liste absente, fil inconnu', async () => {
@@ -241,6 +241,34 @@ describe('TeamsHttp : captures et pièces d\'un message, sur sa carte', () => {
     expect(JSON.parse((await t.people()).body).error).toBe(fail);
     expect(runs).toHaveLength(2);
     expect(await make(false, async () => null).t.people()).toEqual({ status: 404, body: '{}' });
+  });
+  test('présence (bandeau des interlocuteurs) : éteinte sans rien lancer ; lue une fois par liste ; récente rendue telle quelle ; un échec garde la dernière lecture', async () => {
+    const asks: { args: string[]; raw: string }[] = [], CAMILLE = 'camille.martin@example.com', ALEX = 'alex.durand@example.com';
+    const person = { key: CAMILLE, id: '22222222-2222-2222-2222-000000000001', name: 'Camille Martin', upn: CAMILLE, availability: 'Available', activity: 'Available', photo: null };
+    let fail: string | null = null;
+    const { t, dir } = make(true, undefined, async (args, raw) => { asks.push({ args, raw }); return fail ? { status: 502, body: JSON.stringify({ error: fail }) } : { status: 200, body: JSON.stringify({ v: 1, at: 1, people: (JSON.parse(raw) as { people: string[] }).people.map((key) => ({ ...person, key })) }) }; });
+    const ask = async (people: unknown) => JSON.parse((await t.presence(JSON.stringify({ people }))).body);
+    // Une demande douteuse ne lance rien ; le réglage éteint non plus.
+    for (const bad of [undefined, [], 'x', ['pas une adresse'], [CAMILLE, '--out'], Array.from({ length: 25 }, (_, i) => `p${i}@example.com`)]) expect(await ask(bad)).toEqual({ at: 0, people: [], error: 'demande invalide' });
+    expect(JSON.parse((await t.presence('{')).body).error).toBe('demande invalide');
+    expect(await ask([CAMILLE])).toEqual({ off: true, at: 0, people: [], error: null });
+    expect(asks).toEqual([]);
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ modules: { teams: { presence: true } } }));
+    // Deux pages ouvertes ensemble : une seule lecture, l'adresse normalisée.
+    const both = await Promise.all([ask([' Camille.Martin@example.com ']), ask([CAMILLE])]);
+    expect(asks).toEqual([{ args: ['presence'], raw: JSON.stringify({ people: [CAMILLE] }) }]);
+    for (const r of both) { expect(r.people).toEqual([person]); expect(r.error).toBeNull(); expect(r.at).toBeGreaterThan(0); }
+    // Récente : rien n'est relancé. Une autre liste a sa propre lecture.
+    expect((await ask([CAMILLE])).people).toEqual([person]);
+    expect(asks).toHaveLength(1);
+    expect((await ask([ALEX, CAMILLE])).people.map((p: { key: string }) => p.key)).toEqual([ALEX, CAMILLE]);
+    expect(asks).toHaveLength(2);
+    // Le veilleur échoue pour une liste jamais lue : son erreur, et pas de nouvel essai tout de suite.
+    fail = 'jeton refusé : invalid_grant — relancer « login » pour accorder Presence.Read.All et User.ReadBasic.All';
+    expect(await ask([ALEX])).toEqual({ at: 0, people: [], error: fail });
+    expect(await ask([ALEX])).toEqual({ at: 0, people: [], error: fail });
+    expect(asks).toHaveLength(3);
+    expect(await make(false, undefined, async () => ({ status: 200, body: '{}' })).t.presence(JSON.stringify({ people: [CAMILLE] }))).toEqual({ status: 404, body: '{}' });
   });
   test('message direct (boîte « Prompt rapide ») : la commande direct du veilleur, sa demande sur stdin, son erreur rendue', async () => {
     const runs: [string[], string][] = [];

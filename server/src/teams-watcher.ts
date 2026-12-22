@@ -131,6 +131,12 @@
 //
 //   node teams-watcher.ts ticket-wait <réf> [--excerpt "…"] [--session <id>]   la session attend une réponse sur ce ticket
 //
+// PRÉSENCE : avec { "presence": true } dans modules.teams, puis « login » (Presence.Read.All, User.ReadBasic.All), la
+// commande `presence` rend la disponibilité Teams de quelques personnes nommées par leur adresse de connexion ou leur id
+// Entra, avec leur nom et leur photo (bandeau du module « presence » de la page). Une lecture, jamais une écriture.
+//
+//   node teams-watcher.ts presence                  sa demande { "people": ["<adresse ou id Entra>", …] } sur stdin ; rend du JSON
+//
 //   node teams-watcher.ts mandate status [--hd <réf>]                          le mandat du ticket, ce qu'il couvre ; sans --hd : aussi celui de la session
 //   node teams-watcher.ts mandate act --hd <réf> --what code|reply|merge|deploy|stop --text "…"   geste fait sous mandat
 //
@@ -151,6 +157,7 @@
 //   _mandates.json                tickets sous mandat (posés depuis la page) ; _mandate-acts.jsonl : gestes faits sous mandat, en ajout seul
 //   _moved.json                   passations de contexte récentes (ancienne session → neuve), rejouées 10 min (moveSession) ;
 //                                 `chats` : sujet détaché, seuls ces fils ont suivi
+//   _presence.json                interlocuteurs suivis : id Entra, nom, adresse et photo réduite, gardés 7 jours (jamais leur disponibilité)
 //   _token.dpapi                  jeton de rafraîchissement chiffré par DPAPI (utilisateur Windows) — jamais en clair
 //   _watcher.log                  une ligne JSON par passe (jamais de jeton, jamais de texte de message)
 // Fichier autonome (aucun import local) : -Deploy le copie tel quel dans ~/.claude/scripts/teams-watcher/.
@@ -4395,6 +4402,8 @@ export interface WatcherConfig {
   files: boolean; fileScope: string;
   /** annuaire de l'organisation (nom et adresse de connexion de ses comptes), lu pour la boîte « Prompt rapide » de la page. Éteint par défaut ; allumé, il demande User.ReadBasic.All au « login ». */
   directory: boolean; directoryScope: string;
+  /** disponibilité Teams, nom et photo de personnes nommées, lus par la commande « presence » pour le bandeau de la page. Éteinte par défaut ; allumée, elle demande Presence.Read.All et User.ReadBasic.All au « login ». */
+  presence: boolean; presenceScope: string;
   /** recopie des validations métier sur le ticket de la session. Éteint (null) par défaut. */
   export: ExportConfig | null;
   /** réponses en NOTE sur un ticket. Éteint (null) par défaut. */
@@ -4430,6 +4439,7 @@ export const defaultConfig: WatcherConfig = {
   mail: false, mailScope: 'Mail.Read User.Read offline_access',
   files: false, fileScope: 'Files.Read.All User.Read offline_access',
   directory: false, directoryScope: 'User.ReadBasic.All User.Read offline_access',
+  presence: false, presenceScope: 'Presence.Read.All User.ReadBasic.All User.Read offline_access',
   export: null, ticketWatch: null,
   markRead: false, readScope: 'Chat.ReadWrite User.Read offline_access',
   conversations: defaultConversations, sendScope: 'ChatMessage.Send User.Read offline_access',
@@ -4437,8 +4447,8 @@ export const defaultConfig: WatcherConfig = {
   digest: defaultDigest, rooms: { enabled: false }, roomScope: 'Chat.Create User.Read offline_access', hub: null, peers: [],
 };
 /** Portée demandée au « login » : celles des emails et des fils lus en plus quand ils sont allumés (le jeton de rafraîchissement les couvre alors toutes). */
-export const loginScope = (cfg: Pick<WatcherConfig, 'scope' | 'mail' | 'mailScope'> & Partial<Pick<WatcherConfig, 'markRead' | 'readScope' | 'conversations' | 'sendScope' | 'digest' | 'rooms' | 'roomScope' | 'channels' | 'channelScope' | 'channelSendScope' | 'channelOpenScope' | 'files' | 'fileScope' | 'directory' | 'directoryScope'>>): string =>
-  [...new Set([cfg.scope, cfg.mail ? cfg.mailScope : '', cfg.files ? cfg.fileScope ?? '' : '', cfg.directory ? cfg.directoryScope ?? '' : '', cfg.markRead ? cfg.readScope ?? '' : '', cfg.conversations?.reply || cfg.digest?.enabled ? cfg.sendScope ?? '' : '', cfg.rooms?.enabled ? cfg.roomScope ?? '' : '', cfg.rooms?.enabled && (cfg.rooms.reuse || cfg.rooms.hide) ? cfg.readScope ?? '' : '', cfg.channels?.enabled ? cfg.channelScope ?? '' : '', cfg.channels?.enabled && cfg.channels.reply ? cfg.channelSendScope ?? '' : '', cfg.channels?.enabled && cfg.channels.open?.length ? cfg.channelOpenScope ?? '' : ''].join(' ').split(/\s+/).filter(Boolean))].join(' ');
+export const loginScope = (cfg: Pick<WatcherConfig, 'scope' | 'mail' | 'mailScope'> & Partial<Pick<WatcherConfig, 'markRead' | 'readScope' | 'conversations' | 'sendScope' | 'digest' | 'rooms' | 'roomScope' | 'channels' | 'channelScope' | 'channelSendScope' | 'channelOpenScope' | 'files' | 'fileScope' | 'directory' | 'directoryScope' | 'presence' | 'presenceScope'>>): string =>
+  [...new Set([cfg.scope, cfg.mail ? cfg.mailScope : '', cfg.files ? cfg.fileScope ?? '' : '', cfg.directory ? cfg.directoryScope ?? '' : '', cfg.presence === true ? cfg.presenceScope ?? '' : '', cfg.markRead ? cfg.readScope ?? '' : '', cfg.conversations?.reply || cfg.digest?.enabled ? cfg.sendScope ?? '' : '', cfg.rooms?.enabled ? cfg.roomScope ?? '' : '', cfg.rooms?.enabled && (cfg.rooms.reuse || cfg.rooms.hide) ? cfg.readScope ?? '' : '', cfg.channels?.enabled ? cfg.channelScope ?? '' : '', cfg.channels?.enabled && cfg.channels.reply ? cfg.channelSendScope ?? '' : '', cfg.channels?.enabled && cfg.channels.open?.length ? cfg.channelOpenScope ?? '' : ''].join(' ').split(/\s+/).filter(Boolean))].join(' ');
 const pwsh = () => (process.platform === 'win32' ? 'pwsh.exe' : 'pwsh');
 function protect(secret: string): string {
   return execFileSync(pwsh(), ['-NoProfile', '-NonInteractive', '-Command', 'ConvertTo-SecureString $env:SD_SECRET -AsPlainText -Force | ConvertFrom-SecureString'],
@@ -4745,6 +4755,79 @@ async function followByHub(cfg: WatcherConfig, cmd: 'follow' | 'unfollow', chatI
     const j = await r.json().catch(() => ({})) as { error?: string | null };
     return j.error ?? (r.ok ? null : `HTTP ${r.status}`);
   } catch (e) { return `poste veilleur « ${cfg.hub} » : ${String((e as Error).message)}`; }
+}
+// ─────────────── présence des interlocuteurs ───────────────
+// La page nomme quelques personnes (module « presence ») ; le veilleur rend pour chacune sa disponibilité Teams, lue à
+// l'instant, avec son nom et sa photo réduite, gardés sur le poste (`_presence.json`) : seule la disponibilité se relit à
+// chaque demande. Une personne introuvable est rendue à sa place avec son erreur, les autres restent.
+export const PRESENCE_MAX = 24, PRESENCE_KNOWN_MS = 7 * 86_400_000, PRESENCE_NO_PHOTO_MS = 86_400_000, PRESENCE_PHOTO_MAX = 40 * 1024, PRESENCE_KEPT = 200;
+export const presenceFile = (dir: string): string => join(dir, '_presence.json');
+/** Une personne : son id Entra, ou son adresse de connexion. */
+const PRESENCE_KEY = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9][a-z0-9.-]{0,180})$/;
+export interface PresenceKnown { id: string; name: string; upn: string; at: number; photo: string | null }
+export interface PresenceCache { v: 1; people: Record<string, PresenceKnown> }
+export interface PresencePerson { key: string; id?: string; name?: string; upn?: string; availability?: string; activity?: string; photo?: string | null; error?: string }
+export interface PresenceAnswer { v: 1; at: number; people: PresencePerson[] }
+export interface PresenceDeps {
+  user: (key: string) => Promise<{ id?: unknown; displayName?: unknown; userPrincipalName?: unknown }>;
+  /** La photo réduite, ou null quand la personne n'en a pas. */
+  photo: (id: string) => Promise<{ data: Buffer; type: string | null } | null>;
+  presences: (ids: string[]) => Promise<{ id?: unknown; availability?: unknown; activity?: unknown }[]>;
+}
+/** Les personnes demandées : adresses ou ids, en minuscules, sans doublon, dans l'ordre. null : demande mal formée
+ *  (pas une liste, une entrée qui n'est ni une adresse ni un id, plus de PRESENCE_MAX). PURE. */
+export function presenceKeys(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: string[] = [];
+  for (const x of raw) {
+    const k = typeof x === 'string' ? x.trim().toLowerCase() : '';
+    if (!PRESENCE_KEY.test(k)) return null;
+    if (!out.includes(k)) out.push(k);
+  }
+  return out.length <= PRESENCE_MAX ? out : null;
+}
+/** Ce qui est gardé d'une lecture précédente ; un fichier absent ou d'une autre forme : rien. PURE. */
+export function presenceCache(raw: unknown): PresenceCache {
+  const people: Record<string, PresenceKnown> = {}, src = (raw as { v?: unknown; people?: unknown } | null | undefined);
+  if (src?.v === 1 && src.people && typeof src.people === 'object') for (const [k, v] of Object.entries(src.people as Record<string, Partial<PresenceKnown> | null>)) {
+    if (v && typeof v.id === 'string' && DIRECTORY_ID.test(v.id) && typeof v.name === 'string' && typeof v.at === 'number') people[k] = { id: v.id, name: v.name, upn: typeof v.upn === 'string' ? v.upn : '', at: v.at, photo: typeof v.photo === 'string' && v.photo.startsWith('data:image/') ? v.photo : null };
+  }
+  return { v: 1, people };
+}
+const presenceWord = (v: unknown): string => (typeof v === 'string' && /^[A-Za-z]{1,40}$/.test(v) ? v : 'PresenceUnknown');
+/** La présence des personnes `keys`. Qui est connu depuis moins de PRESENCE_KNOWN_MS (un jour sans photo) n'est pas
+ *  relu ; la disponibilité l'est toujours, en une demande. Un échec de cette demande-là est levé. */
+export async function readPresence(keys: readonly string[], cache: PresenceCache, deps: PresenceDeps, now: number): Promise<{ answer: PresenceAnswer; cache: PresenceCache; changed: boolean }> {
+  const people = { ...cache.people }, errors = new Map<string, string>();
+  let changed = false;
+  const stale = keys.filter((k) => { const p = people[k]; return !p || now - p.at > (p.photo ? PRESENCE_KNOWN_MS : PRESENCE_NO_PHOTO_MS); });
+  for (let i = 0; i < stale.length; i += 6) await Promise.all(stale.slice(i, i + 6).map(async (k) => {
+    try {
+      const u = await deps.user(k), id = typeof u.id === 'string' ? u.id.toLowerCase() : '';
+      if (!DIRECTORY_ID.test(id)) throw new Error('réponse inattendue');
+      const pic = await deps.photo(id).catch(() => null);
+      const type = pic && /^image\/(?:jpeg|png|gif|webp)$/.test(pic.type ?? '') ? pic.type : null;
+      const photo = pic && type && pic.data.length <= PRESENCE_PHOTO_MAX ? `data:${type};base64,${pic.data.toString('base64')}` : people[k]?.photo ?? null;
+      const upn = typeof u.userPrincipalName === 'string' ? u.userPrincipalName.trim().toLowerCase() : '';
+      people[k] = { id, name: (typeof u.displayName === 'string' ? u.displayName.trim() : '').slice(0, 120) || upn || k, upn: upn || (k.includes('@') ? k : ''), at: now, photo };
+      changed = true;
+    } catch (e) {
+      if (!people[k]) errors.set(k, (e as { status?: unknown }).status === 404 ? 'personne introuvable' : String((e as Error).message));
+    }
+  }));
+  const ids = [...new Set(keys.map((k) => people[k]?.id).filter((x): x is string => !!x))];
+  const seen = new Map<string, { availability: string; activity: string }>();
+  for (const p of ids.length ? await deps.presences(ids) : []) if (typeof p?.id === 'string') seen.set(p.id.toLowerCase(), { availability: presenceWord(p.availability), activity: presenceWord(p.activity) });
+  const answer: PresenceAnswer = { v: 1, at: now, people: keys.map((k): PresencePerson => {
+    const p = people[k];
+    if (!p) return { key: k, error: errors.get(k) ?? 'personne introuvable' };
+    const s = seen.get(p.id) ?? { availability: 'PresenceUnknown', activity: 'PresenceUnknown' };
+    return { key: k, id: p.id, name: p.name, upn: p.upn, availability: s.availability, activity: s.activity, photo: p.photo };
+  }) };
+  // Ce qui n'est plus demandé est oublié après un mois, et au-delà de PRESENCE_KEPT personnes les plus anciennes d'abord.
+  const kept = Object.entries(people).filter(([k, p]) => keys.includes(k) || now - p.at < 30 * 86_400_000).sort((a, b) => b[1].at - a[1].at).slice(0, PRESENCE_KEPT);
+  if (kept.length !== Object.keys(cache.people).length) changed = true;
+  return { answer, cache: { v: 1, people: Object.fromEntries(kept) }, changed };
 }
 // ─────────────── pièces jointes ───────────────
 // Une session reçoit le NOM des pièces d'un message ; la commande `attachment` lui en donne le contenu : les images
@@ -6533,6 +6616,28 @@ async function main(argv: string[]): Promise<number> {
     mkdirSync(dir, { recursive: true }); writeAtomic(directoryFile(dir), JSON.stringify(list));
     if (argv.includes('--print')) for (const p of list.people) console.log(`${p.name}${p.upn ? ` — ${p.upn}` : ''}`);
     console.log(`${list.people.length} personne(s) écrite(s)${list.more ? ' (annuaire plus long : le reste n\'est pas gardé)' : ''}`); return 0;
+  }
+  if (cmd === 'presence') {
+    // node teams-watcher.ts presence — sa demande `{ "people": ["<adresse de connexion ou id Entra>", …] }` sur stdin (bandeau du module « presence » de la page).
+    if (cfg.hub) { console.error(`« ${cfg.hub} » lit Teams pour ce poste : la présence se lit là-bas`); return 1; }
+    if (cfg.presence !== true) { console.error('présence éteinte ({ "presence": true } dans modules.teams (config.json), puis « login » : Presence.Read.All, User.ReadBasic.All)'); return 1; }
+    if (!existsSync(join(dir, '_token.dpapi'))) { console.error('le veilleur n\'est pas connecté (login)'); return 1; }
+    let keys: string[] | null;
+    try { keys = presenceKeys((JSON.parse(readFileSync(0, 'utf8')) as { people?: unknown } | null)?.people); } catch { keys = null; }
+    if (!keys) { console.error('demande invalide'); return 1; }
+    try {
+      const token = await accessToken(cfg, dir, cfg.presenceScope).catch((e: Error) => { throw new Error(`${e.message} — relancer « login » pour accorder Presence.Read.All et User.ReadBasic.All`); });
+      const r = await readPresence(keys, presenceCache(readJson(presenceFile(dir))), {
+        user: (k) => graph(token, `/users/${encodeURIComponent(k)}?$select=id,displayName,userPrincipalName`),
+        photo: (id) => graphBytes(token, `/users/${id}/photos/48x48/$value`, PRESENCE_PHOTO_MAX).catch((e: { status?: unknown }) => { if (e.status === 404) return null; throw e; }),
+        presences: async (ids) => (await graphPostJson<{ value?: { id?: unknown; availability?: unknown; activity?: unknown }[] }>(token, '/communications/getPresencesByUserId', { ids })).value ?? [],
+      }, Date.now());
+      if (r.changed) { mkdirSync(dir, { recursive: true }); writeAtomic(presenceFile(dir), JSON.stringify(r.cache)); }
+      console.log(JSON.stringify(r.answer)); return 0;
+    } catch (e) {
+      const st = (e as { status?: unknown }).status;
+      console.error(st === 403 ? `${String((e as Error).message)} — droit non accordé : relancer « login » (Presence.Read.All, User.ReadBasic.All)` : String((e as Error).message)); return 1;
+    }
   }
   if (cmd === 'reply') {
     // node teams-watcher.ts reply send --chat <chatId> --level constate|lu|deduit --evidence "…" --file <fichier> | --text "…" — la session remet sa réponse.

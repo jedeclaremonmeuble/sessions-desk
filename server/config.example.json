@@ -47,6 +47,7 @@
       "mail": false,
       "files": false,
       "directory": false,
+      "presence": false,
       "markRead": false,
       "digest": {
         "enabled": false,
@@ -140,6 +141,10 @@
         ]
       }
     ],
+    "presence": {
+      "people": ["camille.martin@example.com", "alex.durand@example.com"],
+      "everySeconds": 60
+    },
     "datadog": {
       "site": "datadoghq.eu",
       "apiKeyFile": "~\\.datadog\\api-key",

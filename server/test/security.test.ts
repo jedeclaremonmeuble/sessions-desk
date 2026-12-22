@@ -367,6 +367,13 @@ describe('prompts rapides (prompts.ts) et message direct Teams', () => {
     expect(peerRelayed('GET', 'teams-direct')).toBe(false);
     expect(peerRelayed('POST', 'teams-reply')).toBe(true);
   });
+  test('la présence des interlocuteurs se lit sur le poste qui lit Teams : un POST de la page, relayé, jamais un GET', () => {
+    expect(REMOTE_OK.has('/api/teams-presence')).toBe(false);
+    expect(ACTIONS.has('/api/teams-presence')).toBe(false);
+    expect(REMOTE_NEVER.has('/api/teams-presence')).toBe(false);
+    expect(peerRelayed('POST', 'teams-presence')).toBe(true);
+    expect(peerRelayed('GET', 'teams-presence')).toBe(false);
+  });
   test('l’annuaire de l’organisation se lit sur le poste qui lit Teams : un POST de la page, relayé, jamais un GET', () => {
     expect(REMOTE_OK.has('/api/teams-people')).toBe(false);
     expect(ACTIONS.has('/api/teams-people')).toBe(false);
