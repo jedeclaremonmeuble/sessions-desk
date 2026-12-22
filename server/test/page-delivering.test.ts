@@ -93,8 +93,9 @@ describe('étape delivering', () => {
     expect(say('none', 'diagnosis-skipped')!.text).toBe('⛔ Rien en production — diagnostic écarté');
     expect(say('none', 'no-fix', null)).toEqual({ look: 'none', text: '⏳ Pas encore en production — aucun correctif prêt' });
     // Diagnostic sans correctif de code : le bandeau dit la conclusion au lieu de « pas encore en production ».
-    expect(deliveryState({ look: 'none', kind: 'nothing-to-fix' }, 'etape', null, null, ['none', 'external', 'bidule'])).toEqual({ look: 'none', text: '✔ Aucun correctif nécessaire — rien à corriger dans l’outil, cause extérieure : il ne reste qu’à clore la demande' });
-    expect(say('none', 'nothing-to-fix', null)!.text).toBe('✔ Aucun correctif nécessaire : il ne reste qu’à clore la demande');
+    expect(deliveryState({ look: 'none', kind: 'nothing-to-fix' }, 'etape', null, null, ['none', 'external', 'bidule'])).toEqual({ look: 'none', text: '🔎 Pas de correctif dans l’outil — rien à corriger dans l’outil, cause extérieure : un geste peut rester à faire ailleurs, à lire dans la note avant de clore' });
+    expect(deliveryState({ look: 'none', kind: 'nothing-to-fix' }, 'etape', null, null, ['usage'])!.text).toBe('✔ Pas de correctif à lancer — question d’usage : il reste à clore la demande');
+    expect(say('none', 'nothing-to-fix', null)!.text).toBe('✔ Pas de correctif à lancer : il reste à clore la demande');
     expect(deliveryState({ look: 'none', kind: 'manual-fix' }, 'etape', null, null, ['config', 'data'])!.text).toBe('🔧 Pas de correctif de code — geste à faire à la main (configuration, données)');
     // Étape inconnue de cette version : dite telle quelle, rien n'est affirmé de la livraison.
     const withFlags = deliveryState as unknown as (b: unknown, st: string, pr: unknown, pend: unknown, kinds: string[], flags: string) => { text: string };
