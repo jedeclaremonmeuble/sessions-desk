@@ -72,7 +72,10 @@ const htFirst = () => { const c = htChoices().find(c => c.offered); return c ? c
 // lancement impossible, délai dépassé, interrompue), tant qu'elle n'a pas été marquée « vue ».
 function htSection(t) {
   if (t.state === 'running') return 'running';
-  if (t.origin) return t.mine ? 'mine' : 'done';   // passe ou run : c'est son écran qui dit si elle t'attend (htPassRows, htRunRows)
+  // Une passe : c'est son écran qui dit si elle t'attend (htPassRows). Un run du lanceur n'entre jamais dans « À toi » :
+  // ce que ses demandes attendent se traite sur l'écran du lanceur, et noierait ici les tâches à la demande. Sa ligne
+  // garde sa marque « t'attend », dans « Terminées ».
+  if (t.origin) return t.origin !== 'run' && t.mine ? 'mine' : 'done';
   return ['blocked', 'unread', 'failed', 'nostart', 'timeout', 'interrupted'].includes(t.state) && !t.seenAt ? 'mine' : 'done';
 }
 // htSections : les tâches rangées par section. « À toi » et « Terminées » : la fin la plus récente d'abord ; « En
@@ -350,7 +353,7 @@ function htOtherView(t, now) {
 }
 // htRecent : les lignes d'une passe ou d'un run que la fenêtre de l'écran garde — en cours, « à toi », ou finie depuis `from`.
 function htRecent(rows, from) {
-  return (rows || []).filter(t => t && (t.state === 'running' || t.mine || (t.endedAt || t.startedAt || 0) >= from));
+  return (rows || []).filter(t => t && (t.state === 'running' || (t.mine && t.origin !== 'run') || (t.endedAt || t.startedAt || 0) >= from));
 }
 // htByOrigin : les lignes d'une origine. `origin` : null = toutes, 'task' (à la demande), 'auto', 'run'.
 function htByOrigin(rows, origin) {

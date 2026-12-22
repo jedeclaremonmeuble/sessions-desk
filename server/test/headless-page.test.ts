@@ -504,7 +504,7 @@ describe('écran unique : passes des automatisations et runs du lanceur', () => 
     expect(htSection(r)).toBe('done'); expect(htActs(r, true, false)).toEqual([]);
     expect(htOtherView(r, NOW)).toMatchObject({ text: 'diagnostic rendu', span: '12 min', bad: false });
   });
-  test('run en cours ; run en échec ; « À toi » quand l’écran du lanceur dit que la demande t’attend, sur le run qu’elle reprend', () => {
+  test('run en cours ; run en échec ; marqué « t’attend » quand l’écran du lanceur le dit, sur le run que la demande reprend — sans entrer dans « À toi »', () => {
     const live = item(run({ hd: 222222, dir: 'd2', phase: 'dev', running: true, minutes: null, costUsd: null, at: NOW - 4 * M }), { look: 'busy', outcome: 'en cours', reply: 'lit les tests' });
     const old = item(run({ hd: 222222, dir: 'd1', at: NOW - 60 * M }));
     const [a, b] = htRunRows([{ ...live, key: 'hd:222222', runs: [live, old], todo: { kind: 'go', text: '👉 Feu vert' }, machine: 'fixe' }], ref) as any[];
@@ -514,7 +514,8 @@ describe('écran unique : passes des automatisations et runs du lanceur', () => 
     const wait = item(run({ dir: 'd3', phase: 'relecture' }), { look: 'done' });
     const [m] = htRunRows([{ ...wait, key: 'hd:111111', look: 'ask', todo: { kind: 'pr', text: '👉 PR à valider' }, runs: [wait] }], ref) as any[];
     expect(m).toMatchObject({ mine: true, bad: false, look: 'ask', summary: '👉 PR à valider', mark: '👉', state: 'done' });
-    expect(htSection(m)).toBe('mine');
+    expect(htSection(m)).toBe('done');   // marquée « t'attend », mais jamais dans « À toi » : cela se traite sur l'écran du lanceur
+    expect(htSection({ ...m, origin: 'auto' })).toBe('mine');   // une passe qui t'attend, elle, y va
     const ko = item(run({ dir: 'd4', phase: 'dev' }), { look: 'waiting', outcome: 'échec · tests rouges' });
     const [f] = htRunRows([{ ...ko, key: 'hd:111111', runs: [ko] }], ref) as any[];     // en échec sans rien demander : « Terminées », échec visible
     expect(f).toMatchObject({ mine: false, bad: true, state: 'failed', mark: '✗', word: 'échec', summary: 'échec · tests rouges' });

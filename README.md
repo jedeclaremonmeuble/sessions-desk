@@ -2875,9 +2875,10 @@ same row: state, automation or request, duration, cost, what the pass or the run
 
 - A pass or a run that is running is under **Running**, an ended one under **Ended** (48 hours; "See more" goes
   back as far as the history is kept, 8 days for automations; launcher runs are those its own screen has loaded).
-  It is under **Yours** only when its own screen already holds it as to handle: a failed pass the automation's
-  **✓ Seen** has not covered, a last pass in alert, the latest run of a request that waits for you. There is no
-  second "seen" here: it is marked on its own screen. Passes with no effect (`quiet`) and the scripted steps of the
+  A pass is under **Yours** only when its own screen already holds it as to handle: a failed pass the automation's
+  **✓ Seen** has not covered, or a last pass in alert. There is no second "seen" here: it is marked on its own
+  screen. A launcher run is never under **Yours**: what a request waits for is handled on the launcher screen, and
+  its row only carries the "waits for you" mark. Passes with no effect (`quiet`) and the scripted steps of the
   launcher have no row.
 - A click opens the pass on the automations screen, or the run in its request on the launcher screen. Their
   gestures stay there. The one gesture added here is **Stop** on the running pass of a `run` automation of this
