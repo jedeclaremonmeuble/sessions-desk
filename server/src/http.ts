@@ -49,6 +49,7 @@ import { BranchCommands } from './branch-commands.ts';
 import { Automations } from './automations.ts';
 import { PromptRunner } from './automation-run.ts';
 import { Tasks, launchedBy, pidGuard } from './headless.ts';
+import { transcriptCost } from './session-totals.ts';
 import { Deployments } from './deployments.ts';
 import { Gestures } from './gestures.ts';
 import { Worktrees } from './worktrees.ts';
@@ -389,7 +390,9 @@ export class Server {
           const wt = d.knownWorktree?.(want) ?? null; return wt && exists(wt) ? { path: wt, untrusted: d.trusted(wt) === false } : null;
         },
         log: (o) => { try { addContent(this.actions.sentLog, JSON.stringify({ at: nowMs(), ...o })); } catch { /* journal seulement */ } },
-        notify: (title, text, sessionId) => this.watch.notify('headless', { sessionId, pid: 0 }, title, text) });
+        notify: (title, text, sessionId) => this.watch.notify('headless', { sessionId, pid: 0 }, title, text),
+        // Tâche finie sans réponse (arrêt, délai) : son coût, s'il se lit dans son transcript.
+        cost: (id) => { const f = d.metaCache.get(id)?.path ?? d.findTranscript(id); return f ? transcriptCost(f) : null; } });
       this.headless.onEnd = () => { this.#dirty = true; this.#wake?.(); };
       this.headless.recover();
     } else this.headless = null;

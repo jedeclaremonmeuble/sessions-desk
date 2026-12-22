@@ -19,6 +19,7 @@ const SRC = {
   htSpread: cut('htSpread', 'tasks, since, hosts'), htHostChoices: cut('htHostChoices', 'here, peers, no, keep'),
   htPassRows: cut('htPassRows', 'autos, open, since, locale'), htWider: cut('htWider', 'autos, wide'), htRunRows: cut('htRunRows', 'items, ref'), htOtherView: cut('htOtherView', 't, now'),
   htRecent: cut('htRecent', 'rows, from'), htByOrigin: cut('htByOrigin', 'rows, origin'), htOrigins: cut('htOrigins', 'rows, on'), htOriginSpread: cut('htOriginSpread', 'rows, since'), htHostsOf: cut('htHostsOf', 'hosts, rows'),
+  htLinkKind: cut('htLinkKind', 'l, ids'), htLeft: cut('htLeft', 't'), htPill: cut('htPill', 'rows'), htTicketAt: cut('htTicketAt', 't, runs, ids'),
 };
 /** La fonction `name`, avec celles dont elle se sert (`deps`), et `T` en français. */
 function load(name: keyof typeof SRC, ...deps: (keyof typeof SRC)[]): (...a: unknown[]) => any {
@@ -55,6 +56,10 @@ const htByOrigin = load('htByOrigin');
 const htOrigins = load('htOrigins');
 const htOriginSpread = load('htOriginSpread', 'htSection', 'htCounts');
 const htHostsOf = load('htHostsOf');
+const htLinkKind = load('htLinkKind');
+const htLeft = load('htLeft');
+const htPill = load('htPill');
+const htTicketAt = load('htTicketAt');
 
 const NOW = Date.UTC(2026, 10, 20, 14, 0); const M = 60000; const DAY = NOW - 14 * 60 * M;   // « minuit » : 14 h plus tôt
 const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -99,14 +104,26 @@ describe('compteurs', () => {
 });
 
 describe('coût et durée affichés', () => {
-  test('jamais de coût pour une tâche en cours ; rien quand il n’est pas connu ; « < 0,01 $ » pour zéro', () => {
+  test('jamais de coût pour une tâche en cours ; « < 0,01 $ » pour zéro', () => {
     expect(htCost(task({ state: 'running', costUsd: 0.5 }), 'fr-FR')).toBe('');
-    expect(htCost(task({ state: 'stopped', costUsd: null }), 'fr-FR')).toBe('');
+    expect(htCost(task({ state: 'running', costUsd: null }), 'fr-FR')).toBe('');
     expect(htCost(task({ costUsd: 0 }), 'fr-FR')).toBe('< 0,01 $');
     expect(htCost(task({ costUsd: 0.06 }), 'fr-FR')).toBe('0,06 $');
     expect(htCost(task({ costUsd: 1.5 }), 'fr-FR')).toBe('1,50 $');
     expect(htCost(task({ costUsd: 0.84 }), 'en-US')).toBe('0.84 $');
     expect(htCost(null, 'fr-FR')).toBe('');
+  });
+  test('finie sans coût lisible (arrêtée, hors délai) : « coût inconnu », plutôt que rien ; jamais partie, passe ou run : rien', () => {
+    for (const state of ['stopped', 'timeout', 'interrupted', 'failed', 'done']) expect(htCost(task({ state, costUsd: null }), 'fr-FR'), state).toBe('coût inconnu');
+    expect(htCost(task({ state: 'nostart', costUsd: null }), 'fr-FR')).toBe('');
+    expect(htCost({ origin: 'auto', state: 'done', costUsd: null }, 'fr-FR')).toBe(''); expect(htCost({ origin: 'run', state: 'failed', costUsd: null }, 'fr-FR')).toBe('');
+  });
+  test('coût lu dans le transcript faute de réponse finale : dit approché', () => {
+    expect(htCost(task({ state: 'stopped', costUsd: 0.12, costFrom: 'transcript' }), 'fr-FR')).toBe('≈ 0,12 $');
+    expect(htCost(task({ state: 'timeout', costUsd: 0, costFrom: 'transcript' }), 'fr-FR')).toBe('≈ < 0,01 $');
+    expect(htCost(task({ costUsd: 0.12, costFrom: null }), 'fr-FR')).toBe('0,12 $');
+    // Le coût du jour le compte comme un autre.
+    expect(htCounts([task({ id: ID(1), costUsd: 0.5 }), task({ id: ID(2), state: 'stopped', costUsd: 0.12, costFrom: 'transcript' }), task({ id: ID(3), state: 'stopped', costUsd: null })], DAY).cost).toBeCloseTo(0.62);
   });
   test('durée : secondes, minutes, heures', () => {
     expect([0, 40, 60, 245, 3600, 3900].map((s) => htSpan(s))).toEqual(['0 s', '40 s', '1 min', '4 min', '1 h 00', '1 h 05']);
@@ -504,5 +521,91 @@ describe('écran unique : passes des automatisations et runs du lanceur', () => 
     const oldFail = { ...P[1], endedAt: NOW - 100 * 60 * M }, oldOk = { ...P[2], endedAt: NOW - 100 * 60 * M };
     expect(htRecent([P[0], oldFail, oldOk, P[2]], NOW - 48 * 60 * M).map((t: any) => t.id)).toEqual(['pass:couts:r-cours', 'pass:couts:r-echec', 'pass:couts:20261120-083000']);
     expect(htRecent(null, 0)).toEqual([]);
+  });
+});
+
+describe('ce qu’une tâche rend', () => {
+  const ids = (text: unknown) => [...String(text || '').matchAll(/\bHD-(\d{6})\b/g)].map((m) => m[1]);
+  const link = (o: Record<string, unknown>) => ({ label: 'x', url: null, host: '', made: false, ...o });
+  test('lien vers un fichier : seulement un nom que la tâche a laissé dans son dossier, jamais un chemin', () => {
+    const t = task({ files: ['report.md', 'export.csv'], created: [{ label: 'Tableau', file: 'export.csv' }, { label: 'Fantôme', file: 'absent.csv' }],
+      links: [{ label: 'Le même', file: 'export.csv' }, { label: 'Chemin', file: '..\\export.csv' }, { label: 'Ailleurs', file: 'C:/secret.txt' }, { file: 'report.md' }, { label: 'Adresse d’abord', url: 'https://example.com/a', file: 'export.csv' }] });
+    expect(htLinks(t)).toEqual([
+      { label: 'Tableau', url: null, host: '', made: true, file: 'export.csv' },
+      { label: 'Fantôme', url: null, host: '', made: true },                         // créé, fichier absent : reste lisible, en texte
+      { label: 'report.md', url: null, host: '', made: false, file: 'report.md' },   // un fichier déjà rendu n'est pas redit ; sans libellé : son nom
+      { label: 'Adresse d’abord', url: 'https://example.com/a', host: 'example.com', made: false },
+    ]);
+    expect(htLinks(task({ links: [{ label: 'Sans fichiers', file: 'a.txt' }], files: undefined }))).toEqual([]);
+  });
+  test('pull request : son dépôt et son numéro, quelle que soit la forge', () => {
+    const pr = (url: string) => { const k = htLinkKind(link({ label: 'la pull request', url, host: new URL(url).host }), ids); return [k.type, k.icon, k.text]; };
+    expect(pr('https://git.example.com/equipe/app/pull/412')).toEqual(['pr', '🔀', 'equipe/app #412']);
+    expect(pr('https://git.example.com/equipe/app/pull/412/files')).toEqual(['pr', '🔀', 'equipe/app #412']);
+    expect(pr('https://git.example.com/equipe/app/pulls/7')).toEqual(['pr', '🔀', 'equipe/app #7']);
+    expect(pr('https://git.example.com/groupe/sous-groupe/app/-/merge_requests/31')).toEqual(['pr', '🔀', 'sous-groupe/app #31']);
+    expect(pr('https://git.example.com/projets/APP/repos/app/pull-requests/9')).toEqual(['pr', '🔀', 'repos/app #9']);
+    expect(pr('https://git.example.com/org/projet/_git/app/pullrequest/12')).toEqual(['pr', '🔀', 'app #12']);
+    expect(htLinkKind(link({ label: 'la pull request', url: 'https://git.example.com/equipe/app/pull/412', host: 'git.example.com' }), ids)).toMatchObject({ repo: 'equipe/app', n: 412, host: 'git.example.com', tip: 'Pull request 412 du dépôt equipe/app' });
+    expect(pr('https://git.example.com/equipe/app/pull/abc')[0]).toBe('link');       // pas de numéro : un lien simple
+    expect(pr('https://git.example.com/pull/3')[0]).toBe('link');                    // pas de dépôt
+  });
+  test('ticket : son adresse en cite un, ou son libellé n’est guère que sa référence ; sans module « tickets », aucun', () => {
+    expect(htLinkKind(link({ label: 'HD-111111', url: 'https://tickets.example.com/t/111111', host: 'tickets.example.com' }), ids)).toMatchObject({ type: 'ticket', icon: '🎫', text: 'HD-111111', id: '111111' });
+    expect(htLinkKind(link({ label: 'le ticket', url: 'https://tickets.example.com/HD-222222', host: 'tickets.example.com' }), ids)).toMatchObject({ type: 'ticket', id: '222222' });
+    expect(htLinkKind(link({ label: 'Ticket HD-111111', url: 'https://tickets.example.com/t/1', host: 'tickets.example.com' }), ids).type).toBe('ticket');
+    expect(htLinkKind(link({ label: 'La documentation citée par HD-111111 et ses voisins', url: 'https://example.com/doc', host: 'example.com' }), ids).type).toBe('link');
+    expect(htLinkKind(link({ label: 'HD-111111', url: 'https://tickets.example.com/t/111111', host: 'tickets.example.com' }), () => []).type).toBe('link');
+    expect(htLinkKind(link({ label: 'HD-111111', url: 'https://tickets.example.com/t/111111', host: 'tickets.example.com' }), null).type).toBe('link');
+    // La pull request d'un ticket reste une pull request.
+    expect(htLinkKind(link({ label: 'PR de HD-111111', url: 'https://git.example.com/equipe/app/pull/5', host: 'git.example.com' }), ids).type).toBe('pr');
+  });
+  test('page, fichier, lien simple avec son hôte, « créé » sans adresse', () => {
+    expect(htLinkKind(link({ label: 'Suivi des livraisons', url: 'https://wiki.example.com/suivi', host: 'wiki.example.com' }), ids)).toMatchObject({ type: 'page', icon: '📄', text: 'Suivi des livraisons' });
+    expect(htLinkKind(link({ label: 'Suivi', url: 'https://outils.example.com/wiki/Suivi', host: 'outils.example.com' }), ids).type).toBe('page');
+    expect(htLinkKind(link({ label: 'Tableau', file: 'export.csv' }), ids)).toMatchObject({ type: 'file', icon: '📎', text: 'Tableau', tip: 'Fichier laissé par la tâche dans son dossier : export.csv' });
+    expect(htLinkKind(link({ label: 'La mesure', url: 'https://mesures.example.com/d/12', host: 'mesures.example.com' }), ids)).toMatchObject({ type: 'link', icon: '🔗', text: 'La mesure', host: 'mesures.example.com' });
+    expect(htLinkKind(link({ label: 'mesures.example.com', url: 'https://mesures.example.com/', host: 'mesures.example.com' }), ids).host).toBe('');   // l'hôte n'est pas redit
+    expect(htLinkKind(link({ label: 'HD-222222' }), ids)).toMatchObject({ type: 'text', icon: '', text: 'HD-222222' });
+  });
+  test('ce qu’elle a laissé : compte rendu, texte à copier, autres fichiers', () => {
+    expect(htLeft(task({ files: ['report.md', 'draft.txt', 'export.csv', 'stderr.txt'] }))).toEqual({ report: true, paste: true, others: ['export.csv', 'stderr.txt'] });
+    expect(htLeft(task({ files: [] }))).toEqual({ report: false, paste: false, others: [] });
+    expect(htLeft(null)).toEqual({ report: false, paste: false, others: [] });
+  });
+  test('pastille d’une section : comme les tuiles, sans les lignes d’un poste qui ne répond plus, dites à part', () => {
+    const rows = [task({ id: ID(1) }), task({ id: ID(2), machine: 'fixe', far: { at: NOW, down: false } }), task({ id: ID(3), machine: 'vieux', far: { at: NOW - 60 * M, down: true } }), task({ id: ID(4), machine: 'vieux', far: { at: NOW - 60 * M, down: true } })];
+    expect(htPill(rows)).toEqual({ n: 2, stale: 2 });
+    expect(htPill(rows).n).toBe(htLive(rows).length);              // le même compte que les compteurs de l'en-tête
+    expect(htPill(rows.slice(0, 2))).toEqual({ n: 2, stale: 0 }); expect(htPill(null)).toEqual({ n: 0, stale: 0 });
+  });
+
+  const ref = (hd: unknown) => 'HD-' + hd;
+  const run = (o: Record<string, unknown>) => ({ hd: 111111, dir: 'd1', phase: 'diagnostic', title: 'Export des factures', at: NOW - 20 * M, running: false, minutes: 12, costUsd: 1.5, ...o });
+  const item = (r: Record<string, unknown>, o: Record<string, unknown> = {}) => ({ kind: 'run', key: 'run:' + r.dir, run: r, look: 'done', outcome: 'diagnostic rendu', reply: null, scripted: false, ...o });
+  const made = task({ created: [{ label: 'HD-111111', url: 'https://tickets.example.com/t/111111' }] });
+  test('état du ticket chez le lanceur : en cours (avec l’étape), fini, pris, en échec, t’attend — le run en cours d’abord, sinon le plus récent', () => {
+    const old = item(run({ dir: 'd1', at: NOW - 60 * M })), live = item(run({ dir: 'd2', phase: 'dev', running: true, minutes: null, at: NOW - 4 * M }), { look: 'busy' });
+    const rows = htRunRows([{ ...live, key: 'hd:111111', runs: [live, old] }], ref);
+    expect(rows[0]).toMatchObject({ phase: 'dev' });
+    expect(htTicketAt(made, rows, ids)).toEqual({ hd: 111111, dir: 'd2', phase: 'dev', look: 'busy', state: 'running', word: 'en cours' });
+    expect(htTicketAt(made, htRunRows([{ ...old, key: 'hd:111111', runs: [old, item(run({ dir: 'd0', at: NOW - 90 * M }))] }], ref), ids)).toMatchObject({ dir: 'd1', state: 'done', word: 'fini', phase: 'diagnostic' });
+    const idle = item(run({}), { look: 'idle' }), ko = item(run({}), { look: 'waiting' }), wait = item(run({ phase: 'relecture' }));
+    expect(htTicketAt(made, htRunRows([{ ...idle, key: 'hd:111111', runs: [idle] }], ref), ids)).toMatchObject({ state: 'taken', word: 'pris' });
+    expect(htTicketAt(made, htRunRows([{ ...ko, key: 'hd:111111', runs: [ko] }], ref), ids)).toMatchObject({ state: 'failed', word: 'en échec', look: 'waiting' });
+    expect(htTicketAt(made, htRunRows([{ ...wait, key: 'hd:111111', look: 'ask', todo: { kind: 'pr', text: '👉 PR à valider' }, runs: [wait] }], ref), ids)).toMatchObject({ state: 'mine', word: 't’attend', look: 'ask' });
+  });
+  test('ticket créé d’abord, puis cité ; lanceur éteint, ticket qu’il ne connaît pas, passe ou run : rien', () => {
+    const a = item(run({ hd: 111111, dir: 'a' })), b = item(run({ hd: 222222, dir: 'b' }));
+    const rows = htRunRows([{ ...a, key: 'hd:111111', runs: [a] }, { ...b, key: 'hd:222222', runs: [b] }], ref);
+    const both = task({ created: [{ label: 'HD-222222' }], links: [{ label: 'voisin', url: 'https://tickets.example.com/HD-111111' }] });
+    expect(htTicketAt(both, rows, ids)).toMatchObject({ hd: 222222, dir: 'b' });                       // celui qu'elle a créé
+    expect(htTicketAt(task({ links: [{ label: 'voisin', url: 'https://tickets.example.com/HD-111111' }] }), rows, ids)).toMatchObject({ hd: 111111, dir: 'a' });   // cité seulement
+    expect(htTicketAt(task({ created: [{ label: 'HD-333333' }, { label: 'HD-111111' }] }), rows, ids)).toMatchObject({ hd: 111111 });   // le premier que le lanceur connaît
+    expect(htTicketAt(made, [], ids)).toBeNull(); expect(htTicketAt(made, null, ids)).toBeNull();      // module « launcher » éteint : aucun run
+    expect(htTicketAt(task({ created: [{ label: 'HD-333333' }] }), rows, ids)).toBeNull();             // inconnu du lanceur
+    expect(htTicketAt(task({ summary: 'voir HD-111111' }), rows, ids)).toBeNull();                     // ni créé ni cité en lien
+    expect(htTicketAt(made, rows, null)).toBeNull(); expect(htTicketAt(made, rows, () => [])).toBeNull();   // sans module « tickets »
+    expect(htTicketAt({ ...made, origin: 'run' }, rows, ids)).toBeNull(); expect(htTicketAt(null, rows, ids)).toBeNull();
   });
 });

@@ -134,7 +134,7 @@ describe('lecture de la fin', () => {
   test('1. l\'objet au schéma : état, résumé, ce qui est créé, liens, question, compte rendu', () => {
     const so = { state: 'done', summary: '  Ticket créé.  ', report: '# Fait\n\nHD-111111 créé.', created: [{ label: 'HD-111111', url: 'https://tickets.example.com/111111' }], links: [{ label: 'Voisin', url: 'https://tickets.example.com/222222' }] };
     expect(readEnd(end({ out: out({ result: JSON.stringify(so), structured_output: so, permission_denials: [{}, {}] }) }))).toEqual({ state: 'done', summary: 'Ticket créé.', report: '# Fait\n\nHD-111111 créé.',
-      created: [{ label: 'HD-111111', url: 'https://tickets.example.com/111111' }], links: [{ label: 'Voisin', url: 'https://tickets.example.com/222222' }], question: '', costUsd: 0.06, error: '', denials: 2, read: true });
+      created: [{ label: 'HD-111111', url: 'https://tickets.example.com/111111' }], links: [{ label: 'Voisin', url: 'https://tickets.example.com/222222' }], question: '', draft: '', costUsd: 0.06, error: '', denials: 2, read: true });
     // Sans champ `report` : la réponse en texte sert de compte rendu, sauf si elle n'est que la forme texte de l'objet.
     expect(readEnd(end({ out: out({ result: 'Voici.', structured_output: { state: 'blocked', summary: 's', question: ' Lequel ? ' } }) }))).toMatchObject({ state: 'blocked', report: 'Voici.', question: 'Lequel ?' });
     expect(readEnd(end({ out: out({ result: '{"state":"done","summary":"s"}', structured_output: { state: 'done', summary: 's' } }) })).report).toBeNull();

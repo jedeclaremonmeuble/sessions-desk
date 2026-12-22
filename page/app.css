@@ -1854,6 +1854,14 @@ select.modelpick.sending { cursor:progress; color:var(--shell); }
 .htl2 .htnow { flex:1 1 240px; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .htnow.bad, .htlive.bad { color:var(--waiting); }
 .htl2 a, .htl2 .htmade { white-space:nowrap; } .htl2 .htmade { font-weight:600; color:var(--ink); } .htl2 a.htmade { color:var(--shell); }
 .htnone { padding:8px 12px; border-top:1px solid var(--line); } .htmore { margin:8px 12px; }
+/* Ce qu'une tâche rend : ses liens selon ce qu'ils sont, l'état de son ticket chez le lanceur, son texte à copier ; la pastille d'une section dit à part les lignes d'un poste qui ne répond plus. */
+.htl2 a.htlk { color:var(--shell); text-decoration:none; } .htl2 a.htlk:hover { text-decoration:underline; } .htl2 .htlkhost { color:var(--mute); font-weight:400; }
+.htl2 a.htat { --c:var(--idle); padding:0 8px; border:1px solid var(--c); border-radius:999px; color:var(--ink); text-decoration:none; white-space:nowrap; } .htl2 a.htat:hover { background:var(--sel); }
+.htl2 a.htat.busy { --c:var(--busy); } .htl2 a.htat.waiting { --c:var(--waiting); } .htl2 a.htat.ask { --c:var(--ask); } .htl2 a.htat.done { --c:var(--done); }
+.htsec > summary .nstale { letter-spacing:0; text-transform:none; font-weight:400; color:var(--mute); }
+.htpaste { margin:10px 0; padding:10px 14px; background:var(--card); border:1px solid var(--line); border-left:3px solid var(--shell); border-radius:8px; }
+.htpastetop { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; } .htpastetop .meta { flex:1 1 200px; margin:0; } .htpastetop button { flex:none; }
+.lview.htpastetext { margin:8px 0 0; max-height:50vh; white-space:pre-wrap; overflow-wrap:anywhere; }
 /* Tâches de plusieurs postes : le filtre en tête de l'écran, la puce du poste sur une tâche d'ailleurs, et la ligne d'un poste qui ne répond plus. */
 .hthosts { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; } .hthosts button .n { margin-left:6px; padding:0 6px; border-radius:999px; background:var(--sel); color:var(--ink); font-variant-numeric:tabular-nums; }
 .hthosts button.on { background:var(--ink); color:var(--bg); border-color:var(--ink); } .hthosts button.down { border-style:dashed; }

@@ -9,6 +9,8 @@
 // Format non documenté : ce qui ne se lit pas est rendu absent. Lu par /api/indicators (indicators.ts), à partir de
 // l'octet déjà lu.
 
+import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
+
 export interface Compaction { at: number | null; trigger: string; pre: number | null; post: number | null }
 export interface CostModel { model: string; usd: number; out: number }
 export interface CostState { usd: number; at: number | null; apiMs: number; toolMs: number; added: number; removed: number; models: CostModel[] }
@@ -96,6 +98,23 @@ export function scanTotals(buf: Buffer, base: number, acc: TotalScan, whole = fa
     i = Math.min(buf.length, end + 1);
   }
   return base + (whole ? buf.length : Math.max(i, buf.lastIndexOf(10) + 1));
+}
+
+/** Le dernier relevé de coût d'un transcript, en dollars ; null : fichier illisible, ou aucun relevé. Seule la fin du
+ *  fichier est lue (`tail` octets au plus) : le relevé qui compte est le dernier, et Claude Code l'écrit en fin de
+ *  session. Lu par les tâches sans terminal finies sans réponse (headless.ts). */
+export function transcriptCost(path: string, tail = 8 * 1024 * 1024): number | null {
+  let fd: number | null = null;
+  try {
+    fd = openSync(path, 'r');
+    const size = fstatSync(fd).size, from = Math.max(0, size - tail), buf = Buffer.alloc(size - from);
+    const n = readSync(fd, buf, 0, buf.length, from);
+    // Lu depuis le milieu du fichier : la première ligne, coupée, ne compte pas.
+    const start = from > 0 ? buf.indexOf(10) + 1 : 0;
+    const acc = newTotals(); scanTotals(buf.subarray(start, n), 0, acc, true);
+    return acc.cost ? acc.cost.usd : null;
+  } catch { return null; }
+  finally { if (fd !== null) try { closeSync(fd); } catch { /* déjà fermé */ } }
 }
 
 /** Ce que /api/indicators rend des compactions : les plus récentes d'abord ; null sans compaction. PURE. */

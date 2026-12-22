@@ -15,6 +15,12 @@
 // réponse ; ni l'un ni l'autre : « finie, à lire » (`unread`), JAMAIS un échec — la tâche a pu créer ce qu'on lui
 // demandait et oublier de le dire, la marquer en échec la ferait relancer. Les liens rendus ne gardent que http(s).
 //
+// CE QU'ELLE REND. Outre l'état et le résumé : `report` (le compte rendu, écrit en entier dans `report.md`), `created`
+// et `links` (une adresse http(s), ou `file` : le nom d'un fichier laissé dans SON dossier — jamais un chemin ; un nom
+// qui n'y est pas ne devient pas un lien), `draft` (un texte à coller ailleurs, écrit dans `draft.txt` : la page le
+// montre avec « Copier », rien n'est envoyé). Le coût vient de la réponse ; sans réponse (arrêt, délai, interruption),
+// il est cherché dans le transcript de la session (`cost`, session-totals.ts) et dit comme tel (`costFrom`).
+//
 // EN VIE, ARRÊTER. Un pid se réattribue, et des dizaines de `claude` tournent sur un poste : « en vie » et « à
 // arrêter » exigent que le fichier de session de ce pid porte l'identifiant de la tâche (`pidGuard`). L'arrêt tue
 // l'arbre du process (`killTree`), sans attendre : la route répond tout de suite, la fin est constatée ensuite.
@@ -37,6 +43,8 @@ const HOUR = 3600e3;
 /** Les dossiers des tâches sont gardés 30 jours. */
 export const KEEP_MS = 30 * 24 * HOUR;
 export const MAX_TEXT = 20000;
+/** Taille gardée d'un texte à copier rendu par une tâche (`draft`). */
+export const MAX_DRAFT = 20000;
 const MAX_FRAME = 64 * 1024;
 const MAX_FILE = 5 * 1024 * 1024;
 const POLL_MS = 5000;
@@ -44,7 +52,7 @@ const POLL_MS = 5000;
 const BACKSTOP_MS = 30000;
 /** Une session met quelques secondes à écrire son fichier : d'ici là, un pid vivant sans fichier est tenu pour elle. */
 export const GRACE_MS = 60000;
-const TASK = 'task.json'; const REPORT = 'report.md'; const ERR = 'stderr.txt';
+const TASK = 'task.json'; const REPORT = 'report.md'; const ERR = 'stderr.txt'; const DRAFT = 'draft.txt';
 /** Fichiers d'un dossier de tâche que la page sait ouvrir. */
 const KEPT = new Set(['.md', '.txt', '.json', '.csv', '.png']);
 const FILE_TYPES: Record<string, string> = { '.png': 'image/png' };
@@ -60,7 +68,8 @@ const NOTIFIED = new Set<TaskEnd>(['failed', 'blocked', 'unread', 'nostart', 'ti
 /** D'où vient un lancement : la page de ce poste, son propriétaire par le relais, un autre de ses postes, ou un
  *  process du poste sans navigateur (script, session). Déterminé par le serveur, jamais lu dans la demande. */
 export type TaskBy = 'page' | 'remote' | 'peer' | 'local';
-export interface TaskLink { label: string; url?: string }
+/** Ce qu'une tâche rend à ouvrir : une adresse http(s), ou un fichier de son dossier (`file`, un nom seul). */
+export interface TaskLink { label: string; url?: string; file?: string }
 export interface Task {
   v: 1; id: string; kind: { id: string; label: string; icon: string };
   text: string; cwd: string; model: string; by: TaskBy; notify: boolean;
@@ -68,8 +77,9 @@ export interface Task {
   /** Arrêt demandé (par l'utilisateur, ou au délai) et pas encore constaté. */
   stopping: 'stopped' | 'timeout' | null;
   state: TaskEnd | null; endedAt: number | null; summary: string;
-  created: TaskLink[]; links: { label: string; url: string }[]; question: string;
-  costUsd: number | null; error: string; denials: number; files: string[];
+  created: TaskLink[]; links: TaskLink[]; question: string;
+  /** `costFrom` : 'transcript' quand le coût n'est pas celui de la réponse finale mais le dernier relevé du transcript. */
+  costUsd: number | null; costFrom: 'transcript' | null; error: string; denials: number; files: string[];
   seenAt: number | null; resumedAt: number | null;
 }
 
@@ -78,9 +88,9 @@ export const TASK_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['state', 'summary'],
   properties: {
     state: { enum: [...SAID] }, summary: { type: 'string' }, report: { type: 'string' },
-    created: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['label'], properties: { label: { type: 'string' }, url: { type: 'string' } } } },
-    links: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['label', 'url'], properties: { label: { type: 'string' }, url: { type: 'string' } } } },
-    question: { type: 'string' },
+    created: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['label'], properties: { label: { type: 'string' }, url: { type: 'string' }, file: { type: 'string' } } } },
+    links: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['label'], properties: { label: { type: 'string' }, url: { type: 'string' }, file: { type: 'string' } } } },
+    question: { type: 'string' }, draft: { type: 'string' },
   },
 } as const;
 
@@ -88,8 +98,9 @@ export const TASK_SCHEMA = {
  *  `launchKind` : origine « demande »), pour ne pas la compter parmi les automates. */
 export const taskHead = (): string => T('Tâche SANS terminal, lancée à la demande depuis Sessions Desk : personne n\'est devant.', 'Task WITHOUT a terminal, started on request from Sessions Desk: nobody is watching.');
 
-/** Le prompt d'une tâche : la marque, le cadre du type s'il en a un, la consigne saisie, puis la consigne de fin. Pure. */
-export function taskPrompt(frame: string, text: string): string {
+/** Le prompt d'une tâche : la marque, le cadre du type s'il en a un, la consigne saisie, puis la consigne de fin.
+ *  `dir` : le dossier de la tâche, nommé pour qu'un type qui peut y écrire y laisse ses fichiers. Pure. */
+export function taskPrompt(frame: string, text: string, dir = ''): string {
   return [
     taskHead(),
     ...(frame.trim() ? ['', frame.trim()] : []),
@@ -103,6 +114,10 @@ export function taskPrompt(frame: string, text: string): string {
       'Your final answer is the report, in Markdown: it is saved as it is and read later by someone who did not follow the task. What you could not read or check, say so instead of assuming it.'),
     T('Termine en rendant l\'objet demandé : `state` (`done` : fait ; `blocked` : il manque quelque chose ou une décision ; `failed` : impossible), `summary` (une phrase), `report` (le compte rendu en Markdown), `created` (ce que tu as créé toi-même : libellé, adresse), `links` (ce qu\'il est utile d\'ouvrir : libellé, adresse http ou https) et, si tu butes, `question` (ce qu\'il faudrait te dire pour continuer).',
       'End by returning the requested object: `state` (`done`: done; `blocked`: something or a decision is missing; `failed`: impossible), `summary` (one sentence), `report` (the report in Markdown), `created` (what you created yourself: label, address), `links` (what is worth opening: label, http or https address) and, when you are stuck, `question` (what you would need to be told to go on).'),
+    T('Quand la consigne demande un texte destiné à être collé ailleurs (un message, une note, une réponse), rends-le seul dans `draft`, prêt à coller, sans commentaire autour : il sera montré à part avec un bouton « Copier ». Tu ne l\'envoies nulle part toi-même. Sans texte de ce genre, pas de `draft`.',
+      'When the instruction asks for a text meant to be pasted elsewhere (a message, a note, an answer), return it alone in `draft`, ready to paste, with no comment around it: it will be shown apart with a "Copy" button. You do not send it anywhere yourself. Without such a text, no `draft`.'),
+    ...(dir ? [T(`Un fichier à rendre (tableau, export, image) ne s'écrit que dans le dossier de cette tâche, si ton type te permet d'y écrire : ${dir} — puis cite-le dans \`links\` par son nom seul (\`file\`, sans chemin ; .md, .txt, .json, .csv ou .png). Un fichier écrit ailleurs ne sera pas montré.`,
+      `A file to hand back (table, export, image) is written only in the folder of this task, if your kind lets you write there: ${dir} — then cite it in \`links\` by its bare name (\`file\`, no path; .md, .txt, .json, .csv or .png). A file written elsewhere will not be shown.`)] : []),
     T('Si tu ne peux pas rendre cet objet, termine ta réponse par une dernière ligne, seule, de cette forme exacte : `TASK <done|blocked|failed> | <résumé en une phrase>`.',
       'If you cannot return that object, end your answer with a last line, alone, of this exact form: `TASK <done|blocked|failed> | <one-sentence summary>`.'),
   ].join('\n');
@@ -138,19 +153,28 @@ const httpUrl = (v: unknown): string => {
   if (typeof v !== 'string' || v.length > 2000 || /\s/.test(v.trim())) return '';
   try { const u = new URL(v.trim()); return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : ''; } catch { return ''; }
 };
-/** Liens rendus par une tâche : 20 au plus, un libellé chacun, une adresse http(s) seulement. `needUrl` : sans
- *  adresse valable l'entrée tombe (`links`) ; sinon elle reste, en texte (`created`). Pure. */
+/** Le nom d'un fichier qu'une tâche peut rendre : un nom seul (ni chemin, ni fichier caché, ni `task.json`), d'une
+ *  sorte que la page sait ouvrir ; sinon ''. */
+const fileName = (v: unknown): string => (typeof v === 'string' && v.length <= 120 && plainName(v) && !isAbsolute(v) && !v.startsWith('.') && v !== TASK && KEPT.has(extname(v).toLowerCase()) ? v : '');
+/** Liens rendus par une tâche : 20 au plus, un libellé chacun, une adresse http(s) seulement — ou, sans adresse, le
+ *  nom d'un fichier de son dossier (`file`). `needUrl` : sans adresse valable ni fichier l'entrée tombe (`links`) ;
+ *  sinon elle reste, en texte (`created`). Pure. */
 export function safeLinks(v: unknown, needUrl: boolean): TaskLink[] {
   if (!Array.isArray(v)) return [];
   const out: TaskLink[] = [];
   for (const x of v.slice(0, 40)) {
     const o = obj(x); if (!o) continue;
-    const url = httpUrl(o.url); const label = line(o.label, 200) || url;
-    if (!label || (needUrl && !url)) continue;
-    out.push(url ? { label, url } : { label });
+    const url = httpUrl(o.url); const file = url ? '' : fileName(o.file); const label = line(o.label, 200) || url || file;
+    if (!label || (needUrl && !url && !file)) continue;
+    out.push(url ? { label, url } : file ? { label, file } : { label });
     if (out.length >= 20) break;
   }
   return out;
+}
+/** Les liens d'une tâche une fois ses fichiers connus (`files`) : un `file` qui n'est pas dans son dossier n'est pas
+ *  un lien — l'entrée tombe (`needUrl`), ou reste en texte. Pure. */
+export function keptLinks(links: TaskLink[], files: string[], needUrl: boolean): TaskLink[] {
+  return links.flatMap((l) => (!l.file || files.includes(l.file) ? [l] : needUrl ? [] : [{ label: l.label }]));
 }
 
 /** La DERNIÈRE ligne `TASK <état> | <résumé>` d'une réponse ; `report` : la réponse sans elle. null : aucune. Pure. */
@@ -164,15 +188,16 @@ export function readTaskLine(result: string): { state: (typeof SAID)[number]; su
 }
 
 export interface EndRead {
-  state: TaskEnd; summary: string; report: string | null; created: TaskLink[]; links: { label: string; url: string }[];
-  question: string; costUsd: number | null; error: string; denials: number;
+  state: TaskEnd; summary: string; report: string | null; created: TaskLink[]; links: TaskLink[];
+  /** `draft` : le texte à copier rendu par la tâche, '' sans. */
+  question: string; draft: string; costUsd: number | null; error: string; denials: number;
   /** La session a répondu, sans erreur : sa fin fait foi, même si un arrêt venait d'être demandé. */
   read: boolean;
 }
 /** Ce que la fin d'un lancement dit de la tâche. Dans l'ordre : pas partie, hors délai, disparue ; sortie illisible
  *  ou session en erreur : échec ; l'objet au schéma ; la ligne `TASK` ; sinon « finie, à lire ». Pure. */
 export function readEnd(end: RunEnd): EndRead {
-  const none = { summary: '', report: null, created: [], links: [], question: '', costUsd: null, error: '', denials: 0, read: false };
+  const none = { summary: '', report: null, created: [], links: [], question: '', draft: '', costUsd: null, error: '', denials: 0, read: false };
   if (end.error) return { ...none, state: 'nostart', error: end.error.replace(/\s+/g, ' ').slice(0, 300) };
   if (end.timedOut) return { ...none, state: 'timeout' };
   if (end.interrupted) return { ...none, state: 'interrupted' };
@@ -191,8 +216,8 @@ export function readEnd(end: RunEnd): EndRead {
     // Avec un schéma, `result` n'est que la forme texte de l'objet : le compte rendu est son champ `report`.
     let asText = false; try { asText = result.startsWith('{') && !!obj(JSON.parse(result)); } catch { /* du texte */ }
     const report = typeof so.report === 'string' && so.report.trim() ? so.report.trim() : result && !asText ? result : null;
-    return { state: so.state as TaskEnd, summary: line(so.summary, 300), report, created: safeLinks(so.created, false), links: safeLinks(so.links, true) as { label: string; url: string }[],
-      question: typeof so.question === 'string' ? so.question.trim().slice(0, 2000) : '', costUsd, error: '', denials, read: true };
+    return { state: so.state as TaskEnd, summary: line(so.summary, 300), report, created: safeLinks(so.created, false), links: safeLinks(so.links, true),
+      question: typeof so.question === 'string' ? so.question.trim().slice(0, 2000) : '', draft: typeof so.draft === 'string' ? so.draft.replace(/\r\n?/g, '\n').trim().slice(0, MAX_DRAFT) : '', costUsd, error: '', denials, read: true };
   }
   const v = readTaskLine(result);
   if (v) return { ...none, state: v.state, summary: v.summary, report: v.report || null, costUsd, denials, read: true };
@@ -232,8 +257,8 @@ export function readTask(text: string): Task | null {
     startedAt, timeoutMs: n(j.timeoutMs) ?? 30 * 60000, pid: n(j.pid) === null ? null : Math.floor(n(j.pid)!),
     stopping: j.stopping === 'stopped' || j.stopping === 'timeout' ? j.stopping : null,
     state: ENDS.find((e) => e === j!.state) ?? null, endedAt: n(j.endedAt), summary: line(j.summary, 300),
-    created: safeLinks(j.created, false), links: safeLinks(j.links, true) as { label: string; url: string }[], question: typeof j.question === 'string' ? j.question.slice(0, 2000) : '',
-    costUsd: typeof j.costUsd === 'number' && Number.isFinite(j.costUsd) ? j.costUsd : null, error: line(j.error, 600), denials: n(j.denials) ?? 0,
+    created: safeLinks(j.created, false), links: safeLinks(j.links, true), question: typeof j.question === 'string' ? j.question.slice(0, 2000) : '',
+    costUsd: typeof j.costUsd === 'number' && Number.isFinite(j.costUsd) ? j.costUsd : null, costFrom: j.costFrom === 'transcript' ? 'transcript' : null, error: line(j.error, 600), denials: n(j.denials) ?? 0,
     files: Array.isArray(j.files) ? j.files.filter((f): f is string => typeof f === 'string' && plainName(f)).slice(0, 30) : [],
     seenAt: n(j.seenAt), resumedAt: n(j.resumedAt),
   };
@@ -283,6 +308,8 @@ export interface TasksOpts {
   log?: (o: Record<string, unknown>) => void;
   /** Prévient d'une fin (toast, page, navigateurs abonnés). */
   notify?: (title: string, text: string, sessionId: string) => void;
+  /** Le dernier relevé de coût du transcript de la session `id`, en dollars ; null : pas de transcript, pas de relevé. */
+  cost?: (id: string) => number | null;
 }
 
 export class Tasks {
@@ -299,6 +326,7 @@ export class Tasks {
   readonly #folder: (want: string) => Promise<{ path: string; untrusted?: boolean } | null>;
   readonly #log: (o: Record<string, unknown>) => void;
   readonly #notify: (title: string, text: string, sessionId: string) => void;
+  readonly #cost: (id: string) => number | null;
   /** Tâches connues, par identifiant, avec la date de leur `task.json` quand il a été lu sur disque. */
   #tasks = new Map<string, { t: Task; mtime: number }>();
   #scannedAt = 0; #loaded = false;
@@ -314,6 +342,7 @@ export class Tasks {
     this.#spawn = o.spawn ?? spawnDetached; this.#now = o.now ?? Date.now; this.#pollMs = o.pollMs ?? POLL_MS;
     this.#alive = o.alive ?? (() => false); this.#owns = o.owns ?? (() => false); this.#kill = o.kill ?? killTree;
     this.#folder = o.folder ?? (async () => null); this.#log = o.log ?? (() => undefined); this.#notify = o.notify ?? (() => undefined);
+    this.#cost = o.cost ?? (() => null);
   }
 
   /** Plus grand nombre de tâches en même temps depuis le démarrage de ce serveur. */
@@ -379,14 +408,14 @@ export class Tasks {
     } catch (e) { return no(T(`cadre du type illisible : ${(e as Error).message}`, `cannot read the frame of the kind: ${(e as Error).message}`)); }
     const id = randomUUID(); const dir = this.#dir(id); const at = this.#now(); const timeoutMs = Math.round(kind.timeoutMinutes * 60000);
     const t: Task = { v: 1, id, kind: { id: kind.id, label: kind.label, icon: kind.icon }, text, cwd, model, by, notify: req.notify === true, startedAt: at, timeoutMs, pid: null, stopping: null,
-      state: null, endedAt: null, summary: '', created: [], links: [], question: '', costUsd: null, error: '', denials: 0, files: [], seenAt: null, resumedAt: null };
+      state: null, endedAt: null, summary: '', created: [], links: [], question: '', costUsd: null, costFrom: null, error: '', denials: 0, files: [], seenAt: null, resumedAt: null };
     try { mkdirSync(dir, { recursive: true }); setContentAtomic(join(dir, TASK), JSON.stringify(t)); }
     catch (e) { return no(T(`dossier de la tâche impossible : ${(e as Error).message}`, `cannot create the task folder: ${(e as Error).message}`), 500); }
     this.#scan(); this.#tasks.set(id, { t, mtime: 0 }); this.#live.add(id); this.#peak = Math.max(this.#peak, this.#live.size);
     this.#log({ headless: 'start', id, kind: kind.id, by, running: this.#live.size });
     // L'arrêt au délai est celui d'ici (l'arbre, après contrôle) ; celui du lancement détaché ne vient qu'en secours.
     const timer = setTimeout(() => { this.#timers.delete(id); this.#end(t, 'timeout'); }, timeoutMs); timer.unref(); this.#timers.set(id, timer);
-    void this.#spawn(this.#exe, taskArgs(kind, id, model), cwd, taskPrompt(frame, text), timeoutMs + BACKSTOP_MS, dir, (pid) => { t.pid = pid; this.#save(t); }, ERR)
+    void this.#spawn(this.#exe, taskArgs(kind, id, model), cwd, taskPrompt(frame, text, dir), timeoutMs + BACKSTOP_MS, dir, (pid) => { t.pid = pid; this.#save(t); }, ERR)
       .catch((e: unknown): RunEnd => ({ code: null, out: '', timedOut: false, error: (e as Error).message }))
       .then((end) => this.#finish(t, end, this.#now()))
       .catch(() => undefined);
@@ -409,9 +438,17 @@ export class Tasks {
     // Un arrêt demandé l'emporte, sauf si la session a eu le temps de répondre : sa fin fait alors foi.
     const state: TaskEnd = t.stopping && !r.read ? t.stopping : r.state;
     try { if (r.report) writeFileSync(join(dir, REPORT), r.report + '\n', 'utf8'); } catch { /* le résumé reste dans task.json */ }
+    try { if (r.draft) writeFileSync(join(dir, DRAFT), r.draft + '\n', 'utf8'); } catch { /* le brouillon manque : le compte rendu reste */ }
     try { if (statSync(join(dir, ERR)).size === 0) rmSync(join(dir, ERR), { force: true }); } catch { /* pas de sortie d'erreur */ }
-    Object.assign(t, { state, endedAt: Math.max(endedAt, t.startedAt), summary: r.summary, created: r.created, links: r.links, question: r.question, costUsd: r.costUsd, denials: r.denials, stopping: null,
-      error: state === r.state ? r.error : '', files: leftFiles(dir) } satisfies Partial<Task>);
+    // Sans coût dans la réponse (arrêt, délai, interruption, sortie illisible) : le dernier relevé du transcript, s'il
+    // y en a un — Claude Code l'écrit à la fin d'une session, un process tué ne l'a souvent pas écrit.
+    let costUsd = r.costUsd; let costFrom: Task['costFrom'] = null;
+    if (costUsd === null && state !== 'nostart') try {
+      const c = this.#cost(t.id); if (typeof c === 'number' && Number.isFinite(c) && c >= 0) { costUsd = Math.round(c * 100) / 100; costFrom = 'transcript'; }
+    } catch { /* coût inconnu */ }
+    const files = leftFiles(dir);
+    Object.assign(t, { state, endedAt: Math.max(endedAt, t.startedAt), summary: r.summary, created: keptLinks(r.created, files, false), links: keptLinks(r.links, files, true), question: r.question, costUsd, costFrom, denials: r.denials, stopping: null,
+      error: state === r.state ? r.error : '', files } satisfies Partial<Task>);
     // `task.json` pas écrit : les fichiers de service restent, la fin sera relue au prochain démarrage.
     if (this.#save(t)) for (const f of [IN, OUT]) try { rmSync(join(dir, f), { force: true }); } catch { /* sans gravité */ }
     this.#live.delete(t.id);
@@ -484,7 +521,7 @@ export class Tasks {
         return {
           id: t.id, kind: t.kind, head: t.text.replace(/\s+/g, ' ').slice(0, 160), text: t.text, cwd: t.cwd, model: t.model, by: t.by, notify: t.notify,
           state, outcome: t.state, stopping: t.stopping, startedAt: t.startedAt, endedAt: t.endedAt, seconds: Math.max(0, Math.round(((t.endedAt ?? now) - t.startedAt) / 1000)), timeoutMs: t.timeoutMs,
-          costUsd: t.costUsd, summary: t.summary, created: t.created, links: t.links, question: t.question, error: t.error, denials: t.denials, seenAt: t.seenAt, resumedAt: t.resumedAt, files: t.files,
+          costUsd: t.costUsd, costFrom: t.costFrom, summary: t.summary, created: t.created, links: t.links, question: t.question, error: t.error, denials: t.denials, seenAt: t.seenAt, resumedAt: t.resumedAt, files: t.files,
           session: s ? { status: typeof s.status === 'string' ? s.status : null, reply: typeof s.reply === 'string' ? s.reply : null, apiError: typeof s.apiError === 'string' ? s.apiError : null } : null,
         };
       });
