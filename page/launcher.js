@@ -406,7 +406,7 @@ function openRunWith(it, order) {
   setTimeout(() => { const o = $('orders'); if (o && o.scrollIntoView) o.scrollIntoView({ block:'center' }); }, 80);
 }
 const TODO_GROUP_FR = { question:T('❓ Questions pour toi', '❓ Questions for you'), refused:T('⚠ Livraisons refusées', '⚠ Refused deliveries'), pr:T('🚀 PR à valider', '🚀 PRs to approve'), go:T('▶ Feux verts attendus', '▶ Go-aheads awaited'), scope:T('📐 Cadrages à faire', '📐 Scoping to do'),
-  close:T('✔ Rien à corriger — à clore', '✔ Nothing to fix — to close'), manual:T('🔧 Gestes manuels à faire', '🔧 Manual actions needed'), other:T('👉 Suite à décider', '👉 Next step to decide') };
+  close:T('✔ Pas de correctif à lancer — à voir, puis clore', '✔ No fix to start — check, then close'), manual:T('🔧 Gestes manuels à faire', '🔧 Manual actions needed'), other:T('👉 Suite à décider', '👉 Next step to decide') };
 const QUICK_FR = { merge:T('🚀 Livrer…', '🚀 Ship…'), go:T('▶ Feu vert…', '▶ Go-ahead…'), close:T('✔ Clore…', '✔ Close…') };
 // Qui a fait la demande et depuis quand elle existe (lus par le serveur dans le ticket, en tâche de fond) : « demandée
 // par MARTIN Camille il y a 12 j ». Rien tant que le ticket n'est pas lu. PURE (testée : server/test/page-inbox.test.ts).
@@ -892,7 +892,9 @@ function runTodo(it, goGiven) {
   if (t.kind === 'refused') return { kind:'refused', text:T('⚠ Livraison refusée', '⚠ Delivery refused') };
   if (t.kind === 'go') return goGiven ? null : { kind:'go', text:T('▶ Feu vert attendu', '▶ Go-ahead awaited') };
   // Le diagnostic ne conclut pas à un correctif de code : annoncer un feu vert faisait croire qu'il restait à lancer un dev.
-  if (t.kind === 'close') return goGiven ? null : { kind:'close', text:T('✔ Rien à corriger — à clore', '✔ Nothing to fix — to close') };
+  // Cause hors de l'outil (`external`) : la note y laisse souvent un geste à faire ailleurs (infrastructure, autre dépôt,
+  // prestataire) — « rien à corriger, à clore » le faisait oublier.
+  if (t.kind === 'close') return goGiven ? null : { kind:'close', text: (r.view.fixKinds || []).includes('external') ? T('🔎 Cause hors de l’outil — suite à voir', '🔎 Cause outside the tool — next step to check') : T('✔ Pas de correctif à lancer — à clore', '✔ No fix to start — to close') };
   // Cadrage ouvert depuis la demande (la vue le porte : `scoping`) : c'est lui qui est attendu, pas un feu vert. Une
   // session ouverte qui porte la demande de cadrage (`scoped`, posé par la page : scopingSession) le mène — ce n'est
   // plus « à toi » ici, comme pour un sujet repris en session.
@@ -1166,7 +1168,8 @@ function guideOf(g) {
         : T('La livraison de la PR' + pr + ' a été refusée : les gestes proposés sont ceux qui lèvent ce refus.', 'The delivery of PR' + pr + ' was refused: the orders offered are the ones that clear this refusal.'),
       scope: T('Un cadrage a été ouvert pour ce sujet : rien ne sera développé avant lui, et personne ne le mène à ta place. Le numéro ci-dessus est celui de la demande de cadrage : aucune session ne la porte encore. « Démarrer une session de cadrage » en prépare une neuve sur cette demande. Le feu vert reste possible si tu décides de t’en passer ; cette demande-ci se clôt avec le chantier.',
         'A scoping was opened for this subject: nothing will be developed before it, and nobody runs it for you. The number above is that of the scoping request: no session carries it yet. "Start a scoping session" prepares a fresh one on that request. The go-ahead stays possible if you decide to do without it; this request closes with the work.'),
-      close: T('Le diagnostic conclut qu’il n’y a rien à corriger : clos la demande, ton mot prévient le demandeur.', 'The diagnosis concludes there is nothing to fix: close the request, your note tells the requester.'),
+      close: g.external ? T('Le diagnostic place la cause hors de l’outil : aucun correctif à lancer ici, mais sa note peut laisser un geste à faire ailleurs (infrastructure, autre dépôt, prestataire, autre équipe). Lis sa conclusion : si un geste reste, il se fait hors du lanceur ; une fois fait, ou s’il n’y en a pas, clos la demande, ton mot prévient le demandeur.', 'The diagnosis puts the cause outside the tool: no fix to start here, but its note may leave an action to take elsewhere (infrastructure, another repository, a supplier, another team). Read its conclusion: if an action remains, it is done outside the launcher; once done, or if there is none, close the request, your note tells the requester.')
+        : T('Le diagnostic ne conclut à aucun correctif à lancer. Lis la fin de sa note, qui peut demander une vérification ou une réponse, puis clos la demande : ton mot prévient le demandeur.', 'The diagnosis concludes there is no fix to start. Read the end of its note, which may ask for a check or an answer, then close the request: your note tells the requester.'),
       manual: T('Un geste est à faire à la main (réglage, donnée…), pas un correctif de code. S’il revient à quelqu’un d’autre, « Confier le geste à quelqu’un » ouvre une session qui lui prépare le message. Une fois fait, « Geste fait — clore la demande » la clôt et ton mot prévient le demandeur.', 'A manual action is needed (setting, data…), not a code fix. If it is someone else’s to do, "Hand the action to someone" opens a session that drafts the message to them. Once done, "Action done — close the request" closes it and your note tells the requester.'),
       other: T('Décide de la suite : relancer un correctif, reprendre le sujet dans une session, ou abandonner.', 'Decide what comes next: start a fix again, take the subject over in a session, or drop it.'),
       send: T('La question' + askAbout(g.ask) + ' est rédigée dans la dernière note de la demande, rien n’est parti : envoie-la, puis pose la réponse en note sur la demande — le lanceur reprend à partir d’elle.', 'The question' + askAbout(g.ask) + ' is written in the last note of the request, nothing was sent: send it, then put the answer in a note on the request — the launcher takes over from it.'),
@@ -1345,7 +1348,7 @@ function renderRunDetail(it, force) {
   head.append(chip);
   { const a = prLink(withPr); if (a) head.append(' ', a); }
   { const dt = decidedTodo(req), dd = dt ? decidedState(req).all[0] : null;
-    const g = guideOf({ decided: dt ? { state: dt.state, effect: dt.effect, when: decidedWhen(dd.at), text: decidedSummary(dd) } : null, todo: req.todo || null, goGiven: goHeldFor(goHeld, r.hd, headDirOf(req)), cards: (req.cards || []).length, carried: !!req.carried, starting: !!(req.carried && req.carried.starting), running: !!req.run.running, phase: RUN_FR[req.run.phase] || req.run.phase, dropped: !!(wait && wait.dropped), ball: vw.ball, ask: vw.ask || null, closed: closedOf(req) === 'dropped', pr: withPr.pr || null, modes: runData, armed: (standingOf(r.hd) || {}).state === 'armed', asked: !!vw.asked,
+    const g = guideOf({ decided: dt ? { state: dt.state, effect: dt.effect, when: decidedWhen(dd.at), text: decidedSummary(dd) } : null, todo: req.todo || null, goGiven: goHeldFor(goHeld, r.hd, headDirOf(req)), cards: (req.cards || []).length, carried: !!req.carried, starting: !!(req.carried && req.carried.starting), running: !!req.run.running, phase: RUN_FR[req.run.phase] || req.run.phase, dropped: !!(wait && wait.dropped), ball: vw.ball, ask: vw.ask || null, external: (vw.fixKinds || []).includes('external'), closed: closedOf(req) === 'dropped', pr: withPr.pr || null, modes: runData, armed: (standingOf(r.hd) || {}).state === 'armed', asked: !!vw.asked,
       refusal: req.todo && req.todo.kind === 'refused' && wait ? refusalHelp(wait.refusal) : null });
     const box = el('div', 'guide ' + g.look); box.append(el('div', 'gw', g.who), el('div', 'gt', g.text));
     if (g.next) box.append(el('div', 'gt gn', T('Ensuite, sans toi : ', 'Then, without you: ') + g.next + '.'));
@@ -1767,7 +1770,10 @@ function deliveryState(band, stage, pr, pend, kinds, flags, settings) {
     'diagnosis-skipped': none + T('diagnostic écarté', 'diagnosis skipped'),
     'pr-open': not + T('PR' + n + ' ouverte, pas encore livrée', 'PR' + n + ' open, not shipped yet'),
     'no-fix': not + T('aucun correctif prêt', 'no fix ready'),
-    'nothing-to-fix': T('✔ Aucun correctif nécessaire' + (why ? ' — ' + why : '') + ' : il ne reste qu’à clore la demande', '✔ No fix needed' + (why ? ' — ' + why : '') + ': the request only needs closing'),
+    // Cause extérieure : pas « il ne reste qu'à clore » — la note y laisse souvent un geste à faire hors de l'outil.
+    'nothing-to-fix': (kinds || []).includes('external')
+      ? T('🔎 Pas de correctif dans l’outil' + (why ? ' — ' + why : '') + ' : un geste peut rester à faire ailleurs, à lire dans la note avant de clore', '🔎 No fix in the tool' + (why ? ' — ' + why : '') + ': an action may remain elsewhere, read the note before closing')
+      : T('✔ Pas de correctif à lancer' + (why ? ' — ' + why : '') + ' : il reste à clore la demande', '✔ No fix to start' + (why ? ' — ' + why : '') + ': the request remains to be closed'),
     'handled': T('✔ Demande traitée hors du lanceur — plus rien n’est attendu', '✔ Request handled outside the launcher — nothing more is expected'),
     'session-handled': T('🧑‍💻 Portée par une session — le lanceur n’attend rien', '🧑‍💻 Carried by a session — the launcher expects nothing'),
     'manual-fix': T('🔧 Pas de correctif de code — geste à faire à la main' + (why ? ' (' + why + ')' : ''), '🔧 No code fix — a manual action is needed' + (why ? ' (' + why + ')' : '')),

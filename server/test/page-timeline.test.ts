@@ -76,6 +76,9 @@ describe('guideOf : où on en est, quoi faire', () => {
     expect(g.text).toContain('PR #42');
     expect(fns.guideOf({ todo: todo('refused', '⚠ Livraison refusée'), pr: 42 }).look).toBe('waiting');
     for (const k of ['question', 'go', 'close', 'manual', 'send', 'other']) expect(fns.guideOf({ todo: todo(k, '▶ x') }).text.length, k).toBeGreaterThan(20);
+    // Rien à lancer : la cause hors de l'outil se dit autrement — un geste peut rester à faire ailleurs.
+    expect(fns.guideOf({ todo: todo('close', '✔ x') }).text).not.toContain('ailleurs');
+    expect(fns.guideOf({ todo: todo('close', '🔎 x'), external: true }).text).toContain('un geste à faire ailleurs');
     // Question à envoyer à un collègue : on dit où elle est, que rien n'est parti, et le sujet quand il est connu.
     const send = fns.guideOf({ todo: todo('send', '✉️ Question à envoyer à Alex Martin'), ask: { referent: 'Alex Martin', subject: 'Facturation', channel: 'teams' }, ball: 'user' });
     expect(send).toMatchObject({ look: 'ask', who: '👉 À toi — Question à envoyer à Alex Martin' });

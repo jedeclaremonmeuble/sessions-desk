@@ -871,7 +871,11 @@ describe('runTodo', () => {
     expect(runTodo(it({ kind: 'pr', stage: 'pr-awaiting-approval' }), false)).toEqual({ kind: 'pr', text: '🚀 PR à valider' });
     expect(runTodo(it({ kind: 'refused', stage: 'pr-awaiting-approval' }), false)).toEqual({ kind: 'refused', text: '⚠ Livraison refusée' });
     expect(runTodo(it({ kind: 'go', stage: 'diagnosis-held' }), false)).toEqual({ kind: 'go', text: '▶ Feu vert attendu' });
-    expect(runTodo(it({ kind: 'close', stage: 'diagnosis-held' }), false)).toEqual({ kind: 'close', text: '✔ Rien à corriger — à clore' });
+    expect(runTodo(it({ kind: 'close', stage: 'diagnosis-held' }), false)).toEqual({ kind: 'close', text: '✔ Pas de correctif à lancer — à clore' });
+    // Cause hors de l'outil : la note peut laisser un geste à faire ailleurs — la pastille ne dit plus « à clore ».
+    const outside = { kind: 'close', stage: 'diagnosis-held' };
+    expect(runTodo(it(outside, { view: { todo: outside, fixKinds: ['usage', 'external'] } }), false)).toEqual({ kind: 'close', text: '🔎 Cause hors de l’outil — suite à voir' });
+    expect(runTodo(it(outside, { view: { todo: outside, fixKinds: ['usage'] } }), false)!.text).toBe('✔ Pas de correctif à lancer — à clore');
     expect(runTodo(it({ kind: 'manual', stage: 'diagnosis-held' }), false)).toEqual({ kind: 'manual', text: '🔧 Geste manuel à faire' });
     expect(runTodo(it({ kind: 'close', stage: 'diagnosis-held' }), true)).toBeNull();
     // Carte « flag à allumer » posée par l'orchestrateur sur une demande livrée : elle prime sur l'étape, sans se dire « question ».
