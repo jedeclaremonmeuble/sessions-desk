@@ -888,7 +888,8 @@ signature.**
   started). `PromptRunner.start` makes the folder `runs/<date-time>`, builds
   the prompt (`runPrompt`, pure: the file, the previous report as data, the closing rule) and spawns `claude`
   without a shell (`runArgs`, pure: `--add-dir <folder>` is what makes `runningPasses` see it), detached from the
-  loop. At the end `passLine` (pure) turns the output (`readClaudeOut`, `readVerdict`: the last `PASS <value> |
+  loop. The detached launch itself — input and output in files of the folder, whether a pid is still alive,
+  stopping it, reading what `claude` printed — lives in `detached-run.ts`, which knows nothing of automations. At the end `passLine` (pure) turns the output (`readClaudeOut`, `readVerdict`: the last `PASS <value> |
   <summary>` line) into the history line of the contract above, the answer is written as `report.md`, the line is
   appended; no verdict, an error or the timeout is a `failed` pass. A ```` ```pass-json ```` block of the answer
   (`readPassJson`, pure) is taken out of the report and written as `result.json`; its `details` and `proposals`
