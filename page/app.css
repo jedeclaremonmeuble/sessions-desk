@@ -1879,6 +1879,15 @@ select.modelpick.sending { cursor:progress; color:var(--shell); }
 .htcant { margin-top:5px; color:var(--mute); font-size:calc(12px * var(--subk, 1)); }
 .htfacts { display:grid; grid-template-columns:max-content minmax(0, 1fr); gap:6px 14px; margin:14px 0 4px; } .htfacts dt { color:var(--mute); } .htfacts dd { margin:0; min-width:0; overflow-wrap:anywhere; } .htfacts .htcan { padding-top:0; }
 .lview.httext { margin-left:0; max-height:40vh; } .htreport { margin:6px 0; padding:10px 14px; background:var(--card); border:1px solid var(--line); border-radius:8px; overflow-wrap:anywhere; }
+.htask { margin-top:6px; min-width:0; cursor:default; } .htask.inrow { padding:8px 10px; background:var(--bg); border:1px solid var(--line); border-radius:8px; }
+.htq, .hta { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--ink); } .htq { font-weight:600; } .htqm { color:var(--ask); font-weight:600; } .hta .htqm { color:var(--mute); }
+.htask .htqn, .htask .htnoans { margin-top:3px; } .htask .htnoans { color:var(--waiting); }
+.htask textarea.htansin { display:block; width:100%; box-sizing:border-box; margin-top:6px; min-height:calc(2 * 1.4em + 16px); max-height:40vh; resize:vertical; line-height:1.4; padding:7px 10px; font:inherit; color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:6px; }
+.htask textarea.htansin:focus { outline:2px solid var(--shell); outline-offset:-1px; } .htask textarea.htansin:disabled { opacity:.5; }
+.htansbar { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin-top:6px; } .htansbar button { flex:none; } .htansbar .meta { margin:0; flex:1 1 160px; min-width:0; }
+.rcard.htaskcard { --c:var(--ask); }
+.htturns { display:flex; flex-direction:column; gap:8px; margin:6px 0; } .htturn { padding:8px 12px; background:var(--card); border:1px solid var(--line); border-left:3px solid var(--line); border-radius:8px; min-width:0; }
+.htturn .htq { font-weight:500; margin-top:2px; } .htturn .hta { margin-top:4px; padding-left:2px; }
 .htback { margin-bottom:8px; } .htlive { margin-top:4px; } a.htlnk { color:inherit; text-decoration:underline; }
 @media (max-width: 820px) {
   .htl1 { flex-wrap:wrap; gap:3px 8px; } .htmeta { margin-left:auto; }
@@ -1886,6 +1895,7 @@ select.modelpick.sending { cursor:progress; color:var(--shell); }
   .htacts { order:6; flex:1 1 100%; } .htacts button { padding:5px 10px; }
   .htl2 .htnow { flex-basis:100%; white-space:normal; }
   .htfacts { grid-template-columns:minmax(0, 1fr); gap:2px; } .htfacts dd { margin-bottom:8px; }
+  .htansbar button { padding:8px 14px; } .htansbar button.primary { flex:1 1 auto; }
 }
 #newform label.htnotify { grid-column:2; display:flex; align-items:center; gap:6px; cursor:pointer; padding-top:0; } #newform label.htnotify input { width:auto; margin:0; padding:0; }
 @media (max-width: 820px) { #newform label.htnotify { grid-column:1; padding-top:6px; } }

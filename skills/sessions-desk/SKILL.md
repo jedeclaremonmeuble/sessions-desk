@@ -95,14 +95,18 @@ opened from the page, in `auto` permission mode; the others are restricted by wh
 sessions you can work with from here:
 
 - `list` does not show them, and `send`, `ask` or `close` on one are refused: nobody can type into it. What a
-  task answered is on the page, on the screen "Without a terminal". Point the user there.
+  task answered is on the page, on the screen "Without a terminal". Point the user there. A task that is stuck on
+  a question is answered there too, by the user: you never answer one.
 - This command does not start tasks, and you never start one by another way: a task is the user's gesture, from
   the form of the page.
 - **If you are such a task** — your prompt starts with "Task WITHOUT a terminal, started on request from Sessions
   Desk" — nobody will answer you and nobody watches you work: do not use this command, wait for no approval, take
   a refused tool call as final (do not look for another way to do the same thing), and end by returning the object
   the prompt asks for. What you created goes in `created`, what is worth opening in `links`, a text meant to be
-  pasted elsewhere in `draft` (you send it nowhere yourself), and what stops you in `question`.
+  pasted elsewhere in `draft` (you send it nowhere yourself), and what stops you in `question`: one question,
+  clear on its own — the user reads it alone on a row of the page, maybe on a phone, and their answer restarts you
+  in the same conversation, still without a terminal ("Answer to your question, typed from Sessions Desk"). Then
+  carry on with the task, and end the same way.
 
 ## Caveats: what the user must see before acting
 

@@ -85,7 +85,8 @@ Prises avec l'utilisateur le 22/12/2026 :
    protégé. Le formulaire ne propose rien d'autre. Raison : personne n'approuve rien en cours de route.
 4. **Une tâche qui bute s'arrête, puis, dans un lot suivant, pose sa question dans la page.** D'abord : elle finit
    en disant ce qui manque, et « Reprendre dans un terminal » rouvre la même conversation en session interactive.
-   Ensuite : la question s'affiche, la réponse relance la conversation sans terminal.
+   Ensuite : la question s'affiche, la réponse relance la conversation sans terminal. *Précisée par la décision 39
+   (lot 4) : la tâche ne reste pas en attente — elle s'arrête toujours, et c'est la réponse qui relance sa session.*
 5. **Le type « créer un ticket » crée le ticket tout de suite.** La page affiche son numéro dès la fin ; un
    classement à corriger se corrige sur le ticket.
 6. **Aucune limite au nombre de tâches en même temps.** Tout part tout de suite. Les automatisations gardent leur
@@ -192,7 +193,7 @@ ci-dessous **remplacent** ce qu'elles citent.
     passes. L'instance en lecture seule lit les dossiers. Lancement différé et réponse passent la garde du
     redémarrage planifié.
 35. **Entre postes** (précise 17). Les routes relayées sont nommées dans `PEER_DEEP` : `new`, `stop`, `seen`,
-    `resume`, `file`. La règle « les ordres d'un automate restent sur leur poste » ne s'applique pas : une tâche
+    `resume`, `file`, et `answer` au lot 4. La règle « les ordres d'un automate restent sur leur poste » ne s'applique pas : une tâche
     est une session que le propriétaire lance, comme `/api/new`, déjà relayée. L'état d'un pair expose ses types
     (identifiant, libellé, icône, outils, `can`, `cwdChoice`), jamais leurs `args` ; `/api/headless` rend par tâche
     son état, son dernier message et sa durée, puisque l'état d'un pair ne liste pas ses sessions sans terminal. Le
@@ -204,6 +205,52 @@ ci-dessous **remplacent** ce qu'elles citent.
     « à la demande »), pour que la mesure ne mélange pas tâches et automates. `docs/ARCHITECTURE.md` et la skill
     `sessions-desk` sont mis à jour dans chaque lot.
 38. **Le brouillon du formulaire garde le mode et le type.**
+
+### Lot 4 (22/12/2026) : répondre depuis la page
+
+39. **Une tâche qui bute s'arrête ; la réponse relance SA session** (précise 4, 20 et 32). Rien ne reste en attente :
+    la tâche finit `blocked` avec sa `question`, comme depuis le lot 1, et son process a disparu. La réponse saisie
+    dans la page lance un nouveau `claude -p --resume <session>` détaché, par la mécanique du premier lancement
+    (témoin, délai, arrêt gardé par le pid, reprise après redémarrage du serveur). La tâche garde son identifiant,
+    son dossier et sa consigne. « Reprendre dans un terminal » reste proposé à côté, et reste la seule voie quand la
+    réponse ne peut pas partir.
+40. **Les droits d'une reprise sont ceux des options repassées** (ferme la question ouverte, essai ci-dessous). La
+    reprise repasse exactement les `args` du type, **relus au moment de la réponse** : un type retiré ou refusé
+    entre-temps ne permet plus de répondre (409, la raison sur la ligne) ; un type dont les options ont changé
+    reprend avec celles d'aujourd'hui. `--resume` remplace `--session-id`, jamais les deux ; le serveur seul le
+    pose (`headlessArgsRefusal` le refuse dans les `args` d'un type). Le dossier et le modèle restent ceux de la tâche.
+41. **Quand on peut répondre** : tâche `blocked` avec une `question`, pas reprise dans un terminal (décision 32), sur
+    le serveur qui tient les tâches, type encore déclaré, hors redémarrage prévu (`answer` est dans
+    `NEW_SESSION_ROUTES` : elle lance un process). Réponse de 20 000 caractères au plus ; **dix réponses au plus par
+    tâche**, ensuite « reprends-la dans un terminal ». C'est le serveur de la tâche qui dit si l'on peut, et sinon
+    pourquoi (`answer` dans sa liste) ; la page ajoute ce qu'elle seule sait (poste muet, lecture seule, poste d'une
+    version d'avant).
+42. **Les tours s'accumulent.** `task.json` garde chaque question et sa réponse (`turns` : heures, provenance de la
+    réponse décidée par le serveur, comme pour un lancement). Le délai du type repart de zéro à chaque tour ; la
+    durée affichée est celle du travail, sans l'attente de la réponse. Le compte rendu et le texte à copier du tour
+    d'avant sont gardés (`report-1.md`, `draft-1.txt`…) ; ce qu'un tour d'avant a créé ou cité reste dans les liens.
+    Une tâche qui bute de nouveau repasse « À toi » avec sa nouvelle question, et prévient de nouveau.
+43. **Le coût d'une tâche reprise est celui que rend son dernier tour** : celui de toute la session (essai
+    ci-dessous). Il remplace le précédent, sans addition, et ne descend jamais dessous ; un tour fini sans coût
+    lisible garde celui des tours d'avant, dit approché.
+44. **Le prompt d'une reprise** : la réponse saisie, puis le rappel de la consigne de fin, mot pour mot celle du
+    lancement (complète 11 et 20 : la réponse saisie dans la page est la seule chose qu'une tâche reçoit jamais).
+    Le cadre du type n'est pas redit : il est dans la conversation.
+
+### Essai du lot 4 (22/12/2026), sur un vrai `claude` 2.1.355, dans un dossier jetable
+
+- `claude -p --resume <id de session> --output-format json --json-schema <schéma> <mêmes options du type>`, la
+  réponse sur l'entrée standard : reprend la **même** session (`session_id` identique), rend de nouveau
+  `structured_output`, et finit `done`.
+- **Les droits sont ceux des options repassées à cette commande.** Avec `--restricted --tools Read,Grep,Glob
+  --strict-mcp-config --permission-prompts none`, la session reprise n'a toujours que Read, Grep, Glob : une
+  écriture demandée dans la réponse n'a pas eu lieu. Rien n'est hérité du premier lancement (décision 40).
+- `--session-id` ne se repasse pas avec `--resume`.
+- **Coût** (lu dans les deux sorties de cet essai) : au second tour, `modelUsage` porte les jetons des DEUX tours
+  (544 puis 1 475 jetons de sortie, pour 931 au second tour seul) et `total_cost_usd` vaut le `costUSD` de ce
+  `modelUsage` (0,00058 $ puis 0,00122 $) : c'est le coût de toute la session, pas du tour (décision 43). Constaté
+  sur cette version et sur un seul essai : la règle « ne descend jamais » borne l'erreur si une version le rendait
+  par tour (le coût serait alors sous-estimé, jamais compté deux fois).
 
 ### Essais du lot 1b (22/12/2026), sur un vrai `claude` 2.1.355, dans un dossier jetable
 
@@ -239,22 +286,22 @@ Elle **garde** : la décision 10 et la décision 23 (le type « Libre, lecture s
 prudent et bon marché) ; dans la décision 24, le refus des permissions sautées et l'affichage de ce qui est tiré des
 `args` ; les décisions 25 et 26 (provenance journalisée, ce qu'une tâche lit est une donnée).
 
-39. **Type intégré `session`, « Comme une session »**, premier de la liste. Ses options sont celles d'une session
+45. **Type intégré `session`, « Comme une session »**, premier de la liste. Ses options sont celles d'une session
     ouverte depuis la page : la ligne `claudeArgs` du poste, relue à chaque lancement, sans `--restricted`, ni
     `--tools`, ni `--strict-mcp-config`. Dossier au choix, parmi les dossiers approuvés ; délai de 60 minutes.
-40. **Son mode de permission est `auto`**, sauf si `claudeArgs` en pose déjà un. Réglage facultatif
+46. **Son mode de permission est `auto`**, sauf si `claudeArgs` en pose déjà un. Réglage facultatif
     `modules.headless.sessionPermissionMode` pour un poste où ce mode n'existe pas : `default`, `acceptEdits`,
     `plan`, `dontAsk` ; jamais celui qui saute les permissions.
-41. **Le contrôle des options ne refuse plus que deux choses** : sauter les permissions
+47. **Le contrôle des options ne refuse plus que deux choses** : sauter les permissions
     (`--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, `--permission-mode
     bypassPermissions`) et redire une option que le serveur pose. Un type déclaré sans option de permission reçoit
-    le mode de la décision 40 — sans lui, chaque demande d'accord serait refusée ; un type qui pose
+    le mode de la décision 46 — sans lui, chaque demande d'accord serait refusée ; un type qui pose
     `--permission-mode` ou `--permission-prompts` garde le sien. Un type peut toujours se restreindre : les types
     déjà déclarés restent valables tels quels, sans changement de comportement.
-42. **La ligne « Ce type peut » dit « comme une session ouverte depuis la page : réglages, outils et connecteurs du
+48. **La ligne « Ce type peut » dit « comme une session ouverte depuis la page : réglages, outils et connecteurs du
     poste »** et le mode de permission, pour un type qui ne retire rien ; un type restreint s'affiche comme avant.
-43. **Les permissions sautées ne passent pas par `claudeArgs` non plus** (prise ici) : si la ligne du poste les
-    saute, une tâche « Comme une session » part sans cette option, dans le mode de la décision 40. De même, les
+49. **Les permissions sautées ne passent pas par `claudeArgs` non plus** (prise ici) : si la ligne du poste les
+    saute, une tâche « Comme une session » part sans cette option, dans le mode de la décision 46. De même, les
     options que le serveur pose sont retirées de la ligne ; `--model` n'en est retiré que si la demande choisit un
     modèle. C'est le seul écart avec une session ouverte depuis la page : personne ne regarde une tâche.
 
@@ -337,6 +384,10 @@ de droits (voir les questions ouvertes).
   qu'il peut, poste, conversation en direct (la lecture qui sert déjà aux sessions sans terminal), compte rendu,
   fichiers laissés, liens. Gestes : Arrêter, Relancer (même consigne, même type), Reprendre dans un terminal, ✓ Vu ;
   Répondre, au lot 4.
+- **Une tâche qui bute sur une question** (lot 4) l'affiche en entier sous sa ligne, dans « À toi », avec un champ et
+  « Répondre » (Ctrl+Entrée) ; de même dans son détail, qui liste aussi les questions et réponses déjà échangées.
+  Après l'envoi, la ligne passe « En cours ». Sans réponse possible (poste muet, serveur qui ne lance pas, type
+  retiré, dix réponses déjà données, lecture seule) : pas de champ, la raison est dite.
 - **Une passe d'automatisation ou un run du lanceur** s'affiche dans la liste, et un clic mène à son détail actuel,
   sur son écran. Ses gestes restent ceux de son écran, sauf l'arrêt d'une passe-prompt, ajouté ici (même mécanique).
 - **Compteurs en tête** et **une cellule dans la ligne des signaux** de la vue d'ensemble (« ⚙ 2 en cours, 1 à
@@ -401,6 +452,8 @@ Quatre pull requests ; le lot est fini quand la dernière est livrée.
 
 - Une tâche `blocked` qui a écrit `question` l'affiche dans « À toi » ; la réponse relance la conversation
   (`claude -p --resume <session>`), avec les mêmes droits. Route `answer`, action permise par le relais.
+- Codé le 22/12/2026 : décisions 39 à 44 et essai du lot 4. `POST /api/headless/answer { id, text }` : 404 tâche
+  inconnue, 409 avec la raison, relayée vers un autre poste (`PEER_DEEP`), refusée pendant un redémarrage prévu.
 - **Recette** : au téléphone, répondre à « lequel de ces deux tickets ? » ; la tâche reprend et finit.
 
 ### Lot 5 — plusieurs à la fois, et plus tard
@@ -450,5 +503,5 @@ attendre à une tâche la réponse d'une personne ; proposer d'office le mode sa
 | « Quand le quota se libère » doit-il être une condition de lancement, en plus d'une heure ? | l'utilisateur, avant le lot 5 | une lecture du quota dans la boucle de lancement différé |
 | Le pic de tâches en même temps gêne-t-il ? | la mesure du lot 1, après deux semaines | un réglage de limite, avec file d'attente visible |
 | Le formulaire doit-il suggérer le mode sans terminal quand le petit modèle juge la consigne assez simple ? | l'utilisateur, après deux semaines du lot 1 | une réponse de plus de `task-class.ts`, appliquée comme une suggestion |
-| `--resume` avec `-p` demande-t-il de repasser les droits du type ? | l'essai du lot 4 | forme du lot 4 ; pour « Comme une session », les options sont celles de `Tasks.argsOf` au moment de la reprise |
+| ~~`--resume` avec `-p` demande-t-il de repasser les droits du type ?~~ **Fermée le 22/12/2026 : oui.** Les droits d'une session reprise sont ceux des options de la commande qui la reprend ; la reprise repasse les options du type, calculées au moment de la réponse (`Tasks.argsOf` : pour « Comme une session », celles d'une session ouverte depuis la page) (essai du lot 4, décision 40). | l'essai du lot 4 | forme du lot 4 |
 | Une session peut-elle confier une tâche sans terminal et en recevoir le compte rendu (commande `sd`) ? | l'utilisateur, après le lot 1 | décision 25 : aujourd'hui non |

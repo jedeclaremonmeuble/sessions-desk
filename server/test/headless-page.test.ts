@@ -19,6 +19,7 @@ const SRC = {
   htSpread: cut('htSpread', 'tasks, since, hosts'), htHostChoices: cut('htHostChoices', 'here, peers, no, keep'),
   htPassRows: cut('htPassRows', 'autos, open, since, locale'), htWider: cut('htWider', 'autos, wide'), htRunRows: cut('htRunRows', 'items, ref'), htOtherView: cut('htOtherView', 't, now'),
   htRecent: cut('htRecent', 'rows, from'), htByOrigin: cut('htByOrigin', 'rows, origin'), htOrigins: cut('htOrigins', 'rows, on'), htOriginSpread: cut('htOriginSpread', 'rows, since'), htHostsOf: cut('htHostsOf', 'hosts, rows'),
+  htAnswer: cut('htAnswer', 't, write'), htTurns: cut('htTurns', 't'),
   htLinkKind: cut('htLinkKind', 'l, ids'), htLeft: cut('htLeft', 't'), htPill: cut('htPill', 'rows'), htTicketAt: cut('htTicketAt', 't, runs, ids'),
 };
 /** La fonction `name`, avec celles dont elle se sert (`deps`), et `T` en français. */
@@ -57,6 +58,8 @@ const htOrigins = load('htOrigins');
 const htOriginSpread = load('htOriginSpread', 'htSection', 'htCounts');
 const htHostsOf = load('htHostsOf');
 const htLinkKind = load('htLinkKind');
+const htAnswer = load('htAnswer');
+const htTurns = load('htTurns');
 const htLeft = load('htLeft');
 const htPill = load('htPill');
 const htTicketAt = load('htTicketAt');
@@ -247,6 +250,58 @@ describe('une session n’apparaît qu’une fois', () => {
     expect([...htGroupOf([task({ id: ID(1) })], undefined, open).absorbed]).toEqual([ID(1)]);
     const none = htGroupOf(null, null, open);
     expect([none.items, [...none.absorbed], [...none.ids]]).toEqual([[], [], []]);
+  });
+});
+
+describe('répondre à une tâche qui bute', () => {
+  const Q = 'Lequel de ces deux tickets : HD-111111 ou HD-222222 ?';
+  const stuck = (o: Record<string, unknown> = {}) => task({ state: 'blocked', summary: 'deux voisins', question: Q, answer: { can: true, why: '' }, turns: [], ...o });
+  test('elle bute sur une question : la question, et le champ de réponse quand son serveur dit qu’on peut', () => {
+    expect(htAnswer(stuck(), true)).toEqual({ question: Q, can: true, why: '', n: 0 });
+    expect(htAnswer(stuck({ question: '  ' + Q + '\n', turns: [{ question: 'a', answer: 'b' }, { question: 'c', answer: 'd' }] }), true)).toEqual({ question: Q, can: true, why: '', n: 2 });
+    // Vue : elle reste à répondre (« Vu » ne retire que la couleur).
+    expect(htAnswer(stuck({ seenAt: NOW }), true)).toMatchObject({ can: true });
+  });
+  test('rien à demander : elle ne bute pas, n’a pas posé de question, est reprise dans un terminal, ou c’est une passe ou un run', () => {
+    for (const state of ['running', 'done', 'unread', 'failed', 'nostart', 'stopped', 'interrupted', 'timeout', 'resumed']) expect(htAnswer(stuck({ state }), true), state).toBeNull();
+    expect(htAnswer(stuck({ question: '' }), true)).toBeNull(); expect(htAnswer(stuck({ question: '   ' }), true)).toBeNull(); expect(htAnswer(stuck({ question: null }), true)).toBeNull();
+    expect(htAnswer(stuck({ origin: 'auto' }), true)).toBeNull(); expect(htAnswer(null, true)).toBeNull();
+  });
+  test('pas de champ, et la raison : poste qui ne répond plus, lecture seule, poste d’une version sans réponse, refus de son serveur', () => {
+    // Le serveur de la tâche dit pourquoi pas : il ne lance pas, type retiré, trop de réponses.
+    expect(htAnswer(stuck({ answer: { can: false, why: 'son type n’est plus déclaré sur ce poste : reprends-la dans un terminal' } }), true)).toEqual({ question: Q, can: false, why: 'son type n’est plus déclaré sur ce poste : reprends-la dans un terminal', n: 0 });
+    expect(htAnswer(stuck({ answer: { can: false, why: '' } }), true)).toMatchObject({ can: false, why: 'ce poste ne peut pas relancer cette tâche' });
+    // Une liste d'avant ce lot ne porte pas `answer` : son poste ne sait pas répondre.
+    expect(htAnswer(stuck({ answer: undefined }), true)).toMatchObject({ can: false, why: expect.stringMatching(/ce poste ne sait pas encore répondre.*terminal/) });
+    expect(htAnswer(stuck({ answer: undefined, machine: 'portable' }), true)).toMatchObject({ can: false, why: expect.stringMatching(/« portable » ne sait pas encore répondre.*version plus ancienne/) });
+    // Ce que la page seule sait passe d'abord.
+    expect(htAnswer(stuck(), false)).toMatchObject({ can: false, why: 'page en lecture seule' });
+    expect(htAnswer(stuck({ machine: 'portable', far: { at: NOW, down: true } }), true)).toMatchObject({ can: false, why: expect.stringMatching(/« portable » ne répond plus/) });
+    expect(htAnswer(stuck({ machine: 'portable', far: { at: NOW, down: false } }), true)).toMatchObject({ can: true, why: '' });
+  });
+  test('historique des questions et réponses : dans l’ordre, ce qui se lit seulement', () => {
+    expect(htTurns(stuck())).toEqual([]); expect(htTurns(null)).toEqual([]); expect(htTurns(task({ turns: 'x' }))).toEqual([]);
+    expect(htTurns(task({ turns: [{ question: ' Lequel ? ', answer: ' Le second. ', askedAt: NOW - 5 * M, answeredAt: NOW - 4 * M, by: 'remote' }, null, 'x', { question: '', answer: '' }, { question: 'Et HD-111111 ?', answer: 'Ferme-le.', askedAt: 0, by: 7 }] })))
+      .toEqual([{ question: 'Lequel ?', answer: 'Le second.', askedAt: NOW - 5 * M, answeredAt: NOW - 4 * M, by: 'remote' }, { question: 'Et HD-111111 ?', answer: 'Ferme-le.', askedAt: null, answeredAt: null, by: '' }]);
+  });
+  test('après l’envoi, la ligne est « En cours » : elle dit qu’elle reprend, et sa durée est celle du travail, pas de l’attente', () => {
+    const turns = [{ question: Q, answer: 'Le second.', askedAt: NOW - 3 * 60 * M, answeredAt: NOW - 2 * M, by: 'page' }];
+    const t = task({ state: 'running', endedAt: null, startedAt: NOW - 3 * 60 * M - M, turnAt: NOW - 2 * M, worked: 60, turns, session: null });
+    expect(htSection(t)).toBe('running'); expect(htAnswer(t, true)).toBeNull();
+    expect(htView(t, NOW)).toMatchObject({ look: 'busy', word: 'en cours', text: 'reprend avec ta réponse…', span: '3 min' });   // 1 min au premier tour + 2 min à celui-ci
+    expect(htView({ ...t, session: { reply: 'Je rattache la demande.' } }, NOW).text).toBe('Je rattache la demande.');
+    // Elle rebute : de nouveau « à toi », avec sa nouvelle question.
+    const again = stuck({ question: 'Faut-il fermer HD-111111 ?', turns, seenAt: null });
+    expect(htSection(again)).toBe('mine'); expect(htAnswer(again, true)).toEqual({ question: 'Faut-il fermer HD-111111 ?', can: true, why: '', n: 1 });
+    expect(htActs(again, true, false)).toEqual(['resume', 'seen', 'again']);          // « Reprendre dans un terminal » reste proposé
+  });
+  test('tâche d’un autre poste : les dates de ses tours sont ramenées à l’horloge d’ici', () => {
+    const [t] = htFarTasks('portable', [stuck({ id: ID(3), turnAt: 5000, turns: [{ question: 'q', answer: 'a', askedAt: 1000, answeredAt: 2000, by: 'peer' }] })], 500, NOW, false);
+    expect(t).toMatchObject({ machine: 'portable', turnAt: 5500, turns: [{ question: 'q', answer: 'a', askedAt: 1500, answeredAt: 2500, by: 'peer' }], answer: { can: true } });
+    expect(htFarTasks('portable', [task({ id: ID(3) })], 500, NOW, false)[0]).not.toHaveProperty('turnAt');
+  });
+  test('coût dit approché quand il n’est que celui des tours d’avant', () => {
+    expect(htCost(task({ state: 'stopped', costUsd: 0.06, costFrom: 'turns' }), 'fr-FR')).toBe('≈ 0,06 $');
   });
 });
 

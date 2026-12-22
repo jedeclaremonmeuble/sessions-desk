@@ -35,6 +35,14 @@
 // lanceur tient déjà. « À toi » ne crée aucune seconde notion de « vu » : une passe y va quand son automate la tient pour
 // « à regarder » (échec plus récent que son « vu », alerte de sa dernière passe), un run quand sa demande t'attend sur
 // l'écran du lanceur ; sinon l'une et l'autre vont dans « Terminées », leur échec visible.
+//
+// RÉPONDRE. Une tâche qui bute en posant une question l'affiche en clair, sur sa ligne (« À toi ») et dans son détail,
+// avec un champ : la réponse part au poste de la tâche (POST /api/headless/answer), qui relance SA session sans
+// terminal — la ligne repasse « En cours », et rebute peut-être sur une autre question. C'est le serveur de la tâche qui
+// dit si l'on peut répondre, et sinon pourquoi (`answer` : il ne lance pas, type retiré, trop de tours) ; la page ajoute
+// ce qu'elle seule sait (poste qui ne répond plus, lecture seule, poste d'une version sans réponse) : htAnswer. Sans
+// réponse possible, pas de champ : la raison est dite, et « Reprendre dans un terminal » reste. Une réponse en cours de
+// saisie survit aux redessins (htDrafts) ; l'écran ne se redessine pas sous un champ où l'on tape (htTyping).
 let htMode = false, htData = null, htAsked = false;   // htData : les tâches de tous les postes, une fois le premier tour de lecture fini
 let htHours = 48;         // fenêtre des « Terminées », en heures : « Voir plus » l'agrandit (30 jours au plus)
 let htAt = 0;
@@ -93,13 +101,13 @@ function htCounts(tasks, since) {
 }
 // htCost : le coût affiché d'une tâche. Rien tant qu'elle tourne ; zéro arrondi : « < 0,01 $ ». Un coût lu dans le
 // transcript faute de réponse finale (`costFrom`) est dit approché (« ≈ ») : c'est le dernier relevé écrit, la fin peut
-// y manquer. Une tâche finie dont le coût ne se lit nulle part (arrêtée, hors délai) le dit : « coût inconnu » — sauf
+// y manquer ; de même quand il n'est que celui des tours d'avant (`turns` : le dernier tour a fini sans coût lisible). Une tâche finie dont le coût ne se lit nulle part (arrêtée, hors délai) le dit : « coût inconnu » — sauf
 // si elle n'est jamais partie. Une passe ou un run sans coût ne dit rien : son écran le sait mieux.
 function htCost(t, locale) {
   if (!t || t.state === 'running') return '';
   if (typeof t.costUsd !== 'number') return t.origin || !t.state || t.state === 'nostart' ? '' : T('coût inconnu', 'cost unknown');
   const f = v => v.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  return (t.costFrom === 'transcript' ? '≈ ' : '') + (t.costUsd < 0.005 ? '< ' + f(0.01) + ' $' : f(Math.round(t.costUsd * 100) / 100) + ' $');
+  return (t.costFrom === 'transcript' || t.costFrom === 'turns' ? '≈ ' : '') + (t.costUsd < 0.005 ? '< ' + f(0.01) + ' $' : f(Math.round(t.costUsd * 100) / 100) + ' $');
 }
 // htSpan : une durée en secondes, en clair.
 function htSpan(seconds) {
@@ -208,13 +216,40 @@ function htView(t, now) {
   const running = t.state === 'running', s = running ? t.session || null : null;
   const apiError = s && s.apiError ? s.apiError : null;
   const min = Math.round((t.timeoutMs || 0) / 60000);
-  const text = running ? (t.stopping ? T('arrêt demandé…', 'stop requested…') : s && s.reply ? last(s.reply) : T('démarre…', 'starting…'))
+  const text = running ? (t.stopping ? T('arrêt demandé…', 'stop requested…') : s && s.reply ? last(s.reply) : (t.turns || []).length ? T('reprend avec ta réponse…', 'resumes with your answer…') : T('démarre…', 'starting…'))
     : (t.state === 'blocked' && t.question) || t.summary || t.error || (t.state === 'timeout' && min ? T('arrêtée au bout de ' + min + ' min', 'stopped after ' + min + ' min') : '');
   const kind = t.kind || {};
   return { look: htLook(t), mark: mark[t.state] || '·', word: word[t.state] || String(t.state || ''), kind: (kind.icon ? kind.icon + ' ' : '') + (kind.label || kind.id || ''),
     head: t.head || String(t.text || '').replace(/\s+/g, ' ').slice(0, 160), text, apiError,
     bad: !running && !t.summary && !!t.error || ['failed', 'nostart', 'timeout', 'interrupted'].includes(t.state),
-    span: htSpan(running ? (now - t.startedAt) / 1000 : t.seconds), by: from[t.by] || '' };
+    // En cours : le temps de travail des tours d'avant (`worked`), plus celui du tour en cours — jamais l'attente d'une réponse.
+    span: htSpan(running ? (t.worked || 0) + (now - (t.turnAt || t.startedAt)) / 1000 : t.seconds), by: from[t.by] || '' };
+}
+// htAnswer : la question d'une tâche qui bute, et si la page peut y répondre. null : rien à demander (elle ne bute pas,
+// n'a pas posé de question, ou c'est une passe ou un run). `write` : la page peut agir. `can` : le champ de réponse
+// s'affiche ; sinon `why` dit pourquoi pas, dans l'ordre — son poste ne répond plus ; page en lecture seule ; son poste
+// ne sait pas répondre (version d'avant : sa liste ne porte pas `answer`) ; ce que dit son serveur (il ne lance pas,
+// type retiré ou refusé, trop de réponses déjà données). `n` : le nombre de réponses déjà données.
+function htAnswer(t, write) {
+  if (!t || t.origin || t.state !== 'blocked' || typeof t.question !== 'string' || !t.question.trim()) return null;
+  const a = t.answer && typeof t.answer === 'object' ? t.answer : null, host = t.machine || '';
+  const why = t.far && t.far.down ? T('le poste « ' + host + ' » ne répond plus : rien ne s’y commande tant qu’il ne répond pas', 'machine "' + host + '" no longer answers: nothing can be ordered there until it does')
+    : !write ? T('page en lecture seule', 'read-only page')
+    : !a ? (host ? T('le poste « ' + host + ' » ne sait pas encore répondre depuis la page (version plus ancienne) : reprends-la dans un terminal', 'machine "' + host + '" cannot answer from the page yet (older version): resume it in a terminal') : T('ce poste ne sait pas encore répondre depuis la page : reprends-la dans un terminal', 'this machine cannot answer from the page yet: resume it in a terminal'))
+    : a.can ? '' : String(a.why || T('ce poste ne peut pas relancer cette tâche', 'this machine cannot restart this task'));
+  return { question: t.question.trim(), can: !why, why, n: (t.turns || []).length };
+}
+// htTurns : l'historique des questions et réponses d'une tâche, du plus ancien au plus récent — ce qui se lit, rien
+// d'autre : une entrée sans question ni réponse tombe. `by` : d'où la réponse a été donnée (page, relais, autre poste).
+function htTurns(t) {
+  const out = [];
+  for (const x of (t && Array.isArray(t.turns) ? t.turns : [])) {
+    if (!x || typeof x !== 'object') continue;
+    const question = typeof x.question === 'string' ? x.question.trim() : '', answer = typeof x.answer === 'string' ? x.answer.trim() : '';
+    if (!question && !answer) continue;
+    out.push({ question, answer, askedAt: typeof x.askedAt === 'number' && x.askedAt > 0 ? x.askedAt : null, answeredAt: typeof x.answeredAt === 'number' && x.answeredAt > 0 ? x.answeredAt : null, by: typeof x.by === 'string' ? x.by : '' });
+  }
+  return out;
 }
 // htActs : les gestes d'une tâche, dans l'ordre. `write` : la page peut agir ; `live` : une session interactive ouverte
 // porte son identifiant (tâche reprise dans un terminal) — on y va au lieu de la rouvrir. « Arrêter » tant qu'elle
@@ -359,7 +394,8 @@ function htHostsOf(hosts, rows) {
 // ses dates sont ramenées à l'horloge d'ici (`shift`, en ms : deux postes n'ont pas la même heure à la seconde).
 function htFarTasks(machine, tasks, shift, at, down) {
   const d = Number.isFinite(shift) ? shift : 0, mv = v => (typeof v === 'number' && v ? v + d : v);
-  return (tasks || []).filter(t => t && t.id).map(t => ({ ...t, machine, far: { at, down: !!down }, startedAt: mv(t.startedAt), endedAt: mv(t.endedAt), seenAt: mv(t.seenAt), resumedAt: mv(t.resumedAt) }));
+  return (tasks || []).filter(t => t && t.id).map(t => ({ ...t, machine, far: { at, down: !!down }, startedAt: mv(t.startedAt), endedAt: mv(t.endedAt), seenAt: mv(t.seenAt), resumedAt: mv(t.resumedAt),
+    ...(t.turnAt ? { turnAt: mv(t.turnAt) } : {}), ...(Array.isArray(t.turns) && t.turns.length ? { turns: t.turns.map(x => (x && typeof x === 'object' ? { ...x, askedAt: mv(x.askedAt), answeredAt: mv(x.answeredAt) } : x)) } : {}) }));
 }
 // htMerge : les tâches de tous les postes lus. `own` : la vue de ce poste (null : module éteint ici, ou pas encore lue) ;
 // `far` : nom → { view, at, down, shift }. Celles d'ici d'abord, puis les postes par ordre de nom ; un identifiant déjà
@@ -702,11 +738,69 @@ function htRowEl(t, now) {
   const acts = el('span', 'htacts'); acts.append(...htActEls(t, true)); if (acts.childNodes.length) l1.append(acts);
   r.append(l1);
   const l2 = el('div', 'htl2');
+  // Elle bute sur une question : la question se lit en entier, avec le champ de réponse, sous la ligne.
+  const A = htAnswer(t, canWrite);
   if (v.apiError) l2.append(el('span', 'htnow bad', '⛔ ' + blockedLabel(v.apiError)));
-  else if (v.text) { const x = el('span', 'htnow' + (v.bad ? ' bad' : ''), v.text); x.title = v.text; l2.append(x); }
+  else if (v.text && !A) { const x = el('span', 'htnow' + (v.bad ? ' bad' : ''), v.text); x.title = v.text; l2.append(x); }
   l2.append(...htLinkEls(t), ...htExtraEls(t));
   if (l2.childNodes.length) r.append(l2);
+  if (A) r.append(htAnswerBox(t, A, true));
   return r;
+}
+// ── Répondre à une tâche qui bute ────────────────────────────────────────────────────────────────────────────────────
+const htDrafts = new Map();            // réponses en cours de saisie : identifiant de la tâche → texte (survit aux redessins)
+const htSending = new Set();           // tâches dont la réponse est en route
+// La question d'une tâche qui bute, en clair, et de quoi y répondre : un champ et « Répondre » (Ctrl+Entrée) — ou, sans
+// réponse possible d'ici, la raison. `row` : sur une ligne de l'écran (un clic dans la boîte n'ouvre pas le détail) ;
+// dans le détail, « Reprendre dans un terminal » est redit à côté.
+function htAnswerBox(t, A, row) {
+  const box = el('div', 'htask' + (row ? ' inrow' : '')); box.dataset.task = t.id;
+  if (row) box.onclick = e => e.stopPropagation();
+  const q = el('div', 'htq'); q.append(el('span', 'htqm', '❓ '), A.question); box.append(q);
+  if (A.n) box.append(el('div', 'meta htqn', T(A.n > 1 ? A.n + ' réponses déjà données — voir le détail' : '1 réponse déjà donnée — voir le détail', A.n + ' answer(s) already given — see the detail')));
+  if (!A.can) { box.append(el('div', 'meta htnoans', T('Pas de réponse possible d’ici : ', 'No answer possible from here: ') + A.why)); return box; }
+  const busy = htSending.has(t.id), ta = el('textarea', 'htansin'); ta.dataset.task = t.id; ta.dataset.q = A.question; ta.rows = 2; ta.maxLength = 20000; ta.disabled = busy;
+  ta.placeholder = T('Ta réponse — sa session reprend sans terminal', 'Your answer — its session resumes without a terminal'); ta.setAttribute('aria-label', T('Réponse à la question de la tâche', 'Answer to the question of the task'));
+  ta.value = htDrafts.get(t.id) || '';
+  const go = el('button', 'primary htansgo', busy ? T('envoi…', 'sending…') : T('Répondre', 'Answer')); go.type = 'button'; go.disabled = busy || !ta.value.trim();
+  go.title = T('Envoie ta réponse à cette tâche (Ctrl+Entrée) : sa session reprend sans terminal, sur son poste, avec les droits de son type. Elle repassera « à toi » si elle bute de nouveau.', 'Sends your answer to this task (Ctrl+Enter): its session resumes without a terminal, on its machine, with the rights of its kind. It comes back under "For you" if it gets stuck again.');
+  const send = () => { if (!go.disabled) htSendAnswer(t, ta.value); };
+  ta.oninput = () => { if (ta.value) htDrafts.set(t.id, ta.value); else htDrafts.delete(t.id); go.disabled = htSending.has(t.id) || !ta.value.trim(); };
+  ta.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } };
+  go.onclick = send;
+  const bar = el('div', 'htansbar'); bar.append(go);
+  if (!row) { const rs = el('button', null, T('↻ Reprendre dans un terminal', '↻ Resume in a terminal')); rs.type = 'button'; rs.title = T('Plutôt que répondre ici : rouvre sa conversation dans un onglet de terminal', 'Instead of answering here: reopens its conversation in a terminal tab'); rs.onclick = () => htResume(t); bar.append(rs); }
+  bar.append(el('span', 'meta', T('Ctrl+Entrée · ou « Reprendre » dans un terminal', 'Ctrl+Enter · or "Resume" in a terminal')));
+  box.append(ta, bar);
+  return box;
+}
+// Tape-t-on une réponse à une tâche qui l'attend toujours ? L'écran ne se redessine alors pas de lui-même : le champ
+// garderait son texte (htDrafts), mais un téléphone y perdrait son clavier.
+function htTyping() {
+  const a = document.activeElement;
+  if (!a || !a.classList || !a.classList.contains('htansin') || !$('main').contains(a)) return false;
+  const t = htTasks().find(x => x.id === a.dataset.task);
+  return !!t && t.state === 'blocked' && t.question === a.dataset.q && !htSending.has(t.id);
+}
+// Le champ de réponse où l'on tapait, à retrouver après un redessin imposé (lecture d'un compte rendu, filtre).
+function htFocusKept() { const a = document.activeElement; return a && a.classList && a.classList.contains('htansin') ? { id: a.dataset.task, from: a.selectionStart, to: a.selectionEnd } : null; }
+function htFocusBack(k) {
+  if (!k) return;
+  const x = [...$('main').querySelectorAll('textarea.htansin')].find(e => e.dataset.task === k.id);
+  if (x && !x.disabled) { x.focus(); try { x.setSelectionRange(k.from, k.to); } catch { /* champ sans sélection */ } }
+}
+// La réponse part au poste de la tâche ; au retour, la ligne est « En cours » (ou le refus est dit, la réponse gardée).
+async function htSendAnswer(t, text) {
+  const answer = String(text || '').trim();
+  if (!canWrite || !answer || htSending.has(t.id)) return;
+  htSending.add(t.id); if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  if (htMode) renderHeadless(true); else renderDetail(true);
+  let x; try { x = await postJson(htApi(htHostOf(t), '/api/headless/answer'), { id: t.id, text: answer }); } catch { x = { error: T('échec de la demande', 'request failed') }; }
+  htSending.delete(t.id);
+  if (x && x.error) say(T('réponse refusée : ', 'answer refused: ') + x.error);
+  else { htDrafts.delete(t.id); say(T('réponse envoyée — la tâche reprend, sans terminal', 'answer sent — the task resumes, without a terminal')); }
+  await loadHeadless(true);
+  if (htMode) renderHeadless(true); else renderDetail(true);
 }
 function renderHeadless(force) {
   const main = $('main'), D = htAll || (htBusy.size ? null : { tasks: [], ids: [], hosts: [] }), now = Date.now() - skew;
@@ -718,9 +812,9 @@ function renderHeadless(force) {
   if (htOrigin != null && !origins.some(o => o.origin === htOrigin)) htOrigin = null;
   const sig = JSON.stringify([D ? D.tasks : null, D ? D.hosts : null, others, htOrigin, origins, htOwn ? [htOwn.canRun, htOwn.why] : null, htPick, Math.floor(now / 30000), htHours, canWrite, htFlash, htOpen().filter(s => !s.headless && D && (D.ids || []).includes(s.sessionId)).map(s => s.sessionId),
     D && !launcherOff() && htRuns().length ? D.tasks.map(t => ((t.created || []).length || (t.links || []).length ? htTicketAt(t, htRuns(), citedIds) : null)) : null]);
-  if (detailKey === '__headless__' && !force && renderHeadless.sig === sig) return;
+  if (detailKey === '__headless__' && !force && (renderHeadless.sig === sig || htTyping())) return;
   renderHeadless.sig = sig; detailKey = '__headless__';
-  const keepScroll = main.scrollTop; main.replaceChildren();
+  const keepScroll = main.scrollTop, typing = htFocusKept(); main.replaceChildren();
   const top = el('div', 'httop'); top.append(el('div', 'dtitle', T('Sans terminal', 'Without a terminal')));
   if (canWrite) {
     const nb = el('button', 'primary', T('＋ Nouvelle tâche', '＋ New task')); nb.type = 'button';
@@ -792,7 +886,7 @@ function renderHeadless(force) {
   const days = Math.round(htHours / 24), more = htHours < 720 ? el('button', 'quick htmore', T('Voir plus', 'Show more')) : null;
   if (more) { more.type = 'button'; more.title = T('Remonter plus loin : ' + (htHours < 168 ? '7 jours' : '30 jours'), 'Go further back: ' + (htHours < 168 ? '7 days' : '30 days')); more.onclick = () => { htHours = htHours < 168 ? 168 : 720; loadHeadless(true); }; }
   section('done', T('Terminées', 'Finished') + ' · ' + (htHours <= 48 ? '48 h' : days + T(' j', ' d')), S.done, T('aucune tâche terminée sur cette période', 'no finished task in this period'), more);
-  main.scrollTop = keepScroll;
+  main.scrollTop = keepScroll; htFocusBack(typing);
   if (htFlash) { const id = htFlash; htFlash = null; const r = main.querySelector('.htrow.flash'); if (r && r.dataset.task === id) r.scrollIntoView({ block: 'center' }); }
 }
 
@@ -881,12 +975,17 @@ function htCanBox(k, host) {
 function renderTaskDetail(it, force) {
   const main = $('main'), t = it.task, now = Date.now() - skew, v = htView(t, now), H = htHostOf(t), V = htViewOf(H), K = V ? (V.kinds || []).find(k => k.id === (t.kind && t.kind.id)) || null : null;
   const at = launcherOff() ? null : htTicketAt(t, htRuns(), citedIds);
-  const sig = JSON.stringify([t.state, t.stopping, t.endedAt, t.seenAt, t.resumedAt, t.summary, t.question, t.error, t.files, t.created, t.links, t.costUsd, t.costFrom, at, it.resumed, canWrite, K, H, htDown(t)]);
-  if (detailKey !== it.key || force || renderTaskDetail.sig !== sig) {
+  const A = htAnswer(t, canWrite), turns = htTurns(t);
+  const sig = JSON.stringify([t.state, t.stopping, t.endedAt, t.seenAt, t.resumedAt, t.summary, t.question, t.error, t.files, t.created, t.links, t.costUsd, t.costFrom, at, it.resumed, canWrite, K, H, htDown(t), A, turns, htSending.has(t.id)]);
+  if (detailKey !== it.key || force || (renderTaskDetail.sig !== sig && !htTyping())) {
     if (detailKey !== it.key) { htFile = null; htGoTo = null; }
+    const typing = detailKey === it.key ? htFocusKept() : null;
     renderTaskDetail.sig = sig; detailKey = it.key; main.replaceChildren();
     const head = el('div'); head.id = 'head'; const body = el('div'); body.id = 'body'; main.append(head, body);
-    if (t.question) { const q = el('div', 'rcard ask'); q.append(el('div', 'rtitle', T('Elle bute : ', 'It is stuck: ') + t.question), el('div', 'rline', T('Personne ne lui répond d’ici : « Reprendre dans un terminal » rouvre sa conversation pour lui répondre.', 'Nobody answers it from here: "Resume in a terminal" reopens its conversation so you can answer.'))); body.append(q); }
+    // Elle bute sur une question : la question, et de quoi y répondre d'ici. Une question à laquelle on ne répond plus
+    // (tâche reprise dans un terminal) reste lisible.
+    if (A) { const q = el('div', 'rcard ask htaskcard'); q.append(el('div', 'rtitle', T('Elle bute sur une question', 'It is stuck on a question')), htAnswerBox(t, A, false)); body.append(q); }
+    else if (t.question) { const q = el('div', 'rcard ask'); q.append(el('div', 'rtitle', T('Elle butait : ', 'It was stuck: ') + t.question), el('div', 'rline', t.state === 'resumed' ? T('Reprise dans un terminal : c’est là qu’on lui répond.', 'Resumed in a terminal: that is where it gets its answer.') : T('Cette question n’attend plus de réponse.', 'This question no longer waits for an answer.'))); body.append(q); }
     if (t.error) { const e = el('div', 'rcard waiting'); e.append(el('div', 'rtitle', T('Erreur', 'Error')), el('div', 'rline', t.error)); body.append(e); }
     // Ce qu'elle rend, en tête : son résumé, ses liens (et où en est son ticket chez le lanceur), puis son texte à copier.
     const links = htLinkEls(t).concat(htExtraEls(t).filter(x => x.dataset.link !== 'paste')), left = htLeft(t);
@@ -897,6 +996,20 @@ function renderTaskDetail(it, force) {
     }
     if (left.paste) body.append(htPasteBox(t));
     body.append(el('h2', null, T('Consigne', 'Instruction')), el('pre', 'lview httext', t.text || ''));
+    // L'historique des questions et réponses, dans l'ordre : ce que la tâche a demandé, ce qui lui a été répondu, quand, d'où.
+    if (turns.length) {
+      body.append(el('h2', null, T('Questions et réponses', 'Questions and answers')));
+      const list = el('div', 'htturns'), when = v => (v ? new Date(v).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '');
+      turns.forEach((x, i) => {
+        const row = el('div', 'htturn'), q = el('div', 'htq'), a = el('div', 'hta');
+        q.append(el('span', 'htqm', '❓ '), x.question || T('(question non gardée)', '(question not kept)'));
+        a.append(el('span', 'htqm', '↳ '), x.answer);
+        row.append(el('div', 'meta', T('Tour ' + (i + 1), 'Turn ' + (i + 1)) + (when(x.askedAt) ? T(' · question posée le ', ' · question asked ') + when(x.askedAt) : '')), q, a,
+          el('div', 'meta', [when(x.answeredAt) ? T('répondu le ', 'answered ') + when(x.answeredAt) : null, x.by ? T('depuis ', 'from ') + htByText(x.by, !!H) : null].filter(Boolean).join(' · ')));
+        list.append(row);
+      });
+      body.append(list);
+    }
     const dl = el('dl', 'htfacts'), fact = (k, x) => { const dd = el('dd'); dd.append(x); dl.append(el('dt', null, k), dd); };
     fact(T('Type', 'Kind'), v.kind);
     if (H) fact(T('Poste', 'Machine'), htHostEl(t));
@@ -907,7 +1020,9 @@ function renderTaskDetail(it, force) {
     if (t.denials) fact(T('Refus', 'Denials'), T(t.denials + (t.denials > 1 ? ' outils refusés' : ' outil refusé') + ' en route : le type, ou son mode de permission, ne les permet pas', t.denials + ' tool call(s) denied on the way: the kind, or its permission mode, does not allow them'));
     if (t.notify) fact(T('Avis', 'Notice'), T('prévient à la fin', 'notifies at the end'));
     // Un coût qui n'est pas celui de la réponse finale se dit : lu dans le transcript, ou inconnu.
-    if (t.costFrom === 'transcript' && typeof t.costUsd === 'number') fact(T('Coût', 'Cost'), htCost(t, LOCALE) + T(' — dernier relevé du transcript : la tâche n’a pas rendu de réponse finale, la fin peut y manquer', ' — last record of the transcript: the task returned no final answer, the end may be missing'));
+    if (t.costFrom === 'turns' && typeof t.costUsd === 'number') fact(T('Coût', 'Cost'), htCost(t, LOCALE) + T(' — celui des tours d’avant : le dernier tour a fini sans coût lisible', ' — that of the earlier turns: the last turn ended with no readable cost'));
+    else if (turns.length && typeof t.costUsd === 'number' && t.state !== 'running') fact(T('Coût', 'Cost'), htCost(t, LOCALE) + T(' — toute la session, ' + (turns.length + 1) + ' tours', ' — the whole session, ' + (turns.length + 1) + ' turns'));
+    else if (t.costFrom === 'transcript' && typeof t.costUsd === 'number') fact(T('Coût', 'Cost'), htCost(t, LOCALE) + T(' — dernier relevé du transcript : la tâche n’a pas rendu de réponse finale, la fin peut y manquer', ' — last record of the transcript: the task returned no final answer, the end may be missing'));
     else if (htCost(t, LOCALE) && typeof t.costUsd !== 'number') fact(T('Coût', 'Cost'), T('inconnu : la tâche a fini sans réponse finale, et son transcript ne porte aucun relevé de coût', 'unknown: the task ended without a final answer, and its transcript holds no cost record'));
     body.append(dl);
     if (left.report) {
@@ -932,6 +1047,7 @@ function renderTaskDetail(it, force) {
     if (it.sessionId) { body.append(el('h2', null, it.running ? T('Conversation, en direct', 'Conversation, live') : T('Conversation', 'Conversation')), convPane()); applyConvView(it); }
     else body.append(el('div', 'empty', T('Cette tâche n’est jamais partie : il n’y a pas de conversation.', 'This task never started: there is no conversation.')));
     if (htGoTo) { const x = body.querySelector(htGoTo === 'draft.txt' ? '.htpaste' : '.htreport'); if (x) { htGoTo = null; x.scrollIntoView({ block: 'nearest' }); } }
+    htFocusBack(typing);
   }
   const head = $('head'); head.replaceChildren(); head.className = v.look;
   const back = el('button', 'quick htback', T('← Sans terminal', '← Without a terminal')); back.type = 'button'; back.onclick = () => openTaskRow(t.id);

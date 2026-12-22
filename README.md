@@ -2741,6 +2741,19 @@ routes). `"headless": {}` is enough to turn it on with its two built-in kinds.
 - **Stopping a task** kills its process tree, and only when the session file of that process still names the task: a
   process id is reused, and no other session is ever stopped. **Resuming in a terminal** opens the conversation of a
   finished task in a tab (`claude --resume`), with the rights of an interactive session.
+- **Answering a stuck task.** A task that ends `blocked` with a `question` can be answered from the page: the answer
+  restarts the **same session** without a terminal (`claude -p --resume <session id>`, by the same detached
+  mechanism), and the task goes back to running with its id, its folder and its instruction. A resumed session has
+  the rights of the options passed to *that* command, so the server passes the `args` of the kind again, read when
+  you answer: a kind removed or refused since then cannot be answered, and the task is resumed in a terminal as
+  before. The session gets your answer, then the same closing rules. The timeout of the kind starts afresh at each
+  turn, and the duration shown is the time worked, not the time spent waiting for you. Each question and answer is
+  kept in `task.json` (`turns`: question, answer, times, where the answer came from); the report and the text to
+  copy of the turn before are kept as `report-1.md`, `draft-1.txt`…, what an earlier turn created or linked stays
+  listed. **The cost** a resumed session gives is that of the whole session, turns before included: it replaces the
+  previous figure, it is not added to it. An answer is 20,000 characters at most, and a task takes ten answers at
+  most — after that, resume it in a terminal. A task stuck again notifies again, with its new question. No answer
+  is possible while a restart is planned, to a task resumed in a terminal, or from a server that starts no task.
 - You are notified of a task that is stuck, failed, left to read, timed out, interrupted or could not start (kind
   `headless` for [`events`](#commands-on-events) and `push`), and of any end when the request asked for it.
 - Only the main server of a machine starts tasks; a read-only instance lists them. Each start and each end is a
@@ -2827,6 +2840,12 @@ tasks are followed — the list of sessions never shows them:
 - on each row: state, kind, the first line of the instruction, duration, cost ("≈" when it was read in the
   transcript, "cost unknown" when an ended task has none), where it came from when it was not this page, what it
   says (its summary, its question, its error, or the last thing its session wrote), and what it hands back;
+- **a stuck task asks its question on its row**, in full, with a field and **Answer** (Ctrl+Enter): the answer goes
+  to the machine of the task, the row moves to **Running**, and comes back under **Yours** with a new question if
+  the task gets stuck again. What you type survives the refreshes of the screen. When no answer can be sent from
+  here, there is no field and the row says why — the machine no longer answers, its server starts no task, the
+  kind is no longer declared, ten answers were already given, the page is read-only — and **Resume in a terminal**
+  stays;
 - **what a task hands back**, on its row and in its detail. Each link is shown as what it is: 🔀 a pull request,
   with its repository and number; 🎫 a ticket (an address or a label the `tickets` module recognises); 📄 a page of
   a wiki or of a page tool; 📎 a file the task left in its folder, opened in the detail; 🔗 anything else, with its
@@ -2840,7 +2859,9 @@ tasks are followed — the list of sessions never shows them:
   Seen**, **Run again** — the same kind, instruction and folder in the form, after a warning when the previous
   attempt said it had created something.
 
-A click on a row opens the task (address `?sel=task:<id>`): state, question or error, its summary and links, the
+A click on a row opens the task (address `?sel=task:<id>`): state, its question with the same answer field (and
+**Resume in a terminal** next to it), the **questions and answers** already exchanged — each with its time and where
+the answer came from —, its error, its summary and links, the
 **text to copy** with its **Copy** button when it returned one, instruction, kind and what it may do, folder, where
 it came from, the report — whole, however long, rendered as Markdown —, its other files and the conversation, live
 while it runs. A task resumed in a terminal says so and points to the open session; that session is an ordinary one in the
@@ -2883,8 +2904,8 @@ starts and follows the tasks of all — also from a machine where the module is 
   version, is listed as "not offered on this machine" and cannot be chosen; it is not an error. A draft keeps the
   machine;
 - the screen shows the tasks of every machine in the same sections, each with the name of its machine when it is
-  not this one, and a filter by machine at the top when there is more than one. Stop, ✓ Seen, Resume in a terminal
-  (the tab opens on the machine of the task), the files, the report and the live conversation go to that machine;
+  not this one, and a filter by machine at the top when there is more than one. Stop, ✓ Seen, Answer, Resume in a
+  terminal (the tab opens on the machine of the task), the files, the report and the live conversation go to that machine;
 - the figures, the ⚙ badge and the cell of the signals line count every machine that answers; their tooltip gives
   the split by machine. A machine that stops answering keeps the tasks last read from it, greyed and marked "no
   longer answers", out of the figures and without gestures, until it answers again. Each machine is read apart: a
@@ -2895,7 +2916,9 @@ starts and follows the tasks of all — also from a machine where the module is 
 
 Routes: `GET /api/headless[?hours=]` (kinds without their `args`, refused kinds, tasks of the last 48 hours),
 `GET /api/headless/file?id=&name=`, and the actions `POST /api/headless/new` `{ kind, text, cwd?, model?, notify? }`,
-`/api/headless/stop`, `/api/headless/seen`, `/api/headless/resume` `{ id }`. All of them are relayed to another
+`/api/headless/stop`, `/api/headless/seen`, `/api/headless/resume` `{ id }`, `/api/headless/answer`
+`{ id, text }` (404: unknown task; 409 with the reason: it waits for no answer, or cannot get one from this server;
+it returns as soon as the session is restarted). All of them are relayed to another
 machine of the owner (`/api/peer/<machine>/headless…`). `POST /api/automations/stop` belongs to the `automations`
 module and is not relayed.
 
