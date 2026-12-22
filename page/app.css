@@ -1899,3 +1899,6 @@ select.modelpick.sending { cursor:progress; color:var(--shell); }
 }
 #newform label.htnotify { grid-column:2; display:flex; align-items:center; gap:6px; cursor:pointer; padding-top:0; } #newform label.htnotify input { width:auto; margin:0; padding:0; }
 @media (max-width: 820px) { #newform label.htnotify { grid-column:1; padding-top:6px; } }
+/* Formulaire d'une tâche : « Une tâche par ligne » (son compte suit la saisie) et « Quand » (maintenant, ou une date et une heure). */
+#newform .htlinesn { color:var(--mute); } #newform .htlinesn.warn { color:var(--waiting); }
+#newform .htwhen { display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0; } #newform .htwhen input { width:auto; flex:0 1 230px; min-width:0; }

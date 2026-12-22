@@ -36,7 +36,7 @@ export interface RebootPlanned { at: number; boot: number }
 
 /** Routes qui font naître une session, ou lancent un déroulé que la boucle n'avance plus pendant le mode (fusion) :
  *  refusées à tous. */
-export const NEW_SESSION_ROUTES: ReadonlySet<string> = new Set(['/api/new', '/api/reopen', '/api/reopen-many', '/api/handoff', '/api/detach', '/api/merge', '/api/merge-note', '/api/team/accept', '/api/headless/new', '/api/headless/resume', '/api/headless/answer']);
+export const NEW_SESSION_ROUTES: ReadonlySet<string> = new Set(['/api/new', '/api/reopen', '/api/reopen-many', '/api/handoff', '/api/detach', '/api/merge', '/api/merge-note', '/api/team/accept', '/api/headless/new', '/api/headless/resume', '/api/headless/answer', '/api/headless/launch']);
 /** Routes qui tapent un message dans une session : refusées à ce qui ne vient pas de la page. */
 export const SEND_ROUTES: ReadonlySet<string> = new Set(['/api/send', '/api/send-many']);
 

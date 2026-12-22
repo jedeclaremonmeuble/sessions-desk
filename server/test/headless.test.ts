@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { KEEP_MS, GRACE_MS, MAX_ANSWER, MAX_TURNS, Tasks, TASK_SCHEMA, answerPrompt, kindTools, mergeLinks, turnStart, launchedBy, pidGuard, readEnd, readTask, readTaskLine, safeLinks, taskArgs, taskHead, taskPrompt, taskState, type Task, type TasksOpts } from '../src/headless.ts';
+import { AT_SLACK_MS, KEEP_MS, GRACE_MS, LATE_MS, LATER_MAX_MS, MAX_ANSWER, MAX_BATCH, MAX_TEXT, MAX_TURNS, Tasks, TASK_SCHEMA, answerPrompt, atRefusal, batchTexts, dueOf, kindTools, mergeLinks, turnStart, launchedBy, pidGuard, readEnd, readTask, readTaskLine, safeLinks, taskArgs, taskHead, taskPrompt, taskState, type Task, type TasksOpts } from '../src/headless.ts';
 import type { RunEnd, RunSpawn } from '../src/detached-run.ts';
 import { HEADLESS_MODES, HEADLESS_READ, HEADLESS_SESSION, argValues, dropArgs, headlessArgsRefusal, headlessSessionArgs, moduleWarnings, parseHeadless, parseModules, splitArgs, withPermissionMode, type HeadlessKind, type HeadlessModule } from '../src/modules.ts';
 import { launchKind } from '../src/tagger.ts';
@@ -929,5 +929,314 @@ describe('liste et garde', () => {
     expect(list(tasks, 24 * 60).map((t) => t.id).sort()).toEqual([ID(2), ID(3), ID(4)]);
     expect(await tasks.sweep()).toBe(0);
     expect(existsSync(join(root, ID(4), 'task.json'))).toBe(true);
+  });
+});
+
+describe('plusieurs tâches d\'un coup (`texts`)', () => {
+  test('découpe et borne (pure) : des textes, vingt au plus, aucun trop long — sinon la raison, et rien', () => {
+    expect(batchTexts(['  a  ', '', '   ', 'b'])).toEqual(['a', 'b']);
+    expect(batchTexts(Array.from({ length: MAX_BATCH }, (_, i) => 't' + i))).toHaveLength(20);
+    expect(batchTexts(Array.from({ length: MAX_BATCH + 1 }, (_, i) => 't' + i))).toMatch(/21 consignes : 20 tâches au plus.*rien n'est lancé/);
+    expect(batchTexts([])).toBe('consigne vide'); expect(batchTexts(['', '  '])).toBe('consigne vide');
+    for (const v of ['a\nb', { 0: 'a' }, ['a', 5], ['a', null], 7]) expect(batchTexts(v), JSON.stringify(v)).toBe('liste de consignes invalide');
+    expect(batchTexts(['court', 'x'.repeat(MAX_TEXT + 1)])).toMatch(/consigne 2 trop longue.*rien n'est lancé/);
+    // Vingt lignes vides de plus ne comptent pas : seules les consignes comptent.
+    expect(batchTexts([...Array.from({ length: 20 }, (_, i) => 't' + i), ...Array.from({ length: 20 }, () => ' ')])).toHaveLength(20);
+  });
+  test('cinq consignes : cinq tâches, même type, même dossier, même modèle, même avis — chacune son identifiant et son lancement', async () => {
+    const f = fake(); const { tasks, root, logs } = make({ spawn: f.spawn });
+    const r = await tasks.start({ kind: 'ticket', text: '', texts: ['un', ' deux ', '', 'trois', 'quatre', 'cinq'], notify: true, model: 'opus' }, 'remote');
+    expect(r.status).toBe(200);
+    const ids = r.body.ids as string[];
+    expect(ids).toHaveLength(5); expect(new Set(ids).size).toBe(5); expect(r.body).toMatchObject({ id: ids[0], failed: [] }); expect(r.body).not.toHaveProperty('at');
+    expect(f.calls).toHaveLength(5);
+    expect(ids.map((id) => saved(root, id).text)).toEqual(['un', 'deux', 'trois', 'quatre', 'cinq']);
+    { const at = ids.map((id) => saved(root, id).startedAt); expect(at.map((x) => x - at[0]!)).toEqual([0, 1, 2, 3, 4]); }   // l'ordre des lignes se garde
+    for (const [i, id] of ids.entries()) {
+      expect(saved(root, id)).toMatchObject({ kind: { id: 'ticket' }, cwd: dir, model: 'opus', notify: true, by: 'remote', state: null, pending: false, at: null, pid: 5001 + i });
+      expect(f.calls[i]!.args.slice(0, 5)).toEqual(['-p', '--output-format', 'json', '--session-id', id]);
+      expect(f.calls[i]!.prompt).toContain(saved(root, id).text);
+    }
+    expect(tasks.running).toBe(5); expect(tasks.peak).toBe(5);
+    expect(logs.filter((l) => l.headless === 'start')).toHaveLength(5);
+    expect(list(tasks).every((t) => t.state === 'running')).toBe(true);
+    // Une tâche finit, les autres continuent.
+    f.calls[2]!.done(end({ out: out({ structured_output: { state: 'done', summary: 'ok' } }) })); await wait();
+    expect(saved(root, ids[2]!).state).toBe('done'); expect(tasks.running).toBe(4);
+  });
+  test('tout ou rien sur les contrôles : une consigne de trop, une liste invalide, un type inconnu — AUCUNE tâche', async () => {
+    const f = fake(); const { tasks, root } = make({ spawn: f.spawn });
+    const over = await tasks.start({ kind: 'ticket', text: '', texts: Array.from({ length: 21 }, (_, i) => 'tâche ' + i) }, 'page');
+    expect(over.status).toBe(200); expect(over.body.error).toMatch(/20 tâches au plus/); expect(over.body).not.toHaveProperty('ids');
+    expect((await tasks.start({ kind: 'ticket', text: 'x', texts: ['a', 5] }, 'page')).body.error).toBe('liste de consignes invalide');
+    expect((await tasks.start({ kind: 'ticket', text: 'x', texts: ['a', 'y'.repeat(MAX_TEXT + 1)] }, 'page')).body.error).toMatch(/consigne 2 trop longue/);
+    expect((await tasks.start({ kind: 'inconnu', text: '', texts: ['a', 'b'] }, 'page')).body.error).toBe('type de tâche inconnu');
+    expect((await tasks.start({ kind: 'ticket', text: 'ignorée', texts: [] }, 'page')).body.error).toBe('consigne vide');      // `texts` présent : `text` ne le remplace pas
+    expect((await tasks.start({ kind: 'ticket', text: '', texts: ['a', 'b'], at: 5 }, 'page')).body.error).toBe('heure de lancement déjà passée');
+    expect(f.calls).toHaveLength(0); expect(existsSync(root)).toBe(false); expect(list(tasks)).toEqual([]);
+  });
+  test('un lancement qui échoue pour une ligne n\'arrête pas les autres, et se voit : sa tâche dit « lancement impossible »', async () => {
+    let n = 0; const f = fake();
+    const spawn: RunSpawn = (...a) => (++n === 2 ? Promise.reject(new Error('claude introuvable')) : f.spawn(...a));
+    const { tasks, root, notes } = make({ spawn });
+    const r = await tasks.start({ kind: 'ticket', text: '', texts: ['un', 'deux', 'trois'] }, 'page'); await wait();
+    const ids = r.body.ids as string[];
+    expect(ids).toHaveLength(3); expect(r.body.failed).toEqual([]);
+    expect(ids.map((id) => saved(root, id).state)).toEqual([null, 'nostart', null]);
+    expect(saved(root, ids[1]!).error).toMatch(/claude introuvable/);
+    expect(notes).toHaveLength(1); expect(f.calls).toHaveLength(2); expect(tasks.running).toBe(2);
+  });
+  test('un dossier qui ne s\'écrit pas pour une ligne : dite avec son rang (`failed`), les autres partent', async () => {
+    const f = fake(); const { tasks, root } = make({ spawn: f.spawn });
+    // La racine est un FICHIER : aucun dossier de tâche ne peut s'y créer.
+    writeFileSync(root, 'pas un dossier');
+    const none = await tasks.start({ kind: 'ticket', text: '', texts: ['un', 'deux'] }, 'page');
+    expect(none.status).toBe(500); expect(none.body.error).toMatch(/dossier de la tâche impossible/);
+    expect(none.body.failed).toMatchObject([{ line: 1 }, { line: 2 }]); expect(f.calls).toHaveLength(0);
+    const one = await tasks.start({ kind: 'ticket', text: 'seule' }, 'page');
+    expect(one.status).toBe(500); expect(one.body).not.toHaveProperty('failed');
+  });
+});
+
+describe('lancer plus tard (`at`)', () => {
+  const T0 = 1_700_000_000_000; const MIN = 60000; const H = 3600e3;
+  test('heure demandée (pure) : un entier, pas dans le passé (à une minute près), à sept jours au plus', () => {
+    expect(atRefusal(T0 + H, T0)).toBeNull(); expect(atRefusal(T0, T0)).toBeNull();
+    expect(atRefusal(T0 - AT_SLACK_MS, T0)).toBeNull(); expect(atRefusal(T0 - AT_SLACK_MS - 1, T0)).toBe('heure de lancement déjà passée');
+    expect(atRefusal(T0 + LATER_MAX_MS, T0)).toBeNull(); expect(atRefusal(T0 + LATER_MAX_MS + AT_SLACK_MS + 1, T0)).toMatch(/trop lointaine \(7 jours au plus\)/);
+    for (const v of ['22:00', String(T0 + H), NaN, Infinity, -5, 0, T0 + 0.5, true, {}, [T0 + H]]) expect(atRefusal(v, T0), String(v)).toBe('heure de lancement invalide');
+  });
+  test('à l\'heure, en rattrapage, manquée (pure) : six heures de retard au plus', () => {
+    expect(dueOf(T0 + 1, T0)).toBe('wait'); expect(dueOf(T0, T0)).toBe('go');
+    expect(dueOf(T0 - LATE_MS, T0)).toBe('go'); expect(dueOf(T0 - LATE_MS - 1, T0)).toBe('late');
+  });
+  test('refusée à la demande, avec la raison, et rien n\'est créé : heure passée, trop loin, invalide', async () => {
+    const f = fake(); const { tasks, root } = make({ spawn: f.spawn, now: () => T0 });
+    expect((await tasks.start({ kind: 'ticket', text: 'x', at: T0 - 5 * MIN }, 'page')).body).toEqual({ error: 'heure de lancement déjà passée' });
+    expect((await tasks.start({ kind: 'ticket', text: 'x', at: T0 + 8 * 24 * H }, 'page')).body.error).toMatch(/7 jours au plus/);
+    for (const at of ['demain', '1700000000000', NaN, 0, false]) expect((await tasks.start({ kind: 'ticket', text: 'x', at }, 'page')).body.error, String(at)).toBe('heure de lancement invalide');
+    expect(f.calls).toHaveLength(0); expect(existsSync(root)).toBe(false);
+    // Absente ou nulle : tout de suite, comme avant.
+    expect((await tasks.start({ kind: 'ticket', text: 'x', at: null }, 'page')).body).not.toHaveProperty('at'); expect(f.calls).toHaveLength(1);
+  });
+  test('programmée : elle existe dès la demande, rien n\'est lancé ; elle part À SON HEURE, avec le type relu, une seule fois', async () => {
+    const f = fake(); let now = T0; let changed = 0;
+    const { tasks, root, logs, notes } = make({ spawn: f.spawn, now: () => now }); tasks.onEnd = () => { changed++; };
+    const r = await tasks.start({ kind: 'ticket', text: 'Quelles routes ne sont pas testées ?', notify: true, at: T0 + 2 * H }, 'remote');
+    const id = r.body.id as string;
+    expect(r).toEqual({ status: 200, body: { id, at: T0 + 2 * H } });
+    expect(saved(root, id)).toMatchObject({ state: null, pending: true, at: T0 + 2 * H, startedAt: T0, pid: null, by: 'remote', notify: true, text: 'Quelles routes ne sont pas testées ?' });
+    expect(readdirSync(join(root, id))).toEqual(['task.json']);
+    expect(f.calls).toHaveLength(0); expect(tasks.running).toBe(0); expect(tasks.peak).toBe(0); expect(changed).toBe(1);
+    expect(logs).toEqual([{ headless: 'schedule', id, kind: 'ticket', by: 'remote', at: T0 + 2 * H }]);
+    expect(list(tasks)[0]).toMatchObject({ id, state: 'scheduled', outcome: null, at: T0 + 2 * H, seconds: 0 });
+    expect((tasks.view(48) as { later: unknown }).later).toEqual({ maxTasks: MAX_BATCH, maxMs: LATER_MAX_MS, lateMs: LATE_MS });
+    // Avant l'heure : la boucle passe, rien ne part. Les gestes d'une tâche partie sont refusés, avec la raison.
+    now = T0 + 2 * H - 1000; tasks.tick(now); tasks.tick(now);
+    expect(f.calls).toHaveLength(0); expect(saved(root, id).pending).toBe(true);
+    expect(tasks.stop(id)).toMatchObject({ status: 409, body: { error: expect.stringMatching(/programmée.*annule-la/) } });
+    expect(tasks.resumable(id)).toMatchObject({ status: 409, body: { error: expect.stringMatching(/pas encore partie/) } });
+    expect(tasks.answer(id, 'x', 'page').status).toBe(409);
+    // À l'heure : elle part. `pending` est retiré du disque AVANT le lancement ; les tours suivants ne relancent rien.
+    now = T0 + 2 * H; tasks.tick(now);
+    expect(f.calls).toHaveLength(1);
+    expect(saved(root, id)).toMatchObject({ pending: false, at: T0 + 2 * H, startedAt: T0 + 2 * H, state: null, pid: 5001, timeoutMs: 10 * MIN });
+    expect(f.calls[0]!.args.slice(0, 5)).toEqual(['-p', '--output-format', 'json', '--session-id', id]);
+    expect(f.calls[0]!.args.slice(-OK.length - 2)).toEqual(['--model', 'sonnet', ...OK]);
+    expect(f.calls[0]!.prompt).toContain('Quelles routes ne sont pas testées ?');
+    expect(list(tasks)[0]).toMatchObject({ state: 'running', at: T0 + 2 * H }); expect(tasks.running).toBe(1);
+    expect(logs[1]).toMatchObject({ headless: 'start', id, at: T0 + 2 * H, lateSeconds: 0, running: 1 });
+    now += 5000; tasks.tick(now); tasks.tick(now + 2000); expect(f.calls).toHaveLength(1);
+    expect(tasks.cancel(id)).toMatchObject({ status: 409, body: { error: 'cette tâche n\'est plus programmée' } });
+    expect(tasks.launchNow(id).status).toBe(409);
+    // « Me prévenir à la fin » : à la fin RÉELLE, pas au départ.
+    expect(notes).toEqual([]);
+    now += 30_000; f.calls[0]!.done(end({ out: out({ structured_output: { state: 'done', summary: 'trois routes' } }) })); await wait();
+    expect(saved(root, id)).toMatchObject({ state: 'done', summary: 'trois routes', at: T0 + 2 * H });
+    expect(list(tasks)[0]).toMatchObject({ state: 'done', seconds: 35 });
+    expect(notes).toHaveLength(1); expect(notes[0]![0]).toMatch(/finie/);
+  });
+  test('l\'ordre des écritures au départ : le disque dit « partie » AVANT que le process soit lancé', async () => {
+    let seen: Task | null = null; const f = fake();
+    const spawn: RunSpawn = (exe, args, cwd, prompt, timeoutMs, runDir, pid, errFile) => { seen = saved(join(runDir, '..'), args[4]!); return f.spawn(exe, args, cwd, prompt, timeoutMs, runDir, pid, errFile); };
+    let now = T0; const { tasks } = make({ spawn, now: () => now });
+    await tasks.start({ kind: 'ticket', text: 'x', at: T0 + H }, 'page');
+    now = T0 + H + 500; tasks.tick(now);
+    expect(seen).toMatchObject({ pending: false, startedAt: T0 + H + 500, pid: null, state: null });
+  });
+  test('annulée avant son heure : `cancelled`, rien n\'est lancé, ni alors ni plus tard — et personne n\'est prévenu', async () => {
+    const f = fake(); let now = T0; const { tasks, root, notes, logs } = make({ spawn: f.spawn, now: () => now });
+    const id = (await tasks.start({ kind: 'ticket', text: 'x', notify: true, at: T0 + H }, 'page')).body.id as string;
+    now = T0 + 10 * MIN;
+    expect(tasks.cancel(id)).toEqual({ status: 200, body: { id, cancelled: true } });
+    expect(saved(root, id)).toMatchObject({ state: 'cancelled', pending: false, endedAt: now, at: T0 + H, error: '' });
+    expect(list(tasks)[0]).toMatchObject({ state: 'cancelled', outcome: 'cancelled', seconds: 0 });
+    expect(logs.at(-1)).toMatchObject({ headless: 'end', id, state: 'cancelled', seconds: 0 });
+    now = T0 + H + MIN; tasks.tick(now); now = T0 + 9 * H; tasks.tick(now);
+    expect(f.calls).toHaveLength(0); expect(notes).toEqual([]);
+    expect(tasks.cancel(id).status).toBe(409); expect(tasks.launchNow(id).status).toBe(409);
+    expect(tasks.resumable(id)).toMatchObject({ status: 409, body: { error: expect.stringMatching(/jamais partie/) } });
+    expect(tasks.cancel('0f8fad5b-d9cb-469f-a165-70867728950e').status).toBe(404); expect(tasks.launchNow('pas-un-id').status).toBe(404);
+  });
+  test('« Lancer maintenant » : elle part sans attendre son heure, une fois ; son heure venue, rien de plus', async () => {
+    const f = fake(); let now = T0; const { tasks, root } = make({ spawn: f.spawn, now: () => now });
+    const id = (await tasks.start({ kind: 'ticket', text: 'x', at: T0 + 3 * H }, 'page')).body.id as string;
+    now = T0 + MIN;
+    expect(tasks.launchNow(id)).toEqual({ status: 200, body: { id } });
+    expect(f.calls).toHaveLength(1); expect(saved(root, id)).toMatchObject({ pending: false, startedAt: T0 + MIN, at: T0 + 3 * H });
+    expect(tasks.launchNow(id).status).toBe(409);
+    now = T0 + 3 * H; tasks.tick(now); expect(f.calls).toHaveLength(1);
+  });
+  test('type retiré, ou refusé, entre la demande et l\'heure : elle ne part pas, et le dit (« lancement impossible », avis)', async () => {
+    for (const [refused, why] of [[[], /son type n'est plus déclaré sur ce poste/], [[{ id: 'ticket', why: 'options trop larges' }], /son type est refusé à la lecture du réglage \(options trop larges\)/]] as const) {
+      const f = fake(); let now = T0; const root = join(dir, `retire-${++n}`); const notes: string[][] = [];
+      const first = new Tasks({ exe: 'claude', root, module: mod(), spawn: f.spawn, now: () => now });
+      const id = (await first.start({ kind: 'ticket', text: 'Crée le ticket.', at: T0 + H }, 'page')).body.id as string;
+      // Le réglage a changé, le serveur a redémarré : le type « ticket » n'y est plus.
+      const tasks = new Tasks({ exe: 'claude', root, module: mod([], [...refused]), spawn: f.spawn, now: () => now, notify: (...a) => notes.push(a) });
+      expect(tasks.recover()).toEqual([]);
+      expect(list(tasks)[0]).toMatchObject({ id, state: 'scheduled' });
+      now = T0 + H; tasks.tick(now);
+      expect(f.calls).toHaveLength(0);
+      expect(saved(root, id)).toMatchObject({ state: 'nostart', pending: false, endedAt: now, error: expect.stringMatching(why) });
+      expect(notes).toHaveLength(1); expect(notes[0]![0]).toMatch(/lancement impossible/); expect(notes[0]![1]).toMatch(why);
+      tasks.tick(now + 5000); expect(notes).toHaveLength(1);                 // dit une fois
+      // « Lancer maintenant » sur une autre, même réglage : refusé avec la même raison.
+      now = T0 + 2 * H; const first2 = new Tasks({ exe: 'claude', root, module: mod(), spawn: f.spawn, now: () => now });
+      const id2 = (await first2.start({ kind: 'ticket', text: 'x', at: now + H }, 'page')).body.id as string;
+      const again = new Tasks({ exe: 'claude', root, module: mod([], [...refused]), spawn: f.spawn, now: () => now });
+      expect(again.launchNow(id2)).toMatchObject({ status: 409, body: { error: expect.stringMatching(why) } });
+      expect(f.calls).toHaveLength(0);
+    }
+  });
+  test('le type est RELU au départ : ses options, son délai et son cadre sont ceux de l\'heure du lancement', async () => {
+    const f = fake(); let now = T0; const root = join(dir, `relu-${++n}`); const frame = join(dir, `cadre-${n}.md`);
+    writeFileSync(frame, 'Cadre du matin.');
+    const first = new Tasks({ exe: 'claude', root, module: mod([kind({ promptFile: frame })]), spawn: f.spawn, now: () => now });
+    const id = (await first.start({ kind: 'ticket', text: 'x', at: T0 + H }, 'page')).body.id as string;
+    writeFileSync(frame, 'Cadre du soir.');
+    const tasks = new Tasks({ exe: 'claude', root, module: mod([kind({ promptFile: frame, args: ['--tools', 'Read'], timeoutMinutes: 3 })]), spawn: f.spawn, now: () => now });
+    now = T0 + H; tasks.tick(now);
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0]!.args.slice(-2)).toEqual(['--tools', 'Read']); expect(f.calls[0]!.prompt).toContain('Cadre du soir.'); expect(f.calls[0]!.prompt).not.toContain('Cadre du matin.');
+    expect(saved(root, id).timeoutMs).toBe(3 * MIN);
+    // Cadre devenu illisible : une autre tâche ne part pas, et le dit.
+    const id2 = (await tasks.start({ kind: 'ticket', text: 'y', at: now + H }, 'page')).body.id as string;
+    rmSync(frame); now += H; tasks.tick(now);
+    expect(f.calls).toHaveLength(1); expect(saved(root, id2)).toMatchObject({ state: 'nostart', error: expect.stringMatching(/cadre du type illisible/) });
+  });
+  test('redémarrage prévu : elle attend ; levé, elle part si le retard tient dans les six heures', async () => {
+    const f = fake(); let now = T0; const { tasks, root } = make({ spawn: f.spawn, now: () => now });
+    const id = (await tasks.start({ kind: 'ticket', text: 'x', at: T0 + H }, 'page')).body.id as string;
+    now = T0 + H + MIN; tasks.tick(now, true); tasks.tick(now + 2000, true);
+    expect(f.calls).toHaveLength(0); expect(saved(root, id)).toMatchObject({ pending: true, state: null });
+    expect(list(tasks)[0]!.state).toBe('scheduled');
+    now = T0 + 2 * H; tasks.tick(now, false);
+    expect(f.calls).toHaveLength(1); expect(saved(root, id)).toMatchObject({ pending: false, startedAt: now });
+  });
+  test('une écriture qui échoue au départ : rien n\'est lancé, la tâche reste programmée, le tour suivant réessaie', async () => {
+    const f = fake(); let now = T0; const { tasks, root } = make({ spawn: f.spawn, now: () => now });
+    const id = (await tasks.start({ kind: 'ticket', text: 'x', at: T0 + H }, 'page')).body.id as string;
+    // task.json remplacé par un DOSSIER : l'écriture atomique ne peut pas le remplacer.
+    const file = join(root, id, 'task.json'); const kept = readFileSync(file, 'utf8'); rmSync(file); mkdirSync(file);
+    now = T0 + H; tasks.tick(now);
+    expect(f.calls).toHaveLength(0); expect(list(tasks)[0]!.state).toBe('scheduled');
+    expect(tasks.cancel(id).status).toBe(500); expect(list(tasks)[0]!.state).toBe('scheduled');
+    rmSync(file, { recursive: true }); writeFileSync(file, kept);
+    now += 2000; tasks.tick(now);
+    expect(f.calls).toHaveLength(1); expect(saved(root, id)).toMatchObject({ pending: false, startedAt: now });
+  });
+  test('« une tâche par ligne » et « quand » se combinent : trois programmées pour la même heure, qui partent ensemble', async () => {
+    const f = fake(); let now = T0; const { tasks, root } = make({ spawn: f.spawn, now: () => now });
+    const r = await tasks.start({ kind: 'ticket', text: '', texts: ['un', 'deux', 'trois'], at: T0 + H }, 'page');
+    const ids = r.body.ids as string[];
+    expect(r.body).toMatchObject({ id: ids[0], failed: [], at: T0 + H }); expect(ids).toHaveLength(3);
+    expect(f.calls).toHaveLength(0); expect(list(tasks).map((t) => t.state)).toEqual(['scheduled', 'scheduled', 'scheduled']);
+    expect(tasks.cancel(ids[1]!).status).toBe(200);
+    now = T0 + H; tasks.tick(now);
+    expect(f.calls).toHaveLength(2); expect(f.calls.map((c) => c.args[4]).sort()).toEqual([ids[0], ids[2]].sort());
+    expect(ids.map((id) => saved(root, id).state)).toEqual([null, 'cancelled', null]); expect(tasks.peak).toBe(2);
+  });
+});
+
+describe('tâche programmée et redémarrage du serveur', () => {
+  const T0 = 1_700_000_000_000; const H = 3600e3; const MIN = 60000;
+  /** Un serveur programme une tâche pour dans une heure, puis s'arrête ; rend de quoi en démarrer un autre sur les mêmes dossiers. */
+  const planned = async (): Promise<{ root: string; id: string; boot: (now: () => number, o?: Partial<TasksOpts>) => { tasks: Tasks; f: ReturnType<typeof fake>; notes: string[][] } }> => {
+    const root = join(dir, `programme-${++n}`);
+    const first = new Tasks({ exe: 'claude', root, module: mod(), now: () => T0, spawn: async () => { throw new Error('rien ne doit être lancé'); } });
+    const id = (await first.start({ kind: 'ticket', text: 'La consigne programmée.', at: T0 + H }, 'page')).body.id as string;
+    const boot = (now: () => number, o: Partial<TasksOpts> = {}) => {
+      const f = fake(); const notes: string[][] = [];
+      return { f, notes, tasks: new Tasks({ exe: 'claude', root, module: mod(), now, spawn: f.spawn, alive: () => false, owns: () => false, pollMs: 10, notify: (...a) => notes.push(a), kill: async () => { throw new Error('rien ne doit être arrêté'); }, ...o }) };
+    };
+    return { root, id, boot };
+  };
+  test('redémarré AVANT l\'heure : elle n\'est ni lancée ni dite interrompue au démarrage ; elle part à son heure', async () => {
+    const { root, id, boot } = await planned(); let now = T0 + 20 * MIN;
+    const { tasks, f, notes } = boot(() => now);
+    expect(tasks.recover()).toEqual([]); await wait();
+    expect(saved(root, id)).toMatchObject({ state: null, pending: true }); expect(list(tasks)[0]).toMatchObject({ id, state: 'scheduled', at: T0 + H });
+    tasks.tick(now); expect(f.calls).toHaveLength(0);
+    now = T0 + H + 1000; tasks.tick(now);
+    expect(f.calls).toHaveLength(1); expect(f.calls[0]!.prompt).toContain('La consigne programmée.');
+    expect(saved(root, id)).toMatchObject({ pending: false, startedAt: now, pid: 5001 }); expect(notes).toEqual([]);
+  });
+  test('redémarré APRÈS l\'heure, dans les six heures : rattrapée au premier tour de boucle, une fois', async () => {
+    const { root, id, boot } = await planned(); const now = T0 + H + LATE_MS;      // six heures de retard, pile
+    const { tasks, f } = boot(() => now);
+    tasks.recover(); tasks.tick(now); tasks.tick(now);
+    expect(f.calls).toHaveLength(1); expect(saved(root, id)).toMatchObject({ pending: false, startedAt: now, at: T0 + H, state: null });
+  });
+  test('redémarré plus de six heures après : elle ne part pas — « heure dépassée », dans « À toi », avec un avis ; et se relance à la main', async () => {
+    const { root, id, boot } = await planned(); const now = T0 + H + LATE_MS + 1000;
+    const { tasks, f, notes } = boot(() => now);
+    tasks.recover(); tasks.tick(now); tasks.tick(now + 2000);
+    expect(f.calls).toHaveLength(0);
+    expect(saved(root, id)).toMatchObject({ state: 'nostart', pending: false, endedAt: now, error: expect.stringMatching(/heure dépassée.*six heures/) });
+    expect(list(tasks)[0]).toMatchObject({ state: 'nostart', seconds: 0, text: 'La consigne programmée.' });
+    expect(notes).toHaveLength(1); expect(notes[0]![1]).toMatch(/heure dépassée/);
+    expect(tasks.launchNow(id).status).toBe(409); expect(tasks.seen(id).status).toBe(200);
+  });
+  test('pas de double lancement : un serveur arrêté ENTRE l\'écriture et le lancement retrouve une tâche partie — il la dit interrompue, il ne la relance pas', async () => {
+    const { root, id, boot } = await planned(); let now = T0 + H;
+    // Le premier serveur écrit « partie », puis meurt avant que le process n'existe : son lancement ne rend rien.
+    const dying = boot(() => now, { spawn: () => new Promise(() => undefined) });
+    dying.tasks.tick(now);
+    expect(saved(root, id)).toMatchObject({ pending: false, state: null, pid: null });
+    now += 30_000;
+    const { tasks, f, notes } = boot(() => now);
+    await Promise.all(tasks.recover()); tasks.tick(now); tasks.tick(now + H);
+    expect(f.calls).toHaveLength(0);
+    expect(saved(root, id)).toMatchObject({ state: 'interrupted', pending: false });
+    expect(notes).toHaveLength(1); expect(notes[0]![0]).toMatch(/interrompue/);
+  });
+  test('pas de double lancement : deux tours de boucle au même instant, puis un redémarrage pendant qu\'elle tourne — un seul process', async () => {
+    const { root, id, boot } = await planned(); let now = T0 + H;
+    const a = boot(() => now); a.tasks.tick(now); a.tasks.tick(now); expect(a.f.calls).toHaveLength(1);
+    now += MIN;
+    const b = boot(() => now, { alive: (t) => t.id === id });
+    b.tasks.recover(); b.tasks.tick(now); b.tasks.tick(now + 2000);
+    expect(b.f.calls).toHaveLength(0); expect(list(b.tasks)[0]).toMatchObject({ id, state: 'running' }); expect(saved(root, id).pending).toBe(false);
+  });
+  test('un serveur qui ne lance pas (lecture seule, à côté) la montre programmée, ne la lance jamais et ne peut pas l\'annuler', async () => {
+    const { root, id, boot } = await planned(); const now = T0 + 2 * H;
+    const { tasks, f } = boot(() => now, { noRun: 'lecture seule' });
+    expect(tasks.recover()).toEqual([]); tasks.tick(now);
+    expect(f.calls).toHaveLength(0); expect(saved(root, id).pending).toBe(true);
+    expect(list(tasks)[0]).toMatchObject({ state: 'scheduled' }); expect((tasks.view(48) as { canRun: boolean }).canRun).toBe(false);
+    expect(tasks.cancel(id)).toEqual({ status: 409, body: { error: 'lecture seule' } }); expect(tasks.launchNow(id).status).toBe(409);
+    expect(tasks.cancel('0f8fad5b-d9cb-469f-a165-70867728950e').status).toBe(404);
+  });
+  test('la liste garde une tâche programmée hors de la fenêtre ; la garde ne la retire jamais ; un task.json sans heure n\'est pas « programmé »', async () => {
+    const root = join(dir, `fenetre-${++n}`); const ID = 'aaaaaaaa-0000-0000-0000-00000000aaaa'; const now = T0;
+    mkdirSync(join(root, ID), { recursive: true });
+    writeFileSync(join(root, ID, 'task.json'), JSON.stringify({ v: 1, id: ID, kind: { id: 'ticket', label: 'Créer un ticket', icon: '🎫' }, text: 'dans six jours', cwd: dir, by: 'page', startedAt: now - 100 * H, timeoutMs: 60000, pid: null, at: now + 44 * H, pending: true }));
+    const tasks = new Tasks({ exe: 'claude', root, module: mod(), now: () => now, spawn: async () => { throw new Error('rien ne doit être lancé'); } });
+    expect(list(tasks).map((t) => [t.id, t.state])).toEqual([[ID, 'scheduled']]);
+    expect(await tasks.sweep()).toBe(0); expect(existsSync(join(root, ID, 'task.json'))).toBe(true);
+    expect(readTask(JSON.stringify({ id: ID, kind: { id: 'read' }, startedAt: 5, pending: true }))).toMatchObject({ pending: false, at: null });
+    expect(readTask(JSON.stringify({ id: ID, kind: { id: 'read' }, startedAt: 5, pending: true, at: 9, state: 'cancelled' }))).toMatchObject({ pending: false, at: 9, state: 'cancelled' });
+    expect(taskState({ state: null, resumedAt: null, pending: true }, false)).toBe('scheduled'); expect(taskState({ state: 'cancelled', resumedAt: null }, false)).toBe('cancelled');
   });
 });

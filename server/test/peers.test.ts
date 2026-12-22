@@ -60,7 +60,7 @@ describe('tâches sans terminal d’un pair', () => {
     expect(peerRelayed('GET', 'headless')).toBe(true); expect(peerRelayed('POST', 'headless')).toBe(true);   // le pair n'a pas de POST sur la liste : il refuse
     expect(peerRoute('/api/peer/portable/headless/file')).toEqual({ name: 'portable', op: 'headless/file' });
     expect(peerRelayed('GET', 'headless/file')).toBe(true);
-    for (const op of ['headless/new', 'headless/stop', 'headless/seen', 'headless/resume', 'headless/answer']) {
+    for (const op of ['headless/new', 'headless/stop', 'headless/seen', 'headless/resume', 'headless/answer', 'headless/cancel', 'headless/launch']) {
       expect(peerRoute('/api/peer/portable/' + op), op).toEqual({ name: 'portable', op });
       expect(peerRelayed('POST', op), op).toBe(true); expect(peerRelayed('GET', op), op).toBe(false);
     }
@@ -82,7 +82,9 @@ describe('tâches sans terminal d’un pair', () => {
     expect(calls[0]!.init.method).toBe('GET');
     expect([r.status, r.type, r.body.toString('utf8')]).toEqual([200, 'text/plain; charset=utf-8', '# Compte rendu']);
   });
-  test.each([['headless/new', { kind: 'ticket', text: 'Crée le ticket HD-111111', cwd: '', model: '', notify: true }], ['headless/stop', { id: ID }], ['headless/seen', { id: ID }], ['headless/resume', { id: ID }], ['headless/answer', { id: ID, text: 'Le second : HD-222222.' }]] as const)(
+  test.each([['headless/new', { kind: 'ticket', text: 'Crée le ticket HD-111111', cwd: '', model: '', notify: true }], ['headless/stop', { id: ID }], ['headless/seen', { id: ID }], ['headless/resume', { id: ID }], ['headless/answer', { id: ID, text: 'Le second : HD-222222.' }],
+    // Plusieurs consignes et une heure : le corps part tel quel, c'est le pair qui contrôle et qui lancera à l'heure dite.
+    ['headless/new', { kind: 'ticket', texts: ['Crée le ticket HD-111111', 'Crée le ticket HD-222222'], cwd: '', model: '', notify: false, at: 1798000000000 }], ['headless/cancel', { id: ID }], ['headless/launch', { id: ID }]] as const)(
     '« %s » : posté chez le pair avec SON origine, la marque du relais et le corps tel quel', async (route, sent) => {
       const { peers, calls } = make(['portable'], () => answer({ ok: true, id: ID }));
       const body = JSON.stringify(sent);
@@ -141,7 +143,7 @@ describe('routes relayées', () => {
   });
   test('à deux segments, seules les routes du lanceur d’un autre poste, les lectures de ses automates et ses tâches sans terminal : liste fermée', () => {
     expect(peerRoute('/api/peer/Fixe/launcher/order')).toEqual({ name: 'fixe', op: 'launcher/order' });
-    expect([...PEER_DEEP].sort()).toEqual(['automations/details', 'automations/file', 'automations/history', 'automations/propose', 'headless/answer', 'headless/file', 'headless/new', 'headless/resume', 'headless/seen', 'headless/stop', 'launcher/abandon-reason', 'launcher/answer', 'launcher/ask', 'launcher/cards', 'launcher/delivery-diff', 'launcher/file', 'launcher/hd', 'launcher/order', 'launcher/standing']);
+    expect([...PEER_DEEP].sort()).toEqual(['automations/details', 'automations/file', 'automations/history', 'automations/propose', 'headless/answer', 'headless/cancel', 'headless/file', 'headless/launch', 'headless/new', 'headless/resume', 'headless/seen', 'headless/stop', 'launcher/abandon-reason', 'launcher/answer', 'launcher/ask', 'launcher/cards', 'launcher/delivery-diff', 'launcher/file', 'launcher/hd', 'launcher/order', 'launcher/standing']);
     for (const op of ['launcher/file', 'launcher/hd', 'launcher/cards', 'launcher/delivery-diff']) { expect(peerRoute('/api/peer/fixe/' + op), op).toEqual({ name: 'fixe', op }); expect(peerRelayed('GET', op), op).toBe(true); }
     for (const op of ['launcher/order', 'launcher/ask', 'launcher/answer', 'launcher/standing', 'launcher/abandon-reason']) { expect(peerRoute('/api/peer/fixe/' + op), op).toEqual({ name: 'fixe', op }); expect(peerRelayed('POST', op), op).toBe(true); expect(peerRelayed('GET', op), op).toBe(false); }
     expect(peerRelayed('GET', 'launcher')).toBe(true);

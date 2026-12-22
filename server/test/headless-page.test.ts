@@ -20,6 +20,8 @@ const SRC = {
   htPassRows: cut('htPassRows', 'autos, open, since, locale'), htWider: cut('htWider', 'autos, wide'), htRunRows: cut('htRunRows', 'items, ref'), htOtherView: cut('htOtherView', 't, now'),
   htRecent: cut('htRecent', 'rows, from'), htByOrigin: cut('htByOrigin', 'rows, origin'), htOrigins: cut('htOrigins', 'rows, on'), htOriginSpread: cut('htOriginSpread', 'rows, since'), htHostsOf: cut('htHostsOf', 'hosts, rows'),
   htAnswer: cut('htAnswer', 't, write'), htTurns: cut('htTurns', 't'),
+  htLines: cut('htLines', 'text, max'), htWhenRead: cut('htWhenRead', 'value, now, maxMs'), htWhenValue: cut('htWhenValue', 'at'), htWhen: cut('htWhen', 'at, now, locale'),
+  htGoLabel: cut('htGoLabel', 'n, later'), htStarted: cut('htStarted', 'r, when'), htFormPlan: cut('htFormPlan', 'F, L'),
   htLinkKind: cut('htLinkKind', 'l, ids'), htLeft: cut('htLeft', 't'), htPill: cut('htPill', 'rows'), htTicketAt: cut('htTicketAt', 't, runs, ids'),
 };
 /** La fonction `name`, avec celles dont elle se sert (`deps`), et `T` en français. */
@@ -63,6 +65,13 @@ const htTurns = load('htTurns');
 const htLeft = load('htLeft');
 const htPill = load('htPill');
 const htTicketAt = load('htTicketAt');
+const htLines = load('htLines');
+const htWhenRead = load('htWhenRead');
+const htWhenValue = load('htWhenValue');
+const htWhen = load('htWhen');
+const htGoLabel = load('htGoLabel');
+const htStarted = load('htStarted');
+const htFormPlan = load('htFormPlan', 'htLines');
 
 const NOW = Date.UTC(2026, 10, 20, 14, 0); const M = 60000; const DAY = NOW - 14 * 60 * M;   // « minuit » : 14 h plus tôt
 const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -88,7 +97,7 @@ describe('sections de l’écran « Sans terminal »', () => {
     expect(s.mine.map((t: any) => t.id)).toEqual([ID(3), ID(2)]);
     expect(s.running.map((t: any) => t.id)).toEqual([ID(5), ID(4)]);
     expect(s.done.map((t: any) => t.id)).toEqual([ID(6), ID(1), ID(7)]);
-    expect(htSections(null)).toEqual({ mine: [], running: [], done: [] });
+    expect(htSections(null)).toEqual({ mine: [], running: [], scheduled: [], done: [] });
   });
 });
 
@@ -101,8 +110,8 @@ describe('compteurs', () => {
     ], DAY);
     expect(c).toMatchObject({ running: 2, mine: 2, failed: 1, today: 5 });
     expect(c.cost).toBeCloseTo(0.84, 5);   // ni la tâche en cours, ni celle d'hier, ni celle dont le coût n'est pas connu
-    expect(htCounts([task({ state: 'stopped', costUsd: null })], DAY)).toEqual({ running: 0, mine: 0, failed: 0, today: 1, cost: null });
-    expect(htCounts(undefined, DAY)).toEqual({ running: 0, mine: 0, failed: 0, today: 0, cost: null });
+    expect(htCounts([task({ state: 'stopped', costUsd: null })], DAY)).toEqual({ running: 0, mine: 0, failed: 0, today: 1, cost: null, scheduled: 0 });
+    expect(htCounts(undefined, DAY)).toEqual({ running: 0, mine: 0, failed: 0, today: 0, cost: null, scheduled: 0 });
   });
 });
 
@@ -667,5 +676,109 @@ describe('ce qu’une tâche rend', () => {
     expect(htTicketAt(task({ summary: 'voir HD-111111' }), rows, ids)).toBeNull();                     // ni créé ni cité en lien
     expect(htTicketAt(made, rows, null)).toBeNull(); expect(htTicketAt(made, rows, () => [])).toBeNull();   // sans module « tickets »
     expect(htTicketAt({ ...made, origin: 'run' }, rows, ids)).toBeNull(); expect(htTicketAt(null, rows, ids)).toBeNull();
+  });
+});
+
+describe('plusieurs d’un coup : « Une tâche par ligne »', () => {
+  test('une consigne par ligne non vide, espaces de bord retirés ; fins de ligne de toutes sortes', () => {
+    expect(htLines('  Crée le ticket HD-111111  \r\n\n   \nRésume HD-222222\rTrie les branches\n', 20)).toEqual({ lines: ['Crée le ticket HD-111111', 'Résume HD-222222', 'Trie les branches'], error: '' });
+    expect(htLines('une seule', 20)).toEqual({ lines: ['une seule'], error: '' });
+  });
+  test('borne : vingt lignes passent, vingt et une sont refusées avec la raison — et rien ne part', () => {
+    const l = (n: number) => Array.from({ length: n }, (_, i) => 'tâche ' + (i + 1)).join('\n');
+    expect(htLines(l(20), 20).error).toBe(''); expect(htLines(l(20), 20).lines).toHaveLength(20);
+    const over = htLines(l(21), 20);
+    expect(over.error).toMatch(/21 lignes : 20 tâches au plus.*rien n’est lancé/); expect(over.lines).toHaveLength(21);
+    expect(htLines(' \n\n ', 20)).toEqual({ lines: [], error: 'consigne vide' }); expect(htLines(null, 20).error).toBe('consigne vide');
+  });
+  test('ce que le formulaire lancerait, et ce que dit son bouton', () => {
+    const L = { maxTasks: 20, maxMs: 7 * 86400000 };
+    expect(htFormPlan({ text: 'a\nb\n\nc', lines: true, later: false }, L)).toEqual({ many: true, n: 3, later: false });
+    expect(htFormPlan({ text: 'a\nb', lines: false, later: true }, L)).toEqual({ many: false, n: 1, later: true });
+    // Un poste d'une version d'avant ne dit pas `later` : ni plusieurs, ni plus tard, quoi que porte le formulaire.
+    expect(htFormPlan({ text: 'a\nb', lines: true, later: true }, null)).toEqual({ many: false, n: 1, later: false });
+    expect([htGoLabel(1, false), htGoLabel(5, false), htGoLabel(1, true), htGoLabel(5, true), htGoLabel(0, false)]).toEqual(['Lancer', 'Lancer 5 tâches', 'Programmer', 'Programmer 5 tâches', 'Lancer']);
+  });
+  test('le message après le lancement dit combien sont parties, et ce qui n’a pas pu l’être', () => {
+    expect(htStarted({ id: ID(1) }, '')).toEqual({ n: 1, text: 'Tâche lancée', one: ID(1), link: 'voir sa ligne' });
+    expect(htStarted({ id: ID(1), ids: [ID(1), ID(2), ID(3), ID(4), ID(5)], failed: [] }, '')).toEqual({ n: 5, text: '5 tâches lancées', one: null, link: 'voir l’écran' });
+    expect(htStarted({ id: ID(1), ids: [ID(1), ID(2)], failed: [{ line: 3, error: 'dossier de la tâche impossible' }] }, '').text).toBe('2 tâches lancées · 1 pas partie (ligne 3 : dossier de la tâche impossible)');
+    expect(htStarted({ id: ID(1), at: NOW }, 'à 22:00')).toMatchObject({ n: 1, text: 'Tâche programmée à 22:00', one: ID(1) });
+    expect(htStarted({ id: ID(1), ids: [ID(1), ID(2), ID(3)], failed: [] }, 'demain à 08:00').text).toBe('3 tâches programmées demain à 08:00');
+  });
+  test('le brouillon garde la case', () => {
+    expect(htDraft({ kind: 'read', text: 'a\nb', lines: true }, 'd1')).toMatchObject({ headless: true, lines: true });
+    expect(htDraft({ kind: 'read', text: 'a' }, 'd1')).not.toHaveProperty('lines');
+  });
+});
+
+describe('plus tard : « Quand », et la section « Programmées »', () => {
+  const local = (y: number, mo: number, d: number, h: number, mi: number) => new Date(y, mo - 1, d, h, mi, 0, 0).getTime();
+  const N = local(2026, 12, 22, 14, 0), WEEK = 7 * 86400000;
+  test('l’heure saisie : lue à l’heure du navigateur ; vide, passée ou trop lointaine, refusée avec la raison', () => {
+    expect(htWhenRead('2026-12-22T22:00', N, WEEK)).toEqual({ at: local(2026, 12, 22, 22, 0), error: '' });
+    expect(htWhenRead('2026-12-29T14:00', N, WEEK)).toEqual({ at: local(2026, 12, 29, 14, 0), error: '' });      // sept jours pile
+    expect(htWhenRead('2026-12-22T14:00', N + 30000, WEEK).error).toBe('');                                       // la minute en cours passe
+    expect(htWhenRead('2026-12-22T13:58', N, WEEK)).toEqual({ at: null, error: 'cette heure est déjà passée' });
+    expect(htWhenRead('2026-12-29T14:01', N, WEEK)).toEqual({ at: null, error: 'trop loin : 7 jours au plus' });
+    for (const v of ['', '   ', 'demain', '22:00', null, undefined]) expect(htWhenRead(v, N, WEEK), String(v)).toEqual({ at: null, error: 'choisis une date et une heure' });
+    expect(htWhenValue(local(2026, 1, 5, 8, 7))).toBe('2026-01-05T08:07');
+    expect(htWhenRead(htWhenValue(N + 3600000), N, WEEK).at).toBe(N + 3600000);
+  });
+  test('l’heure prévue, en clair : le jour même, demain, plus loin', () => {
+    expect(htWhen(local(2026, 12, 22, 22, 0), N, 'fr-FR')).toBe('à 22:00');
+    expect(htWhen(local(2026, 12, 23, 8, 0), N, 'fr-FR')).toBe('demain à 08:00');
+    expect(htWhen(local(2026, 12, 24, 8, 30), N, 'fr-FR')).toBe('le 24/12 à 08:30');
+    expect(htWhen(local(2026, 12, 23, 0, 5), local(2026, 12, 22, 23, 50), 'fr-FR')).toBe('demain à 00:05');
+    expect(htWhen(null, N, 'fr-FR')).toBe(''); expect(htWhen(0, N, 'fr-FR')).toBe('');
+  });
+  const sched = (o: Record<string, unknown> = {}) => task({ state: 'scheduled', outcome: null, endedAt: null, seconds: 0, costUsd: null, summary: '', at: NOW + 60 * M, ...o });
+  test('une tâche programmée a sa section : ni « en cours », ni « à toi », ni « terminée » ; la prochaine à partir d’abord', () => {
+    expect(htSection(sched())).toBe('scheduled');
+    const s = htSections([sched({ id: ID(1), at: NOW + 8 * 60 * M }), task({ id: ID(2), state: 'running', endedAt: null }), sched({ id: ID(3), at: NOW + 30 * M }), task({ id: ID(4), state: 'cancelled' }), task({ id: ID(5), state: 'nostart', error: 'heure dépassée' })]);
+    expect(s.scheduled.map((t: any) => t.id)).toEqual([ID(3), ID(1)]);
+    // Même heure (plusieurs lignes d'une même demande) : dans l'ordre des lignes.
+    expect(htSections([sched({ id: ID(3), startedAt: NOW + 2 }), sched({ id: ID(1), startedAt: NOW }), sched({ id: ID(2), startedAt: NOW + 1 })]).scheduled.map((t: any) => t.id)).toEqual([ID(1), ID(2), ID(3)]);
+    expect(s.running.map((t: any) => t.id)).toEqual([ID(2)]);
+    expect(s.done.map((t: any) => t.id)).toEqual([ID(4)]);                 // annulée : « Terminées », jamais « À toi »
+    expect(s.mine.map((t: any) => t.id)).toEqual([ID(5)]);                 // pas partie (heure dépassée, type retiré) : « À toi », avec la raison
+    expect(htSection(task({ state: 'cancelled', seenAt: null }))).toBe('done');
+  });
+  test('compteurs : les programmées sont comptées à part ; une annulée n’est pas « finie aujourd’hui »', () => {
+    const c = htCounts([sched({ id: ID(1) }), sched({ id: ID(2) }), task({ id: ID(3), state: 'running', endedAt: null }), task({ id: ID(4), state: 'cancelled', costUsd: null }), task({ id: ID(5), state: 'done' }), task({ id: ID(6), state: 'nostart', costUsd: null })], DAY);
+    expect(c).toEqual({ running: 1, mine: 1, failed: 1, today: 2, cost: 0.06, scheduled: 2 });
+  });
+  test('la case des signaux ne compte pas les programmées : seules, pas de case ; avec d’autres, son survol les dit', () => {
+    expect(htCell([sched({ id: ID(1) }), sched({ id: ID(2) })], DAY)).toBeNull();
+    const cell = htCell([sched({ id: ID(1) }), sched({ id: ID(2) }), task({ id: ID(3), state: 'running', endedAt: null })], DAY);
+    expect(cell.big).toBe('1 en cours'); expect(cell.level).toBe('busy');
+    expect(cell.tip).toContain('2 programmées, pas encore parties');
+    expect(htCell([sched({ id: ID(1) }), task({ id: ID(3), state: 'running', endedAt: null })], DAY).tip).toContain('1 programmée, pas encore partie');
+  });
+  test('ce que sa ligne dit : programmée, sans durée ni coût ; heure passée, elle attend son poste ; annulée', () => {
+    const v = htView(sched(), NOW);
+    expect(v).toMatchObject({ look: 'idle', mark: '🕗', word: 'programmée', text: '', span: '', bad: false });
+    expect(htCost(sched(), 'fr-FR')).toBe('');
+    expect(htView(sched({ at: NOW - 5 * M }), NOW).text).toMatch(/heure passée : elle part dès que son poste lance/);
+    expect(htView(sched({ at: NOW - 30000 }), NOW).text).toBe('');           // dans la minute : elle part au prochain tour de boucle
+    // Programmée et jamais partie : la raison, en rouge, sans durée ; un lancement immédiat impossible garde la sienne.
+    expect(htView(task({ state: 'nostart', at: NOW - 7 * 60 * M, seconds: 0, summary: '', error: 'heure dépassée' }), NOW)).toMatchObject({ word: 'lancement impossible', text: 'heure dépassée', span: '', bad: true });
+    expect(htView(task({ state: 'nostart', seconds: 0, summary: '', error: 'claude introuvable' }), NOW).span).toBe('0 s');
+    const x = task({ state: 'cancelled', costUsd: null, summary: '', seconds: 0 });
+    expect(htView(x, NOW)).toMatchObject({ look: 'idle', mark: '⊘', word: 'annulée', text: 'annulée avant son heure', span: '', bad: false });
+    expect(htCost(x, 'fr-FR')).toBe('');
+  });
+  test('ses gestes : « Annuler » et « Lancer maintenant », rien d’autre ; annulée : « Relancer », sans conversation à reprendre', () => {
+    expect(htActs(sched(), true, false)).toEqual(['cancel', 'now']);
+    expect(htActs(sched(), false, false)).toEqual([]);                       // lecture seule
+    expect(htActs(task({ state: 'cancelled' }), true, false)).toEqual(['again']);
+    expect(htActs(task({ state: 'nostart', error: 'heure dépassée' }), true, false)).toEqual(['seen', 'again']);
+  });
+  test('ni programmée, ni annulée n’a de session à lire ; l’heure prévue d’un autre poste est ramenée à l’horloge d’ici', () => {
+    const g = htGroupOf([sched({ id: ID(1) }), task({ id: ID(2), state: 'cancelled' }), task({ id: ID(3), state: 'done' })], [], []);
+    expect(g.items.map((i: any) => i.sessionId)).toEqual([null, null, ID(3)]);
+    expect(g.items[0]).toMatchObject({ running: false, look: 'idle' });
+    expect(htFarTasks('portable', [sched({ at: NOW + 60 * M })], 5000, NOW, false)[0]).toMatchObject({ at: NOW + 60 * M + 5000, machine: 'portable' });
+    expect(htFarTasks('portable', [task({})], 5000, NOW, false)[0]).not.toHaveProperty('at');
   });
 });

@@ -18,7 +18,8 @@
 //
 // Les TÂCHES SANS TERMINAL d'un autre poste (module « headless », headless.ts) se lancent et se pilotent d'ici, toutes :
 // la liste (`headless`), un fichier (`headless/file`), lancer, arrêter, marquer vue, reprendre dans un terminal
-// (`headless/new`, `-/stop`, `-/seen`, `-/resume`), répondre à une tâche qui bute (`-/answer`). La règle « les ordres d'un automate restent sur leur poste » ne vaut
+// (`headless/new`, `-/stop`, `-/seen`, `-/resume`), répondre à une tâche qui bute (`-/answer`), annuler une tâche programmée ou la
+// lancer sans attendre (`-/cancel`, `-/launch`) ; une tâche programmée chez un autre poste y est créée par le relais, et c'est lui qui la lance. La règle « les ordres d'un automate restent sur leur poste » ne vaut
 // pas pour elles : un automate tourne seul, à son heure, sur le poste qui le déclare ; une tâche est une SESSION que
 // le propriétaire lance lui-même, comme `new` — déjà relayée —, et qu'il arrête ou rouvre comme il ferme ou rouvre une
 // session de là-bas (`close`, `reopen`). Le pair garde tout le contrôle : ses types et leurs droits (jamais envoyés
@@ -104,7 +105,7 @@ export const PEER_DEEP: ReadonlySet<string> = new Set(['launcher/file', 'launche
   // pas. La session d'un geste proposé par une passe, elle, s'ouvre d'ici sur le poste de la passe (`automations/propose`).
   'automations/file', 'automations/details', 'automations/history', 'automations/propose',
   // Les tâches sans terminal d'un autre poste : des sessions que le propriétaire lance et pilote, comme `new` (en-tête).
-  'headless/file', 'headless/new', 'headless/stop', 'headless/seen', 'headless/resume', 'headless/answer']);
+  'headless/file', 'headless/new', 'headless/stop', 'headless/seen', 'headless/resume', 'headless/answer', 'headless/cancel', 'headless/launch']);
 /** `/api/peer/<poste>/<route>` ⇒ poste et route ; null si le chemin n'a pas cette forme. Un seul segment, ou une des
  *  routes de `PEER_DEEP`. */
 export function peerRoute(path: string): { name: string; op: string } | null {

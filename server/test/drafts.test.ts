@@ -67,6 +67,11 @@ describe('Drafts', () => {
     expect(cleanDraft({ prompt: 'une phrase', headless: true, kind: 'ticket', notify: true })).toMatchObject({ headless: true, kind: 'ticket', notify: true, prompt: 'une phrase' });
     expect(cleanDraft({ prompt: 'a', headless: true })).toMatchObject({ headless: true });
     expect(cleanDraft({ prompt: 'a', headless: true })).not.toHaveProperty('kind');
+    // « Une tâche par ligne » : gardée avec le mode, jamais sans lui ; décochée depuis, elle ne survit pas.
+    expect(cleanDraft({ prompt: 'a\nb', headless: true, lines: true })).toMatchObject({ headless: true, lines: true });
+    expect(cleanDraft({ prompt: 'a', headless: true, lines: 'oui' })).not.toHaveProperty('lines');
+    expect(cleanDraft({ prompt: 'a', lines: true })).not.toHaveProperty('lines');
+    { const b = store(); const { id } = b.save({ ...FORM, headless: true, lines: true }) as { id: string }; expect(store().list()[0]).toMatchObject({ lines: true }); b.save({ ...FORM, id, headless: true }); expect(store().list()[0]).not.toHaveProperty('lines'); }
     for (const k of ['kind', 'notify', 'headless']) expect(cleanDraft({ prompt: 'a', kind: 'ticket', notify: true }), k).not.toHaveProperty(k);   // sans le mode, ni type ni avis
     expect(cleanDraft({ prompt: 'a', headless: 'oui', kind: 'ticket' })).not.toHaveProperty('headless');
     expect(typeof cleanDraft({ prompt: 'a', headless: true, kind: 'Pas Un Id' })).toBe('string');

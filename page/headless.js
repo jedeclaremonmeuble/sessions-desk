@@ -43,6 +43,16 @@
 // ce qu'elle seule sait (poste qui ne répond plus, lecture seule, poste d'une version sans réponse) : htAnswer. Sans
 // réponse possible, pas de champ : la raison est dite, et « Reprendre dans un terminal » reste. Une réponse en cours de
 // saisie survit aux redessins (htDrafts) ; l'écran ne se redessine pas sous un champ où l'on tape (htTyping).
+//
+// PLUSIEURS D'UN COUP, ET PLUS TARD. Le formulaire porte une case « Une tâche par ligne » (chaque ligne non vide de la
+// consigne devient une tâche : htLines, vingt au plus) et un choix « Quand » (maintenant, ou une date et une heure dans
+// les sept jours : htWhenRead). Les deux se combinent, et partent en UNE demande (`texts`, `at`) : c'est le serveur du
+// poste qui contrôle tout avant que rien ne parte. Ils ne sont proposés que sur un poste qui dit les connaître
+// (`later` dans sa vue) : un poste d'une version d'avant lancerait tout de suite une tâche qu'on voulait différer. Une
+// tâche programmée (`scheduled`) attend dans la section « Programmées », entre « En cours » et « Terminées », avec son
+// heure, « Annuler » et, dans son détail, « Lancer maintenant » ; elle ne compte ni « en cours » ni « à toi ». Annulée
+// (`cancelled`), elle se lit dans « Terminées » ; si elle n'a pas pu partir (type retiré, heure dépassée de plus de six
+// heures), elle va dans « À toi » avec la raison, comme tout lancement impossible.
 let htMode = false, htData = null, htAsked = false;   // htData : les tâches de tous les postes, une fois le premier tour de lecture fini
 let htHours = 48;         // fenêtre des « Terminées », en heures : « Voir plus » l'agrandit (30 jours au plus)
 let htAt = 0;
@@ -72,6 +82,7 @@ const htFirst = () => { const c = htChoices().find(c => c.offered); return c ? c
 // lancement impossible, délai dépassé, interrompue), tant qu'elle n'a pas été marquée « vue ».
 function htSection(t) {
   if (t.state === 'running') return 'running';
+  if (t.state === 'scheduled') return 'scheduled';     // programmée : elle attend son heure, elle ne demande rien
   // Une passe : c'est son écran qui dit si elle t'attend (htPassRows). Un run du lanceur n'entre jamais dans « À toi » :
   // ce que ses demandes attendent se traite sur l'écran du lanceur, et noierait ici les tâches à la demande. Sa ligne
   // garde sa marque « t'attend », dans « Terminées ».
@@ -79,24 +90,28 @@ function htSection(t) {
   return ['blocked', 'unread', 'failed', 'nostart', 'timeout', 'interrupted'].includes(t.state) && !t.seenAt ? 'mine' : 'done';
 }
 // htSections : les tâches rangées par section. « À toi » et « Terminées » : la fin la plus récente d'abord ; « En
-// cours » : la plus ancienne d'abord (celle qui dure se voit).
+// cours » : la plus ancienne d'abord (celle qui dure se voit) ; « Programmées » : la prochaine à partir d'abord.
 function htSections(tasks) {
-  const out = { mine: [], running: [], done: [] };
+  const out = { mine: [], running: [], scheduled: [], done: [] };
   for (const t of tasks || []) if (t && t.id) out[htSection(t)].push(t);
   const end = t => t.endedAt || t.startedAt || 0;
   out.mine.sort((a, b) => end(b) - end(a)); out.done.sort((a, b) => end(b) - end(a));
   out.running.sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0));
+  out.scheduled.sort((a, b) => (a.at || 0) - (b.at || 0) || (a.startedAt || 0) - (b.startedAt || 0));   // même heure : dans l'ordre des lignes saisies
   return out;
 }
 // htCounts : les compteurs de l'en-tête et de la case des signaux. `since` : minuit, heure du navigateur. `failed` :
 // parmi « à toi », celles qui ont échoué (rouge). `cost` : la somme des coûts connus des tâches finies depuis `since`,
-// null si aucun n'est connu — une tâche en cours n'a pas de coût.
+// null si aucun n'est connu — une tâche en cours n'a pas de coût. `scheduled` : les tâches programmées, comptées à
+// part — ni « en cours », ni « à toi » ; une tâche annulée avant son heure n'est pas « finie aujourd'hui ».
 function htCounts(tasks, since) {
-  const c = { running: 0, mine: 0, failed: 0, today: 0, cost: null };
+  const c = { running: 0, mine: 0, failed: 0, today: 0, cost: null, scheduled: 0 };
   for (const t of tasks || []) {
     if (!t || !t.id) continue;
     const s = htSection(t);
     if (s === 'running') { c.running++; continue; }
+    if (s === 'scheduled') { c.scheduled++; continue; }
+    if (t.state === 'cancelled' && !t.origin) continue;
     if (s === 'mine') { c.mine++; if (t.origin ? t.bad : t.state !== 'blocked' && t.state !== 'unread') c.failed++; }
     if ((t.endedAt || 0) >= since) { c.today++; if (typeof t.costUsd === 'number') c.cost = (c.cost || 0) + t.costUsd; }
   }
@@ -108,7 +123,7 @@ function htCounts(tasks, since) {
 // si elle n'est jamais partie. Une passe ou un run sans coût ne dit rien : son écran le sait mieux.
 function htCost(t, locale) {
   if (!t || t.state === 'running') return '';
-  if (typeof t.costUsd !== 'number') return t.origin || !t.state || t.state === 'nostart' ? '' : T('coût inconnu', 'cost unknown');
+  if (typeof t.costUsd !== 'number') return t.origin || !t.state || ['nostart', 'scheduled', 'cancelled'].includes(t.state) ? '' : T('coût inconnu', 'cost unknown');
   const f = v => v.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return (t.costFrom === 'transcript' || t.costFrom === 'turns' ? '≈ ' : '') + (t.costUsd < 0.005 ? '< ' + f(0.01) + ' $' : f(Math.round(t.costUsd * 100) / 100) + ' $');
 }
@@ -118,6 +133,61 @@ function htSpan(seconds) {
   if (s < 60) return s + ' s';
   const m = Math.floor(s / 60);
   return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0');
+}
+// htLines : « Une tâche par ligne » — les consignes d'une saisie, une par ligne non vide (espaces de bord retirés).
+// `max` : le nombre de tâches qu'une demande peut porter. Au-delà, ou sans aucune ligne : `error` dit pourquoi, et
+// rien ne part (`lines` reste rendu, pour le compter).
+function htLines(text, max) {
+  const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n').map(l => l.trim()).filter(Boolean);
+  const error = !lines.length ? T('consigne vide', 'empty instruction')
+    : max > 0 && lines.length > max ? T(lines.length + ' lignes : ' + max + ' tâches au plus d’un coup — rien n’est lancé', lines.length + ' lines: ' + max + ' tasks at most at once — nothing was started') : '';
+  return { lines, error };
+}
+// htWhenRead : l'heure saisie dans « Quand » (valeur d'un champ date-heure, heure du navigateur : « 2026-12-22T22:00 »),
+// en millisecondes. `now` : maintenant ; `maxMs` : jusqu'où on peut programmer. `error` : champ vide ou illisible,
+// heure déjà passée (à une minute près : le champ compte en minutes), trop lointaine.
+function htWhenRead(value, now, maxMs) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(value || '').trim());
+  const at = m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], 0, 0).getTime() : NaN;
+  if (!Number.isFinite(at)) return { at: null, error: T('choisis une date et une heure', 'pick a date and a time') };
+  if (at < now - 60000) return { at: null, error: T('cette heure est déjà passée', 'this time is already past') };
+  if (maxMs > 0 && at > now + maxMs) return { at: null, error: T('trop loin : ' + Math.round(maxMs / 86400000) + ' jours au plus', 'too far ahead: ' + Math.round(maxMs / 86400000) + ' days at most') };
+  return { at, error: '' };
+}
+// htWhenValue : une heure (ms) en valeur de champ date-heure, heure du navigateur, à la minute.
+function htWhenValue(at) {
+  const d = new Date(at), p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+// htWhen : l'heure prévue d'une tâche programmée, en clair — « à 22:00 » le jour même, « demain à 08:00 », sinon
+// « le 24/12 à 08:00 ». `now` : maintenant, pour dire le jour.
+function htWhen(at, now, locale) {
+  if (typeof at !== 'number' || !Number.isFinite(at) || at <= 0) return '';
+  const d = new Date(at), n = new Date(now), day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const hm = d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }), gap = Math.round((day(d) - day(n)) / 86400000);
+  if (gap === 0) return T('à ' + hm, 'at ' + hm);
+  if (gap === 1) return T('demain à ' + hm, 'tomorrow at ' + hm);
+  const dm = d.toLocaleDateString(locale, { day: '2-digit', month: '2-digit' });
+  return T('le ' + dm + ' à ' + hm, dm + ' at ' + hm);
+}
+// htGoLabel : ce que dit le bouton du formulaire — « Lancer », « Lancer 5 tâches », « Programmer », « Programmer
+// 5 tâches ». `n` : le nombre de tâches (lignes, case cochée) ; `later` : une heure est demandée.
+function htGoLabel(n, later) {
+  const many = n > 1 ? T(' ' + n + ' tâches', ' ' + n + ' tasks') : '';
+  return (later ? T('Programmer', 'Schedule') : T('Lancer', 'Launch')) + many;
+}
+// htStarted : ce que la page dit après un lancement, d'après la réponse du serveur. `r` : `id`, et pour plusieurs
+// consignes `ids` (parties) et `failed` (`line`, `error` : celles dont le dossier n'a pas pu s'écrire) ; `when` :
+// l'heure prévue en clair, '' pour un lancement immédiat. `one` : l'identifiant de la tâche quand il n'y en a qu'une
+// (le lien mène à sa ligne ; sinon à l'écran).
+function htStarted(r, when) {
+  const ids = Array.isArray(r && r.ids) ? r.ids : r && r.id ? [r.id] : [], failed = Array.isArray(r && r.failed) ? r.failed.filter(x => x && typeof x === 'object') : [];
+  const n = ids.length;
+  const text = (when ? (n > 1 ? T(n + ' tâches programmées ' + when, n + ' tasks scheduled ' + when) : T('Tâche programmée ' + when, 'Task scheduled ' + when))
+      : n > 1 ? T(n + ' tâches lancées', n + ' tasks started') : T('Tâche lancée', 'Task started'))
+    + (failed.length ? T(' · ' + failed.length + (failed.length > 1 ? ' pas parties' : ' pas partie') + ' (ligne ' + failed.map(x => x.line).join(', ') + ' : ' + String(failed[0].error || '') + ')',
+      ' · ' + failed.length + ' not started (line ' + failed.map(x => x.line).join(', ') + ': ' + String(failed[0].error || '') + ')') : '');
+  return { n, text, one: n === 1 ? ids[0] : null, link: n === 1 ? T('voir sa ligne', 'see its row') : T('voir l’écran', 'see the screen') };
 }
 // htLinks : ce qu'une tâche a créé (`created`) puis ses liens (`links`), prêts à afficher. Une adresse n'est gardée
 // que si elle est en http(s), sans identifiants dans l'adresse ; `host` est ce que le survol montre. Ce que la tâche
@@ -212,21 +282,27 @@ function htLook(t) {
 // en mots ; `span` : sa durée ; `by` : sa provenance quand elle n'est pas la page de ce poste.
 function htView(t, now) {
   const word = { running:T('en cours', 'running'), done:T('finie', 'done'), blocked:T('bute', 'blocked'), unread:T('finie, à lire', 'done, to read'), failed:T('échec', 'failed'), nostart:T('lancement impossible', 'could not start'),
-    stopped:T('arrêtée', 'stopped'), interrupted:T('interrompue', 'interrupted'), timeout:T('délai dépassé', 'timed out'), resumed:T('reprise dans un terminal', 'resumed in a terminal') };
-  const mark = { running:'⏳', done:'✓', blocked:'❓', unread:'📄', failed:'✗', nostart:'⛔', stopped:'■', interrupted:'⚡', timeout:'⏱', resumed:'↻' };
+    stopped:T('arrêtée', 'stopped'), interrupted:T('interrompue', 'interrupted'), timeout:T('délai dépassé', 'timed out'), resumed:T('reprise dans un terminal', 'resumed in a terminal'),
+    scheduled:T('programmée', 'scheduled'), cancelled:T('annulée', 'cancelled') };
+  const mark = { running:'⏳', done:'✓', blocked:'❓', unread:'📄', failed:'✗', nostart:'⛔', stopped:'■', interrupted:'⚡', timeout:'⏱', resumed:'↻', scheduled:'🕗', cancelled:'⊘' };
   const from = { remote:T('lancée à distance', 'started remotely'), peer:T('lancée d’un autre poste', 'started from another machine'), local:T('lancée par un process du poste', 'started by a process of this machine') };
   const last = r => { const l = String(r || '').split('\n').map(x => x.trim()).filter(Boolean); return l.length ? l[l.length - 1].replace(/[*`#]/g, '').slice(0, 300) : ''; };
   const running = t.state === 'running', s = running ? t.session || null : null;
   const apiError = s && s.apiError ? s.apiError : null;
   const min = Math.round((t.timeoutMs || 0) / 60000);
-  const text = running ? (t.stopping ? T('arrêt demandé…', 'stop requested…') : s && s.reply ? last(s.reply) : (t.turns || []).length ? T('reprend avec ta réponse…', 'resumes with your answer…') : T('démarre…', 'starting…'))
+  // Programmée : rien à dire tant que son heure n'est pas venue ; passée d'une minute, c'est que son poste ne lance pas (éteint, redémarrage prévu).
+  const waiting = t.state === 'scheduled';
+  const text = waiting ? (typeof t.at === 'number' && now > t.at + 60000 ? T('heure passée : elle part dès que son poste lance', 'time past: it starts as soon as its machine launches') : '')
+    : t.state === 'cancelled' ? T('annulée avant son heure', 'cancelled before its time')
+    : running ? (t.stopping ? T('arrêt demandé…', 'stop requested…') : s && s.reply ? last(s.reply) : (t.turns || []).length ? T('reprend avec ta réponse…', 'resumes with your answer…') : T('démarre…', 'starting…'))
     : (t.state === 'blocked' && t.question) || t.summary || t.error || (t.state === 'timeout' && min ? T('arrêtée au bout de ' + min + ' min', 'stopped after ' + min + ' min') : '');
   const kind = t.kind || {};
   return { look: htLook(t), mark: mark[t.state] || '·', word: word[t.state] || String(t.state || ''), kind: (kind.icon ? kind.icon + ' ' : '') + (kind.label || kind.id || ''),
     head: t.head || String(t.text || '').replace(/\s+/g, ' ').slice(0, 160), text, apiError,
     bad: !running && !t.summary && !!t.error || ['failed', 'nostart', 'timeout', 'interrupted'].includes(t.state),
     // En cours : le temps de travail des tours d'avant (`worked`), plus celui du tour en cours — jamais l'attente d'une réponse.
-    span: htSpan(running ? (t.worked || 0) + (now - (t.turnAt || t.startedAt)) / 1000 : t.seconds), by: from[t.by] || '' };
+    // Programmée, annulée, ou programmée et jamais partie (type retiré, heure dépassée) : rien n'a tourné, pas de durée.
+    span: waiting || t.state === 'cancelled' || (t.state === 'nostart' && t.at) ? '' : htSpan(running ? (t.worked || 0) + (now - (t.turnAt || t.startedAt)) / 1000 : t.seconds), by: from[t.by] || '' };
 }
 // htAnswer : la question d'une tâche qui bute, et si la page peut y répondre. null : rien à demander (elle ne bute pas,
 // n'a pas posé de question, ou c'est une passe ou un run). `write` : la page peut agir. `can` : le champ de réponse
@@ -257,14 +333,16 @@ function htTurns(t) {
 // htActs : les gestes d'une tâche, dans l'ordre. `write` : la page peut agir ; `live` : une session interactive ouverte
 // porte son identifiant (tâche reprise dans un terminal) — on y va au lieu de la rouvrir. « Arrêter » tant qu'elle
 // tourne (« arrêt demandé » une fois l'ordre parti) ; « Reprendre dans un terminal » pour toute tâche finie qui a une
-// conversation ; « Vu » dans « À toi » ; « Relancer ».
+// conversation ; « Vu » dans « À toi » ; « Relancer ». Programmée : « Annuler » et « Lancer maintenant », rien d'autre —
+// annulée, elle n'a pas de conversation à reprendre.
 function htActs(t, write, live) {
   if (!t) return [];
   // Passe ou run : ses gestes restent sur son écran, sauf l'arrêt de la passe en cours d'un automate « prompt » d'ici (`stop`).
   if (t.origin) return t.origin === 'auto' && t.state === 'running' && t.stop ? (t.stopping ? ['stopping'] : write ? ['stop'] : []) : [];
   if (t.state === 'running') return t.stopping ? ['stopping'] : write ? ['stop'] : [];
+  if (t.state === 'scheduled') return write ? ['cancel', 'now'] : [];
   const out = [];
-  if (live) out.push('session'); else if (write && t.state !== 'nostart') out.push('resume');
+  if (live) out.push('session'); else if (write && t.state !== 'nostart' && t.state !== 'cancelled') out.push('resume');
   if (write && htSection(t) === 'mine') out.push('seen');
   if (write) out.push('again');
   return out;
@@ -397,7 +475,7 @@ function htHostsOf(hosts, rows) {
 // ses dates sont ramenées à l'horloge d'ici (`shift`, en ms : deux postes n'ont pas la même heure à la seconde).
 function htFarTasks(machine, tasks, shift, at, down) {
   const d = Number.isFinite(shift) ? shift : 0, mv = v => (typeof v === 'number' && v ? v + d : v);
-  return (tasks || []).filter(t => t && t.id).map(t => ({ ...t, machine, far: { at, down: !!down }, startedAt: mv(t.startedAt), endedAt: mv(t.endedAt), seenAt: mv(t.seenAt), resumedAt: mv(t.resumedAt),
+  return (tasks || []).filter(t => t && t.id).map(t => ({ ...t, machine, far: { at, down: !!down }, startedAt: mv(t.startedAt), endedAt: mv(t.endedAt), seenAt: mv(t.seenAt), resumedAt: mv(t.resumedAt), ...(t.at ? { at: mv(t.at) } : {}),
     ...(t.turnAt ? { turnAt: mv(t.turnAt) } : {}), ...(Array.isArray(t.turns) && t.turns.length ? { turns: t.turns.map(x => (x && typeof x === 'object' ? { ...x, askedAt: mv(x.askedAt), answeredAt: mv(x.answeredAt) } : x)) } : {}) }));
 }
 // htMerge : les tâches de tous les postes lus. `own` : la vue de ce poste (null : module éteint ici, ou pas encore lue) ;
@@ -463,6 +541,7 @@ function htCell(tasks, since) {
   const others = (tasks || []).some(t => t && t.origin);   // des passes ou des runs sont comptés : la case le dit
   const tip = [others ? T('Tout ce qui tourne sans terminal : tâches à la demande, passes des automatisations, runs du lanceur.', 'Everything that runs without a terminal: tasks on request, passes of the automations, runs of the launcher.') : T('Tâches sans terminal, lancées à la demande.', 'Tasks without a terminal, started on request.'),
     c.failed ? T(c.failed + (c.failed > 1 ? ' en échec, pas encore vues' : ' en échec, pas encore vue'), c.failed + ' failed, not seen yet') : null,
+    c.scheduled ? T(c.scheduled + (c.scheduled > 1 ? ' programmées, pas encore parties' : ' programmée, pas encore partie'), c.scheduled + ' scheduled, not started yet') : null,
     c.mine > c.failed ? (others ? T((c.mine - c.failed) + (c.mine - c.failed > 1 ? ' t’attendent' : ' t’attend'), (c.mine - c.failed) + ' waiting for you') : T((c.mine - c.failed) + (c.mine - c.failed > 1 ? ' butent ou sont à lire' : ' bute ou est à lire'), (c.mine - c.failed) + ' blocked or to read')) : null,
     T('Clic : ouvrir l’écran « Sans terminal »', 'Click: open the "Without a terminal" screen')].filter(Boolean).join('\n');
   return { key: 'headless', icon: '⚙', label: T('sans terminal', 'no terminal'), big: parts.join(', '), level: c.failed ? 'waiting' : c.mine ? 'ask' : 'busy', stale: false, tip, go: { view: 'headless' } };
@@ -484,7 +563,7 @@ function htGroupOf(tasks, ids, open) {
   }
   const items = (tasks || []).filter(t => t && t.id).map(t => {
     const s = auto.get(t.id) || null, k = t.kind || {};
-    return { kind: 'task', key: 'task:' + t.id, task: t, running: t.state === 'running', look: htLook(t), sessionId: t.state === 'nostart' ? null : t.id, ...(t.machine ? { machine: t.machine } : {}),
+    return { kind: 'task', key: 'task:' + t.id, task: t, running: t.state === 'running', look: htLook(t), sessionId: ['nostart', 'scheduled', 'cancelled'].includes(t.state) ? null : t.id, ...(t.machine ? { machine: t.machine } : {}),
       title: (k.icon ? k.icon + ' ' : '') + (k.label || k.id || '') + ' · ' + (t.head || ''), at: t.startedAt, since: t.endedAt || t.startedAt,
       model: (s && s.model) || t.model || null, tokens: s ? s.tokens || null : null, resumed: live.has(t.id) ? t.id : null };
   });
@@ -504,10 +583,11 @@ function newFormMode(offered, fork, prefill, cwd, want, kept) {
   return kept === 'headless';
 }
 // htDraft : le brouillon d'un formulaire en mode sans terminal, tel que /api/draft-save le garde — le mode
-// (`headless`), le poste (`host`), le type (`kind`), la consigne, le dossier, le modèle, « me prévenir ».
+// (`headless`), le poste (`host`), le type (`kind`), la consigne, le dossier, le modèle, « me prévenir », « une tâche
+// par ligne » (`lines`). L'heure d'un lancement différé n'y est pas : elle se choisit au lancement.
 function htDraft(f, id) {
   return { id: id || '', cwd: f.cwd || '', host: f.host || '', prompt: f.text || '', model: f.model || '', branch: '', forkFrom: '', forkTitle: '', tags: [], attachments: [],
-    headless: true, kind: f.kind || '', notify: !!f.notify };
+    headless: true, kind: f.kind || '', notify: !!f.notify, ...(f.lines ? { lines: true } : {}) };
 }
 // htKindPick : le type choisi dans le formulaire — celui demandé s'il est proposé, sinon le premier (« Comme une
 // session » sur un poste à jour ; un poste plus ancien, qui ne l'a pas, donne son premier type à lui).
@@ -710,17 +790,21 @@ function htActEls(t, short) {
   const live = t.origin ? null : htGroup().items.find(x => x.task.id === t.id), acts = htActs(t, canWrite && !htDown(t), !!(live && live.resumed)), out = [];
   for (const a of acts) {
     if (a === 'stopping') { out.push(el('span', 'meta htstopping', T('arrêt demandé…', 'stop requested…'))); continue; }
+    if (a === 'now' && short) continue;        // « Lancer maintenant » : dans le détail seulement
     const b = el('button', a === 'seen' ? 'aseen' : a === 'resume' && !short ? 'primary' : null,
-      a === 'stop' ? T('■ Arrêter', '■ Stop') : a === 'seen' ? T('✓ Vu', '✓ Seen') : a === 'again' ? T('↺ Relancer', '↺ Run again')
+      a === 'cancel' ? T('✕ Annuler', '✕ Cancel') : a === 'now' ? T('▶ Lancer maintenant', '▶ Start now')
+      : a === 'stop' ? T('■ Arrêter', '■ Stop') : a === 'seen' ? T('✓ Vu', '✓ Seen') : a === 'again' ? T('↺ Relancer', '↺ Run again')
       : a === 'session' ? T('→ Session ouverte', '→ Open session') : short ? T('↻ Reprendre', '↻ Resume') : T('↻ Reprendre dans un terminal', '↻ Resume in a terminal'));
     b.type = 'button';
     b.title = a === 'stop' && t.origin ? T('Arrête cette passe : son process et ce qu’il a lancé. Rien d’autre n’est arrêté ; la passe suivante partira à son heure.', 'Stops this pass: its process and what it started. Nothing else is stopped; the next pass will start at its time.')
       : a === 'stop' ? T('Arrête cette tâche : son process et ce qu’il a lancé. Rien d’autre n’est arrêté.', 'Stops this task: its process and what it started. Nothing else is stopped.')
+      : a === 'cancel' ? T('Cette tâche ne partira pas. Elle reste lisible dans « Terminées », d’où elle se relance.', 'This task will not start. It stays readable under "Finished", where it can be run again.')
+      : a === 'now' ? T('Fait partir cette tâche tout de suite, sans attendre son heure', 'Starts this task right away, without waiting for its time')
       : a === 'seen' ? T('Ne plus ranger cette tâche dans « À toi »', 'Stop listing this task under "For you"')
       : a === 'again' ? T('Ouvre le formulaire prérempli : même type, même consigne, même dossier. Rien n’est lancé sans toi.', 'Opens the form prefilled: same kind, same instruction, same folder. Nothing starts without you.')
       : a === 'session' ? T('Cette tâche a été reprise dans un terminal : ouvrir cette session', 'This task was resumed in a terminal: open that session')
       : 'claude --resume ' + t.id + T(' — rouvre sa conversation dans un onglet de terminal, pour lui répondre ou la poursuivre', ' — reopens its conversation in a terminal tab, to answer it or carry on');
-    b.onclick = e => { e.stopPropagation(); if (a === 'stop' && t.origin) htStopPass(t); else if (a === 'stop') htStop(t); else if (a === 'seen') htSeen(t); else if (a === 'again') htRunAgain(t); else if (a === 'session') select(t.id, true); else htResume(t); };
+    b.onclick = e => { e.stopPropagation(); if (a === 'stop' && t.origin) htStopPass(t); else if (a === 'stop') htStop(t); else if (a === 'cancel') htCancel(t); else if (a === 'now') htStartNow(t); else if (a === 'seen') htSeen(t); else if (a === 'again') htRunAgain(t); else if (a === 'session') select(t.id, true); else htResume(t); };
     out.push(b);
   }
   return out;
@@ -737,7 +821,7 @@ function htRowEl(t, now) {
   const cost = htCost(t, LOCALE);
   l1.append(st, el('b', 'htkind', v.kind));
   { const h = htHostEl(t); if (h) l1.append(h); }
-  l1.append(hd, el('span', 'htmeta', [v.span, cost, v.by].filter(Boolean).join(' · ')));
+  l1.append(hd, el('span', 'htmeta', [t.state === 'scheduled' && !t.origin ? htWhen(t.at, now, LOCALE) : v.span, cost, v.by].filter(Boolean).join(' · ')));
   const acts = el('span', 'htacts'); acts.append(...htActEls(t, true)); if (acts.childNodes.length) l1.append(acts);
   r.append(l1);
   const l2 = el('div', 'htl2');
@@ -867,6 +951,7 @@ function renderHeadless(force) {
   tile(c.running ? 'busy' : 'idle', c.running, T('en cours', 'running'));
   tile(c.failed ? 'waiting' : c.mine ? 'ask' : 'idle', c.mine, T('à toi', 'for you'));
   tile(c.today ? 'done' : 'idle', c.today, T(c.today > 1 ? 'finies aujourd’hui' : 'finie aujourd’hui', 'finished today'));
+  if (c.scheduled) tile('idle', c.scheduled, T(c.scheduled > 1 ? 'programmées' : 'programmée', 'scheduled'));
   if (c.cost != null) tile('idle', htCost({ state: 'done', costUsd: c.cost }, LOCALE), T('coût du jour', 'cost today'));
   main.append(tiles);
   const narrow = typeof matchMedia === 'function' && matchMedia('(max-width: 820px)').matches;
@@ -886,6 +971,7 @@ function renderHeadless(force) {
   };
   section('mine', T('À toi', 'For you'), S.mine, T('rien ne t’attend', 'nothing waits for you'));
   section('running', T('En cours', 'Running'), S.running, T('aucune tâche en cours', 'no task running'));
+  section('scheduled', T('Programmées', 'Scheduled'), S.scheduled, T('aucune tâche programmée', 'no scheduled task'));
   const days = Math.round(htHours / 24), more = htHours < 720 ? el('button', 'quick htmore', T('Voir plus', 'Show more')) : null;
   if (more) { more.type = 'button'; more.title = T('Remonter plus loin : ' + (htHours < 168 ? '7 jours' : '30 jours'), 'Go further back: ' + (htHours < 168 ? '7 days' : '30 days')); more.onclick = () => { htHours = htHours < 168 ? 168 : 720; loadHeadless(true); }; }
   section('done', T('Terminées', 'Finished') + ' · ' + (htHours <= 48 ? '48 h' : days + T(' j', ' d')), S.done, T('aucune tâche terminée sur cette période', 'no finished task in this period'), more);
@@ -907,6 +993,10 @@ async function htStop(t) {
   await htPost(t, 'stop', T('arrêt demandé…', 'stop requested…'));
 }
 function htSeen(t) { return htPost(t, 'seen', null); }
+// Une tâche programmée : l'annuler (elle ne partira pas), ou la faire partir sans attendre son heure. Annuler ne
+// demande pas de confirmation : rien n'a tourné, et la tâche annulée reste dans « Terminées », d'où elle se relance.
+function htCancel(t) { return htPost(t, 'cancel', T('tâche annulée — elle reste dans « Terminées », d’où elle se relance', 'task cancelled — it stays under "Finished", where it can be run again')); }
+function htStartNow(t) { return htPost(t, 'launch', T('tâche lancée', 'task started')); }
 // Arrêter la passe en cours d'un automate « prompt » de CE poste : même garde que pour une tâche, côté serveur
 // (automations.ts, `stop`). Jamais vers un autre poste : les ordres d'un automate restent chez lui.
 async function htStopPass(t) {
@@ -979,7 +1069,7 @@ function renderTaskDetail(it, force) {
   const main = $('main'), t = it.task, now = Date.now() - skew, v = htView(t, now), H = htHostOf(t), V = htViewOf(H), K = V ? (V.kinds || []).find(k => k.id === (t.kind && t.kind.id)) || null : null;
   const at = launcherOff() ? null : htTicketAt(t, htRuns(), citedIds);
   const A = htAnswer(t, canWrite), turns = htTurns(t);
-  const sig = JSON.stringify([t.state, t.stopping, t.endedAt, t.seenAt, t.resumedAt, t.summary, t.question, t.error, t.files, t.created, t.links, t.costUsd, t.costFrom, at, it.resumed, canWrite, K, H, htDown(t), A, turns, htSending.has(t.id)]);
+  const sig = JSON.stringify([t.state, t.at, t.stopping, t.endedAt, t.seenAt, t.resumedAt, t.summary, t.question, t.error, t.files, t.created, t.links, t.costUsd, t.costFrom, at, it.resumed, canWrite, K, H, htDown(t), A, turns, htSending.has(t.id)]);
   if (detailKey !== it.key || force || (renderTaskDetail.sig !== sig && !htTyping())) {
     if (detailKey !== it.key) { htFile = null; htGoTo = null; }
     const typing = detailKey === it.key ? htFocusKept() : null;
@@ -990,6 +1080,14 @@ function renderTaskDetail(it, force) {
     if (A) { const q = el('div', 'rcard ask htaskcard'); q.append(el('div', 'rtitle', T('Elle bute sur une question', 'It is stuck on a question')), htAnswerBox(t, A, false)); body.append(q); }
     else if (t.question) { const q = el('div', 'rcard ask'); q.append(el('div', 'rtitle', T('Elle butait : ', 'It was stuck: ') + t.question), el('div', 'rline', t.state === 'resumed' ? T('Reprise dans un terminal : c’est là qu’on lui répond.', 'Resumed in a terminal: that is where it gets its answer.') : T('Cette question n’attend plus de réponse.', 'This question no longer waits for an answer.'))); body.append(q); }
     if (t.error) { const e = el('div', 'rcard waiting'); e.append(el('div', 'rtitle', T('Erreur', 'Error')), el('div', 'rline', t.error)); body.append(e); }
+    // Programmée : quand elle part, et ce qui se passe si son poste ne lance pas à cette heure.
+    if (t.state === 'scheduled') {
+      const c = el('div', 'rcard idle htsched');
+      c.append(el('div', 'rtitle', '🕗 ' + T('Programmée : elle part ', 'Scheduled: it starts ') + htWhen(t.at, now, LOCALE)),
+        el('div', 'rline', T('Rien n’a été lancé. À son heure, ' + (H ? 'le poste « ' + H + ' »' : 'ce poste') + ' relit son type et la fait partir. S’il est éteint à ce moment, elle part à son retour, jusqu’à six heures après ; au-delà elle ne part pas et te le dit dans « À toi ».',
+          'Nothing was started. At its time, ' + (H ? 'machine "' + H + '"' : 'this machine') + ' reads its kind again and starts it. If it is off at that moment, the task starts when it is back, up to six hours later; beyond that it does not start and tells you under "For you".')));
+      body.append(c);
+    }
     // Ce qu'elle rend, en tête : son résumé, ses liens (et où en est son ticket chez le lanceur), puis son texte à copier.
     const links = htLinkEls(t).concat(htExtraEls(t).filter(x => x.dataset.link !== 'paste')), left = htLeft(t);
     if (t.summary || links.length) {
@@ -1015,11 +1113,12 @@ function renderTaskDetail(it, force) {
     }
     const dl = el('dl', 'htfacts'), fact = (k, x) => { const dd = el('dd'); dd.append(x); dl.append(el('dt', null, k), dd); };
     fact(T('Type', 'Kind'), v.kind);
+    if (typeof t.at === 'number' && t.at > 0) fact(t.state === 'scheduled' ? T('Prévue', 'Planned') : T('Était prévue', 'Was planned'), new Date(t.at).toLocaleString(LOCALE, { weekday:'long', day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }));
     if (H) fact(T('Poste', 'Machine'), htHostEl(t));
     fact(T('Ce type peut', 'This kind may'), htCanBox(K, H));
     fact(T('Dossier', 'Folder'), t.cwd || '—');
     if (t.model) fact(T('Modèle', 'Model'), t.model);
-    fact(T('Lancée par', 'Started by'), htByText(t.by, !!H));
+    fact(t.state === 'scheduled' || t.state === 'cancelled' || (t.state === 'nostart' && t.at) ? T('Demandée par', 'Asked by') : T('Lancée par', 'Started by'), htByText(t.by, !!H));
     if (t.denials) fact(T('Refus', 'Denials'), T(t.denials + (t.denials > 1 ? ' outils refusés' : ' outil refusé') + ' en route : le type, ou son mode de permission, ne les permet pas', t.denials + ' tool call(s) denied on the way: the kind, or its permission mode, does not allow them'));
     if (t.notify) fact(T('Avis', 'Notice'), T('prévient à la fin', 'notifies at the end'));
     // Un coût qui n'est pas celui de la réponse finale se dit : lu dans le transcript, ou inconnu.
@@ -1048,7 +1147,9 @@ function renderTaskDetail(it, force) {
       }
     }
     if (it.sessionId) { body.append(el('h2', null, it.running ? T('Conversation, en direct', 'Conversation, live') : T('Conversation', 'Conversation')), convPane()); applyConvView(it); }
-    else body.append(el('div', 'empty', T('Cette tâche n’est jamais partie : il n’y a pas de conversation.', 'This task never started: there is no conversation.')));
+    else body.append(el('div', 'empty', t.state === 'scheduled' ? T('Cette tâche n’est pas encore partie : sa conversation se lira ici.', 'This task has not started yet: its conversation will read here.')
+      : t.state === 'cancelled' ? T('Cette tâche a été annulée avant son heure : il n’y a pas de conversation.', 'This task was cancelled before its time: there is no conversation.')
+      : T('Cette tâche n’est jamais partie : il n’y a pas de conversation.', 'This task never started: there is no conversation.')));
     if (htGoTo) { const x = body.querySelector(htGoTo === 'draft.txt' ? '.htpaste' : '.htreport'); if (x) { htGoTo = null; x.scrollIntoView({ block: 'nearest' }); } }
     htFocusBack(typing);
   }
@@ -1056,14 +1157,14 @@ function renderTaskDetail(it, force) {
   const back = el('button', 'quick htback', T('← Sans terminal', '← Without a terminal')); back.type = 'button'; back.onclick = () => openTaskRow(t.id);
   back.title = T('Revenir à l’écran « Sans terminal », sur la ligne de cette tâche', 'Back to the "Without a terminal" screen, on the row of this task');
   head.append(back, el('div', 'dtitle', v.kind + (v.head ? ' · ' + v.head : '')));
-  const chip = el('span', 'chip'); chip.append(el('span', 'dot'), v.mark + ' ' + v.word + (it.running ? T(' · depuis ', ' · for ') + v.span : t.endedAt ? T(' · il y a ' + ago(now - t.endedAt), ' · ' + ago(now - t.endedAt) + ' ago') : ''));
+  const chip = el('span', 'chip'); chip.append(el('span', 'dot'), v.mark + ' ' + v.word + (t.state === 'scheduled' ? ' · ' + htWhen(t.at, now, LOCALE) : it.running ? T(' · depuis ', ' · for ') + v.span : t.endedAt ? T(' · il y a ' + ago(now - t.endedAt), ' · ' + ago(now - t.endedAt) + ' ago') : ''));
   head.append(chip);
   { const h = htHostEl(t); if (h) head.append(h); }
   if (it.model) head.append(modelBadge(it.model));
   if (it.tokens) head.append(el('span', 'tok', T('  ·  contexte ', '  ·  context ')), ctxGauge(it.tokens));
   const live = it.running ? (v.apiError ? '⛔ ' + blockedLabel(v.apiError) : v.text) : '';
   if (live) head.append(el('div', 'meta htlive' + (v.apiError ? ' bad' : ''), live));
-  head.append(el('div', 'meta', [T('lancée le ', 'started ') + new Date(t.startedAt).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }), it.running ? null : v.span, htCost(t, LOCALE), v.by, t.id].filter(Boolean).join(' · ')));
+  head.append(el('div', 'meta', [(t.state === 'scheduled' ? T('demandée le ', 'asked ') : t.state === 'cancelled' ? T('annulée le ', 'cancelled ') : t.state === 'nostart' && t.at ? T('pas partie le ', 'did not start ') : T('lancée le ', 'started ')) + new Date(t.startedAt).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }), it.running ? null : v.span, htCost(t, LOCALE), v.by, t.id].filter(Boolean).join(' · ')));
   if (t.state === 'resumed') head.append(el('div', 'banner', it.resumed ? T('Reprise dans un terminal : la conversation continue dans la session ouverte du même identifiant.', 'Resumed in a terminal: the conversation carries on in the open session of the same id.') : T('Reprise dans un terminal ; cette session est fermée depuis. « Reprendre dans un terminal » la rouvre.', 'Resumed in a terminal; that session has been closed since. "Resume in a terminal" reopens it.')));
   const actions = el('div', 'actions'); actions.append(...htActEls(t, false)); head.append(actions);
 }
@@ -1077,7 +1178,7 @@ function renderTaskDetail(it, force) {
 // ancienne, est listé « non proposé sur ce poste » : ce n'est pas une erreur.
 let htNew = false;        // le formulaire ouvert est en mode sans terminal
 let htWant = null;        // ce que le prochain formulaire doit porter : { form, back } (« ＋ Nouvelle tâche », « Relancer »)
-let htForm = null;        // le formulaire affiché : { host, kind, text, cwd, model, notify, error, back }
+let htForm = null;        // le formulaire affiché : { host, kind, text, cwd, model, notify, lines, later, when, error, back }
 let htDirs = null;        // dossiers proposés par le poste du formulaire : { host, list } — list nul : en route
 const htKeptKey = host => 'cc.newmode' + (host ? ':' + host : '');
 const htKept = host => { try { return localStorage.getItem(htKeptKey(host)) || ''; } catch { return ''; } };
@@ -1095,10 +1196,10 @@ function htNewInit(fork, prefill, cwd, host) {
   const asked = want && want.form && want.form.host ? want.form.host : host || '';
   const target = htOffered(asked) ? asked : !host || want ? htFirst() : null;
   htNew = newFormMode(d ? htFirst() !== null : target !== null, fork, prefill, cwd, want, htKept(host));
-  const f = want && want.form ? want.form : d ? { kind: d.kind || '', text: d.prompt || '', cwd: d.cwd || '', model: d.model || '', notify: !!d.notify } : null;
+  const f = want && want.form ? want.form : d ? { kind: d.kind || '', text: d.prompt || '', cwd: d.cwd || '', model: d.model || '', notify: !!d.notify, lines: !!d.lines } : null;
   // Le dossier d'une tâche relancée ne vaut que sur son poste.
   const moved = !!(want && want.form) && (want.form.host || '') !== (target || '');
-  htForm = htNew ? { host: d ? d.host || '' : target || '', kind: f ? f.kind : htKeptKind(), text: f ? f.text : '', cwd: f && !moved ? f.cwd : '', model: f ? f.model : '', notify: f ? !!f.notify : false, error: '', back: !!(want && want.back) } : null;
+  htForm = htNew ? { host: d ? d.host || '' : target || '', kind: f ? f.kind : htKeptKind(), text: f ? f.text : '', cwd: f && !moved ? f.cwd : '', model: f ? f.model : '', notify: f ? !!f.notify : false, lines: f ? !!f.lines : false, later: false, when: '', error: '', back: !!(want && want.back) } : null;
   htDirs = null;
 }
 const htNewOn = () => htNew && !!htForm;
@@ -1127,7 +1228,7 @@ function htSetMode(on) {
   if (on) {
     // Le poste déjà choisi s'il propose des tâches (son dossier vaut encore), sinon le premier qui en propose.
     const host = htOffered(newHost) ? newHost || '' : htFirst() || '';
-    htForm = { host, kind: htKeptKind(), text, cwd: cw && !cw.disabled && host === (newHost || '') ? cw.value : '', model: '', notify: false, error: '', back: false };
+    htForm = { host, kind: htKeptKind(), text, cwd: cw && !cw.disabled && host === (newHost || '') ? cw.value : '', model: '', notify: false, lines: false, later: false, when: '', error: '', back: false };
     htNew = true; htDirs = null; renderDetail(true);
   } else {
     // Le formulaire d'un terminal s'ouvre sur le poste choisi ici, s'il répond.
@@ -1144,6 +1245,23 @@ function htFormRead() {
   if (cw && !cw.disabled) F.cwd = cw.value;
   if (mo) F.model = mo.value;
   if (nt) F.notify = nt.checked;
+  const ln = $('nf-lines'), wh = $('nf-when');
+  if (ln) F.lines = ln.checked;
+  if (wh) F.when = wh.value;
+}
+// Ce que le formulaire lancerait : le nombre de tâches (lignes, case cochée) et si une heure est demandée. `L` : ce
+// que le poste sait faire (`later` de sa vue) ; null : ni l'un ni l'autre n'y est proposé.
+function htFormPlan(F, L) {
+  const many = !!(L && F.lines), n = many ? htLines(F.text, L.maxTasks).lines.length : 1;
+  return { many, n, later: !!(L && F.later) };
+}
+// Le bouton et le compte de lignes suivent la saisie, sans redessiner le formulaire.
+function htFormLive() {
+  const F = htForm; if (!F) return;
+  htFormRead();
+  const v = htViewOf(F.host), L = v && v.later ? v.later : null, P = htFormPlan(F, L), go = $('nf-go'), ct = $('nf-linesn');
+  if (go) go.textContent = htGoLabel(P.n, P.later);
+  if (ct) { const x = P.many ? htLines(F.text, L.maxTasks) : null; ct.textContent = x ? (x.lines.length ? T(' — ' + x.lines.length + (x.lines.length > 1 ? ' tâches' : ' tâche'), ' — ' + x.lines.length + ' task(s)') : '') + (x.lines.length > L.maxTasks ? T(' : ' + L.maxTasks + ' au plus', ': ' + L.maxTasks + ' at most') : '') : ''; ct.classList.toggle('warn', !!x && x.lines.length > L.maxTasks); }
 }
 async function htLoadDirs(host) {
   const mine = htDirs = { host, list: null };
@@ -1165,7 +1283,7 @@ function htRenderNew() {
   const focus = document.activeElement && document.activeElement.id === 'nf-prompt' ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
   main.replaceChildren();
   main.append(el('div', 'dtitle', draft ? T('Brouillon — ', 'Draft — ') + newPrefill.title : T('Nouvelle tâche sans terminal', 'New task without a terminal')),
-    el('div', 'meta', (draft ? T('Enregistré il y a ' + ago(Date.now() - draft.updatedAt) + '. ', 'Saved ' + ago(Date.now() - draft.updatedAt) + ' ago. ') : '') + T('Part tout de suite, sans onglet de terminal. Personne n’approuve rien en route : le type choisi fixe ce qu’elle peut faire. Elle se suit sur l’écran « Sans terminal ».', 'Starts right away, with no terminal tab. Nobody approves anything on the way: the chosen kind sets what it may do. Follow it on the "Without a terminal" screen.')));
+    el('div', 'meta', (draft ? T('Enregistré il y a ' + ago(Date.now() - draft.updatedAt) + '. ', 'Saved ' + ago(Date.now() - draft.updatedAt) + ' ago. ') : '') + T('Part tout de suite, ou à l’heure choisie, sans onglet de terminal. Personne n’approuve rien en route : le type choisi fixe ce qu’elle peut faire. Elle se suit sur l’écran « Sans terminal ».', 'Starts right away, or at the chosen time, with no terminal tab. Nobody approves anything on the way: the chosen kind sets what it may do. Follow it on the "Without a terminal" screen.')));
   const mb = htModeBar(); if (mb) main.append(mb);
   const f = el('div'); f.id = 'newform'; f.classList.add('htform');
   // Poste : celui-ci, et chaque autre poste qui répond. Tout ce qui suit est ce que LE POSTE CHOISI propose.
@@ -1206,6 +1324,19 @@ function htRenderNew() {
   const pr = el('textarea'); pr.id = 'nf-prompt'; pr.maxLength = 20000; pr.spellcheck = true; pr.value = F.text; pr.rows = 6;
   pr.placeholder = T('Ce que la tâche doit faire, en entier : personne ne lui répondra en route', 'What the task must do, in full: nobody will answer it on the way');
   f.append(el('label', null, T('Consigne', 'Instruction')), pr);
+  // Plusieurs d'un coup, et plus tard : seulement sur un poste qui dit les connaître (`later` de sa vue).
+  const L = D && D.later ? D.later : null;
+  if (!L) { F.lines = false; F.later = false; }
+  if (L) {
+    const ll = el('label', 'hint htnotify htlines'), lc = el('input'); lc.type = 'checkbox'; lc.id = 'nf-lines'; lc.checked = !!F.lines;
+    const ln = el('span', 'htlinesn'); ln.id = 'nf-linesn';
+    ll.append(lc, el('span', null, T(' Une tâche par ligne', ' One task per line')), ln);
+    ll.title = T('Cochée : chaque ligne non vide de la consigne devient une tâche — même type, même dossier, même modèle, même poste. ' + L.maxTasks + ' au plus ; au-delà rien ne part.', 'Ticked: each non-empty line of the instruction becomes a task — same kind, same folder, same model, same machine. ' + L.maxTasks + ' at most; beyond that nothing starts.');
+    lc.onchange = () => { htFormLive(); pr.placeholder = lc.checked ? T('Une consigne par ligne : chacune devient une tâche, lancée à part', 'One instruction per line: each becomes a task, started on its own') : T('Ce que la tâche doit faire, en entier : personne ne lui répondra en route', 'What the task must do, in full: nobody will answer it on the way'); };
+    if (F.lines) pr.placeholder = T('Une consigne par ligne : chacune devient une tâche, lancée à part', 'One instruction per line: each becomes a task, started on its own');
+    pr.addEventListener('input', htFormLive);
+    f.append(ll);
+  }
   if (K && K.cwdChoice) {
     const cw = el('select'); cw.id = 'nf-cwd';
     if (!htDirs || htDirs.host !== F.host) htLoadDirs(F.host);
@@ -1233,14 +1364,35 @@ function htRenderNew() {
   mo.value = F.model || '';
   f.append(el('label', null, T('Modèle', 'Model')), mo);
   if (K) f.append(el('label', null, T('Ce type peut', 'This kind may')), htCanBox(K, F.host));
+  if (L) {
+    // Quand : maintenant, ou une date et une heure (heure de ce navigateur), dans les jours que le poste accepte.
+    const wb = el('div', 'htwhen'), now = Date.now(), days = Math.round(L.maxMs / 86400000);
+    const pick = el('span', 'htkinds'); pick.setAttribute('role', 'radiogroup'); pick.setAttribute('aria-label', T('Quand', 'When'));
+    for (const [on, lab] of [[false, T('Maintenant', 'Now')], [true, T('Plus tard', 'Later')]]) {
+      const b = el('button', !!F.later === on ? 'sel' : null, lab); b.type = 'button'; b.dataset.when = on ? 'later' : 'now'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(!!F.later === on));
+      b.onclick = () => { htFormRead(); F.later = on; F.error = ''; if (on && !F.when) F.when = htWhenValue(Math.ceil((Date.now() + 3600000) / 900000) * 900000); renderDetail(true); };
+      pick.append(b);
+    }
+    wb.append(pick);
+    if (F.later) {
+      const wi = el('input'); wi.type = 'datetime-local'; wi.id = 'nf-when'; wi.value = F.when || ''; wi.min = htWhenValue(now); wi.max = htWhenValue(now + L.maxMs);
+      wi.oninput = () => htFormError('');
+      wi.title = T('Date et heure de lancement, à l’heure de ce navigateur', 'Start date and time, in this browser’s time');
+      wb.append(wi);
+    }
+    f.append(el('label', null, T('Quand', 'When')), wb);
+    if (F.later) f.append(el('div', 'hint', T('Dans les ' + days + ' jours. La tâche attend dans « Programmées », d’où elle s’annule. ' + (F.host ? 'Le poste « ' + F.host + ' »' : 'Ce poste') + ' la lance à cette heure, avec le type tel qu’il sera alors ; éteint à ce moment, il la lance à son retour jusqu’à six heures après — au-delà elle ne part pas et te le dit.',
+      'Within ' + days + ' days. The task waits under "Scheduled", where it can be cancelled. ' + (F.host ? 'Machine "' + F.host + '"' : 'This machine') + ' starts it at that time, with the kind as it will be then; if it is off at that moment it starts the task when it is back, up to six hours later — beyond that the task does not start and tells you.')));
+  }
   const nl = el('label', 'hint htnotify'), nc = el('input'); nc.type = 'checkbox'; nc.id = 'nf-notify'; nc.checked = !!F.notify;
   nl.append(nc, el('span', null, T(' 🔔 Me prévenir à la fin', ' 🔔 Notify me at the end')));
   nl.title = T('Une tâche qui échoue ou qui bute prévient toujours. Cochée : elle prévient aussi quand elle finit sans rien à signaler.', 'A task that fails or gets stuck always notifies. Ticked: it also notifies when it ends with nothing to report.');
   f.append(nl);
   const err = el('div', 'hint warn'); err.id = 'nf-err'; err.textContent = F.error || ''; err.hidden = !F.error; f.append(err);
-  const go = el('button', 'primary', T('Lancer', 'Launch')); go.id = 'nf-go'; go.type = 'button'; go.onclick = () => htLaunch();
+  const P = htFormPlan(F, L);
+  const go = el('button', 'primary', htGoLabel(P.n, P.later)); go.id = 'nf-go'; go.type = 'button'; go.onclick = () => htLaunch();
   const why = !canWrite ? T('lecture seule à distance', 'read-only remotely') : hostWhy ? hostWhy : !D.canRun ? D.why || T('ce serveur ne lance pas de tâche', 'this server starts no task') : !K ? T('aucun type de tâche proposé', 'no kind of task offered') : '';
-  go.disabled = !!why; go.title = why || T('Lance la tâche tout de suite  ( Ctrl+Entrée )', 'Starts the task right away  ( Ctrl+Enter )');
+  go.disabled = !!why; go.title = why || (P.later ? T('Programme la tâche : elle part à l’heure choisie  ( Ctrl+Entrée )', 'Schedules the task: it starts at the chosen time  ( Ctrl+Enter )') : T('Lance la tâche tout de suite  ( Ctrl+Entrée )', 'Starts the task right away  ( Ctrl+Enter )'));
   const save = el('button', null, draft ? T('💾 Mettre à jour le brouillon', '💾 Update the draft') : T('💾 Enregistrer en brouillon', '💾 Save as draft')); save.id = 'nf-save'; save.type = 'button';
   save.title = T('Garder ce formulaire sans lancer la tâche : il t’attend en tête de liste, avec son mode et son type  ( Ctrl+S )', 'Keep this form without starting the task: it waits at the top of the list, with its mode and its kind  ( Ctrl+S )');
   save.onclick = () => htSaveDraft();
@@ -1251,6 +1403,7 @@ function htRenderNew() {
   if (why) f.append(el('div', 'hint warn htwhy', T('« Lancer » est désactivé : ', '"Launch" is disabled: ') + why));
   f.append(el('div', 'hint', T('Ctrl+Entrée lance · Ctrl+S enregistre en brouillon · Échap annule', 'Ctrl+Enter launches · Ctrl+S saves as draft · Esc cancels')));
   main.append(f);
+  if (L) htFormLive();
   pr.focus(); if (focus) { try { pr.setSelectionRange(focus[0], focus[1]); } catch {} }
 }
 // Ferme le formulaire : retour à l'écran « Sans terminal » quand on en vient.
@@ -1263,11 +1416,16 @@ async function htLaunch() {
   if (!D.canRun) return htFormError(D.why || T('ce serveur ne lance pas de tâche', 'this server starts no task'));
   const K = htKindPick(htKinds(F.host), F.kind); if (!K) return htFormError(T('aucun type de tâche proposé', 'no kind of task offered'));
   if (!F.text.trim()) { htFormError(T('consigne vide', 'empty instruction')); const p = $('nf-prompt'); if (p) p.focus(); return; }
+  // Plusieurs d'un coup, plus tard : contrôlés ici d'abord (le serveur du poste les recontrôle, et c'est lui qui fait foi).
+  const L = D.later || null, P = htFormPlan(F, L);
+  let texts = null, at = null;
+  if (P.many) { const x = htLines(F.text, L.maxTasks); if (x.error) return htFormError(x.error); texts = x.lines; }
+  if (P.later) { const w = htWhenRead(F.when, Date.now(), L.maxMs); if (w.error) { htFormError(w.error); const i = $('nf-when'); if (i) i.focus(); return; } at = w.at; }
   const draft = newPrefill && newPrefill.draft, go = $('nf-go');
   launching = true; htFormError(''); if (go) { go.disabled = true; go.classList.add('sending'); }
   let r = null, fail = '';
   try {
-    const res = await fetch(htApi(F.host, '/api/headless/new'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ kind: K.id, text: F.text, cwd: K.cwdChoice ? F.cwd : '', model: F.model, notify: !!F.notify }) });
+    const res = await fetch(htApi(F.host, '/api/headless/new'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ kind: K.id, ...(texts ? { texts } : { text: F.text }), cwd: K.cwdChoice ? F.cwd : '', model: F.model, notify: !!F.notify, ...(at ? { at } : {}) }) });
     r = await res.json().catch(() => null);
     if (!r || r.error || !r.id) fail = (r && r.error) || T('erreur ' + res.status, 'error ' + res.status);
   } catch { fail = T('échec de la demande', 'request failed'); }
@@ -1275,10 +1433,11 @@ async function htLaunch() {
   if (fail) { if (go && $('nf-go') === go) { go.disabled = false; go.classList.remove('sending'); } return htFormError(fail); }   // l'erreur reste dans le formulaire
   try { localStorage.setItem('cc.htkind', K.id); if (K.cwdChoice && F.cwd && !F.host) localStorage.setItem('cc.newcwd', F.cwd); } catch {}
   if (draft) { try { await fetch('/api/draft-delete', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ id: draft.id }) }); } catch { /* le brouillon reste : il se supprime à la main */ } }
-  const id = r.id; newPrefill = null; htFormClose();
+  // Ce qui est parti (ou programmé), combien, et ce qui n'a pas pu l'être : le lien mène à la ligne, ou à l'écran.
+  const S = htStarted(r, at ? htWhen(at, Date.now(), LOCALE) : ''); newPrefill = null; htFormClose();
   if (htPick != null && htPick !== F.host) htPick = null;      // la tâche lancée se voit : le filtre d'un autre poste tombe
   await loadHeadless(true); tick();
-  htSay(T('Tâche lancée', 'Task started'), T('voir sa ligne', 'see its row'), () => openTaskRow(id));
+  htSay(S.text, S.link, () => (S.one ? openTaskRow(S.one) : openHeadless()));
 }
 async function htSaveDraft() {
   const F = htForm; if (!F || launching) return;

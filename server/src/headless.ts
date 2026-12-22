@@ -40,6 +40,21 @@
 // (`turnAt`), la durée affichée est celle du travail (`workedMs`), pas de l'attente. Le coût rendu par une session
 // reprise est celui de TOUTE la session (constaté : `modelUsage` et `total_cost_usd` cumulent les tours) : il remplace
 // le précédent, sans addition. Le compte rendu du tour d'avant est gardé (`report-1.md`…). Dix réponses au plus.
+//
+// PLUSIEURS D'UN COUP (`texts`). Une demande peut porter jusqu'à vingt consignes : une tâche par consigne, même type,
+// même dossier, même modèle. Tout est contrôlé AVANT que rien ne parte (`batchTexts`) : une consigne refusée, aucune
+// tâche. Une fois les contrôles passés, chaque tâche a son dossier et son lancement : celle dont le dossier ne peut pas
+// s'écrire est dite (`failed`, avec son rang), les autres partent.
+//
+// PLUS TARD (`at`). Une tâche programmée existe dès la demande : son dossier, son `task.json` avec l'heure prévue
+// (`at`) et `pending`, son état `scheduled`. Rien n'est lancé. La boucle du serveur qui tient les tâches (`tick`) la
+// fait partir à son heure, avec le type RELU à ce moment : type retiré ou refusé depuis, cadre illisible — elle ne
+// part pas (`nostart`, avec la raison). RATTRAPAGE : un serveur arrêté à l'heure dite la lance à son retour si le
+// retard est de six heures au plus (`dueOf`, comme le créneau d'une passe d'automate) ; au-delà elle ne part pas
+// (`nostart`, « heure dépassée »). Pendant un redémarrage prévu elle attend. JAMAIS DEUX LANCEMENTS : `pending` est
+// retiré de `task.json` AVANT le lancement, et l'état sur disque fait foi — un serveur arrêté entre cette écriture et
+// le lancement retrouve une tâche partie sans process, qu'il dit `interrupted` ; il ne la relance pas. Elle s'annule
+// tant qu'elle attend (`cancel` : `cancelled`, une fin qui ne demande rien) ou part tout de suite (`launchNow`).
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -60,6 +75,15 @@ export const MAX_DRAFT = 20000;
 export const MAX_ANSWER = 20000;
 /** Nombre de réponses qu'une tâche peut recevoir depuis la page ; au-delà, elle se reprend dans un terminal. */
 export const MAX_TURNS = 10;
+/** Nombre de tâches qu'une seule demande peut lancer (« une tâche par ligne »). */
+export const MAX_BATCH = 20;
+/** Une tâche se programme au plus sept jours à l'avance. */
+export const LATER_MAX_MS = 7 * 24 * HOUR;
+/** Retard au-delà duquel une tâche programmée ne part plus (poste éteint, serveur arrêté à l'heure dite). */
+export const LATE_MS = 6 * HOUR;
+/** Tolérance sur l'heure demandée : l'horloge du navigateur et celle du poste ne sont pas la même, et le champ de la
+ *  page compte en minutes. Une heure passée depuis moins d'une minute part au prochain tour de boucle. */
+export const AT_SLACK_MS = 60000;
 const MAX_FRAME = 64 * 1024;
 const MAX_FILE = 5 * 1024 * 1024;
 const POLL_MS = 5000;
@@ -72,10 +96,12 @@ const TASK = 'task.json'; const REPORT = 'report.md'; const ERR = 'stderr.txt'; 
 const KEPT = new Set(['.md', '.txt', '.json', '.csv', '.png']);
 const FILE_TYPES: Record<string, string> = { '.png': 'image/png' };
 
-/** Comment une tâche a fini. `unread` : finie sans dire comment, sa réponse est à lire ; `nostart` : jamais partie. */
-export type TaskEnd = 'done' | 'blocked' | 'unread' | 'failed' | 'nostart' | 'stopped' | 'interrupted' | 'timeout';
-export type TaskState = TaskEnd | 'running' | 'resumed';
-const ENDS: readonly TaskEnd[] = ['done', 'blocked', 'unread', 'failed', 'nostart', 'stopped', 'interrupted', 'timeout'];
+/** Comment une tâche a fini. `unread` : finie sans dire comment, sa réponse est à lire ; `nostart` : jamais partie
+ *  (lancement impossible, ou tâche programmée qui n'a pas pu partir) ; `cancelled` : programmée, annulée avant son heure. */
+export type TaskEnd = 'done' | 'blocked' | 'unread' | 'failed' | 'nostart' | 'stopped' | 'interrupted' | 'timeout' | 'cancelled';
+/** `scheduled` : programmée, elle attend son heure. */
+export type TaskState = TaskEnd | 'running' | 'resumed' | 'scheduled';
+const ENDS: readonly TaskEnd[] = ['done', 'blocked', 'unread', 'failed', 'nostart', 'stopped', 'interrupted', 'timeout', 'cancelled'];
 /** Ce qu'une session peut dire d'elle-même. */
 const SAID = ['done', 'blocked', 'failed'] as const;
 /** Fins dont on est prévenu sans l'avoir demandé. */
@@ -106,6 +132,11 @@ export interface Task {
   turnAt: number | null;
   /** Temps de travail des tours d'avant, sans l'attente des réponses. */
   workedMs: number;
+  /** Heure prévue d'une tâche programmée ; null : lancée dès la demande. Gardée après le départ. */
+  at: number | null;
+  /** Programmée et pas encore partie : rien n'a été lancé. Retiré AVANT le lancement — c'est ce qui interdit d'en
+   *  lancer deux. `startedAt` est jusque-là l'heure de la demande. */
+  pending: boolean;
 }
 /** Début du tour en cours d'une tâche : c'est de là que comptent son délai et la minute de grâce de son pid. Pure. */
 export const turnStart = (t: Pick<Task, 'startedAt' | 'turnAt'>): number => t.turnAt ?? t.startedAt;
@@ -285,9 +316,38 @@ export function readEnd(end: RunEnd): EndRead {
 
 /** L'état d'une tâche, de son `task.json` et de ce qu'on sait de son process (`alive`, sans objet une fois finie) :
  *  reprise dans un terminal ; sinon sa fin écrite ; sinon en cours, ou interrompue si son process a disparu. Pure. */
-export function taskState(t: Pick<Task, 'state' | 'resumedAt'>, alive: boolean): TaskState {
+export function taskState(t: Pick<Task, 'state' | 'resumedAt'> & { pending?: boolean }, alive: boolean): TaskState {
   if (t.state) return t.resumedAt ? 'resumed' : t.state;
+  if (t.pending) return 'scheduled';
   return alive ? 'running' : 'interrupted';
+}
+
+/** Les consignes d'une demande à plusieurs tâches (`texts`), ou la raison du refus (un texte). Tout ou rien : une
+ *  liste qui n'en est pas une, une entrée qui n'est pas un texte, plus de vingt consignes, une consigne trop longue —
+ *  rien ne part. Une entrée vide est ignorée ; sans aucune consigne : « consigne vide ». Pure. */
+export function batchTexts(v: unknown): string[] | string {
+  if (!Array.isArray(v) || v.some((x) => typeof x !== 'string')) return T('liste de consignes invalide', 'invalid list of instructions');
+  const texts = (v as string[]).map((x) => x.trim()).filter(Boolean);
+  if (!texts.length) return T('consigne vide', 'empty instruction');
+  if (texts.length > MAX_BATCH) return T(`${texts.length} consignes : ${MAX_BATCH} tâches au plus d'un coup — rien n'est lancé`, `${texts.length} instructions: ${MAX_BATCH} tasks at most at once — nothing was started`);
+  const long = texts.findIndex((x) => x.length > MAX_TEXT);
+  if (long >= 0) return T(`consigne ${long + 1} trop longue (20 000 caractères au plus) — rien n'est lancé`, `instruction ${long + 1} too long (20,000 characters at most) — nothing was started`);
+  return texts;
+}
+
+/** Pourquoi l'heure demandée pour une tâche programmée (`at`, en millisecondes) est refusée ; null : elle vaut. Un
+ *  nombre entier, pas dans le passé (à une minute près), à sept jours au plus. Pure. */
+export function atRefusal(at: unknown, now: number): string | null {
+  if (typeof at !== 'number' || !Number.isFinite(at) || !Number.isInteger(at) || at <= 0) return T('heure de lancement invalide', 'invalid start time');
+  if (at < now - AT_SLACK_MS) return T('heure de lancement déjà passée', 'start time already past');
+  if (at > now + LATER_MAX_MS + AT_SLACK_MS) return T('heure de lancement trop lointaine (7 jours au plus)', 'start time too far ahead (7 days at most)');
+  return null;
+}
+
+/** Ce que la boucle fait d'une tâche programmée pour `at`, à `now` : attendre, la lancer (à l'heure, ou en
+ *  rattrapage : six heures de retard au plus), ou la tenir pour manquée. Pure. */
+export function dueOf(at: number, now: number): 'wait' | 'go' | 'late' {
+  return now < at ? 'wait' : now - at <= LATE_MS ? 'go' : 'late';
 }
 
 /** D'où vient une demande de lancement, dans cet ordre : relayée par un autre poste, venue du relais (le
@@ -299,6 +359,7 @@ export function launchedBy(h: { remote: boolean; peer: boolean; page: boolean })
 export const stateLabel = (s: TaskState): string => ({
   running: T('en cours', 'running'), done: T('finie', 'done'), blocked: T('bute', 'stuck'), unread: T('finie, à lire', 'done, to read'), failed: T('échec', 'failed'),
   nostart: T('lancement impossible', 'could not start'), stopped: T('arrêtée', 'stopped'), interrupted: T('interrompue', 'interrupted'), timeout: T('délai dépassé', 'timed out'), resumed: T('reprise dans un terminal', 'resumed in a terminal'),
+  scheduled: T('programmée', 'scheduled'), cancelled: T('annulée', 'cancelled'),
 })[s];
 
 /** `task.json` relu : null s'il est illisible ou n'est pas celui d'une tâche. Tolérant sur ce qui manque. Pure. */
@@ -310,17 +371,20 @@ export function readTask(text: string): Task | null {
   const n = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
   const startedAt = n(j.startedAt); if (!startedAt) return null;
   const by = (['page', 'remote', 'peer', 'local'] as const).find((b) => b === j!.by) ?? 'local';
+  const state = ENDS.find((e) => e === j!.state) ?? null; const at = n(j.at);
   return {
     v: 1, id: j.id, kind: { id: k.id, label: line(k.label, 60) || k.id, icon: line(k.icon, 8) },
     text: typeof j.text === 'string' ? j.text : '', cwd: typeof j.cwd === 'string' ? j.cwd : '', model: typeof j.model === 'string' ? j.model : '', by, notify: j.notify === true,
     startedAt, timeoutMs: n(j.timeoutMs) ?? 30 * 60000, pid: n(j.pid) === null ? null : Math.floor(n(j.pid)!),
     stopping: j.stopping === 'stopped' || j.stopping === 'timeout' ? j.stopping : null,
-    state: ENDS.find((e) => e === j!.state) ?? null, endedAt: n(j.endedAt), summary: line(j.summary, 300),
+    state, endedAt: n(j.endedAt), summary: line(j.summary, 300),
     created: safeLinks(j.created, false), links: safeLinks(j.links, true), question: typeof j.question === 'string' ? j.question.slice(0, 2000) : '',
     costUsd: typeof j.costUsd === 'number' && Number.isFinite(j.costUsd) ? j.costUsd : null, costFrom: j.costFrom === 'transcript' || j.costFrom === 'turns' ? j.costFrom : null, error: line(j.error, 600), denials: n(j.denials) ?? 0,
     files: Array.isArray(j.files) ? j.files.filter((f): f is string => typeof f === 'string' && plainName(f)).slice(0, 30) : [],
     seenAt: n(j.seenAt), resumedAt: n(j.resumedAt),
     turns: readTurns(j.turns), turnAt: n(j.turnAt), workedMs: n(j.workedMs) ?? 0,
+    // Programmée : seulement avec une heure, et tant qu'aucune fin n'est écrite.
+    at, pending: j.pending === true && at !== null && state === null,
   };
 }
 /** Les tours de question-réponse d'un `task.json` : ceux qui se lisent, bornés. Pure. */
@@ -366,7 +430,9 @@ function leftFiles(dir: string): string[] {
   } catch { return []; }
 }
 
-export interface StartRequest { kind: string; text: string; cwd?: string; model?: string; notify?: boolean }
+/** `texts` : plusieurs consignes, une tâche chacune (à la place de `text`) ; `at` : l'heure de lancement, en
+ *  millisecondes (absente : tout de suite). L'une et l'autre viennent de la demande telles quelles : contrôlées ici. */
+export interface StartRequest { kind: string; text: string; cwd?: string; model?: string; notify?: boolean; texts?: unknown; at?: unknown }
 export interface Reply { status: number; body: Record<string, unknown> }
 /** Ce que la liste des sessions ouvertes sait de la session d'une tâche en cours. */
 export interface OpenSession { sessionId: string; status?: unknown; reply?: unknown; apiError?: unknown }
@@ -484,9 +550,20 @@ export class Tasks {
       const r = this.module.refused.find((x) => x.id === req.kind);
       return no(r ? T(`type de tâche refusé à la lecture du réglage : ${r.why}`, `task kind refused when the setting was read: ${r.why}`) : T('type de tâche inconnu', 'unknown task kind'));
     }
-    const text = req.text.trim();
-    if (!text) return no(T('consigne vide', 'empty instruction'));
-    if (text.length > MAX_TEXT) return no(T('consigne trop longue (20 000 caractères au plus)', 'instruction too long (20,000 characters at most)'));
+    // Plusieurs consignes (`texts`) : toutes contrôlées avant que rien ne parte.
+    const many = req.texts !== undefined && req.texts !== null;
+    let texts: string[];
+    if (many) { const b = batchTexts(req.texts); if (typeof b === 'string') return no(b); texts = b; }
+    else {
+      const text = req.text.trim();
+      if (!text) return no(T('consigne vide', 'empty instruction'));
+      if (text.length > MAX_TEXT) return no(T('consigne trop longue (20 000 caractères au plus)', 'instruction too long (20,000 characters at most)'));
+      texts = [text];
+    }
+    // Plus tard (`at`) : l'heure est contrôlée ici, à l'horloge de ce poste.
+    const later = req.at !== undefined && req.at !== null;
+    if (later) { const why = atRefusal(req.at, this.#now()); if (why) return no(why); }
+    const when = later ? req.at as number : null;
     const model = (req.model ?? '').trim() || kind.model;
     if (model && !/^[A-Za-z0-9][A-Za-z0-9.\-\[\]]{0,60}$/.test(model)) return no(T('modèle invalide', 'invalid model'));
     let cwd = kind.cwd; const want = (req.cwd ?? '').trim().replace(/[\\/]+$/, '');
@@ -503,15 +580,109 @@ export class Tasks {
       if (statSync(kind.promptFile).size > MAX_FRAME) return no(T('cadre du type trop gros (64 Ko au plus)', 'frame of the kind too large (64 KB at most)'));
       frame = readFileSync(kind.promptFile, 'utf8').replace(/^\uFEFF/, '');
     } catch (e) { return no(T(`cadre du type illisible : ${(e as Error).message}`, `cannot read the frame of the kind: ${(e as Error).message}`)); }
-    const id = randomUUID(); const dir = this.#dir(id); const at = this.#now(); const timeoutMs = Math.round(kind.timeoutMinutes * 60000);
-    const t: Task = { v: 1, id, kind: { id: kind.id, label: kind.label, icon: kind.icon }, text, cwd, model, by, notify: req.notify === true, startedAt: at, timeoutMs, pid: null, stopping: null,
-      state: null, endedAt: null, summary: '', created: [], links: [], question: '', costUsd: null, costFrom: null, error: '', denials: 0, files: [], seenAt: null, resumedAt: null, turns: [], turnAt: null, workedMs: 0 };
+    // Une tâche par consigne. Les contrôles sont passés : une tâche dont le dossier ne s'écrit pas n'arrête pas les autres.
+    // Une milliseconde par rang, à partir du même instant : les listes gardent l'ordre des lignes.
+    const ids: string[] = []; const failed: { line: number; error: string }[] = []; const base = this.#now();
+    texts.forEach((text, i) => {
+      const r = this.#create(kind, text, cwd, model, frame, by, req.notify === true, when, base + i);
+      if (typeof r === 'string') failed.push({ line: i + 1, error: r }); else ids.push(r.id);
+    });
+    if (!ids.length) return { status: 500, body: { error: failed[0]!.error, ...(many ? { failed } : {}) } };
+    if (when !== null) this.#changed();
+    return { status: 200, body: { id: ids[0]!, ...(many ? { ids, failed } : {}), ...(when !== null ? { at: when } : {}) } };
+  }
+
+  /** Crée UNE tâche : son dossier et son `task.json`, puis son lancement — ou, programmée (`when`), rien de plus :
+   *  elle attend son heure. Rend la tâche, ou la raison pour laquelle son dossier n'a pas pu s'écrire. */
+  #create(kind: HeadlessKind, text: string, cwd: string, model: string, frame: string, by: TaskBy, notify: boolean, when: number | null, at: number): Task | string {
+    const id = randomUUID(); const dir = this.#dir(id); const timeoutMs = Math.round(kind.timeoutMinutes * 60000);
+    const t: Task = { v: 1, id, kind: { id: kind.id, label: kind.label, icon: kind.icon }, text, cwd, model, by, notify, startedAt: at, timeoutMs, pid: null, stopping: null,
+      state: null, endedAt: null, summary: '', created: [], links: [], question: '', costUsd: null, costFrom: null, error: '', denials: 0, files: [], seenAt: null, resumedAt: null, turns: [], turnAt: null, workedMs: 0,
+      at: when, pending: when !== null };
     try { mkdirSync(dir, { recursive: true }); setContentAtomic(join(dir, TASK), JSON.stringify(t)); }
-    catch (e) { return no(T(`dossier de la tâche impossible : ${(e as Error).message}`, `cannot create the task folder: ${(e as Error).message}`), 500); }
-    this.#scan(); this.#tasks.set(id, { t, mtime: 0 }); this.#live.add(id); this.#peak = Math.max(this.#peak, this.#live.size);
+    catch (e) { return T(`dossier de la tâche impossible : ${(e as Error).message}`, `cannot create the task folder: ${(e as Error).message}`); }
+    this.#scan(); this.#tasks.set(id, { t, mtime: 0 });
+    if (when !== null) { this.#log({ headless: 'schedule', id, kind: kind.id, by, at: when }); return t; }
+    this.#live.add(id); this.#peak = Math.max(this.#peak, this.#live.size);
     this.#log({ headless: 'start', id, kind: kind.id, by, running: this.#live.size });
     this.#launch(t, taskArgs({ args: this.argsOf(kind, model) }, id, model), taskPrompt(frame, text, dir));
-    return { status: 200, body: { id } };
+    return t;
+  }
+
+  /** Fait partir une tâche programmée, maintenant : son type est RELU (retiré ou refusé depuis, cadre illisible : elle
+   *  ne part pas, `nostart` avec la raison). `pending` est retiré de `task.json` AVANT le lancement : si cette écriture
+   *  échoue rien ne part, et le prochain tour de boucle réessaie. Rend vrai quand elle est partie. */
+  #fire(t: Task, now: number): boolean {
+    if (t.state || !t.pending) return false;
+    const kind = this.module.kinds.find((k) => k.id === t.kind.id);
+    if (!kind) {
+      const r = this.module.refused.find((x) => x.id === t.kind.id);
+      this.#drop(t, 'nostart', now, r ? T(`pas partie à son heure : son type est refusé à la lecture du réglage (${r.why})`, `did not start at its time: its kind is refused when the setting is read (${r.why})`)
+        : T('pas partie à son heure : son type n\'est plus déclaré sur ce poste', 'did not start at its time: its kind is no longer declared on this machine'));
+      return false;
+    }
+    let frame = '';
+    if (kind.promptFile) try {
+      if (statSync(kind.promptFile).size > MAX_FRAME) { this.#drop(t, 'nostart', now, T('pas partie à son heure : cadre du type trop gros (64 Ko au plus)', 'did not start at its time: frame of the kind too large (64 KB at most)')); return false; }
+      frame = readFileSync(kind.promptFile, 'utf8').replace(/^\uFEFF/, '');
+    } catch (e) { this.#drop(t, 'nostart', now, T(`pas partie à son heure : cadre du type illisible (${(e as Error).message})`, `did not start at its time: cannot read the frame of the kind (${(e as Error).message})`)); return false; }
+    const before = { startedAt: t.startedAt, timeoutMs: t.timeoutMs };
+    Object.assign(t, { pending: false, startedAt: now, timeoutMs: Math.round(kind.timeoutMinutes * 60000) } satisfies Partial<Task>);
+    if (!this.#save(t)) { Object.assign(t, before, { pending: true }); return false; }
+    this.#live.add(t.id); this.#peak = Math.max(this.#peak, this.#live.size);
+    this.#log({ headless: 'start', id: t.id, kind: kind.id, by: t.by, running: this.#live.size, at: t.at, lateSeconds: Math.max(0, Math.round((now - (t.at ?? now)) / 1000)) });
+    this.#launch(t, taskArgs({ args: this.argsOf(kind, t.model) }, t.id, t.model), taskPrompt(frame, t.text, this.#dir(t.id)));
+    this.#changed();
+    return true;
+  }
+
+  /** Fin d'une tâche programmée qui ne partira pas : annulée, ou impossible à lancer (`nostart`, avec la raison — elle
+   *  prévient alors, comme tout lancement impossible). Rien n'a tourné : sa durée est nulle. Rend faux si rien n'a pu
+   *  s'écrire (la tâche reste programmée). */
+  #drop(t: Task, state: 'nostart' | 'cancelled', now: number, error: string): boolean {
+    const before = { state: t.state, endedAt: t.endedAt, pending: t.pending, startedAt: t.startedAt, error: t.error };
+    Object.assign(t, { state, endedAt: now, startedAt: now, pending: false, error } satisfies Partial<Task>);
+    if (!this.#save(t)) { Object.assign(t, before); return false; }
+    this.#log({ headless: 'end', id: t.id, kind: t.kind.id, by: t.by, state, seconds: 0, costUsd: null, peak: this.#peak, at: t.at });
+    if (NOTIFIED.has(state)) try {
+      this.#notify(`${t.kind.icon ? t.kind.icon + ' ' : ''}${t.kind.label} : ${stateLabel(state)}`, error || t.text.replace(/\s+/g, ' ').slice(0, 200), t.id);
+    } catch { /* avis seulement */ }
+    this.#changed();
+    return true;
+  }
+
+  /** Une tâche programmée, pour un geste sur elle ; sinon la réponse qui dit pourquoi pas. */
+  #scheduled(id: string): Task | Reply {
+    const t = this.#get(id); if (!t) return { status: 404, body: { error: T('tâche inconnue', 'unknown task') } };
+    if (this.noRun !== null) return { status: 409, body: { error: this.noRun } };
+    if (this.#stateOf(t) !== 'scheduled') return { status: 409, body: { error: T('cette tâche n\'est plus programmée', 'this task is no longer scheduled') } };
+    return t;
+  }
+
+  /** « Annuler » : une tâche programmée ne partira pas. Elle reste lisible (`cancelled`), sans rien demander. */
+  cancel(id: string): Reply {
+    const t = this.#scheduled(id); if ('status' in t) return t;
+    if (!this.#drop(t, 'cancelled', this.#now(), '')) return { status: 500, body: { error: T('écriture impossible', 'could not write') } };
+    return { status: 200, body: { id, cancelled: true } };
+  }
+
+  /** « Lancer maintenant » : une tâche programmée part sans attendre son heure, avec le type relu. 409 avec la raison
+   *  si elle ne peut pas partir (elle est alors dite `nostart`). */
+  launchNow(id: string): Reply {
+    const t = this.#scheduled(id); if ('status' in t) return t;
+    if (this.#fire(t, this.#now())) return { status: 200, body: { id } };
+    return t.state ? { status: 409, body: { error: t.error || stateLabel(t.state) } } : { status: 500, body: { error: T('écriture impossible', 'could not write') } };
+  }
+
+  /** Les tâches programmées dont l'heure est venue : lancées, ou — plus de six heures de retard — dites manquées. */
+  #due(now: number): void {
+    this.#scan();
+    for (const { t } of [...this.#tasks.values()]) {
+      if (t.state || !t.pending || t.at === null) continue;
+      const d = dueOf(t.at, now);
+      if (d === 'go') this.#fire(t, now);
+      else if (d === 'late') this.#drop(t, 'nostart', now, T('heure dépassée : ce poste ne lançait rien à l\'heure prévue, et le retard dépasse six heures', 'time missed: this machine started nothing at the planned time, and the delay exceeds six hours'));
+    }
   }
 
   /** Fait partir un tour de `t` (le premier, ou une reprise), détaché, et suit sa fin. Rien n'attend. */
@@ -532,6 +703,7 @@ export class Tasks {
     if (this.noRun !== null) return this.noRun;
     if (state === 'resumed') return T('cette tâche a été reprise dans un terminal : réponds-lui dans cette session', 'this task was resumed in a terminal: answer it in that session');
     if (state === 'running') return T('cette tâche tourne : elle n\'attend pas de réponse', 'this task is running: it waits for no answer');
+    if (state === 'scheduled') return T('cette tâche est programmée : elle n\'est pas encore partie', 'this task is scheduled: it has not started yet');
     if (state !== 'blocked') return T('cette tâche n\'attend pas de réponse', 'this task waits for no answer');
     if (!t.question) return T('cette tâche bute sans avoir posé de question : reprends-la dans un terminal', 'this task is stuck without having asked a question: resume it in a terminal');
     if (t.turns.length >= MAX_TURNS) return T(`${MAX_TURNS} réponses déjà données à cette tâche : reprends-la dans un terminal`, `${MAX_TURNS} answers already given to this task: resume it in a terminal`);
@@ -623,7 +795,9 @@ export class Tasks {
   stop(id: string): Reply {
     if (this.noRun !== null) return { status: 409, body: { error: this.noRun } };
     const t = this.#get(id); if (!t) return { status: 404, body: { error: T('tâche inconnue', 'unknown task') } };
-    if (this.#stateOf(t) !== 'running') return { status: 409, body: { error: T('cette tâche ne tourne plus', 'this task is no longer running') } };
+    const state = this.#stateOf(t);
+    if (state === 'scheduled') return { status: 409, body: { error: T('cette tâche est programmée, elle ne tourne pas : annule-la', 'this task is scheduled, it is not running: cancel it') } };
+    if (state !== 'running') return { status: 409, body: { error: T('cette tâche ne tourne plus', 'this task is no longer running') } };
     if (!this.#end(t, 'stopped')) return { status: 409, body: { error: T('rien n\'est arrêté : la session de cette tâche n\'est pas encore visible, ou son process n\'est plus le sien — réessaie dans un instant', 'nothing was stopped: the session of this task is not visible yet, or its process is no longer its own — try again in a moment') } };
     this.#changed();
     return { status: 200, body: { id, stopping: true } };
@@ -644,8 +818,10 @@ export class Tasks {
   resumable(id: string): { cwd: string } | Reply {
     if (this.noRun !== null) return { status: 409, body: { error: this.noRun } };
     const t = this.#get(id); if (!t) return { status: 404, body: { error: T('tâche inconnue', 'unknown task') } };
-    if (this.#stateOf(t) === 'running') return { status: 409, body: { error: T('cette tâche tourne encore : arrête-la, ou attends sa fin', 'this task is still running: stop it, or wait for its end') } };
-    if (t.state === 'nostart') return { status: 409, body: { error: T('cette tâche n\'est jamais partie : il n\'y a pas de conversation à reprendre', 'this task never started: there is no conversation to resume') } };
+    const state = this.#stateOf(t);
+    if (state === 'running') return { status: 409, body: { error: T('cette tâche tourne encore : arrête-la, ou attends sa fin', 'this task is still running: stop it, or wait for its end') } };
+    if (state === 'scheduled') return { status: 409, body: { error: T('cette tâche est programmée : elle n\'est pas encore partie, il n\'y a pas de conversation à reprendre', 'this task is scheduled: it has not started yet, there is no conversation to resume') } };
+    if (t.state === 'nostart' || t.state === 'cancelled') return { status: 409, body: { error: T('cette tâche n\'est jamais partie : il n\'y a pas de conversation à reprendre', 'this task never started: there is no conversation to resume') } };
     return { cwd: t.cwd };
   }
   /** L'onglet de reprise est ouvert : la tâche le dit désormais (`resumed`). Une tâche laissée sans fin écrite
@@ -675,12 +851,14 @@ export class Tasks {
   view(hours: number, sessions: OpenSession[] = []): Record<string, unknown> {
     this.#scan();
     const now = this.#now(); const since = now - hours * HOUR;
-    const tasks = [...this.#tasks.values()].map(({ t }) => ({ t, state: this.#stateOf(t) })).filter((x) => x.state === 'running' || x.t.startedAt >= since)
+    const tasks = [...this.#tasks.values()].map(({ t }) => ({ t, state: this.#stateOf(t) })).filter((x) => x.state === 'running' || x.state === 'scheduled' || x.t.startedAt >= since)
       .sort((a, b) => b.t.startedAt - a.t.startedAt).slice(0, 500).map(({ t, state }) => {
         const s = state === 'running' ? sessions.find((x) => ieq(x.sessionId, t.id)) : undefined;
         return {
           id: t.id, kind: t.kind, head: t.text.replace(/\s+/g, ' ').slice(0, 160), text: t.text, cwd: t.cwd, model: t.model, by: t.by, notify: t.notify,
-          state, outcome: t.state, stopping: t.stopping, startedAt: t.startedAt, endedAt: t.endedAt, seconds: Math.max(0, Math.round((t.workedMs + (t.endedAt ?? now) - turnStart(t)) / 1000)), timeoutMs: t.timeoutMs,
+          state, outcome: t.state, stopping: t.stopping, startedAt: t.startedAt, endedAt: t.endedAt, seconds: state === 'scheduled' ? 0 : Math.max(0, Math.round((t.workedMs + (t.endedAt ?? now) - turnStart(t)) / 1000)), timeoutMs: t.timeoutMs,
+          // `at` : l'heure prévue d'une tâche programmée (gardée une fois partie) ; elle attend tant que `state` vaut `scheduled`.
+          at: t.at,
           // Tours de question-réponse ; `turnAt` et `worked` (secondes) : de quoi dire la durée d'un tour en cours ;
           // `answer` : pour une tâche qui bute sur une question, si la page peut y répondre, sinon pourquoi pas.
           turns: t.turns, turnAt: t.turnAt, worked: Math.round(t.workedMs / 1000),
@@ -691,6 +869,9 @@ export class Tasks {
       });
     return {
       now, since, canRun: this.noRun === null, why: this.noRun, peak: this.#peak,
+      // Ce que ce poste sait faire d'une demande : plusieurs tâches d'un coup, une heure de lancement. Un poste d'une
+      // version d'avant ne le dit pas, et la page ne le propose pas chez lui.
+      later: { maxTasks: MAX_BATCH, maxMs: LATER_MAX_MS, lateMs: LATE_MS },
       kinds: this.module.kinds.map((k) => ({ id: k.id, label: k.builtin ? builtinText(k).label : k.label, icon: k.icon, tools: kindTools(this.argsOf(k)),
         can: k.builtin ? builtinText(k).can : k.can, cwdChoice: k.cwdChoice, model: k.model, builtin: k.builtin })),
       refused: this.module.refused, tasks, ids: [...this.#tasks.keys()],
@@ -705,7 +886,8 @@ export class Tasks {
     this.#scan();
     const out: Promise<void>[] = [];
     for (const { t } of [...this.#tasks.values()]) {
-      if (t.state) continue;
+      // Une tâche programmée n'est pas partie : rien à suivre, la boucle la lancera à son heure (`tick`).
+      if (t.state || t.pending) continue;
       try { out.push(this.#follow(t)); } catch { /* une tâche illisible n'arrête pas les autres */ }
     }
     void this.sweep();
@@ -752,6 +934,11 @@ export class Tasks {
     if (n) this.#log({ headless: 'sweep', removed: n });
     return n;
   }
-  /** Appelé par la boucle du serveur : la garde passe une fois par jour. */
-  tick(now: number): void { if (this.noRun === null && now - this.#sweptAt >= 24 * HOUR) void this.sweep(); }
+  /** Appelé par la boucle du serveur : la garde passe une fois par jour, et les tâches programmées dont l'heure est
+   *  venue partent. `hold` : redémarrage prévu sur le poste — rien ne part, elles attendent qu'il soit levé. */
+  tick(now: number, hold = false): void {
+    if (this.noRun !== null) return;
+    if (now - this.#sweptAt >= 24 * HOUR) void this.sweep();
+    if (!hold) this.#due(now);
+  }
 }
