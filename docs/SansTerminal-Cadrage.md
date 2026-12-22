@@ -4,7 +4,7 @@
   consigne d'une phrase (« crée un ticket pour tel sujet », que l'orchestrateur du poste prendra ensuite), ouvrir un
   onglet, attendre, lire, fermer est de trop. Besoin de l'utilisateur : lancer la même consigne en session sans
   terminal (`claude -p`), et piloter toutes ces sessions depuis un seul écran.
-- Date : 22/12/2026. **Rien n'est codé.**
+- Date : 22/12/2026. **État au 22/12/2026 : les lots 1 à 5 et la révision des droits sont codés et livrés ; le lot 6 est abandonné.**
 - Voisins : `docs/ARCHITECTURE.md` (lignes « Modules », « Quick prompts », « Task class », « Remote ») ;
   `server/src/automation-run.ts` (un prompt joué en `claude -p`) ; README, « An automation that is a prompt ».
 
@@ -512,11 +512,14 @@ Quatre pull requests ; le lot est fini quand la dernière est livrée.
   se libère » n'est pas codé (question ouverte, ci-dessous).
 - **Recette** : cinq lignes donnent cinq tâches ; une tâche programmée part à l'heure, une autre s'annule.
 
-### Lot 6 — les tâches qui écrivent dans un dépôt
+### Lot 6 — les tâches qui écrivent dans un dépôt (abandonné le 22/12/2026)
 
 - Cas 6. Une telle tâche travaille dans un worktree à elle, jamais dans le dossier principal, et rend une pull
   request. Dépend de la première question ouverte, que la révision du 22/12/2026 a changée : le type « Comme une
   session » peut déjà écrire dans un dépôt.
+- **Abandonné** (décision de l'utilisateur, 22/12/2026) : aucun type dédié. Une tâche « Comme une session » suit les
+  consignes du dépôt où elle travaille, comme une session ; un poste qui veut l'imposer déclare son propre type avec
+  son cadre.
 
 ## 6. Risques, et ce qu'on ne fera pas
 
@@ -549,8 +552,8 @@ attendre à une tâche la réponse d'une personne ; proposer d'office le mode sa
 
 | Question | Qui répond | Ce que la réponse change |
 |---|---|---|
-| Une tâche qui écrit dans un dépôt doit-elle travailler dans un worktree à elle et rendre une pull request ? Depuis la révision du 22/12/2026, ses droits sont ceux d'une session (pousser, ouvrir une pull request, merger : ce que les consignes du dépôt et le mode de permission laissent faire) ; la question n'est plus « qu'a-t-elle le droit de faire » mais « que lui impose le type ». | l'utilisateur, avant le lot 6 | le lot 6 devient un type déclaré avec son cadre (worktree, pull request), ou est abandonné : « Comme une session » le fait déjà |
-| « Quand le quota se libère » doit-il être une condition de lancement, en plus d'une heure ? | l'utilisateur, avant le lot 5 | une lecture du quota dans la boucle de lancement différé |
+| ~~Une tâche qui écrit dans un dépôt doit-elle travailler dans un worktree à elle et rendre une pull request ?~~ **Fermée le 22/12/2026 : pas de type dédié, le lot 6 est abandonné.** Depuis la révision du 22/12/2026, ses droits sont ceux d'une session (pousser, ouvrir une pull request, merger : ce que les consignes du dépôt et le mode de permission laissent faire) ; la question n'est plus « qu'a-t-elle le droit de faire » mais « que lui impose le type ». | l'utilisateur | aucun changement : « Comme une session » le fait déjà |
+| ~~« Quand le quota se libère » doit-il être une condition de lancement, en plus d'une heure ?~~ **Fermée le 22/12/2026 : laissée de côté.** Seule condition de lancement différé : une heure. | l'utilisateur | aucun changement ; à rouvrir si le besoin revient |
 | Le pic de tâches en même temps gêne-t-il ? | la mesure du lot 1, après deux semaines | un réglage de limite, avec file d'attente visible |
 | Le formulaire doit-il suggérer le mode sans terminal quand le petit modèle juge la consigne assez simple ? | l'utilisateur, après deux semaines du lot 1 | une réponse de plus de `task-class.ts`, appliquée comme une suggestion |
 | ~~`--resume` avec `-p` demande-t-il de repasser les droits du type ?~~ **Fermée le 22/12/2026 : oui.** Les droits d'une session reprise sont ceux des options de la commande qui la reprend ; la reprise repasse les options du type, calculées au moment de la réponse (`Tasks.argsOf` : pour « Comme une session », celles d'une session ouverte depuis la page) (essai du lot 4, décision 40). | l'essai du lot 4 | forme du lot 4 |
