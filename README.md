@@ -1477,6 +1477,11 @@ with "A 👍 on this message counts as your approval." when every question is se
 keeps the reaction as evidence and gives the session the `validation record` command; without that sentence in the
 message, the session is told to ask for a written line instead.
 
+**A 👍 on an earlier message still counts.** When the session wrote again in the same thread after asking, the first
+wait is replaced by the new one, but the questions it asked stay open. The watcher keeps reading the reactions of that
+earlier message, for 30 days at most, as long as one of its questions is still open and the message carried the "counts
+as your approval" sentence: a 👍 put there later is handed to the session once, with that message and its questions.
+
 ### Replies written on a ticket
 
 A session that asks a colleague something in a **note of a ticket** gets its answer as another note on that ticket,
