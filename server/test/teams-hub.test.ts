@@ -386,6 +386,35 @@ describe('passe d’un poste qui lit par le veilleur', () => {
     expect(loadEvidence(validationsDir(dir), 'sess-1')).toEqual([]);
     expect(reactionText({ ...wait(NOW), chatLabel: null }, [{ name: 'Alex', at: NOW, reaction: '👍' }], 'cmd')).toContain('ton interlocuteur');
   });
+  // ── 👍 posé sur un message plus ancien que le dernier de la session dans le fil (son attente a été remplacée)
+  const OLD = NOW - 60 * MIN, NEXT = NOW - 40 * MIN, THUMB = '<p>Q1 : on passe le délai à 48 h ?</p><p>Un 👍 sur ce message vaut validation.</p>';
+  const older = () => { saveWait(dir, wait(OLD, { status: 'superseded', closedAt: NEXT })); saveWait(dir, wait(NEXT, { excerpt: 'Autre point' })); };
+  test('👍 sur le message d’une question, après un message suivant : remis une fois, avec la bonne question et le bon message', async () => {
+    older(); declare('Alex');
+    const ask = hub([msg(NEXT, ME, 'Autre point, sans question'), like(NOW - 30 * MIN, THUMB)], [share()]);
+    const r = await runPass(dir, cfg, { dryRun: false, now: NOW, hubAsk: ask });
+    expect(r.reacted).toBe(1); expect(sent).toHaveLength(1);
+    const t = sent[0]!.text;
+    expect(t).toContain('Q1 « On passe le délai à 48 h ? »');
+    expect(t).toContain(`message ${OLD}-r1`);
+    expect(t).toContain('validation record --session sess-1 --channel teams');
+    expect(loadEvidence(validationsDir(dir), 'sess-1')).toMatchObject([{ messageId: `${OLD}-r1`, from: 'Alex' }]);
+    expect(loadWaits(dir).find((w) => w.messageId === String(OLD))).toMatchObject({ status: 'superseded', reactTold: ['Alex'] });
+    sessions = [{ sessionId: 'sess-1', pid: 101, status: 'idle' }];
+    await runPass(dir, cfg, { dryRun: false, now: NOW + 2 * MIN, hubAsk: ask });
+    expect(sent).toHaveLength(1);
+  });
+  test('👍 sur un message plus ancien qui ne disait pas qu’un 👍 vaut validation : rien n’est remis', async () => {
+    older(); declare('Alex');
+    await runPass(dir, cfg, { dryRun: false, now: NOW, hubAsk: hub([msg(NEXT, ME, 'Autre point'), like(NOW - 30 * MIN, 'Q1 : on passe le délai à 48 h ?')], [share()]) });
+    expect(sent).toEqual([]);
+  });
+  test('👍 sur un message plus ancien dont la question est déjà tranchée : rien n’est remis', async () => {
+    older(); declare('Alex');
+    writeFileSync(join(validationsDir(dir), 'sess-1.jsonl'), JSON.stringify({ v: 1, evt: 'e2', kind: 'answer', at: NOW - 50 * MIN, sessionId: 'sess-1', q: 'Q1', question: 'On passe le délai à 48 h ?', decision: 'valide', validator: 'Alex', channel: 'relayed', quote: 'ok', scope: { hd: null, none: true }, recordedBy: 'session' }) + '\n', { flag: 'a' });
+    await runPass(dir, cfg, { dryRun: false, now: NOW, hubAsk: hub([msg(NEXT, ME, 'Autre point'), like(NOW - 30 * MIN, THUMB)], [share()]) });
+    expect(sent).toEqual([]);
+  });
   test('relances autonomes éteintes, aucune réaction : la session n’est pas réveillée', async () => {
     saveWait(dir, wait(ASKED));
     await runPass(dir, cfg, { dryRun: false, now: LATER, hubAsk: hub([msg(ASKED, ME, 'Une question')], [share()]) });

@@ -958,6 +958,19 @@ function reactionSignalText(w: Wait, by: Seen[], dismissCmd: string): string {
     + ` (accord donné par réaction, pas par écrit) et ferme l'attente : ${dismissCmd}`
     + ' Si elle appelait un choix, une information ou une précision, la réaction n\'y répond pas : l\'attente reste ouverte et les relances suivent leur cours.';
 }
+/** Les messages d'une session remplacés par un message suivant du même fil (attente `superseded`, 30 jours au plus),
+ *  qui disaient qu'un 👍 vaut validation et portent une réaction, avec l'attente vivante de la session dans ce fil
+ *  (`live`, la plus récente). Leurs questions se cherchent ensuite parmi celles encore ouvertes. Pur. */
+export function olderThumbs(all: Wait[], live: Wait[], msgs: GraphMessage[], now: number): { old: Wait; live: Wait }[] {
+  const out: { old: Wait; live: Wait }[] = [];
+  for (const o of all) {
+    if (o.channel !== undefined || o.status !== 'superseded' || now - o.sentAt > TICKET_MAX_MS) continue;
+    const l = live.filter((x) => x.sessionId === o.sessionId && x.chatId === o.chatId && x.channel === undefined && x.messageId !== o.messageId).sort((a, b) => b.sentAt - a.sentAt)[0];
+    const m = l && msgs.find((x) => x.id === o.messageId);
+    if (m && m.reactions?.length && thumbValidates(m.body?.content)) out.push({ old: o, live: l });
+  }
+  return out;
+}
 /** Les réactions d'un message nomment-elles toutes leur auteur (sinon : lire les membres du fil) ? Pur. */
 export function reactionsUnnamed(w: Pick<Wait, 'messageId'>, messages: GraphMessage[], meId: string): boolean {
   const known = new Set(messages.map((x) => (x.from?.user?.displayName ? x.from.user.id : null)));
@@ -6116,6 +6129,22 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
         }
       }
       saveFromPass(dir, w0, w);
+    }
+    // Un 👍 posé sur un message PLUS ANCIEN que le dernier de la session dans ce fil : l'attente de ce message a été
+    // remplacée par le suivant, mais les questions qu'il posait restent ouvertes. Ses réactions se lisent encore tant
+    // qu'une de ces questions attend et que le message disait qu'un 👍 vaut validation (30 jours au plus).
+    if (!opts.dryRun) for (const { old, live } of olderThumbs(all, waits, msgs, now)) {
+      const asked = openFor(dir, live, now).filter((i) => (i.expectedAt ?? i.at) <= old.sentAt + EXPECT_LINK_MS);
+      if (!asked.length) continue;
+      const seen = reactionsSeen(old, msgs, me.id, reactionsUnnamed(old, msgs, me.id) ? await memberNames() : undefined);
+      const signals = reactionSignals(seen, asked.map((i) => i.to), old.reactTold);
+      if (!signals.length) continue;
+      const self = opts.selfCmd ?? 'node teams-watcher.ts';
+      const ids = signals.map((_, i) => `${old.messageId}-r${(old.reactTold?.length ?? 0) + i + 1}`);
+      saveEvidence(validationsDir(dir), old.sessionId, 'teams', old.chatId, signals.map((s, i) => ({ id: ids[i]!, at: s.at, from: s.name, text: reactionEvidence(s), files: [] })));
+      const d = await deliver(old, reactionText({ ...old, chatLabel: label ?? null }, signals, `${self} act dismiss ${live.sessionId} ${live.messageId}`, { open: asked, record: `${self} validation record --session ${old.sessionId} --channel teams`, ids }));
+      saveWait(dir, d.ok ? { ...d.w, reactTold: [...(old.reactTold ?? []), ...signals.map((s) => s.name)] } : d.w);
+      if (d.ok) res.reacted = (res.reacted ?? 0) + 1;
     }
     if (cfg.digest.enabled && !opts.dryRun) {
       const textOf = (w: Wait) => { const m = msgs.find((x) => x.id === w.messageId); return m?.body?.content ? htmlLines(withoutFooter(m.body.content)) : null; };
