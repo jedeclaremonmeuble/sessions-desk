@@ -1831,3 +1831,47 @@ select.modelpick.sending { cursor:progress; color:var(--shell); }
 .envrel { grid-column:4; grid-row:1 / span 2; align-self:center; } .envread { font-size:12px; font-weight:400; vertical-align:middle; }
 .envfull { margin-top:10px; padding:8px 12px; border:1px solid var(--line); border-left:3px solid #d33; border-radius:6px; background:var(--card); font-weight:600; }
 @media (max-width: 700px) { .notifs.envs .notif { grid-template-columns:14px minmax(0, 1fr); } .envrel { grid-column:2; grid-row:auto; justify-self:start; } }
+/* ── Sans terminal (module « headless ») : l'écran ⚙, ses lignes, le détail d'une tâche, et le mode « Sans terminal »
+   du formulaire « Nouvelle session ». Une colonne au téléphone ; les sections sont des <details>. */
+.tools #headn.badge { background:var(--ask); } .tools #headn.badge.red { background:var(--waiting); }
+.httop { display:flex; align-items:center; gap:12px; flex-wrap:wrap; } .httop .dtitle { margin:0; flex:1 1 auto; }
+.htsec { margin-top:14px; background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+.htsec > summary { display:flex; align-items:center; gap:8px; padding:8px 12px; cursor:pointer; list-style:none; color:var(--mute); font-size:calc(12px * var(--subk, 1)); font-weight:600; letter-spacing:.06em; text-transform:uppercase; }
+.htsec > summary::-webkit-details-marker { display:none; }
+.htsec > summary::before { content:'▸'; width:10px; } .htsec[open] > summary::before { content:'▾'; }
+.htsec.mine > summary { cursor:default; } .htsec.mine > summary::before { content:'👉'; width:auto; }
+.htsec > summary .n { font-variant-numeric:tabular-nums; letter-spacing:0; padding:0 7px; border-radius:999px; background:var(--sel); color:var(--ink); }
+.htrow { --c:var(--idle); border-top:1px solid var(--line); border-left:3px solid var(--c); padding:8px 12px 8px 10px; cursor:pointer; }
+.htrow.busy { --c:var(--busy); } .htrow.waiting { --c:var(--waiting); } .htrow.ask { --c:var(--ask); } .htrow.done { --c:var(--done); }
+.htrow:hover { background:color-mix(in srgb, var(--sel) 60%, transparent); }
+.htrow.flash { animation:htflash 2.5s ease-out; } @keyframes htflash { from { background:color-mix(in srgb, var(--shell) 30%, transparent); } to { background:transparent; } }
+.htl1 { display:flex; align-items:center; gap:10px; min-width:0; }
+.htst { flex:none; color:var(--c); font-weight:600; white-space:nowrap; } .htkind { flex:none; white-space:nowrap; }
+.hthd { flex:1 1 0; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--mute); }
+.htmeta { flex:none; color:var(--mute); font-size:calc(12px * var(--subk, 1)); white-space:nowrap; font-variant-numeric:tabular-nums; }
+.htacts { flex:none; display:inline-flex; flex-wrap:wrap; gap:6px; align-items:center; } .htacts button { padding:2px 8px; font-size:calc(12px * var(--subk, 1)); white-space:nowrap; }
+.htl2 { display:flex; flex-wrap:wrap; align-items:baseline; gap:3px 12px; margin-top:3px; min-width:0; color:var(--mute); font-size:calc(12px * var(--subk, 1)); }
+.htl2 .htnow { flex:1 1 240px; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .htnow.bad, .htlive.bad { color:var(--waiting); }
+.htl2 a, .htl2 .htmade { white-space:nowrap; } .htl2 .htmade { font-weight:600; color:var(--ink); } .htl2 a.htmade { color:var(--shell); }
+.htnone { padding:8px 12px; border-top:1px solid var(--line); } .htmore { margin:8px 12px; }
+.htmode { display:inline-flex; margin-top:12px; border:1px solid var(--line); border-radius:6px; overflow:hidden; background:var(--card); } .htmode[hidden] { display:none; }
+.htmode button { border:0; border-right:1px solid var(--line); border-radius:0; padding:6px 14px; background:transparent; color:var(--mute); } .htmode button:last-child { border-right:0; }
+.htmode button:hover { color:var(--ink); background:var(--bg); } .htmode button.sel { background:var(--ink); color:var(--bg); }
+#newform .htkinds { display:flex; flex-wrap:wrap; gap:6px; align-items:center; min-width:0; }
+#newform .htkinds button { border-radius:999px; padding:5px 13px; } #newform .htkinds button.sel { background:var(--ink); color:var(--bg); border-color:var(--ink); }
+#newform .htrefused { opacity:.8; } #newform .htwhy { margin-top:0; }
+.htcan { min-width:0; padding-top:6px; } .httools { display:flex; flex-wrap:wrap; gap:4px; }
+.httools code { font:12px/1.5 ui-monospace, Consolas, monospace; padding:0 6px; border:1px solid var(--line); border-radius:4px; background:var(--bg); overflow-wrap:anywhere; }
+.htcant { margin-top:5px; color:var(--mute); font-size:calc(12px * var(--subk, 1)); }
+.htfacts { display:grid; grid-template-columns:max-content minmax(0, 1fr); gap:6px 14px; margin:14px 0 4px; } .htfacts dt { color:var(--mute); } .htfacts dd { margin:0; min-width:0; overflow-wrap:anywhere; } .htfacts .htcan { padding-top:0; }
+.lview.httext { margin-left:0; max-height:40vh; } .htreport { margin:6px 0; padding:10px 14px; background:var(--card); border:1px solid var(--line); border-radius:8px; overflow-wrap:anywhere; }
+.htback { margin-bottom:8px; } .htlive { margin-top:4px; } a.htlnk { color:inherit; text-decoration:underline; }
+@media (max-width: 820px) {
+  .htl1 { flex-wrap:wrap; gap:3px 8px; } .htmeta { margin-left:auto; }
+  .hthd { order:5; flex:1 1 100%; white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .htacts { order:6; flex:1 1 100%; } .htacts button { padding:5px 10px; }
+  .htl2 .htnow { flex-basis:100%; white-space:normal; }
+  .htfacts { grid-template-columns:minmax(0, 1fr); gap:2px; } .htfacts dd { margin-bottom:8px; }
+}
+#newform label.htnotify { grid-column:2; display:flex; align-items:center; gap:6px; cursor:pointer; padding-top:0; } #newform label.htnotify input { width:auto; margin:0; padding:0; }
+@media (max-width: 820px) { #newform label.htnotify { grid-column:1; padding-top:6px; } }

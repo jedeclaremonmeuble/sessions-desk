@@ -5,6 +5,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { headlessRefusal } from '../src/http.ts';
 import { buildFixture, call, post, startServer, TS_ORIGIN, TS_OWNER, type Fixture, type Srv } from './parity/harness.ts';
 
 let fx: Fixture; let s: Srv | null = null;
@@ -16,6 +17,13 @@ const WRITES = ['/api/headless/new', '/api/headless/stop', '/api/headless/seen',
 const ID = 'aaaaaaaa-0000-0000-0000-00000000dead';
 const owner = { 'tailscale-user-login': TS_OWNER, 'x-forwarded-for': '100.64.0.1' };
 const intrus = { 'tailscale-user-login': 'intrus@example.com', 'x-forwarded-for': '100.64.0.2' };
+
+describe('refus d’un geste de terminal sur une session sans terminal', () => {
+  test('une tâche à la demande se pilote depuis l’écran « Sans terminal » ; un automate, depuis son lanceur', () => {
+    expect(headlessRefusal(true)).toMatch(/tâche sans terminal.*écran « Sans terminal »/);
+    expect(headlessRefusal(false)).toMatch(/automate sans terminal.*depuis son lanceur/);
+  });
+});
 
 describe('module « headless » éteint', () => {
   test('aucune de ses routes n\'existe : 404, comme une route inconnue', async () => {

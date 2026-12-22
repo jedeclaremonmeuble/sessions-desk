@@ -42,4 +42,10 @@ describe('clic sur une notification', () => {
     expect(notifClick(nf({ kind: 'connection', sessionId: null }), null, true)).toBe('none');
     for (const kind of ['event', 'launch', 'handoff']) expect(notifClick(nf({ kind, sessionId: null }), null, true)).toBe('none');
   });
+  test('tâche sans terminal : sa ligne, jamais une session rouverte dans un terminal', () => {
+    expect(notifClick(nf({ kind: 'headless' }), null, true)).toBe('task');
+    expect(notifClick(nf({ kind: 'headless' }), null, false)).toBe('task');
+    expect(notifClick(nf({ kind: 'headless' }), open, true)).toBe('task');   // reprise dans un terminal depuis : la tâche y renvoie
+    expect(notifClick(nf({ kind: 'headless', sessionId: null }), null, true)).toBe('none');
+  });
 });

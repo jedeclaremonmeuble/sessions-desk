@@ -522,6 +522,9 @@ describe('liste et garde', () => {
       module: mod([kind({ promptFile: 'C:\\secret\\cadre.md', args: [...OK, '--mcp-config', 'C:\\secret\\mcp.json', '--strict-mcp-config'] })], [{ id: 'large', why: 'trop large' }]) });
     expect(list(tasks).map((t) => [t.text, t.state])).toEqual([['tâche 1', 'done'], ['tâche 2', 'failed'], ['tâche 4', 'running']]);
     expect(list(tasks, 24 * 30).map((t) => t.text)).toEqual(['tâche 1', 'tâche 2', 'tâche 3', 'tâche 4']);
+    // Tous les identifiants gardés, hors fenêtre compris : la page n'en montre aucun parmi les sessions fermées.
+    expect([...(tasks.view(48) as { ids: string[] }).ids].sort()).toEqual([ID(1), ID(2), ID(3), ID(4)]);
+    expect([tasks.has(ID(3)), tasks.has(ID(9)), tasks.has('pas-un-id')]).toEqual([true, false, false]);
     expect(list(tasks)[0]).toMatchObject({ seconds: 5, by: 'page', kind: { id: 'read', label: 'Libre', icon: '🔎' } });
     const v = tasks.view(48) as { kinds: Record<string, unknown>[]; refused: unknown };
     expect(v.kinds).toEqual([

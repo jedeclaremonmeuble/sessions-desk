@@ -55,7 +55,7 @@ describe('scripts de la page', () => {
       const files = ['app.js', ...mods, 'start.js'];
       expect(() => new Script(files.map(read).join('\n'), { filename: files.join('+') }), files.join('+')).not.toThrow();
     }
-  });
+  }, 120000);   // chaque module double le nombre d'assemblages : le délai par défaut ne suffit plus quand la suite entière tourne
   test.each(PAGE_MODULES.map((m) => [m.name, m] as const))('le serveur ne sert le code du module « %s » que s’il est allumé', (_n, m) => {
     const others = Object.fromEntries(PAGE_MODULES.filter((x) => x !== m).map((x) => [x.name, null]));
     expect(m.on({ ...others, [m.name]: { enabled: true } })).toBe(true);

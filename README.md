@@ -2714,6 +2714,34 @@ routes).
   of the machine without a browser), duration, cost, outcome, and the highest number of tasks running at once since
   the server started. The `sd` command of the sessions does not start tasks.
 
+**From the page.** With the module on, "New session" opens with a choice at its top: **In a terminal | Without a
+terminal** (the last one you chose is remembered). Without a terminal, the form shows the kinds as chips, the
+instruction, the folder when the kind lets you choose it (only folders already trusted in Claude Code), the model
+(the kind's own by default), "Notify me at the end", and a line "This kind may" that lists the tools of the kind
+before its description. **Launch** starts the task, closes the form and gives a link to its row; a refusal stays in
+the form. When the server cannot start tasks, the button is disabled and says why. A draft keeps the mode and the
+kind. A kind the configuration refused is named under the chips, with the reason.
+
+The **⚙ button** of the top bar opens the screen **Without a terminal** (address `?view=headless`), which is where
+tasks are followed — the list of sessions never shows them:
+
+- four figures: running, yours, ended today, cost of the day (a running task has no cost yet);
+- **Yours**: tasks that are stuck, left to read, failed, timed out, interrupted or could not start, until you mark
+  them **✓ Seen**; **Running**; **Ended** over 48 hours ("See more" goes back 7 days, then 30);
+- on each row: state, kind, the first line of the instruction, duration, cost, where it came from when it was not
+  this page, what it says (its summary, its question, its error, or the last thing its session wrote), and its links
+  — `http` and `https` only, the host in the tooltip, opened in a new tab;
+- the gestures: **Stop** (a running task), **Resume in a terminal** (not for a task that could not start), **✓
+  Seen**, **Run again** — the same kind, instruction and folder in the form, after a warning when the previous
+  attempt said it had created something.
+
+A click on a row opens the task (address `?sel=task:<id>`): instruction, kind and what it may do, folder, where it
+came from, state, question or error, `report.md`, its other files, its links and the conversation, live while it
+runs. A task resumed in a terminal says so and points to the open session; that session is an ordinary one in the
+list. The signals line gets a cell "n running, m yours" (orange when a task waits for you, red on a failure you
+have not seen, absent when there is nothing to say), and a notification of kind `headless` opens the task, not a
+session. On a phone the screen is one column; the sections fold, "Yours" open.
+
 Routes: `GET /api/headless[?hours=]` (kinds without their `args`, refused kinds, tasks of the last 48 hours),
 `GET /api/headless/file?id=&name=`, and the actions `POST /api/headless/new` `{ kind, text, cwd?, model?, notify? }`,
 `/api/headless/stop`, `/api/headless/seen`, `/api/headless/resume` `{ id }`.

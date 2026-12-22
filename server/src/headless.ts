@@ -432,6 +432,9 @@ export class Tasks {
     return { status: 200, body: { id, stopping: true } };
   }
 
+  /** Cet identifiant de session est-il celui d'une tâche gardée ? */
+  has(id: string): boolean { return this.#get(id) !== null; }
+
   /** « Vu » : la tâche ne compte plus parmi celles à regarder. */
   seen(id: string): Reply {
     if (this.noRun !== null) return { status: 409, body: { error: this.noRun } };
@@ -470,7 +473,8 @@ export class Tasks {
   }
 
   /** Ce que la page reçoit : les types (jamais leurs `args` ni le chemin de leur cadre), les refusés et pourquoi,
-   *  les tâches des `hours` dernières heures et celles qui tournent, les plus récentes d'abord. */
+   *  les tâches des `hours` dernières heures et celles qui tournent, les plus récentes d'abord ; `ids` : l'identifiant
+   *  de TOUTES les tâches gardées (30 jours), pour que la page n'en montre aucune parmi les sessions fermées. */
   view(hours: number, sessions: OpenSession[] = []): Record<string, unknown> {
     this.#scan();
     const now = this.#now(); const since = now - hours * HOUR;
@@ -488,7 +492,7 @@ export class Tasks {
       now, since, canRun: this.noRun === null, why: this.noRun, peak: this.#peak,
       kinds: this.module.kinds.map((k) => ({ id: k.id, label: k.builtin ? T('Libre, lecture seule', 'Free, read only') : k.label, icon: k.icon, tools: kindTools(k.args),
         can: k.builtin ? T('lire les fichiers du dossier choisi, rien d\'autre', 'read the files of the chosen folder, nothing else') : k.can, cwdChoice: k.cwdChoice, model: k.model, builtin: k.builtin })),
-      refused: this.module.refused, tasks,
+      refused: this.module.refused, tasks, ids: [...this.#tasks.keys()],
     };
   }
 

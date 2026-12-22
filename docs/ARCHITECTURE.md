@@ -914,6 +914,30 @@ signature.**
   error output kept in a file of the folder — the passes give none), `readOut`, `pidAlive`, the service file names,
   and `killTree` (the whole process tree, no check of its own: the caller proves the pid is its own). `killClaude`,
   the marker, `busy`, the slots and `passLine` stay with the passes.
+- `headless.js` — the page part of the `headless` module (stand-in: `headless-off.js`). Its names start with `ht`
+  (`hl*` and `task*` belong to the core). It reads `GET /api/headless` by itself (`loadHeadless`: every 5 s
+  while a task runs or the screen is open, every 30 s otherwise) — `/api/state` carries nothing about tasks.
+  **One session, one place**: `htGroupOf` (pure) turns the tasks into items of kind `task`, key `task:<id>`, state
+  `htask` (in no group of the list, so they only show on their screen, in the tabs and in "recently viewed"), and
+  gives `allItems` the session ids to drop: `absorbed` (the open headless session of a task) and `ids` (every task
+  the server keeps, the `ids` of the view, whatever the window read — none shows among the closed sessions). An
+  interactive session with a task's id — the task resumed in a terminal — stays in the list.
+  **The screen** (`htMode`, `?view=headless`, `renderHeadless`): `htSections` (pure) sorts into yours / running /
+  ended, `htCounts` gives the figures, `htView` the text of a row, `htCost` and `htSpan` the cost and the duration,
+  `htLinks` the links (http and https only, with the host), `htActs` the gestures a state allows, `htAgain` what
+  "Run again" puts in the form and what the previous attempt created. **The task** is a selected item
+  (`renderTaskDetail`, from `renderDetail`): facts, `report.md` and the files through `/api/headless/file`, and
+  the core's conversation pane on the task's session id (`convFollows` follows a running task).
+  **The form**: `openNew` calls `htNewInit`, which decides the mode (`newFormMode`, pure: never for a source
+  session; a draft keeps its own; otherwise the last one chosen, `cc.newmode`); `renderNew`, `launchNew` and
+  `saveDraft` hand over to `htRenderNew`, `htLaunch`, `htSaveDraft` when it is on, and the core's form gets the
+  mode bar (`htModeBar`). A draft carries `headless`, `kind`, `notify` (`htDraft`, pure; `cleanDraft` in
+  `drafts.ts` keeps them). The host is a parameter everywhere (`htApi`, `htOffered`, `htKinds`, `htHostOf`) and
+  only this machine answers for now. **Signals**: `headlessCell` (`htCell`, pure) is appended by `signalsNow`.
+  **Notifications**: `pageQuery` (pure, `watch.ts`) gives a `headless` notification the address `?task=<id>`,
+  `notifClick` answers `task`, and both end in `openTask`. `headlessBanner` (pure, core) and `headlessRefusal`
+  (`http.ts`, with `Tasks.has`) say that an on-demand task is driven from this screen, an automation from its
+  launcher.
 - `automations.js` — the page part of the `automations` module: the passes in the list (one group per automation),
   their row in the overview, their detail and their orders. Stand-in: `automations-off.js` (`autoGroup` gives no
   group, `groupList` the core's own groups). The list and the rows come from `/api/automations` (the day's passes

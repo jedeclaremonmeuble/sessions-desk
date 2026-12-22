@@ -157,6 +157,12 @@ const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher/ask', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/delivery-diff', '/api/launcher/answer', '/api/test-launcher-alerts']);
 const AUTOMATION_ROUTES = new Set(['/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/automations/order', '/api/automations/propose', '/api/automations/seen']);
+/** Le refus d'un geste de terminal sur une session sans terminal : une tâche à la demande (`task`) se pilote depuis
+ *  l'écran « Sans terminal », tout autre `claude -p` depuis ce qui l'a lancé. Pure. */
+export function headlessRefusal(task: boolean): string {
+  return task ? T('tâche sans terminal (claude -p) : elle se pilote depuis l\'écran « Sans terminal »', 'task without a terminal (claude -p): drive it from the "Without a terminal" screen')
+    : T('automate sans terminal (claude -p) : il se pilote depuis son lanceur', 'automation without a terminal (claude -p): drive it from its launcher');
+}
 /** Module « headless » (headless.ts) : les tâches sans terminal lancées à la demande — la liste et un fichier (des
  *  lectures), lancer, arrêter, marquer vue, reprendre dans un terminal (des actions). */
 export const HEADLESS_ROUTES = new Set(['/api/headless', '/api/headless/file', '/api/headless/new', '/api/headless/stop', '/api/headless/seen', '/api/headless/resume']);
@@ -1352,9 +1358,11 @@ export class Server {
       const target = pidQ ?? 0;
       const knownPid = pidQ !== null && exists(join(this.d.sessionsDir, `${target}.json`));
       const payload = async (): Promise<unknown> => parseBody(raw);
-      const headless = knownPid && HEADLESS_REFUSED.has(path) && (await this.d.openSessions()).some((s) => Number(s.pid) === target && s.headless);
+      const headlessOf = knownPid && HEADLESS_REFUSED.has(path) ? (await this.d.openSessions()).find((s) => Number(s.pid) === target && s.headless) : undefined;
+      const headless = headlessOf !== undefined;
       const held = isAction && this.rebootPlan.active ? rebootGate(path, byHandOf({ site: header(req, 'sec-fetch-site'), peer: header(req, PEER_HEADER) !== undefined, hand: header(req, HAND_HEADER) })) : null;
-      if (headless) { status = 409; body = JSON.stringify({ code: 4, error: T('automate sans terminal (claude -p) : il se pilote depuis son lanceur', 'automation without a terminal (claude -p): drive it from its launcher') }); }
+      // Une tâche lancée à la demande (son identifiant de session est celui d'une tâche) se pilote depuis son écran.
+      if (headless) { status = 409; body = JSON.stringify({ code: 4, error: headlessRefusal(typeof headlessOf.sessionId === 'string' && !!this.headless?.has(headlessOf.sessionId)) }); }
       else if (held) { req.resume(); status = 409; body = JSON.stringify({ error: held, rebootPlanned: true }); }
       else if ((!this.launcher.enabled && LAUNCHER_ROUTES.has(path)) || (!this.cfg.modules.teams && TEAMS_ROUTES.has(path)) || (!this.cfg.modules.notion && NOTION_ROUTES.has(path)) || (!this.automations.enabled && AUTOMATION_ROUTES.has(path)) || (!this.headless && HEADLESS_ROUTES.has(path)) || (!this.deployments.enabled && DEPLOYMENT_ROUTES.has(path)) || (!this.gestures.enabled && GESTURE_ROUTES.has(path)) || (!this.cfg.modules.team && TEAM_ROUTES.has(path)) || (!this.cfg.modules.connections.length && CONNECTION_ROUTES.has(path)) || (!this.environments && ENVIRONMENT_ROUTES.has(path)) || (!this.cfg.modules.push && PUSH_ROUTES.has(path)) || (!this.prompts.enabled && PROMPT_ROUTES.has(path)) || (!this.cfg.modules.datadog && DATADOG_ROUTES.has(path))) { req.resume(); status = 404; body = '{}'; }
       else if (TEAMS_ROUTES.has(path)) { const r = await this.teams.handle(path, q, payload); status = r.status; body = r.body; }
