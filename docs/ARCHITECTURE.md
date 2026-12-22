@@ -977,7 +977,7 @@ signature.**
   peers included) and `htRunRows` (pure, from `runGroup().items`; scripted runs left out). An origin row carries
   `origin` (`auto` or `run`), `mine` and `bad`, decided from the other screen's own state (`seenAt` of the
   automation, `todo` of the request): `htSection`, `htCounts` and `htActs` read those instead of the task state,
-  and there is no "seen" for them. `htOtherRows` memoizes them (5 s); `htReadWide` reads
+  and there is no "seen" for them. A launcher run never goes to "yours": what its requests wait for is handled on the launcher screen and would drown the on-demand tasks here; its row keeps its "waits for you" mark, under "done". `htOtherRows` memoizes them (5 s); `htReadWide` reads
   `GET /api/automations?since=` through `automationsSince` (`automations.js`) while the screen is open, for the
   passes before midnight (`htWider`, pure). `htByOrigin`, `htOrigins`, `htOriginSpread`, `htHostsOf` and
   `htRecent` (all pure) give the origin filter, its visibility, the tooltip lines and the machines of the filter.
