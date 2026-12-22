@@ -215,6 +215,15 @@ describe('routes des automates (automations.ts)', () => {
     expect(ACTIONS.has('/api/automations/seen')).toBe(true);
     expect(REMOTE_OK.has('/api/automations/seen')).toBe(false);
   });
+  test('arrêter la passe en cours d’un automate « prompt » est une action, jamais relayée vers un autre poste', () => {
+    expect(ACTIONS.has('/api/automations/stop')).toBe(true);
+    expect(REMOTE_OK.has('/api/automations/stop')).toBe(false);
+    // Les ordres d'un automate restent sur son poste : la route n'est pas dans la liste fermée du relais.
+    expect(PEER_DEEP.has('automations/stop')).toBe(false);
+    expect(peerRoute('/api/peer/poste/automations/stop')).toBeNull();
+    // Arrêter passe pendant un redémarrage prévu, comme l'arrêt d'une tâche.
+    expect(rebootGate('/api/automations/stop', false)).toBeNull();
+  });
   test('ouvrir une session sur un geste proposé est une action, jamais à distance', () => {
     expect(ACTIONS.has('/api/automations/propose')).toBe(true);
     expect(REMOTE_OK.has('/api/automations/propose')).toBe(false);

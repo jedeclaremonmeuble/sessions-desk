@@ -8381,6 +8381,7 @@ function renderList() {
   if (!flat.length && expandAll) list.append(el('div', 'grp', favOnly && !tokens.length ? T('Aucun favori — touche f sur une session', 'No favourites — press f on a session') : T('Aucun résultat', 'No results')));
   morphChildren($('list'), list);
   { const n = launcherOff() ? 0 : allItems().filter(it => it.kind === 'run' && it.todo).length, b = $('launchn'); if (b) b.textContent = badgeText(n); }
+  htBadge();   // ⚙ : tâches, passes et runs « à toi » (module « headless »)
   const unread = data.notifs.filter(nf => nf.at > Number(localStorage.getItem('cc.notifSeen') || 0)).length; $('belln').textContent = badgeText(unread);
   const todo = allItems().filter(it => TODO.includes(it.state)).length;
   document.title = (todo ? '(' + todo + ') ' : '') + appTitle(T('Sessions Claude Code', 'Claude Code sessions'), location.hostname);

@@ -21,6 +21,11 @@
 // `recover` reprend chaque témoin : la passe encore en vie est suivie jusqu'à sa fin (ou son délai), celle qui a
 // fini entre-temps est rapportée aussitôt depuis `.pass-out`. Le témoin part quand la ligne est écrite.
 //
+// ARRÊT DEMANDÉ. Une passe en cours s'arrête depuis la page (écran « Sans terminal », automations.ts `stop`) : l'arrêt
+// est noté dans le témoin (`stopped`) avant que le process soit tué, pour qu'un serveur redémarré entre-temps le sache
+// encore. La passe finit alors `stopped`, niveau `ok` : ce n'est pas un échec, rien n'est notifié. Si la session a eu
+// le temps de répondre avec son verdict, c'est lui qui fait foi.
+//
 // Les droits de la session (outils permis, mode de permission, serveurs MCP) sont ceux des `args` du réglage, que
 // `modules.automations` protège (config-edit.ts) : sans eux, `claude -p` refuse tout outil qui demande un accord.
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -142,7 +147,7 @@ export function readVerdict(result: string, health: AutomationHealth | null): { 
 }
 
 /** La ligne d'historique d'une passe finie, au contrat d'automations.ts. Rend aussi le compte rendu à écrire. Pure. */
-export function passLine(def: Pick<AutomationDef, 'health'>, startedAt: number, endedAt: number, runDir: string, end: RunEnd, files: string[]): { line: Record<string, unknown>; report: string | null; result: string | null } {
+export function passLine(def: Pick<AutomationDef, 'health'>, startedAt: number, endedAt: number, runDir: string, end: RunEnd, files: string[], stopped = false): { line: Record<string, unknown>; report: string | null; result: string | null } {
   const o = end.error || end.timedOut || end.interrupted ? null : readClaudeOut(end.out);
   const v0 = o && !o.isError && end.code === 0 ? readVerdict(o.result, def.health) : null;
   // Bloc ```pass-json : retiré du compte rendu, gardé à part (`result.json`), ses sections et gestes vont dans la ligne.
@@ -161,19 +166,21 @@ export function passLine(def: Pick<AutomationDef, 'health'>, startedAt: number, 
   const report = v ? v.report : o?.result?.trim() ? o.result.trim() : null;
   const base = { v: 1, startedAt: new Date(startedAt).toISOString(), minutes: Math.round((endedAt - startedAt) / 6000) / 10, runDir, sessionId: o?.sessionId ?? null, costUsd: o?.costUsd ?? null,
     files: [...(report ? [REPORT] : []), ...(result ? [RESULT] : []), ...files.filter((f) => f !== REPORT && f !== RESULT)].slice(0, 30), dryRun: false };
+  // Arrêt demandé depuis la page, sans verdict lu : la passe est dite arrêtée, pas en échec.
+  if (!v && stopped) return { line: { pass: { ...base, status: 'stopped', level: 'ok', summary: T('arrêtée depuis la page', 'stopped from the page'), quiet: false } }, report, result: null };
   if (!v) return { line: { pass: { ...base, status: 'failed', level: 'error', summary: why.slice(0, 300), quiet: false } }, report, result: null };
   const nothing = !def.health && v.value === 'nothing';
   return { line: { ...(def.health ? { [def.health.field]: v.value } : {}), pass: { ...base, status: nothing ? 'nothing' : 'ok', level: 'ok', summary: v.summary, quiet: nothing,
     ...(details.length ? { details } : {}), ...(proposals.length ? { proposals } : {}) } }, report, result };
 }
 
-/** Le témoin d'une passe pas encore rapportée ; null s'il est illisible. Pure. */
-export function readMark(text: string): { id: string; startedAt: number; pid: number; timeoutMs: number } | null {
+/** Le témoin d'une passe pas encore rapportée ; null s'il est illisible. `stopped` : son arrêt a été demandé. Pure. */
+export function readMark(text: string): { id: string; startedAt: number; pid: number; timeoutMs: number; stopped?: true } | null {
   try {
     const j = JSON.parse(text) as Record<string, unknown>;
     const n = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
     const startedAt = n(j.startedAt); const pid = n(j.pid); const timeoutMs = n(j.timeoutMs);
-    return typeof j.id === 'string' && startedAt && pid && timeoutMs ? { id: j.id, startedAt, pid: Math.floor(pid), timeoutMs } : null;
+    return typeof j.id === 'string' && startedAt && pid && timeoutMs ? { id: j.id, startedAt, pid: Math.floor(pid), timeoutMs, ...(j.stopped === true ? { stopped: true as const } : {}) } : null;
   } catch { return null; }
 }
 
@@ -202,6 +209,8 @@ export class PromptRunner {
   #busy: { id: string; at: number } | null = null;
   /** Dernier lancement par automate : un créneau ne se rejoue pas, même si la ligne d'historique n'a pas pu s'écrire. */
   #started = new Map<string, number>();
+  /** Dossiers des passes dont l'arrêt a été demandé à ce serveur, jusqu'à leur ligne d'historique. */
+  #stopped = new Set<string>();
   /** Appelé à la fin d'une passe (la page doit se rafraîchir). */
   onEnd: (() => void) | null = null;
 
@@ -213,9 +222,26 @@ export class PromptRunner {
   get busy(): { id: string; at: number } | null { return this.#busy; }
   lastStart(id: string): number { return this.#started.get(id) ?? 0; }
 
+  /** L'arrêt de la passe de ce dossier a-t-il été demandé ? */
+  stopping(runDir: string): boolean { return this.#stopped.has(runDir); }
+
+  /** Note l'arrêt demandé de la passe en cours de `def` dans `runDir` : dans son témoin, qui doit nommer cet automate
+   *  (une passe que ce module a lancée, pas encore rapportée). Rend faux sans ce témoin : rien ne doit alors être
+   *  arrêté. Ne tue rien : à l'appelant, qui sait quel process est le sien (automations.ts, `stop`). */
+  stop(def: AutomationDef, runDir: string): boolean {
+    let m: ReturnType<typeof readMark> = null;
+    try { m = readMark(readFileSync(join(runDir, MARK), 'utf8')); } catch { return false; }
+    if (!m || m.id !== def.id) return false;
+    try { writeFileSync(join(runDir, MARK), JSON.stringify({ ...m, stopped: true }), 'utf8'); } catch { /* gardé en mémoire : perdu seulement si le serveur redémarre avant la fin */ }
+    this.#stopped.add(runDir);
+    return true;
+  }
+
   /** Fin d'une passe : compte rendu, ligne d'historique, puis retrait des fichiers de service. */
   #finish(def: AutomationDef, at: number, endedAt: number, runDir: string, end: RunEnd): void {
-    const { line, report, result } = passLine(def, at, endedAt, runDir, end, leftFiles(runDir));
+    let stopped = this.#stopped.delete(runDir);
+    if (!stopped) try { stopped = readMark(readFileSync(join(runDir, MARK), 'utf8'))?.stopped === true; } catch { /* pas de témoin : pas d'arrêt demandé */ }
+    const { line, report, result } = passLine(def, at, endedAt, runDir, end, leftFiles(runDir), stopped);
     try { if (report) writeFileSync(join(runDir, REPORT), report + '\n', 'utf8'); } catch { /* la ligne dira la passe, sans fichier */ }
     try { if (result) writeFileSync(join(runDir, RESULT), result + '\n', 'utf8'); } catch { /* la ligne garde sections et gestes */ }
     let written = false;

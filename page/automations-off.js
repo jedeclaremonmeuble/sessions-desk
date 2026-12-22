@@ -6,6 +6,7 @@
 let autoData = null, autoAsked = false;
 const automationsOff = () => true;
 async function loadAutomations() {}
+async function automationsSince() { return null; }
 // Liste : aucun groupe d'automate, aucune session absorbée par une passe ; les groupes sont ceux du cœur.
 const autoGroup = () => ({ groups: [], items: [], absorbed: new Set() });
 const groupList = () => GROUPS;
