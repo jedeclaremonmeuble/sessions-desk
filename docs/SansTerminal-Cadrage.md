@@ -217,6 +217,73 @@ ci-dessous **remplacent** ce qu'elles citent.
 - **Un type déclaré porte toujours `--strict-mcp-config`** (durcit la décision 24) : sans lui, les serveurs MCP du
   poste s'ajoutent au type, avec ce que les réglages du poste leur permettent déjà.
 
+### Révision du 22/12/2026 : les droits d'une session
+
+**Décision de l'utilisateur, le 22/12/2026 : une tâche sans terminal a exactement les mêmes outils et les mêmes
+droits qu'une session interactive ouverte depuis la page.**
+
+Raison : les types fermés ont bloqué un besoin courant dès le premier jour — analyser des messages de la messagerie
+par un connecteur du poste. Le type intégré ne lit que des fichiers, et chaque besoin de ce genre aurait demandé de
+déclarer un type, son fichier de serveurs et sa liste d'outils. C'est le cas général, pas l'exception.
+
+Cette révision **remplace** :
+
+- la décision 3 (« les droits viennent d'un type de tâche déclaré […] le formulaire ne propose rien d'autre ») : un
+  type intégré « Comme une session » est proposé en premier et choisi par défaut ;
+- la décision 24 et son durcissement des essais du lot 1b (« un type déclaré dit tout ce qu'il charge », « porte
+  toujours `--strict-mcp-config` ») : `--tools` ou `--restricted`, une option de permission et
+  `--strict-mcp-config` ne sont plus exigés ;
+- dans la section 6, « ce qu'on ne fera pas : un mode libre qui écrit » : c'est ce type.
+
+Elle **garde** : la décision 10 et la décision 23 (le type « Libre, lecture seule », inchangé, second : le choix
+prudent et bon marché) ; dans la décision 24, le refus des permissions sautées et l'affichage de ce qui est tiré des
+`args` ; les décisions 25 et 26 (provenance journalisée, ce qu'une tâche lit est une donnée).
+
+39. **Type intégré `session`, « Comme une session »**, premier de la liste. Ses options sont celles d'une session
+    ouverte depuis la page : la ligne `claudeArgs` du poste, relue à chaque lancement, sans `--restricted`, ni
+    `--tools`, ni `--strict-mcp-config`. Dossier au choix, parmi les dossiers approuvés ; délai de 60 minutes.
+40. **Son mode de permission est `auto`**, sauf si `claudeArgs` en pose déjà un. Réglage facultatif
+    `modules.headless.sessionPermissionMode` pour un poste où ce mode n'existe pas : `default`, `acceptEdits`,
+    `plan`, `dontAsk` ; jamais celui qui saute les permissions.
+41. **Le contrôle des options ne refuse plus que deux choses** : sauter les permissions
+    (`--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, `--permission-mode
+    bypassPermissions`) et redire une option que le serveur pose. Un type déclaré sans option de permission reçoit
+    le mode de la décision 40 — sans lui, chaque demande d'accord serait refusée ; un type qui pose
+    `--permission-mode` ou `--permission-prompts` garde le sien. Un type peut toujours se restreindre : les types
+    déjà déclarés restent valables tels quels, sans changement de comportement.
+42. **La ligne « Ce type peut » dit « comme une session ouverte depuis la page : réglages, outils et connecteurs du
+    poste »** et le mode de permission, pour un type qui ne retire rien ; un type restreint s'affiche comme avant.
+43. **Les permissions sautées ne passent pas par `claudeArgs` non plus** (prise ici) : si la ligne du poste les
+    saute, une tâche « Comme une session » part sans cette option, dans le mode de la décision 40. De même, les
+    options que le serveur pose sont retirées de la ligne ; `--model` n'en est retiré que si la demande choisit un
+    modèle. C'est le seul écart avec une session ouverte depuis la page : personne ne regarde une tâche.
+
+**Essais du 22/12/2026, sur un vrai `claude` 2.1.355 :**
+
+- `claude -p` sans option restrictive charge les réglages du poste et tous ses outils : commandes, écriture et
+  modification de fichiers, serveurs MCP, connecteurs du compte.
+- En mode de permission par défaut, personne ne répond à une demande d'accord : l'appel d'un connecteur est
+  **refusé** (`permission_denials` dans la sortie), alors qu'une commande simple passe.
+- Avec `--permission-mode auto`, le même appel **réussit**. C'est le mode qui donne à une tâche ce qu'une session
+  interactive obtient quand son propriétaire approuve ; le classement du mode automatique garde la main sur les
+  actions risquées. Ce que le mode refuse est refusé, et la tâche le dit (`denials`, « Refus » dans son détail).
+
+**Accepté en connaissance de cause :**
+
+- Une tâche lancée à distance (par le relais) ou depuis un autre poste du propriétaire a les droits d'une session,
+  comme `/api/new`, qui y ouvre déjà une session.
+- Personne ne la regarde travailler : ce qu'elle écrit, lance ou envoie par un connecteur est fait quand on lit son
+  compte rendu.
+- Le mode automatique est la seule garde en route. Une consigne cachée dans ce que la tâche lit (décision 26) n'a
+  plus, pour l'arrêter, que ce mode et la consigne de fin ; un type restreint reste la parade pour une tâche qui lit
+  du contenu de tiers.
+- Un process du poste peut lancer une tâche (décision 25) : elle a désormais les droits d'une session, que ce
+  process a déjà s'il est lui-même une session.
+
+Ce que cela change aux lots : le lot 4 reprend une tâche avec les options de son type **telles que `Tasks.argsOf`
+les calcule** (pour « Comme une session », `kind.args` ne porte que le mode) ; le lot 6 n'attend plus une décision
+de droits (voir les questions ouvertes).
+
 ## 4. L'interface
 
 ### Le formulaire
@@ -345,14 +412,16 @@ Quatre pull requests ; le lot est fini quand la dernière est livrée.
 ### Lot 6 — les tâches qui écrivent dans un dépôt
 
 - Cas 6. Une telle tâche travaille dans un worktree à elle, jamais dans le dossier principal, et rend une pull
-  request. Dépend de la première question ouverte.
+  request. Dépend de la première question ouverte, que la révision du 22/12/2026 a changée : le type « Comme une
+  session » peut déjà écrire dans un dépôt.
 
 ## 6. Risques, et ce qu'on ne fera pas
 
 - **Le quota, sans limite de tâches en même temps** (décision 6). Dix tâches lancées d'un coup consomment en même
   temps que les sessions interactives. Parade : l'écran compte ce qui tourne et ce que cela coûte, la mesure du
   lot 1 garde le pic ; une limite reste un réglage à ajouter si le pic gêne.
-- **Un type déclaré trop large.** Un type qui permet d'écrire le permet sans témoin. Parade : réglage protégé, la
+- **Un type déclaré trop large.** Un type qui permet d'écrire le permet sans témoin (accepté pour « Comme une
+  session », révision du 22/12/2026). Parade : réglage protégé, la
   ligne « Ce type peut » sous les yeux à chaque lancement, et le README qui dit de ne donner à un type que ce qu'il
   lui faut.
 - **Deux tickets pour un sujet.** Une tâche relancée après un échec tardif peut créer une seconde fois. Parade : le
@@ -377,9 +446,9 @@ attendre à une tâche la réponse d'une personne ; proposer d'office le mode sa
 
 | Question | Qui répond | Ce que la réponse change |
 |---|---|---|
-| Qu'a le droit de faire une tâche qui écrit dans un dépôt : pousser, ouvrir une pull request, la merger ? | l'utilisateur, avant le lot 6 | le contenu du lot 6, ou son abandon |
+| Une tâche qui écrit dans un dépôt doit-elle travailler dans un worktree à elle et rendre une pull request ? Depuis la révision du 22/12/2026, ses droits sont ceux d'une session (pousser, ouvrir une pull request, merger : ce que les consignes du dépôt et le mode de permission laissent faire) ; la question n'est plus « qu'a-t-elle le droit de faire » mais « que lui impose le type ». | l'utilisateur, avant le lot 6 | le lot 6 devient un type déclaré avec son cadre (worktree, pull request), ou est abandonné : « Comme une session » le fait déjà |
 | « Quand le quota se libère » doit-il être une condition de lancement, en plus d'une heure ? | l'utilisateur, avant le lot 5 | une lecture du quota dans la boucle de lancement différé |
 | Le pic de tâches en même temps gêne-t-il ? | la mesure du lot 1, après deux semaines | un réglage de limite, avec file d'attente visible |
 | Le formulaire doit-il suggérer le mode sans terminal quand le petit modèle juge la consigne assez simple ? | l'utilisateur, après deux semaines du lot 1 | une réponse de plus de `task-class.ts`, appliquée comme une suggestion |
-| `--resume` avec `-p` demande-t-il de repasser les droits du type ? | l'essai du lot 4 | forme du lot 4 |
+| `--resume` avec `-p` demande-t-il de repasser les droits du type ? | l'essai du lot 4 | forme du lot 4 ; pour « Comme une session », les options sont celles de `Tasks.argsOf` au moment de la reprise |
 | Une session peut-elle confier une tâche sans terminal et en recevoir le compte rendu (commande `sd`) ? | l'utilisateur, après le lot 1 | décision 25 : aujourd'hui non |

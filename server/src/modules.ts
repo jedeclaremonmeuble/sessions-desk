@@ -127,10 +127,13 @@
 //   `claude -p` sous les droits d'un TYPE. `{ "root": "C:\\taches", "kinds": [{ "id": "ticket", "label": "Créer un ticket",
 //   "icon": "🎫", "promptFile": "C:\\outils\\ticket.md", "cwd": "C:\\depot", "cwdChoice": false, "model": "sonnet",
 //   "args": ["--tools", "Read", "--permission-prompts", "none"], "timeoutMinutes": 10, "can": "lire et créer des tickets" }] }`.
-//   `root` : dossier des tâches (absent : sous le dossier d'état du serveur). Personne n'approuve rien en cours de
-//   tâche : les `args` d'un type doivent dire tout ce qu'il charge (`headlessArgsRefusal`), sinon le type est refusé
-//   et la raison se lit (`refused`, avertissement de configuration). Un type intégré `read` (« Libre, lecture
-//   seule ») est toujours là.
+//   `root` : dossier des tâches (absent : sous le dossier d'état du serveur). Deux types intégrés sont toujours là :
+//   `session` (« Comme une session » : les options d'une session ouverte depuis la page, `claudeArgs`, plus un mode
+//   de permission — `sessionPermissionMode`, `auto` par défaut) et `read` (« Libre, lecture seule »). Un type
+//   déclaré a les droits d'une session lui aussi, sauf ce que ses `args` retirent (`--restricted`, `--tools`,
+//   `--strict-mcp-config`) ; sans option de permission, il reçoit le mode du type `session`. Restent refusés
+//   (`headlessArgsRefusal`) : sauter les permissions, et les options que le serveur pose ; la raison se lit
+//   (`refused`, avertissement de configuration).
 //
 // - deployments : `{ "file": … }` — relevé de déploiement d'une application, tenu par un collecteur du poste
 //   (deployments.ts) : composants en production, commits en attente, arrivées en production.
@@ -292,10 +295,12 @@ export interface AutomationRun {
 }
 /** Un type de tâche sans terminal : ce qu'une consigne lancée sous ce type a le droit de faire. `promptFile` : le
  *  cadre du type ('' : aucun) ; `cwd` : son dossier ('' : au choix du lanceur, `cwdChoice` alors vrai) ; `args` : les
- *  options de `claude -p`, contrôlées (`headlessArgsRefusal`) ; `can` : ce que le type peut faire, écrit par qui le déclare. */
+ *  options de `claude -p`, contrôlées (`headlessArgsRefusal`) — sans restriction, celles d'une session ; `can` : ce que le type peut faire, écrit par qui le déclare. */
 export interface HeadlessKind { id: string; label: string; icon: string; promptFile: string; cwd: string; cwdChoice: boolean; model: string; args: string[]; timeoutMinutes: number; can: string; builtin: boolean }
-/** `root` '' : sous le dossier d'état du serveur. `refused` : les types écartés à la lecture, et pourquoi. */
-export interface HeadlessModule { root: string; kinds: HeadlessKind[]; refused: { id: string; why: string }[] }
+/** `root` '' : sous le dossier d'état du serveur. `refused` : les types écartés à la lecture, et pourquoi.
+ *  `sessionMode` : le mode de permission du type « Comme une session » et des types déclarés qui n'en posent aucun
+ *  (absent : `auto`) ; `sessionModeWhy` : pourquoi la valeur du réglage n'a pas été prise. */
+export interface HeadlessModule { root: string; kinds: HeadlessKind[]; refused: { id: string; why: string }[]; sessionMode?: string; sessionModeWhy?: string }
 export interface Modules {
   launcher: LauncherModule | null;
   /** Poste du même propriétaire qui fait tourner le lanceur, quand ce n'est pas celui-ci (`modules.launcher.host`). */
@@ -444,39 +449,83 @@ export function argValues(args: string[], ...names: string[]): string[] | null {
   return out;
 }
 /** Options que le serveur pose lui-même au lancement d'une tâche (headless.ts, `taskArgs`) : un type ne les redit pas. */
-const HEADLESS_OWN = ['-p', '--print', '--output-format', '--session-id', '--json-schema', '--resume', '-r', '--continue', '-c', '--model'];
-/** Pourquoi les `args` d'un type de tâche sont refusés, null s'ils passent. Personne n'approuve rien pendant une
- *  tâche, et `claude -p` charge sans le dire les réglages, les serveurs MCP et les outils du poste : un type doit
- *  donc nommer ses outils (`--tools`, ou `--restricted`), son mode de permission (ou `--permission-prompts none`),
- *  et fermer la liste des serveurs MCP (`--strict-mcp-config`, toujours : ceux du poste viendraient avec ce que ses
- *  réglages leur permettent déjà). Jamais de permissions sautées. PURE. */
+export const HEADLESS_OWN = ['-p', '--print', '--output-format', '--session-id', '--json-schema', '--resume', '-r', '--continue', '-c', '--model'];
+/** Options qui sautent les permissions : jamais dans une tâche. */
+const HEADLESS_SKIP = ['--dangerously-skip-permissions', '--allow-dangerously-skip-permissions'];
+const bypassMode = (m: string): boolean => m.trim().toLowerCase() === 'bypasspermissions';
+/** Modes de permission qu'une tâche peut recevoir d'office (`sessionPermissionMode`) : ceux de la CLI (perm-mode.ts),
+ *  sauf celui qui saute les permissions. */
+export const HEADLESS_MODES = ['auto', 'default', 'acceptEdits', 'plan', 'dontAsk'] as const;
+/** Une ligne d'options (`claudeArgs`) découpée comme un terminal le ferait : aux blancs, les guillemets simples ou
+ *  doubles gardant un argument entier. PURE. */
+export function splitArgs(line: string): string[] {
+  const out: string[] = [];
+  for (const m of line.matchAll(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g)) out.push(m[0].replace(/"([^"]*)"|'([^']*)'/g, (_x, a: string | undefined, b: string | undefined) => a ?? b ?? ''));
+  return out;
+}
+/** `args` sans les options `names` ni leurs valeurs (lues comme `argValues` les lit). PURE. */
+export function dropArgs(args: string[], names: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!; const eq = a.startsWith('--') ? a.indexOf('=') : -1;
+    if (!names.includes(eq > 0 ? a.slice(0, eq) : a)) { out.push(a); continue; }
+    if (eq < 0) while (i + 1 < args.length && !args[i + 1]!.startsWith('-')) i++;
+  }
+  return out;
+}
+/** `args` avec un mode de permission : les siens s'ils en posent un (`--permission-mode`, `--permission-prompts`),
+ *  sinon `--permission-mode <mode>` à la suite — sans mode, personne ne répondrait à une demande d'accord et chaque
+ *  appel qui en demande un serait refusé. PURE. */
+export function withPermissionMode(args: string[], mode: string): string[] {
+  return argValues(args, '--permission-mode', '--permission-prompts') !== null ? args : [...args, '--permission-mode', mode];
+}
+/** Options du type « Comme une session » : celles d'une session ouverte depuis la page (`claudeArgs`, la ligne du
+ *  réglage du poste), plus le mode de permission `mode` si la ligne n'en pose pas. En sont retirées les options que
+ *  le serveur pose lui-même (`--model` seulement quand la demande en choisit un : sinon celui de la ligne vaut) et
+ *  celles qui sautent les permissions — une tâche ne les saute jamais, le mode `mode` prend alors leur place. PURE. */
+export function headlessSessionArgs(claudeArgs: string, mode: string, model = ''): string[] {
+  let a = dropArgs(splitArgs(claudeArgs), [...HEADLESS_OWN.filter((o) => o !== '--model' || !!model), ...HEADLESS_SKIP]);
+  const pm = argValues(a, '--permission-mode');
+  if (pm && (!pm.some((m) => m.trim()) || pm.some(bypassMode))) a = dropArgs(a, ['--permission-mode']);
+  return withPermissionMode(a, mode);
+}
+/** Pourquoi les `args` d'un type de tâche sont refusés, null s'ils passent. Une tâche a les droits d'une session
+ *  ouverte depuis la page (révision du 22/12/2026) : un type n'a plus à nommer ses outils ni à fermer la liste des
+ *  serveurs MCP — il peut toujours le faire (`--restricted`, `--tools`, `--strict-mcp-config`). Restent refusées :
+ *  les permissions sautées, qu'une session ouverte depuis la page ne saute pas non plus, et les options que le
+ *  serveur pose lui-même. PURE. */
 export function headlessArgsRefusal(args: string[]): string | null {
   const has = (...n: string[]): boolean => argValues(args, ...n) !== null;
-  for (const o of ['--dangerously-skip-permissions', '--allow-dangerously-skip-permissions']) if (has(o)) return `${o} : une tâche ne saute jamais les permissions`;
+  for (const o of HEADLESS_SKIP) if (has(o)) return `${o} : une tâche ne saute jamais les permissions`;
   const mode = argValues(args, '--permission-mode');
-  if (mode?.some((m) => m.trim().toLowerCase() === 'bypasspermissions')) return '--permission-mode bypassPermissions : une tâche ne saute jamais les permissions';
+  if (mode?.some(bypassMode)) return '--permission-mode bypassPermissions : une tâche ne saute jamais les permissions';
   for (const o of HEADLESS_OWN) if (has(o)) return `${o} : cette option est posée par le serveur${o === '--model' ? ' (réglage `model` du type)' : ''}`;
-  if (!has('--tools') && !has('--restricted')) return 'ni --tools ni --restricted : le type doit nommer ses outils';
   if (mode !== null && !mode.some((m) => m.trim())) return '--permission-mode sans valeur';
-  if (mode === null && !argValues(args, '--permission-prompts')?.some((v) => v.trim().toLowerCase() === 'none')) return 'ni --permission-mode ni --permission-prompts none : personne ne répondra à une demande d’accord';
-  if (!has('--strict-mcp-config')) return '--strict-mcp-config manquant : sans lui, les serveurs MCP du poste (et ce que ses réglages leur permettent déjà) s’ajoutent au type';
   return null;
 }
-/** Le type intégré : des fichiers à lire dans un dossier au choix, rien d'autre — ni écriture, ni commande, ni
+/** Le premier type intégré, « Comme une session » : les réglages, les outils et les connecteurs du poste, dans un
+ *  dossier au choix. Ses options se calculent au lancement (`headlessSessionArgs` : `claudeArgs` est relu à chaud) ;
+ *  `args` n'en garde que le mode de permission. */
+export const HEADLESS_SESSION: HeadlessKind = { id: 'session', label: 'Comme une session', icon: '🧑‍💻', promptFile: '', cwd: '', cwdChoice: true, model: '',
+  args: ['--permission-mode', 'auto'], timeoutMinutes: 60, can: 'agit sans qu’on la voie : elle écrit, lance des commandes et appelle les connecteurs du poste', builtin: true };
+/** Le second type intégré : des fichiers à lire dans un dossier au choix, rien d'autre — ni écriture, ni commande, ni
  *  serveur MCP, ni réglage du poste. */
 export const HEADLESS_READ: HeadlessKind = { id: 'read', label: 'Libre, lecture seule', icon: '🔎', promptFile: '', cwd: '', cwdChoice: true, model: '',
   args: ['--restricted', '--tools', 'Read,Grep,Glob', '--strict-mcp-config', '--permission-prompts', 'none'], timeoutMinutes: 15, can: 'lire les fichiers du dossier choisi, rien d’autre', builtin: true };
 /** Module « headless » : null s'il n'est pas déclaré. Un type mal décrit ou dont les options ne passent pas le
- *  contrôle est écarté, avec sa raison, sans éteindre les autres ; 20 types au plus. PURE. */
+ *  contrôle est écarté, avec sa raison, sans éteindre les autres ; 20 types au plus. Un type déclaré sans option de
+ *  permission reçoit le mode du type « Comme une session » (`sessionPermissionMode`). PURE. */
 export function parseHeadless(v: unknown, env: PathEnv): HeadlessModule | null {
   const h = obj(v); if (!h) return null;
-  const kinds: HeadlessKind[] = [{ ...HEADLESS_READ, args: [...HEADLESS_READ.args] }]; const refused: { id: string; why: string }[] = []; const seen = new Set<string>(['read']);
+  const asked = h.sessionPermissionMode; const sessionMode = HEADLESS_MODES.find((m) => typeof asked === 'string' && m.toLowerCase() === asked.trim().toLowerCase()) ?? 'auto';
+  const sessionModeWhy = asked === undefined || (typeof asked === 'string' && sessionMode.toLowerCase() === asked.trim().toLowerCase()) ? '' : `un mode parmi ${HEADLESS_MODES.join(', ')} (jamais celui qui saute les permissions) : \`auto\` est gardé`;
+  const kinds: HeadlessKind[] = [{ ...HEADLESS_SESSION, args: ['--permission-mode', sessionMode] }, { ...HEADLESS_READ, args: [...HEADLESS_READ.args] }]; const refused: { id: string; why: string }[] = []; const seen = new Set<string>(['session', 'read']);
   const list = Array.isArray(h.kinds) ? h.kinds.slice(0, 20) : [];
   list.forEach((x, n) => {
     const k = obj(x); const id = typeof k?.id === 'string' ? k.id : ''; const name = ID.test(id) ? id : `kinds[${n}]`;
     const no = (why: string): void => { refused.push({ id: name, why }); };
     if (!k || !ID.test(id)) return no('`id` : minuscules, chiffres et « - », 40 caractères au plus');
-    if (seen.has(id)) return no(id === 'read' ? '`read` est le type intégré' : 'identifiant déjà pris');
+    if (seen.has(id)) return no(id === 'read' || id === 'session' ? `\`${id}\` est un type intégré` : 'identifiant déjà pris');
     seen.add(id);
     const label = text(k.label, 60); if (!label) return no('`label` manquant');
     const cwd = absPath(k.cwd, env); const cwdChoice = k.cwdChoice === true;
@@ -487,9 +536,9 @@ export function parseHeadless(v: unknown, env: PathEnv): HeadlessModule | null {
     const why = headlessArgsRefusal(k.args as string[]); if (why) return no(why);
     if (k.model !== undefined && !(typeof k.model === 'string' && /^[\w.[\]-]{1,60}$/.test(k.model.trim()))) return no('`model` invalide');
     const t = typeof k.timeoutMinutes === 'number' && Number.isFinite(k.timeoutMinutes) ? Math.min(Math.max(Math.round(k.timeoutMinutes), 1), 240) : 30;
-    kinds.push({ id, label, icon: text(k.icon, 8), promptFile, cwd, cwdChoice, model: typeof k.model === 'string' ? k.model.trim() : '', args: k.args as string[], timeoutMinutes: t, can: text(k.can, 200), builtin: false });
+    kinds.push({ id, label, icon: text(k.icon, 8), promptFile, cwd, cwdChoice, model: typeof k.model === 'string' ? k.model.trim() : '', args: withPermissionMode(k.args as string[], sessionMode), timeoutMinutes: t, can: text(k.can, 200), builtin: false });
   });
-  return { root: absPath(h.root, env), kinds, refused };
+  return { root: absPath(h.root, env), kinds, refused, sessionMode, ...(sessionModeWhy ? { sessionModeWhy } : {}) };
 }
 
 /** Logo d'un connecteur de discussion : une image (adresse https:, ou data:image/… de 64 Ko au plus) ou un texte
@@ -740,6 +789,7 @@ export function moduleWarnings(m: Modules, net: { peers: string[]; peerDiscovery
   if (m.launcher && !m.tickets) out.push('modules.launcher : sans modules.tickets, les demandes du lanceur sont écrites par leur seul numéro et ne mènent à aucun ticket (renseigner modules.tickets.pattern, ref et url)');
   // Le lanceur d'un autre poste se lit par le relais : il faut que ce poste-là soit un de ceux qu'on lit.
   // Un type de tâche sans terminal refusé n'est pas proposé : on dit lequel, et pourquoi.
+  if (m.headless?.sessionModeWhy) out.push(`modules.headless.sessionPermissionMode : ${m.headless.sessionModeWhy}`);
   for (const r of m.headless?.refused ?? []) out.push(`modules.headless.kinds, type « ${r.id} » refusé : ${r.why}`);
   if (m.launcherHost && !net.peerDiscovery && !net.peers.includes(m.launcherHost)) out.push(`modules.launcher.host : le poste « ${m.launcherHost} » n'est pas dans peers et peerDiscovery est éteint — le lanceur de ce poste ne sera pas lu`);
   return out;

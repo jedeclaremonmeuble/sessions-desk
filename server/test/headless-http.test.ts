@@ -46,6 +46,7 @@ describe('module « headless » éteint', () => {
 describe('module « headless » allumé', () => {
   beforeAll(async () => {
     const file = join(fx.root, 'sessions-desk-config.json'), cfg = JSON.parse(readFileSync(file, 'utf8'));
+    cfg.claudeArgs = '--effort high --append-system-prompt ligne-secrete';
     cfg.modules.headless = { kinds: [
       { id: 'ticket', label: 'Créer un ticket', icon: '🎫', cwd: fx.work, args: ['--tools', 'Read', '--mcp-config', join(fx.root, 'mcp-secret.json'), '--strict-mcp-config', '--permission-prompts', 'none'], can: 'créer des tickets' },
       { id: 'large', label: 'Trop large', cwd: fx.work, args: ['--dangerously-skip-permissions'] },
@@ -82,12 +83,16 @@ describe('module « headless » allumé', () => {
     const v = r.json();
     expect(v).toMatchObject({ canRun: false, peak: 0, tasks: [], refused: [{ id: 'large', why: expect.stringMatching(/ne saute jamais/) }] });
     expect(v.why).toMatch(/serveur principal/);
-    expect(v.kinds.map((k: { id: string }) => k.id)).toEqual(['read', 'ticket']);
-    expect(v.kinds[1]).toEqual({ id: 'ticket', label: 'Créer un ticket', icon: '🎫', tools: ['outils : Read', 'serveurs MCP déclarés'], can: 'créer des tickets', cwdChoice: false, model: '', builtin: false });
+    expect(v.kinds.map((k: { id: string }) => k.id)).toEqual(['session', 'read', 'ticket']);
+    // « Comme une session », en premier : ce qu'elle peut, jamais ses options ni la ligne `claudeArgs` du poste.
+    expect(v.kinds[0]).toEqual({ id: 'session', label: 'Comme une session', icon: expect.any(String), cwdChoice: true, model: '', builtin: true, can: expect.stringMatching(/sans qu'on la voie/),
+      tools: ['comme une session ouverte depuis la page : réglages, outils et connecteurs du poste', 'mode auto : personne n\'approuve en route, ce que le mode refuse est refusé'] });
+    expect(r.body).not.toMatch(/ligne-secrete|append-system-prompt|"args"/);
+    expect(v.kinds[2]).toEqual({ id: 'ticket', label: 'Créer un ticket', icon: '🎫', tools: ['outils : Read', 'serveurs MCP déclarés'], can: 'créer des tickets', cwdChoice: false, model: '', builtin: false });
     expect(r.body).not.toContain('mcp-secret'); expect(r.body).not.toContain('--permission-prompts');
     expect((await call(s!, '/api/headless?hours=720')).code).toBe(200);
     // En anglais quand la page le demande.
-    expect((await call(s!, '/api/headless', { headers: { 'x-sd-lang': 'en' } })).json().kinds[0]).toMatchObject({ label: 'Free, read only', tools: expect.arrayContaining(['tools: Read, Grep, Glob']) });
+    expect((await call(s!, '/api/headless', { headers: { 'x-sd-lang': 'en' } })).json().kinds.slice(0, 2)).toMatchObject([{ label: 'Like a session', tools: expect.arrayContaining(['auto mode: nobody approves on the way, what the mode refuses is refused']) }, { label: 'Free, read only', tools: expect.arrayContaining(['tools: Read, Grep, Glob']) }]);
   });
   test('lecture à distance : le propriétaire seulement ; un fichier inconnu ou mal nommé n\'est pas servi', async () => {
     expect((await call(s!, '/api/headless', { headers: owner })).code).toBe(200);

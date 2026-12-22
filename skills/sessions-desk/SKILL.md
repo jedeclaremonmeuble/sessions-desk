@@ -90,14 +90,17 @@ Exit codes: `0` done · `1` refused or error · `2` bad command · `3` timed out
 ## Tasks without a terminal
 
 Sessions Desk can also run **tasks without a terminal**: one instruction, started by the user from the page, run
-with `claude -p` under a kind that fixes what it may do. They are not sessions you can work with from here:
+with `claude -p` under a kind. The default kind, "Like a session", has the tools and the rights of a session
+opened from the page, in `auto` permission mode; the others are restricted by whoever declared them. They are not
+sessions you can work with from here:
 
 - `list` does not show them, and `send`, `ask` or `close` on one are refused: nobody can type into it. What a
   task answered is on the page, on the screen "Without a terminal". Point the user there.
 - This command does not start tasks, and you never start one by another way: a task is the user's gesture, from
   the form of the page.
 - **If you are such a task** — your prompt starts with "Task WITHOUT a terminal, started on request from Sessions
-  Desk" — nobody will answer you: do not use this command, wait for no approval, and end by returning the object
+  Desk" — nobody will answer you and nobody watches you work: do not use this command, wait for no approval, take
+  a refused tool call as final (do not look for another way to do the same thing), and end by returning the object
   the prompt asks for. What you created goes in `created`, what is worth opening in `links`, a text meant to be
   pasted elsewhere in `draft` (you send it nowhere yourself), and what stops you in `question`.
 

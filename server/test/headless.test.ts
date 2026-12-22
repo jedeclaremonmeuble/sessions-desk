@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { KEEP_MS, GRACE_MS, Tasks, TASK_SCHEMA, kindTools, launchedBy, pidGuard, readEnd, readTask, readTaskLine, safeLinks, taskArgs, taskHead, taskPrompt, taskState, type Task, type TasksOpts } from '../src/headless.ts';
 import type { RunEnd, RunSpawn } from '../src/detached-run.ts';
-import { HEADLESS_READ, argValues, headlessArgsRefusal, moduleWarnings, parseHeadless, parseModules, type HeadlessKind, type HeadlessModule } from '../src/modules.ts';
+import { HEADLESS_MODES, HEADLESS_READ, HEADLESS_SESSION, argValues, dropArgs, headlessArgsRefusal, headlessSessionArgs, moduleWarnings, parseHeadless, parseModules, splitArgs, withPermissionMode, type HeadlessKind, type HeadlessModule } from '../src/modules.ts';
 import { launchKind } from '../src/tagger.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-headless-'));
@@ -18,28 +18,34 @@ const out = (o: Record<string, unknown>): string => JSON.stringify({ type: 'resu
 const end = (o: Partial<RunEnd>): RunEnd => ({ code: 0, out: '', timedOut: false, ...o });
 const wait = (ms = 20): Promise<void> => new Promise((ok) => setTimeout(ok, ms));
 
-describe('contrôle d\'un type (décision : un type dit tout ce qu\'il charge)', () => {
-  test('accepté : des outils nommés, un mode de permission ou aucune demande d\'accord', () => {
+describe('contrôle d\'un type (révision : les droits d\'une session, sauf ce que le type retire)', () => {
+  test('accepté : un type restreint, comme avant', () => {
     expect(headlessArgsRefusal(OK)).toBeNull();
     expect(headlessArgsRefusal(['--restricted', '--strict-mcp-config', '--permission-mode', 'acceptEdits'])).toBeNull();
     expect(headlessArgsRefusal(['--tools=Read', '--strict-mcp-config', '--permission-prompts=none', '--max-budget-usd', '1'])).toBeNull();
     expect(headlessArgsRefusal(['--tools', 'Read', '--mcp-config', 'C:\\m.json', '--strict-mcp-config', '--permission-prompts', 'none'])).toBeNull();
     expect(headlessArgsRefusal(HEADLESS_READ.args)).toBeNull();
   });
-  test('refusé, avec la raison : chaque manque', () => {
-    expect(headlessArgsRefusal(['--permission-prompts', 'none'])).toMatch(/ni --tools ni --restricted/);
-    expect(headlessArgsRefusal(['--allowedTools', 'Read', '--permission-prompts', 'none'])).toMatch(/ni --tools ni --restricted/);   // pré-approuver n'est pas restreindre
-    expect(headlessArgsRefusal(['--tools', 'Read'])).toMatch(/ni --permission-mode ni --permission-prompts none/);
-    expect(headlessArgsRefusal(['--tools', 'Read', '--permission-prompts', 'ask'])).toMatch(/ni --permission-mode/);
+  test('accepté aussi : ni outils nommés, ni serveurs MCP fermés, ni option de permission — ce ne sont plus des exigences', () => {
+    expect(headlessArgsRefusal([])).toBeNull();
+    expect(headlessArgsRefusal(['--max-budget-usd', '2'])).toBeNull();
+    expect(headlessArgsRefusal(['--permission-prompts', 'none'])).toBeNull();
+    expect(headlessArgsRefusal(['--allowedTools', 'Read', '--permission-prompts', 'none'])).toBeNull();
+    expect(headlessArgsRefusal(['--tools', 'Read'])).toBeNull();
+    expect(headlessArgsRefusal(['--tools', 'Read', '--permission-prompts', 'ask'])).toBeNull();
+    expect(headlessArgsRefusal(['--tools', 'Read', '--permission-prompts', 'none', '--mcp-config', 'C:\\m.json'])).toBeNull();
+    expect(headlessArgsRefusal(['--permission-mode', 'auto'])).toBeNull();
+  });
+  test('refusé, avec la raison : un mode de permission sans valeur', () => {
     expect(headlessArgsRefusal(['--tools', 'Read', '--permission-mode'])).toMatch(/sans valeur/);
-    expect(headlessArgsRefusal(['--tools', 'Read', '--permission-prompts', 'none'])).toMatch(/--strict-mcp-config manquant/);   // les serveurs du poste viendraient
-    expect(headlessArgsRefusal(['--tools', 'Read', '--permission-prompts', 'none', '--mcp-config', 'C:\\m.json'])).toMatch(/--strict-mcp-config manquant/);
   });
   test('refusé : les permissions sautées, sous toutes leurs écritures', () => {
     expect(headlessArgsRefusal([...OK, '--dangerously-skip-permissions'])).toMatch(/ne saute jamais/);
     expect(headlessArgsRefusal([...OK, '--allow-dangerously-skip-permissions'])).toMatch(/ne saute jamais/);
     expect(headlessArgsRefusal(['--tools', 'Read', '--permission-mode', 'bypassPermissions'])).toMatch(/bypassPermissions/);
     expect(headlessArgsRefusal(['--tools', 'Read', '--permission-mode=BypassPermissions'])).toMatch(/bypassPermissions/);
+    expect(headlessArgsRefusal(['--dangerously-skip-permissions'])).toMatch(/ne saute jamais/);
+    expect(headlessArgsRefusal(['--permission-mode', 'bypassPermissions'])).toMatch(/ne saute jamais/);
   });
   test('refusé : toute option que le serveur pose lui-même', () => {
     for (const o of ['-p', '--print', '--output-format', '--session-id', '--json-schema', '--resume', '-r', '--continue', '-c', '--model'])
@@ -53,13 +59,49 @@ describe('contrôle d\'un type (décision : un type dit tout ce qu\'il charge)',
   });
 });
 
+describe('options du type « Comme une session »', () => {
+  test('sans `claudeArgs` : le mode de permission, rien d\'autre — ni --restricted, ni --tools, ni --strict-mcp-config', () => {
+    expect(headlessSessionArgs('', 'auto')).toEqual(['--permission-mode', 'auto']);
+    expect(headlessSessionArgs('   ', 'acceptEdits')).toEqual(['--permission-mode', 'acceptEdits']);
+  });
+  test('avec `claudeArgs` : la ligne, découpée comme un terminal le ferait, puis le mode', () => {
+    expect(headlessSessionArgs('--model opus --effort high', 'auto')).toEqual(['--model', 'opus', '--effort', 'high', '--permission-mode', 'auto']);
+    expect(headlessSessionArgs('--append-system-prompt "Réponds en français" --add-dir \'C:\\mes notes\'', 'auto'))
+      .toEqual(['--append-system-prompt', 'Réponds en français', '--add-dir', 'C:\\mes notes', '--permission-mode', 'auto']);
+    expect(splitArgs('  --a=b   "c d"e  \'\' ')).toEqual(['--a=b', 'c de', '']);
+  });
+  test('un mode déjà posé dans `claudeArgs` est gardé ; --permission-prompts aussi', () => {
+    expect(headlessSessionArgs('--permission-mode acceptEdits --model opus', 'auto')).toEqual(['--permission-mode', 'acceptEdits', '--model', 'opus']);
+    expect(headlessSessionArgs('--permission-mode=plan', 'auto')).toEqual(['--permission-mode=plan']);
+    expect(headlessSessionArgs('--permission-prompts none', 'auto')).toEqual(['--permission-prompts', 'none']);
+  });
+  test('le modèle de la demande l\'emporte sur celui de la ligne ; sans demande, celui de la ligne vaut', () => {
+    expect(headlessSessionArgs('--model opus', 'auto', 'haiku')).toEqual(['--permission-mode', 'auto']);
+    expect(headlessSessionArgs('--model=opus --effort high', 'auto', 'haiku')).toEqual(['--effort', 'high', '--permission-mode', 'auto']);
+    expect(headlessSessionArgs('--model opus', 'auto', '')).toEqual(['--model', 'opus', '--permission-mode', 'auto']);
+  });
+  test('jamais de permissions sautées, ni d\'option que le serveur pose : retirées de la ligne, le mode du réglage à leur place', () => {
+    expect(headlessSessionArgs('--dangerously-skip-permissions --effort high', 'auto')).toEqual(['--effort', 'high', '--permission-mode', 'auto']);
+    expect(headlessSessionArgs('--allow-dangerously-skip-permissions --permission-mode bypassPermissions', 'auto')).toEqual(['--permission-mode', 'auto']);
+    expect(headlessSessionArgs('--permission-mode=BypassPermissions', 'dontAsk')).toEqual(['--permission-mode', 'dontAsk']);
+    expect(headlessSessionArgs('-c --resume abc --output-format text --session-id x -p --effort high', 'auto')).toEqual(['--effort', 'high', '--permission-mode', 'auto']);
+    for (const m of HEADLESS_MODES) expect(headlessArgsRefusal(headlessSessionArgs('--dangerously-skip-permissions', m)), m).toBeNull();
+  });
+  test('retirer une option, avec ses valeurs ; poser le mode seulement s\'il manque', () => {
+    expect(dropArgs(['--tools', 'Read', 'Grep', '--x', '--tools=Glob', '-c', '--y', 'z'], ['--tools', '-c'])).toEqual(['--x', '--y', 'z']);
+    expect(withPermissionMode(['--tools', 'Read'], 'auto')).toEqual(['--tools', 'Read', '--permission-mode', 'auto']);
+    const own = ['--tools', 'Read', '--permission-prompts', 'none']; expect(withPermissionMode(own, 'auto')).toBe(own);
+  });
+});
+
 describe('réglage du module', () => {
-  test('éteint quand il est absent ; allumé, le type intégré est toujours là, en premier', () => {
+  test('éteint quand il est absent ; allumé, les deux types intégrés sont toujours là : « Comme une session » en premier, puis la lecture seule', () => {
     expect(parseModules({ modules: {} }, env).headless).toBeNull();
     expect(parseHeadless(null, env)).toBeNull();
     const m = parseHeadless({}, env)!;
-    expect(m).toEqual({ root: '', kinds: [HEADLESS_READ], refused: [] });
-    expect(m.kinds[0]).toMatchObject({ id: 'read', builtin: true, cwdChoice: true, cwd: '', promptFile: '', timeoutMinutes: 15, args: ['--restricted', '--tools', 'Read,Grep,Glob', '--strict-mcp-config', '--permission-prompts', 'none'] });
+    expect(m).toEqual({ root: '', kinds: [HEADLESS_SESSION, HEADLESS_READ], refused: [], sessionMode: 'auto' });
+    expect(m.kinds[0]).toMatchObject({ id: 'session', builtin: true, cwdChoice: true, cwd: '', promptFile: '', timeoutMinutes: 60, model: '', args: ['--permission-mode', 'auto'] });
+    expect(m.kinds[1]).toMatchObject({ id: 'read', builtin: true, cwdChoice: true, cwd: '', promptFile: '', timeoutMinutes: 15, args: ['--restricted', '--tools', 'Read,Grep,Glob', '--strict-mcp-config', '--permission-prompts', 'none'] });
   });
   test('types déclarés : chemins développés, délai borné ; un type mal décrit ou trop large est refusé, la raison se lit', () => {
     const m = parseModules({ modules: { headless: { root: '%LOCALAPPDATA%\\taches', kinds: [
@@ -67,6 +109,8 @@ describe('réglage du module', () => {
       { id: 'libre', label: 'Au choix', cwdChoice: true, args: OK },
       { id: 'large', label: 'Trop large', cwd: 'C:\\depot', args: ['--dangerously-skip-permissions'] },
       { id: 'read', label: 'Le mien', cwd: 'C:\\depot', args: OK },
+      { id: 'session', label: 'La mienne', cwd: 'C:\\depot', args: OK },
+      { id: 'ouvert', label: 'Sans restriction', cwd: 'C:\\depot', args: ['--max-budget-usd', '2'] },
       { id: 'ticket', label: 'Doublon', cwd: 'C:\\depot', args: OK },
       { id: 'sans-dossier', label: 'Sans dossier', args: OK },
       { id: 'relatif', label: 'Relatif', cwd: 'depot', args: OK },
@@ -78,17 +122,33 @@ describe('réglage du module', () => {
     ] } } }, env);
     const h = m.headless!;
     expect(h.root).toBe('C:\\Users\\moi\\AppData\\Local\\taches');
-    expect(h.kinds.map((k) => k.id)).toEqual(['read', 'ticket', 'libre']);
-    expect(h.kinds[1]).toEqual({ id: 'ticket', label: 'Créer un ticket', icon: '🎫', promptFile: 'C:\\Users\\moi\\cadres\\ticket.md', cwd: 'C:\\depot', cwdChoice: false, model: 'sonnet', args: OK, timeoutMinutes: 240, can: 'lire et créer des tickets', builtin: false });
-    expect(h.kinds[2]).toMatchObject({ cwd: '', cwdChoice: true, timeoutMinutes: 30, model: '', can: '' });
+    expect(h.kinds.map((k) => k.id)).toEqual(['session', 'read', 'ticket', 'libre', 'ouvert']);
+    // Un type restreint qui pose son option de permission : ses options, inchangées. Sans option de permission : le mode du réglage.
+    expect(h.kinds[4]!.args).toEqual(['--max-budget-usd', '2', '--permission-mode', 'auto']);
+    expect(h.kinds[2]).toEqual({ id: 'ticket', label: 'Créer un ticket', icon: '🎫', promptFile: 'C:\\Users\\moi\\cadres\\ticket.md', cwd: 'C:\\depot', cwdChoice: false, model: 'sonnet', args: OK, timeoutMinutes: 240, can: 'lire et créer des tickets', builtin: false });
+    expect(h.kinds[3]).toMatchObject({ cwd: '', cwdChoice: true, timeoutMinutes: 30, model: '', can: '' });
     expect(Object.fromEntries(h.refused.map((r) => [r.id, r.why]))).toMatchObject({
-      large: expect.stringMatching(/ne saute jamais/), read: expect.stringMatching(/type intégré/), ticket: expect.stringMatching(/déjà pris/), 'sans-dossier': expect.stringMatching(/pas de dossier/),
+      large: expect.stringMatching(/ne saute jamais/), read: expect.stringMatching(/type intégré/), session: expect.stringMatching(/type intégré/), ticket: expect.stringMatching(/déjà pris/), 'sans-dossier': expect.stringMatching(/pas de dossier/),
       relatif: expect.stringMatching(/chemin absolu/), cadre: expect.stringMatching(/promptFile/), 'sans-options': expect.stringMatching(/args/), modele: expect.stringMatching(/model/),
-      'kinds[10]': expect.stringMatching(/id/), 'sans-nom': expect.stringMatching(/label/),
+      'kinds[12]': expect.stringMatching(/id/), 'sans-nom': expect.stringMatching(/label/),
     });
     // La raison remonte dans les avertissements de configuration, que la page affiche.
     expect(moduleWarnings(m).filter((w) => w.startsWith('modules.headless'))).toHaveLength(h.refused.length);
     expect(moduleWarnings(m).join('\n')).toContain('type « large » refusé : --dangerously-skip-permissions');
+  });
+  test('`sessionPermissionMode` : le mode du type « Comme une session » et des types sans option de permission ; celui qui saute les permissions est refusé', () => {
+    const of = (v: unknown): HeadlessModule => parseHeadless({ sessionPermissionMode: v, kinds: [{ id: 'ouvert', label: 'Ouvert', cwd: 'C:\\depot', args: [] }, { id: 'ferme', label: 'Fermé', cwd: 'C:\\depot', args: OK }] }, env)!;
+    const m = of('acceptEdits');
+    expect(m.sessionMode).toBe('acceptEdits'); expect(m.sessionModeWhy).toBeUndefined();
+    expect(m.kinds.map((k) => [k.id, k.args])).toEqual([['session', ['--permission-mode', 'acceptEdits']], ['read', HEADLESS_READ.args], ['ouvert', ['--permission-mode', 'acceptEdits']], ['ferme', OK]]);
+    expect(of(' DontAsk ').sessionMode).toBe('dontAsk');
+    for (const bad of ['bypassPermissions', 'n-importe', 7, '']) {
+      const b = of(bad);
+      expect(b.sessionMode, String(bad)).toBe('auto'); expect(b.sessionModeWhy, String(bad)).toMatch(/jamais celui qui saute les permissions/);
+      expect(b.kinds[0]!.args).toEqual(['--permission-mode', 'auto']);
+      expect(moduleWarnings({ ...parseModules({ modules: {} }, env), headless: b }).join('\n')).toMatch(/modules\.headless\.sessionPermissionMode : un mode parmi auto, default, acceptEdits, plan, dontAsk/);
+    }
+    expect(moduleWarnings({ ...parseModules({ modules: {} }, env), headless: m })).toEqual([]);
   });
 });
 
@@ -99,10 +159,21 @@ describe('outils d\'un type, lus dans ses options', () => {
   test('outils nommés, pré-approuvés, retirés, mode, serveurs MCP déclarés sans lire leur fichier', () => {
     expect(kindTools(['--tools', 'Read', 'Bash(git log:*)', '--allowedTools', 'mcp__tickets__create,Read', '--disallowedTools=Write', '--permission-mode', 'dontAsk', '--mcp-config', 'C:\\secret\\m.json', '--strict-mcp-config']))
       .toEqual(['outils : Read, Bash(git log:*)', 'sans accord : mcp__tickets__create, Read', 'retirés : Write', 'mode de permission : dontAsk', 'serveurs MCP déclarés']);
-    expect(kindTools(['--tools', '', '--permission-prompts', 'none'])).toEqual(['aucun outil intégré']);
+    expect(kindTools(['--tools', '', '--permission-prompts', 'none'])).toEqual(['aucun outil intégré', 'serveurs MCP et connecteurs du poste']);
+    expect(kindTools(['--tools', '', '--strict-mcp-config', '--permission-prompts', 'none'])).toEqual(['aucun outil intégré', 'aucun serveur MCP']);
     expect(kindTools(['--restricted', '--permission-prompts', 'none'])[0]).toBe('outils intégrés, sans ceux qui lancent une commande ou du code');
     expect(kindTools(['--tools', 'default', '--permission-mode', 'dontAsk'])[0]).toBe('outils : default');
     expect(kindTools(['--tools', 'Read', '--mcp-config', 'C:\\secret\\m.json']).join(' ')).not.toContain('secret');
+    expect(kindTools(['--tools', 'Read', '--mcp-config', 'C:\\secret\\m.json'])).toEqual(['outils : Read', 'serveurs MCP déclarés', 'serveurs MCP et connecteurs du poste']);
+  });
+  test('un type sans restriction : « comme une session », et son mode de permission', () => {
+    const like = 'comme une session ouverte depuis la page : réglages, outils et connecteurs du poste';
+    expect(kindTools(HEADLESS_SESSION.args)).toEqual([like, 'mode auto : personne n\'approuve en route, ce que le mode refuse est refusé']);
+    expect(kindTools(headlessSessionArgs('--model opus --allowedTools Read', 'acceptEdits'))).toEqual([like, 'sans accord : Read', 'mode de permission : acceptEdits']);
+    expect(kindTools([])).toEqual([like]);
+    // Dès qu'il retire quelque chose, il s'affiche comme un type restreint.
+    expect(kindTools(['--strict-mcp-config', '--permission-mode', 'auto'])).toEqual(['tous les outils intégrés de Claude Code', 'mode de permission : auto', 'aucun serveur MCP']);
+    expect(kindTools(['--restricted', '--permission-mode', 'auto'])[0]).toBe('outils intégrés, sans ceux qui lancent une commande ou du code');
   });
 });
 
@@ -362,6 +433,53 @@ describe('ce qui est refusé au lancement', () => {
     expect(asked.at(-1)).toBe('C:\\depot');
     expect(f.calls[0]).toMatchObject({ cwd: 'C:\\Depot', timeoutMs: 15 * 60000 + 30000 });
     expect(f.calls[0]!.args.slice(7)).toEqual(['--restricted', '--tools', 'Read,Grep,Glob', '--strict-mcp-config', '--permission-prompts', 'none']);
+  });
+  test('« Comme une session » : les options d\'une session ouverte depuis la page, relues à chaque lancement, plus le mode de permission', async () => {
+    const f = fake(); let line = '';
+    const module = parseHeadless({ kinds: [{ id: 'ferme', label: 'Fermé', cwd: dir, args: OK }, { id: 'ouvert', label: 'Ouvert', cwd: dir, args: ['--max-budget-usd', '2'] }] }, env)!;
+    const { tasks, root } = make({ spawn: f.spawn, module, claudeArgs: () => line, folder: async (want) => ({ path: want }) });
+    const go = async (req: Partial<Parameters<Tasks['start']>[0]>): Promise<string[]> => {
+      const r = await tasks.start({ kind: 'session', text: 'Analyse les messages de la semaine.', cwd: 'C:\\depot', ...req }, 'page'); expect(r.body.error).toBeUndefined();
+      return f.calls.at(-1)!.args.slice(7);
+    };
+    // Sans `claudeArgs` : le mode de permission seul — ni --restricted, ni --tools, ni --strict-mcp-config.
+    expect(await go({})).toEqual(['--permission-mode', 'auto']);
+    expect(f.calls[0]).toMatchObject({ cwd: 'C:\\depot', timeoutMs: 60 * 60000 + 30000 });
+    expect(saved(root, f.calls[0]!.runDir.split(/[\\/]/).pop()!)).toMatchObject({ kind: { id: 'session', label: 'Comme une session' }, model: '' });
+    expect((await tasks.start({ kind: 'session', text: 'x' }, 'page')).body.error).toMatch(/dossier à choisir/);
+    // Avec `claudeArgs`, changé à chaud entre deux lancements.
+    line = '--model opus --effort high';
+    expect(await go({})).toEqual(['--model', 'opus', '--effort', 'high', '--permission-mode', 'auto']);
+    expect(await go({ model: 'haiku' })).toEqual(['--model', 'haiku', '--effort', 'high', '--permission-mode', 'auto']);   // le modèle demandé, une seule fois
+    // Un mode déjà posé dans la ligne est gardé ; des permissions sautées n'y passent pas.
+    line = '--permission-mode acceptEdits';
+    expect(await go({})).toEqual(['--permission-mode', 'acceptEdits']);
+    line = '--dangerously-skip-permissions';
+    expect(await go({})).toEqual(['--permission-mode', 'auto']);
+    // Les autres types ne reçoivent pas la ligne : un type restreint garde ses options, un type sans option de permission reçoit le mode.
+    line = '--model opus';
+    expect(await go({ kind: 'ferme' })).toEqual(OK);
+    expect(await go({ kind: 'ouvert' })).toEqual(['--max-budget-usd', '2', '--permission-mode', 'auto']);
+    expect(await go({ kind: 'read' })).toEqual(HEADLESS_READ.args);
+    // Ce que la page reçoit : le type en premier, ce qu'il peut, jamais la ligne ni ses options.
+    line = '--model opus --append-system-prompt ligne-secrete';
+    const v = tasks.view(48) as { kinds: Record<string, unknown>[] };
+    expect(v.kinds.map((k) => k.id)).toEqual(['session', 'read', 'ferme', 'ouvert']);
+    expect(v.kinds[0]).toEqual({ id: 'session', label: 'Comme une session', icon: HEADLESS_SESSION.icon, cwdChoice: true, model: '', builtin: true,
+      tools: ['comme une session ouverte depuis la page : réglages, outils et connecteurs du poste', 'mode auto : personne n\'approuve en route, ce que le mode refuse est refusé'],
+      can: 'agit sans qu\'on la voie : elle écrit, lance des commandes et appelle les connecteurs du poste' });
+    expect(v.kinds[3]!.tools).toEqual(v.kinds[0]!.tools);
+    expect(JSON.stringify(v.kinds)).not.toMatch(/ligne-secrete|append-system-prompt|"args"|claudeArgs|opus/);
+  });
+  test('« Comme une session » avec `sessionPermissionMode` : ce mode-là, pour elle et pour un type sans option de permission', async () => {
+    const f = fake();
+    const module = parseHeadless({ sessionPermissionMode: 'acceptEdits', kinds: [{ id: 'ouvert', label: 'Ouvert', cwd: dir, args: [] }] }, env)!;
+    const { tasks } = make({ spawn: f.spawn, module, claudeArgs: () => '--effort high', folder: async (want) => ({ path: want }) });
+    await tasks.start({ kind: 'session', text: 'x', cwd: 'C:\\depot' }, 'page'); await tasks.start({ kind: 'ouvert', text: 'x' }, 'page');
+    expect(f.calls.map((c) => c.args.slice(7))).toEqual([['--effort', 'high', '--permission-mode', 'acceptEdits'], ['--permission-mode', 'acceptEdits']]);
+    expect((tasks.view(48) as { kinds: { tools: string[] }[] }).kinds[0]!.tools[1]).toBe('mode de permission : acceptEdits');
+    // Un module monté à la main, sans `sessionMode` (une version d'avant) : `auto`.
+    expect(make({ module: { root: '', kinds: [HEADLESS_SESSION], refused: [] } }).tasks.argsOf(HEADLESS_SESSION)).toEqual(['--permission-mode', 'auto']);
   });
   test('un serveur qui ne tient pas les tâches : il ne lance ni n\'écrit, et lit quand même les dossiers', async () => {
     const f = fake(); const owner = make({ spawn: f.spawn });
