@@ -28,7 +28,11 @@
 // 'auto' ou 'run' ; une tâche n'en porte pas) : sections, compteurs, filtres et répartition la traitent comme une autre.
 // Un clic mène à SON écran (la passe, le run) : ses gestes y restent. Seul geste ajouté ici : arrêter la passe en cours
 // d'un automate « prompt » de ce poste (POST /api/automations/stop — jamais relayé : les ordres d'un automate restent
-// sur son poste). « À toi » ne crée aucune seconde notion de « vu » : une passe y va quand son automate la tient pour
+// sur son poste). CE QU'UNE TÂCHE REND se lit sur sa ligne et dans son détail : ses liens, chacun montré selon ce qu'il
+// est (htLinkKind : pull request, ticket, page, fichier de son dossier, lien simple avec son hôte) ; son compte rendu, en
+// entier (`report.md`) ; un texte à copier (`draft.txt`, « Copier » : rien n'est envoyé) ; et, module « launcher »
+// allumé, où en est chez le lanceur le ticket qu'elle a créé ou cité (htTicketAt), d'après les runs que l'écran du
+// lanceur tient déjà. « À toi » ne crée aucune seconde notion de « vu » : une passe y va quand son automate la tient pour
 // « à regarder » (échec plus récent que son « vu », alerte de sa dernière passe), un run quand sa demande t'attend sur
 // l'écran du lanceur ; sinon l'une et l'autre vont dans « Terminées », leur échec visible.
 let htMode = false, htData = null, htAsked = false;   // htData : les tâches de tous les postes, une fois le premier tour de lecture fini
@@ -87,12 +91,15 @@ function htCounts(tasks, since) {
   }
   return c;
 }
-// htCost : le coût affiché d'une tâche. Rien tant qu'elle tourne, rien quand il n'est pas connu (arrêtée, hors délai) ;
-// zéro arrondi : « < 0,01 $ ».
+// htCost : le coût affiché d'une tâche. Rien tant qu'elle tourne ; zéro arrondi : « < 0,01 $ ». Un coût lu dans le
+// transcript faute de réponse finale (`costFrom`) est dit approché (« ≈ ») : c'est le dernier relevé écrit, la fin peut
+// y manquer. Une tâche finie dont le coût ne se lit nulle part (arrêtée, hors délai) le dit : « coût inconnu » — sauf
+// si elle n'est jamais partie. Une passe ou un run sans coût ne dit rien : son écran le sait mieux.
 function htCost(t, locale) {
-  if (!t || t.state === 'running' || typeof t.costUsd !== 'number') return '';
+  if (!t || t.state === 'running') return '';
+  if (typeof t.costUsd !== 'number') return t.origin || !t.state || t.state === 'nostart' ? '' : T('coût inconnu', 'cost unknown');
   const f = v => v.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  return t.costUsd < 0.005 ? '< ' + f(0.01) + ' $' : f(Math.round(t.costUsd * 100) / 100) + ' $';
+  return (t.costFrom === 'transcript' ? '≈ ' : '') + (t.costUsd < 0.005 ? '< ' + f(0.01) + ' $' : f(Math.round(t.costUsd * 100) / 100) + ' $');
 }
 // htSpan : une durée en secondes, en clair.
 function htSpan(seconds) {
@@ -104,14 +111,18 @@ function htSpan(seconds) {
 // htLinks : ce qu'une tâche a créé (`created`) puis ses liens (`links`), prêts à afficher. Une adresse n'est gardée
 // que si elle est en http(s), sans identifiants dans l'adresse ; `host` est ce que le survol montre. Ce que la tâche
 // lit vient de tiers : une autre adresse (javascript:, file:, data:…) n'est jamais un lien. Un « créé » sans adresse
-// sûre reste lisible, en texte (`url` nul) ; un lien sans adresse sûre disparaît.
+// sûre reste lisible, en texte (`url` nul) ; un lien sans adresse sûre disparaît. Sans adresse, une entrée peut nommer
+// un FICHIER (`file`) : il n'est gardé que s'il figure parmi les fichiers que la tâche a laissés dans son dossier
+// (`files`) — un nom seul, jamais un chemin ; la page l'ouvre par la route des fichiers de la tâche.
 function htLinks(t) {
-  const out = [], seen = new Set();
+  const out = [], seen = new Set(), files = (t && t.files) || [];
   const add = (l, made) => {
     const label = l && typeof l.label === 'string' ? l.label.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
     let u = null;
     try { u = l && typeof l.url === 'string' && l.url ? new URL(l.url.trim()) : null; } catch { u = null; }
     const ok = !!u && (u.protocol === 'http:' || u.protocol === 'https:') && !u.username && !u.password && !!u.host;
+    const file = !ok && l && typeof l.file === 'string' && !/[\\/:]/.test(l.file) && files.includes(l.file) ? l.file : '';
+    if (file) { if (!seen.has('file:' + file)) { seen.add('file:' + file); out.push({ label: label || file, url: null, host: '', made, file }); } return; }
     if (!label && !ok) return;
     if (!ok && !made) return;
     if (ok && seen.has(u.href)) return;
@@ -121,6 +132,59 @@ function htLinks(t) {
   for (const l of (t && t.created) || []) add(l, true);
   for (const l of (t && t.links) || []) add(l, false);
   return out;
+}
+// htLinkKind : ce qu'EST un lien rendu par une tâche (une entrée de htLinks), pour le montrer comme tel. `ids` : les
+// tickets cités par un texte (module « tickets » du poste ; aucun sans lui). Dans l'ordre : un fichier de son dossier
+// (📎) ; une pull request (🔀 dépôt #numéro — les adresses « …/pull/7 », « …/pulls/7 », « …/-/merge_requests/7 »,
+// « …/pull-requests/7 », « …/_git/depot/pullrequest/7 ») ; un ticket (🎫 : son adresse en cite un, ou son libellé n'est
+// guère que sa référence) ; une page (📄 : un wiki ou un outil de pages, reconnu à son hôte ou à son chemin) ; sinon un
+// lien simple (🔗), dont l'hôte se montre à côté du libellé. `text` : ce que le lien affiche ; `tip` : ce qu'il est.
+function htLinkKind(l, ids) {
+  const label = (l && l.label) || '';
+  if (l && l.file) return { type: 'file', icon: '📎', text: label || l.file, host: '', tip: T('Fichier laissé par la tâche dans son dossier : ', 'File the task left in its folder: ') + l.file };
+  let u = null;
+  try { u = l && l.url ? new URL(l.url) : null; } catch { u = null; }
+  if (!u) return { type: 'text', icon: '', text: label, host: '', tip: '' };
+  const pr = /^\/(.+?)\/(?:-\/)?(?:pull|pulls|merge_requests|pull-requests|pullrequest)\/(\d+)(?:\/|$)/.exec(u.pathname);
+  if (pr) {
+    const repo = pr[1].replace(/^.*\/_git\//, '').split('/').filter(Boolean).slice(-2).join('/');
+    return { type: 'pr', icon: '🔀', text: repo + ' #' + pr[2], host: u.host, repo, n: Number(pr[2]), tip: T('Pull request ' + pr[2] + ' du dépôt ' + repo, 'Pull request ' + pr[2] + ' of repository ' + repo) };
+  }
+  const inUrl = ids ? ids(l.url) || [] : [], inLabel = ids ? ids(label) || [] : [];
+  if (inUrl.length || (inLabel.length === 1 && label.split(/\s+/).length <= 3)) return { type: 'ticket', icon: '🎫', text: label, host: u.host, id: String(inLabel.length === 1 ? inLabel[0] : inUrl[0]), tip: T('Ticket', 'Ticket') };
+  if (/(^|\.)notion\.(so|site)$|(^|\.)docs\.google\.com$|(^|\.)wiki\.|confluence/i.test(u.hostname) || /\/wiki(\/|$)/i.test(u.pathname)) return { type: 'page', icon: '📄', text: label, host: u.host, tip: T('Page', 'Page') };
+  return { type: 'link', icon: '🔗', text: label, host: label.includes(u.host) ? '' : u.host, tip: '' };
+}
+// htLeft : ce qu'une tâche a laissé dans son dossier, par sorte — son compte rendu (`report.md`), un texte à copier
+// (`draft.txt`), et ses autres fichiers.
+function htLeft(t) {
+  const files = ((t && t.files) || []).filter(f => typeof f === 'string');
+  return { report: files.includes('report.md'), paste: files.includes('draft.txt'), others: files.filter(f => f !== 'report.md' && f !== 'draft.txt') };
+}
+// htPill : ce que la pastille d'une section compte — ses lignes, sans celles d'un poste qui ne répond plus (`stale`,
+// dites à part) : comme les compteurs de l'en-tête (htLive), qui ne comptent que ce qui se lit encore.
+function htPill(rows) {
+  const stale = (rows || []).filter(t => t && t.far && t.far.down).length;
+  return { n: (rows || []).length - stale, stale };
+}
+// htTicketAt : où en est, chez le lanceur, le ticket qu'une tâche a créé (`created`, d'abord) ou cité (`links`).
+// `runs` : les runs du lanceur en lignes (htRunRows), tels que son écran les tient ; `ids` : les tickets cités par un
+// texte. Le premier ticket que le lanceur connaît : son run en cours, sinon son run le plus récent — « en cours »,
+// « t'attend », « en échec », « fini », ou « pris » (un run fini sans verdict). null : aucun ticket, lanceur éteint
+// (aucun run), ou ticket qu'il ne connaît pas — la ligne ne dit alors rien de plus.
+function htTicketAt(t, runs, ids) {
+  if (!t || t.origin || !ids || !(runs || []).length) return null;
+  const cited = [];
+  for (const l of (t.created || []).concat(t.links || [])) for (const id of ids(((l && l.label) || '') + ' ' + ((l && l.url) || '')) || []) if (!cited.includes(String(id))) cited.push(String(id));
+  for (const id of cited) {
+    const mine = runs.filter(r => r && r.origin === 'run' && String(r.hd) === id);
+    if (!mine.length) continue;
+    const r = mine.find(x => x.state === 'running') || mine.slice().sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0))[0];
+    const running = r.state === 'running';
+    return { hd: r.hd, dir: r.dir, phase: r.phase || '', look: r.look || 'idle', state: running ? 'running' : r.mine ? 'mine' : r.bad ? 'failed' : r.look === 'done' ? 'done' : 'taken',
+      word: running ? T('en cours', 'running') : r.mine ? T('t’attend', 'waits for you') : r.bad ? T('en échec', 'failed') : r.look === 'done' ? T('fini', 'done') : T('pris', 'taken') };
+  }
+  return null;
 }
 // htLook : la couleur d'une tâche — en cours = busy · finie = done · bute ou à lire = ask · échec = waiting ; une fois
 // vue, arrêtée ou reprise : idle.
@@ -233,7 +297,7 @@ function htRunRows(items, ref) {
       const head = r.dir === it.run.dir, running = !!r.running, own = x.look || 'idle';
       const mine = !running && head && !!it.todo, bad = !running && own === 'waiting', look = running ? 'busy' : mine && !bad ? 'ask' : own;
       const secs = typeof r.minutes === 'number' ? Math.round(r.minutes * 60) : null;
-      out.push({ origin: 'run', id: 'run:' + r.dir, machine: it.machine || '', hd: r.hd, dir: r.dir, kind: '🤖 ' + T('Lanceur', 'Launcher'), head: ref(r.hd) + ' · ' + r.phase + (r.title ? ' — ' + r.title : ''),
+      out.push({ origin: 'run', id: 'run:' + r.dir, machine: it.machine || '', hd: r.hd, dir: r.dir, phase: r.phase || '', kind: '🤖 ' + T('Lanceur', 'Launcher'), head: ref(r.hd) + ' · ' + r.phase + (r.title ? ' — ' + r.title : ''),
         state: running ? 'running' : bad ? 'failed' : 'done', startedAt: r.at, endedAt: running ? null : r.at + (secs || 0) * 1000, seconds: secs, costUsd: typeof r.costUsd === 'number' ? r.costUsd : null,
         reply: running ? x.reply || '' : '', summary: running ? '' : (mine && it.todo.text) || x.outcome || '', mine, bad,
         mark: running ? '⏳' : bad ? '✗' : mine ? '👉' : look === 'done' ? '✓' : '·', word: running ? T('en cours', 'running') : bad ? T('échec', 'failed') : mine ? T('t’attend', 'waits for you') : look === 'done' ? T('fini', 'done') : T('terminé', 'ended'), look });
@@ -476,14 +540,17 @@ function htOtherRows() {
   if (!data) return [];
   const m = htMemo, at = Date.now();
   if (m && m.data === data && m.auto === autoData && m.run === runData && m.wide === htWide && m.hours === htHours && at - m.at < 5000) return m.rows;
-  const rows = [];
+  const rows = []; let runs = [];
   try {
     if (!automationsOff() && autoData) rows.push(...htPassRows(htWider(autoData.automations, htWide), data.sessions, midnight(), LOCALE));
-    if (!launcherOff() && runData) rows.push(...htRunRows(runGroup().items, refOf));
+    if (!launcherOff() && runData) { runs = htRunRows(runGroup().items, refOf); rows.push(...runs); }
   } catch (e) { console.log('[sessions] sans terminal, autres origines :', e); }
-  htMemo = { data, auto: autoData, run: runData, wide: htWide, hours: htHours, at, rows: htRecent(rows, at - skew - htHours * 3600e3) };
+  htMemo = { data, auto: autoData, run: runData, wide: htWide, hours: htHours, at, rows: htRecent(rows, at - skew - htHours * 3600e3), runs };
   return htMemo.rows;
 }
+// Tous les runs que l'écran du lanceur tient, hors de la fenêtre de l'écran compris : c'est là que se lit l'état du
+// ticket d'une tâche (htTicketAt). Aucun quand le module « launcher » est éteint.
+const htRuns = () => { htOtherRows(); return (htMemo && htMemo.runs) || []; };
 // Tout ce que l'écran liste : les tâches de tous les postes lus, puis les passes et les runs.
 const htRows = () => htTasks().concat(htOtherRows());
 // Les sessions où chercher celle d'une tâche : celles d'ici, et celles des autres postes (tâche reprise dans un terminal là-bas).
@@ -539,16 +606,46 @@ function openTask(id) {
 }
 // La ligne de la tâche `id` sur l'écran, mise en avant.
 function openTaskRow(id) { htFlash = id; openHeadless(); }
-// Les liens d'une tâche : un « créé » en tête (→), puis ses liens. Nouvel onglet, sans rien transmettre à la page
-// ouverte ; l'hôte se lit au survol.
+// Les liens d'une tâche : un « créé » en tête (→), puis ses liens, chacun avec le pictogramme de ce qu'il est
+// (htLinkKind) — une pull request dit son dépôt et son numéro, un lien simple son hôte. Nouvel onglet, sans rien
+// transmettre à la page ouverte ; l'adresse entière se lit au survol. Un fichier de la tâche s'ouvre dans son détail.
 function htLinkEls(t) {
   return htLinks(t).map(l => {
-    if (!l.url) return el('span', 'htmade', '→ ' + l.label);
-    const a = el('a', l.made ? 'htmade' : null, (l.made ? '→ ' : '') + l.label);
-    a.href = l.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = l.host + '\n' + l.url;
+    const k = htLinkKind(l, citedIds), text = (l.made ? '→ ' : '') + (k.icon ? k.icon + ' ' : '') + k.text;
+    if (!l.url && !l.file) return el('span', 'htmade', text);
+    const a = el('a', 'htlk ' + k.type + (l.made ? ' htmade' : ''), text); a.dataset.link = k.type;
+    if (k.type === 'link' && k.host) a.append(el('span', 'htlkhost', ' · ' + k.host));
+    if (l.file) { a.href = '#'; a.title = k.tip; a.onclick = e => { e.preventDefault(); e.stopPropagation(); htShowFile(t, l.file); }; return a; }
+    a.href = l.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = [k.tip, k.text !== l.label ? l.label : null, l.host, l.url].filter(Boolean).join('\n');
     a.onclick = e => e.stopPropagation();
     return a;
   });
+}
+// Ce qu'une ligne ajoute à ses liens : le texte à copier que la tâche a rendu, et où en est son ticket chez le lanceur
+// (module « launcher » allumé, ticket qu'il connaît — sinon rien). Un clic mène au texte, ou au run chez le lanceur.
+function htExtraEls(t) {
+  const out = [];
+  if (t.origin) return out;
+  if (htLeft(t).paste) {
+    const a = el('a', 'htlk paste', T('📋 texte à copier', '📋 text to copy')); a.href = '#'; a.dataset.link = 'paste';
+    a.title = T('Cette tâche a rendu un texte à coller ailleurs : l’ouvrir pour le copier. Rien n’a été envoyé.', 'This task returned a text to paste elsewhere: open it to copy it. Nothing was sent.');
+    a.onclick = e => { e.preventDefault(); e.stopPropagation(); htShowFile(t, 'draft.txt'); }; out.push(a);
+  }
+  const s = launcherOff() ? null : htTicketAt(t, htRuns(), citedIds);
+  if (s) {
+    const a = el('a', 'htat ' + s.look, '🤖 ' + refOf(s.hd) + T(' chez le lanceur : ', ' at the launcher: ') + (s.phase ? s.phase + ' · ' : '') + s.word); a.href = '#'; a.dataset.at = s.state;
+    a.title = T('Où en est ce ticket chez le lanceur — ouvre ce run sur son écran', 'Where this ticket stands at the launcher — opens this run on its screen');
+    a.onclick = e => { e.preventDefault(); e.stopPropagation(); openRunAt(s.hd, s.dir); }; out.push(a);
+  }
+  return out;
+}
+// Un fichier de la tâche, depuis un lien : son détail s'ouvre, sur ce fichier (le compte rendu et le texte à copier y
+// ont leur place à eux).
+function htShowFile(t, name) {
+  const key = 'task:' + t.id, it = byKey(key); if (!it) return;
+  if (selected !== key || detailKey !== key) select(key, true);
+  if (name === 'report.md' || name === 'draft.txt') { const x = document.querySelector(name === 'draft.txt' ? '.htpaste' : '.htreport'); if (x) x.scrollIntoView({ block: 'nearest' }); else htGoTo = name; return; }
+  if (!(htFile && htFile.key === key && htFile.name === name)) htOpenFile(it, name);
 }
 // D'où une tâche a été lancée, vu de SON poste (`far` : elle tourne sur un autre que celui-ci).
 const htByText = (by, far) => ({ page:far ? T('la page de son poste', 'the page of its machine') : T('la page de ce poste', 'the page of this machine'), remote:T('à distance, par le relais', 'remotely, through the relay'), peer:T('un autre de tes postes', 'another of your machines'),
@@ -606,7 +703,7 @@ function htRowEl(t, now) {
   const l2 = el('div', 'htl2');
   if (v.apiError) l2.append(el('span', 'htnow bad', '⛔ ' + blockedLabel(v.apiError)));
   else if (v.text) { const x = el('span', 'htnow' + (v.bad ? ' bad' : ''), v.text); x.title = v.text; l2.append(x); }
-  l2.append(...htLinkEls(t));
+  l2.append(...htLinkEls(t), ...htExtraEls(t));
   if (l2.childNodes.length) r.append(l2);
   return r;
 }
@@ -618,7 +715,8 @@ function renderHeadless(force) {
   // Le filtre ne vaut que pour un poste lu : un poste retiré depuis rend l'écran à tous les postes. Idem pour une origine.
   if (htPick != null && D && !hosts.some(h => h.name === htPick)) htPick = null;
   if (htOrigin != null && !origins.some(o => o.origin === htOrigin)) htOrigin = null;
-  const sig = JSON.stringify([D ? D.tasks : null, D ? D.hosts : null, others, htOrigin, origins, htOwn ? [htOwn.canRun, htOwn.why] : null, htPick, Math.floor(now / 30000), htHours, canWrite, htFlash, htOpen().filter(s => !s.headless && D && (D.ids || []).includes(s.sessionId)).map(s => s.sessionId)]);
+  const sig = JSON.stringify([D ? D.tasks : null, D ? D.hosts : null, others, htOrigin, origins, htOwn ? [htOwn.canRun, htOwn.why] : null, htPick, Math.floor(now / 30000), htHours, canWrite, htFlash, htOpen().filter(s => !s.headless && D && (D.ids || []).includes(s.sessionId)).map(s => s.sessionId),
+    D && !launcherOff() && htRuns().length ? D.tasks.map(t => ((t.created || []).length || (t.links || []).length ? htTicketAt(t, htRuns(), citedIds) : null)) : null]);
   if (detailKey === '__headless__' && !force && renderHeadless.sig === sig) return;
   renderHeadless.sig = sig; detailKey = '__headless__';
   const keepScroll = main.scrollTop; main.replaceChildren();
@@ -678,7 +776,10 @@ function renderHeadless(force) {
     const d = el('details', 'htsec ' + name);
     // « À toi » reste dépliée ; au téléphone, « Terminées » s'ouvre repliée. Un choix fait à la main est gardé.
     d.open = name === 'mine' ? true : htFolded.has(name) ? htFolded.get(name) : !(narrow && name === 'done');
-    const sm = el('summary', null, title); sm.append(el('span', 'n', rows.length)); d.append(sm);
+    // La pastille compte comme les tuiles : sans les lignes grisées d'un poste qui ne répond plus, dites à part.
+    const sm = el('summary', null, title), p = htPill(rows); sm.append(el('span', 'n', p.n));
+    if (p.stale) { const x = el('span', 'nstale', T('+ ' + p.stale + ' d’un poste qui ne répond plus', '+ ' + p.stale + ' from a machine that no longer answers')); x.title = T('Dernier relevé d’un poste qui ne répond plus : ces lignes restent affichées, grisées, hors des compteurs.', 'Last reading of a machine that no longer answers: these rows stay shown, greyed, out of the figures.'); sm.append(x); }
+    d.append(sm);
     if (name === 'mine') sm.onclick = e => e.preventDefault(); else d.ontoggle = () => htFolded.set(name, d.open);
     const box = el('div', 'htrows');
     if (rows.length) for (const t of rows) box.append(htRowEl(t, now)); else box.append(el('div', 'meta htnone', empty));
@@ -731,11 +832,31 @@ async function htRunAgain(t) {
 // ── Détail d'une tâche ───────────────────────────────────────────────────────────────────────────────────────────────
 let htReport = null;      // compte rendu de la tâche affichée : { id, at, text } — text : null (en route), false (illisible), sinon le texte
 let htFile = null;        // fichier de la tâche affiché : { key, name, text }
+let htPaste = null;       // texte à copier de la tâche affichée (draft.txt) : { id, at, text }, comme htReport
+let htGoTo = null;        // où mener le détail une fois dessiné : 'report.md' ou 'draft.txt' (lien d'une ligne)
 const htFileUrl = (t, name) => htApi(htHostOf(t), '/api/headless/file?id=' + encodeURIComponent(t.id) + '&name=' + encodeURIComponent(name));
 async function htLoadReport(t) {
   const mine = htReport = { id: t.id, at: t.endedAt, text: null };
   let v = false; try { const r = await fetch(htFileUrl(t, 'report.md'), { cache:'no-store' }); if (r.ok) v = await r.text(); } catch { /* illisible */ }
   if (htReport === mine) { mine.text = v; if (detailKey === 'task:' + t.id) renderDetail(true); }
+}
+async function htLoadPaste(t) {
+  const mine = htPaste = { id: t.id, at: t.endedAt, text: null };
+  let v = false; try { const r = await fetch(htFileUrl(t, 'draft.txt'), { cache:'no-store' }); if (r.ok) v = (await r.text()).replace(/\n$/, ''); } catch { /* illisible */ }
+  if (htPaste === mine) { mine.text = v; if (detailKey === 'task:' + t.id) renderDetail(true); }
+}
+// Le texte à copier d'une tâche : à part, avec « Copier ». Rien n'est envoyé nulle part : c'est à toi de le coller.
+function htPasteBox(t) {
+  if (!htPaste || htPaste.id !== t.id || htPaste.at !== t.endedAt) htLoadPaste(t);
+  const p = htPaste && htPaste.id === t.id ? htPaste.text : null, box = el('div', 'htpaste'), top = el('div', 'htpastetop');
+  top.append(el('b', null, T('📋 Texte à copier', '📋 Text to copy')), el('span', 'meta', T('rendu par la tâche pour être collé ailleurs — rien n’a été envoyé', 'returned by the task to be pasted elsewhere — nothing was sent')));
+  if (typeof p === 'string') {
+    const cp = el('button', 'primary', T('Copier', 'Copy')); cp.type = 'button'; cp.title = T('Copie ce texte dans le presse-papiers', 'Copies this text to the clipboard');
+    cp.onclick = () => navigator.clipboard.writeText(p).then(() => say(T('texte copié', 'text copied')), () => say(T('copie refusée par le navigateur', 'copy refused by the browser')));
+    top.append(cp);
+  }
+  box.append(top, p === null ? loader(T('texte…', 'text…')) : p === false ? el('div', 'empty', T('Texte illisible.', 'Text unreadable.')) : el('pre', 'lview htpastetext', p));
+  return box;
 }
 async function htOpenFile(it, name) {
   if (htFile && htFile.key === it.key && htFile.name === name) { htFile = null; return renderDetail(true); }
@@ -758,19 +879,22 @@ function htCanBox(k, host) {
 }
 function renderTaskDetail(it, force) {
   const main = $('main'), t = it.task, now = Date.now() - skew, v = htView(t, now), H = htHostOf(t), V = htViewOf(H), K = V ? (V.kinds || []).find(k => k.id === (t.kind && t.kind.id)) || null : null;
-  const sig = JSON.stringify([t.state, t.stopping, t.endedAt, t.seenAt, t.resumedAt, t.summary, t.question, t.error, t.files, t.created, t.links, it.resumed, canWrite, K, H, htDown(t)]);
+  const at = launcherOff() ? null : htTicketAt(t, htRuns(), citedIds);
+  const sig = JSON.stringify([t.state, t.stopping, t.endedAt, t.seenAt, t.resumedAt, t.summary, t.question, t.error, t.files, t.created, t.links, t.costUsd, t.costFrom, at, it.resumed, canWrite, K, H, htDown(t)]);
   if (detailKey !== it.key || force || renderTaskDetail.sig !== sig) {
-    if (detailKey !== it.key) htFile = null;
+    if (detailKey !== it.key) { htFile = null; htGoTo = null; }
     renderTaskDetail.sig = sig; detailKey = it.key; main.replaceChildren();
     const head = el('div'); head.id = 'head'; const body = el('div'); body.id = 'body'; main.append(head, body);
     if (t.question) { const q = el('div', 'rcard ask'); q.append(el('div', 'rtitle', T('Elle bute : ', 'It is stuck: ') + t.question), el('div', 'rline', T('Personne ne lui répond d’ici : « Reprendre dans un terminal » rouvre sa conversation pour lui répondre.', 'Nobody answers it from here: "Resume in a terminal" reopens its conversation so you can answer.'))); body.append(q); }
     if (t.error) { const e = el('div', 'rcard waiting'); e.append(el('div', 'rtitle', T('Erreur', 'Error')), el('div', 'rline', t.error)); body.append(e); }
-    const links = htLinkEls(t);
+    // Ce qu'elle rend, en tête : son résumé, ses liens (et où en est son ticket chez le lanceur), puis son texte à copier.
+    const links = htLinkEls(t).concat(htExtraEls(t).filter(x => x.dataset.link !== 'paste')), left = htLeft(t);
     if (t.summary || links.length) {
       const card = el('div', 'rcard ' + v.look); if (t.summary) card.append(el('div', 'rtitle', t.summary));
       if (links.length) { const ll = el('div', 'htl2'); ll.append(...links); card.append(ll); }
       body.append(card);
     }
+    if (left.paste) body.append(htPasteBox(t));
     body.append(el('h2', null, T('Consigne', 'Instruction')), el('pre', 'lview httext', t.text || ''));
     const dl = el('dl', 'htfacts'), fact = (k, x) => { const dd = el('dd'); dd.append(x); dl.append(el('dt', null, k), dd); };
     fact(T('Type', 'Kind'), v.kind);
@@ -781,16 +905,18 @@ function renderTaskDetail(it, force) {
     fact(T('Lancée par', 'Started by'), htByText(t.by, !!H));
     if (t.denials) fact(T('Refus', 'Denials'), T(t.denials + (t.denials > 1 ? ' outils refusés' : ' outil refusé') + ' en route : le type ne les permet pas', t.denials + ' tool call(s) denied on the way: the kind does not allow them'));
     if (t.notify) fact(T('Avis', 'Notice'), T('prévient à la fin', 'notifies at the end'));
+    // Un coût qui n'est pas celui de la réponse finale se dit : lu dans le transcript, ou inconnu.
+    if (t.costFrom === 'transcript' && typeof t.costUsd === 'number') fact(T('Coût', 'Cost'), htCost(t, LOCALE) + T(' — dernier relevé du transcript : la tâche n’a pas rendu de réponse finale, la fin peut y manquer', ' — last record of the transcript: the task returned no final answer, the end may be missing'));
+    else if (htCost(t, LOCALE) && typeof t.costUsd !== 'number') fact(T('Coût', 'Cost'), T('inconnu : la tâche a fini sans réponse finale, et son transcript ne porte aucun relevé de coût', 'unknown: the task ended without a final answer, and its transcript holds no cost record'));
     body.append(dl);
-    const files = t.files || [];
-    if (files.includes('report.md')) {
+    if (left.report) {
       if (!htReport || htReport.id !== t.id || htReport.at !== t.endedAt) htLoadReport(t);
       body.append(el('h2', null, T('Compte rendu', 'Report')));
       const r = htReport && htReport.id === t.id ? htReport.text : null;
       if (r === null) body.append(loader(T('compte rendu…', 'report…'))); else if (r === false) body.append(el('div', 'empty', T('Compte rendu illisible.', 'Report unreadable.')));
       else { const w = el('div', 'htreport'); w.append(mdRender({ t: r })); body.append(w); }
     }
-    const others = files.filter(f => f !== 'report.md');
+    const others = left.others;
     if (others.length) {
       body.append(el('h2', null, T('Fichiers', 'Files')));
       const fl = el('div', 'lf');
@@ -804,6 +930,7 @@ function renderTaskDetail(it, force) {
     }
     if (it.sessionId) { body.append(el('h2', null, it.running ? T('Conversation, en direct', 'Conversation, live') : T('Conversation', 'Conversation')), convPane()); applyConvView(it); }
     else body.append(el('div', 'empty', T('Cette tâche n’est jamais partie : il n’y a pas de conversation.', 'This task never started: there is no conversation.')));
+    if (htGoTo) { const x = body.querySelector(htGoTo === 'draft.txt' ? '.htpaste' : '.htreport'); if (x) { htGoTo = null; x.scrollIntoView({ block: 'nearest' }); } }
   }
   const head = $('head'); head.replaceChildren(); head.className = v.look;
   const back = el('button', 'quick htback', T('← Sans terminal', '← Without a terminal')); back.type = 'button'; back.onclick = () => openTaskRow(t.id);
