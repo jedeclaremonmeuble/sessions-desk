@@ -121,7 +121,7 @@ export function kindTools(args: string[]): string[] {
   const out: string[] = [];
   const tools = list('--tools'); const restricted = argValues(args, '--restricted') !== null;
   if (tools) out.push(tools.length ? T(`outils : ${tools.join(', ')}`, `tools: ${tools.join(', ')}`) : T('aucun outil intégré', 'no built-in tool'));
-  else out.push(T('tous les outils intégrés de Claude Code', 'every built-in tool of Claude Code'));
+  else out.push(restricted ? T('outils intégrés, sans ceux qui lancent une commande ou du code', 'built-in tools, without those that run a command or code') : T('tous les outils intégrés de Claude Code', 'every built-in tool of Claude Code'));
   const allowed = list('--allowedTools', '--allowed-tools'); if (allowed?.length) out.push(T(`sans accord : ${allowed.join(', ')}`, `without approval: ${allowed.join(', ')}`));
   const denied = list('--disallowedTools', '--disallowed-tools'); if (denied?.length) out.push(T(`retirés : ${denied.join(', ')}`, `removed: ${denied.join(', ')}`));
   const mode = list('--permission-mode'); if (mode?.length) out.push(T(`mode de permission : ${mode[0]}`, `permission mode: ${mode[0]}`));

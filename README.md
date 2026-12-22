@@ -2667,7 +2667,8 @@ routes).
 - **`args` must say everything the kind loads**, because `claude -p` adds the machine's own settings, MCP servers
   and tools to whatever it is given, and `--allowedTools` approves tools without removing any. A kind is refused
   unless its `args` hold `--tools` (or `--restricted`), a permission mode (`--permission-mode`) or
-  `--permission-prompts none`, and `--strict-mcp-config` as soon as they hold `--mcp-config`. Skipped permissions
+  `--permission-prompts none`, and `--strict-mcp-config` — always: without it the MCP servers of the machine come
+  along, with whatever its settings already allow them; a kind names its own with `--mcp-config`. Skipped permissions
   (`--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, `--permission-mode bypassPermissions`)
   are refused, and so are the options the server sets itself (`-p`, `--output-format`, `--session-id`,
   `--json-schema`, `--resume`, `--continue`, `--model`). A refused kind is not offered; the page lists it with the

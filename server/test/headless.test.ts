@@ -13,7 +13,7 @@ import { launchKind } from '../src/tagger.ts';
 const dir = mkdtempSync(join(tmpdir(), 'sd-headless-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const env = { home: 'C:\\Users\\moi', localAppData: 'C:\\Users\\moi\\AppData\\Local', temp: 'C:\\Temp' };
-const OK = ['--tools', 'Read,Grep', '--permission-prompts', 'none'];
+const OK = ['--tools', 'Read,Grep', '--strict-mcp-config', '--permission-prompts', 'none'];
 const out = (o: Record<string, unknown>): string => JSON.stringify({ type: 'result', is_error: false, result: '', session_id: 'x', total_cost_usd: 0.0612, ...o });
 const end = (o: Partial<RunEnd>): RunEnd => ({ code: 0, out: '', timedOut: false, ...o });
 const wait = (ms = 20): Promise<void> => new Promise((ok) => setTimeout(ok, ms));
@@ -21,8 +21,8 @@ const wait = (ms = 20): Promise<void> => new Promise((ok) => setTimeout(ok, ms))
 describe('contrôle d\'un type (décision : un type dit tout ce qu\'il charge)', () => {
   test('accepté : des outils nommés, un mode de permission ou aucune demande d\'accord', () => {
     expect(headlessArgsRefusal(OK)).toBeNull();
-    expect(headlessArgsRefusal(['--restricted', '--permission-mode', 'acceptEdits'])).toBeNull();
-    expect(headlessArgsRefusal(['--tools=Read', '--permission-prompts=none', '--max-budget-usd', '1'])).toBeNull();
+    expect(headlessArgsRefusal(['--restricted', '--strict-mcp-config', '--permission-mode', 'acceptEdits'])).toBeNull();
+    expect(headlessArgsRefusal(['--tools=Read', '--strict-mcp-config', '--permission-prompts=none', '--max-budget-usd', '1'])).toBeNull();
     expect(headlessArgsRefusal(['--tools', 'Read', '--mcp-config', 'C:\\m.json', '--strict-mcp-config', '--permission-prompts', 'none'])).toBeNull();
     expect(headlessArgsRefusal(HEADLESS_READ.args)).toBeNull();
   });
@@ -32,7 +32,8 @@ describe('contrôle d\'un type (décision : un type dit tout ce qu\'il charge)',
     expect(headlessArgsRefusal(['--tools', 'Read'])).toMatch(/ni --permission-mode ni --permission-prompts none/);
     expect(headlessArgsRefusal(['--tools', 'Read', '--permission-prompts', 'ask'])).toMatch(/ni --permission-mode/);
     expect(headlessArgsRefusal(['--tools', 'Read', '--permission-mode'])).toMatch(/sans valeur/);
-    expect(headlessArgsRefusal([...OK, '--mcp-config', 'C:\\m.json'])).toMatch(/sans --strict-mcp-config/);
+    expect(headlessArgsRefusal(['--tools', 'Read', '--permission-prompts', 'none'])).toMatch(/--strict-mcp-config manquant/);   // les serveurs du poste viendraient
+    expect(headlessArgsRefusal(['--tools', 'Read', '--permission-prompts', 'none', '--mcp-config', 'C:\\m.json'])).toMatch(/--strict-mcp-config manquant/);
   });
   test('refusé : les permissions sautées, sous toutes leurs écritures', () => {
     expect(headlessArgsRefusal([...OK, '--dangerously-skip-permissions'])).toMatch(/ne saute jamais/);
@@ -99,7 +100,8 @@ describe('outils d\'un type, lus dans ses options', () => {
     expect(kindTools(['--tools', 'Read', 'Bash(git log:*)', '--allowedTools', 'mcp__tickets__create,Read', '--disallowedTools=Write', '--permission-mode', 'dontAsk', '--mcp-config', 'C:\\secret\\m.json', '--strict-mcp-config']))
       .toEqual(['outils : Read, Bash(git log:*)', 'sans accord : mcp__tickets__create, Read', 'retirés : Write', 'mode de permission : dontAsk', 'serveurs MCP déclarés']);
     expect(kindTools(['--tools', '', '--permission-prompts', 'none'])).toEqual(['aucun outil intégré']);
-    expect(kindTools(['--restricted', '--permission-prompts', 'none'])[0]).toBe('tous les outils intégrés de Claude Code');
+    expect(kindTools(['--restricted', '--permission-prompts', 'none'])[0]).toBe('outils intégrés, sans ceux qui lancent une commande ou du code');
+    expect(kindTools(['--tools', 'default', '--permission-mode', 'dontAsk'])[0]).toBe('outils : default');
     expect(kindTools(['--tools', 'Read', '--mcp-config', 'C:\\secret\\m.json']).join(' ')).not.toContain('secret');
   });
 });

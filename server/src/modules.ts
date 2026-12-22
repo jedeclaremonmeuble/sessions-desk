@@ -448,7 +448,8 @@ const HEADLESS_OWN = ['-p', '--print', '--output-format', '--session-id', '--jso
 /** Pourquoi les `args` d'un type de tâche sont refusés, null s'ils passent. Personne n'approuve rien pendant une
  *  tâche, et `claude -p` charge sans le dire les réglages, les serveurs MCP et les outils du poste : un type doit
  *  donc nommer ses outils (`--tools`, ou `--restricted`), son mode de permission (ou `--permission-prompts none`),
- *  et fermer la liste des serveurs MCP dès qu'il en nomme un. Jamais de permissions sautées. PURE. */
+ *  et fermer la liste des serveurs MCP (`--strict-mcp-config`, toujours : ceux du poste viendraient avec ce que ses
+ *  réglages leur permettent déjà). Jamais de permissions sautées. PURE. */
 export function headlessArgsRefusal(args: string[]): string | null {
   const has = (...n: string[]): boolean => argValues(args, ...n) !== null;
   for (const o of ['--dangerously-skip-permissions', '--allow-dangerously-skip-permissions']) if (has(o)) return `${o} : une tâche ne saute jamais les permissions`;
@@ -458,7 +459,7 @@ export function headlessArgsRefusal(args: string[]): string | null {
   if (!has('--tools') && !has('--restricted')) return 'ni --tools ni --restricted : le type doit nommer ses outils';
   if (mode !== null && !mode.some((m) => m.trim())) return '--permission-mode sans valeur';
   if (mode === null && !argValues(args, '--permission-prompts')?.some((v) => v.trim().toLowerCase() === 'none')) return 'ni --permission-mode ni --permission-prompts none : personne ne répondra à une demande d’accord';
-  if (has('--mcp-config') && !has('--strict-mcp-config')) return '--mcp-config sans --strict-mcp-config : les serveurs MCP du poste s’ajouteraient à ceux du type';
+  if (!has('--strict-mcp-config')) return '--strict-mcp-config manquant : sans lui, les serveurs MCP du poste (et ce que ses réglages leur permettent déjà) s’ajoutent au type';
   return null;
 }
 /** Le type intégré : des fichiers à lire dans un dossier au choix, rien d'autre — ni écriture, ni commande, ni

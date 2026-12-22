@@ -1666,7 +1666,7 @@
                   },
                   "args": {
                     "type": "array",
-                    "description": "Options passed as they are to `claude -p`: everything the task loads. Must hold `--tools` (or `--restricted`), a permission mode (`--permission-mode`) or `--permission-prompts none`, and `--strict-mcp-config` with `--mcp-config`. Refused: skipped permissions, and the options the server sets itself (`-p`, `--output-format`, `--session-id`, `--json-schema`, `--resume`, `--continue`, `--model`).",
+                    "description": "Options passed as they are to `claude -p`: everything the task loads. Must hold `--tools` (or `--restricted`), a permission mode (`--permission-mode`) or `--permission-prompts none`, and `--strict-mcp-config` (always; name the kind's own servers with `--mcp-config`). Refused: skipped permissions, and the options the server sets itself (`-p`, `--output-format`, `--session-id`, `--json-schema`, `--resume`, `--continue`, `--model`).",
                     "items": {
                       "type": "string",
                       "minLength": 1,

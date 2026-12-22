@@ -205,6 +205,18 @@ ci-dessous **remplacent** ce qu'elles citent.
     `sessions-desk` sont mis à jour dans chaque lot.
 38. **Le brouillon du formulaire garde le mode et le type.**
 
+### Essais du lot 1b (22/12/2026), sur un vrai `claude` 2.1.355, dans un dossier jetable
+
+- `--session-id` est accepté avec `-p` : la conversation porte l'identifiant fixé (décision 13, sans repli).
+- `--restricted --tools Read,Grep,Glob --strict-mcp-config --permission-prompts none` s'authentifie, ne voit que
+  ces trois outils et aucun outil MCP, ne lit pas hors de son dossier et n'écrit rien (décision 23, telle quelle).
+- `--json-schema` rend l'objet dans `structured_output` ; avec lui la réponse texte n'est que cet objet, donc le
+  compte rendu est un champ `report` du schéma (précise la décision 30).
+- Le fichier de session d'une tâche apparaît dans la seconde ; l'arrêt, accepté dès qu'il existe, tue le process
+  (décision 27). Lancée par le code du lot, une tâche finit en 4 secondes, une autre s'arrête en moins d'une.
+- **Un type déclaré porte toujours `--strict-mcp-config`** (durcit la décision 24) : sans lui, les serveurs MCP du
+  poste s'ajoutent au type, avec ce que les réglages du poste leur permettent déjà.
+
 ## 4. L'interface
 
 ### Le formulaire
@@ -369,5 +381,5 @@ attendre à une tâche la réponse d'une personne ; proposer d'office le mode sa
 | « Quand le quota se libère » doit-il être une condition de lancement, en plus d'une heure ? | l'utilisateur, avant le lot 5 | une lecture du quota dans la boucle de lancement différé |
 | Le pic de tâches en même temps gêne-t-il ? | la mesure du lot 1, après deux semaines | un réglage de limite, avec file d'attente visible |
 | Le formulaire doit-il suggérer le mode sans terminal quand le petit modèle juge la consigne assez simple ? | l'utilisateur, après deux semaines du lot 1 | une réponse de plus de `task-class.ts`, appliquée comme une suggestion |
-| `-p` avec `--session-id`, `--restricted` et `--json-schema` se comporte-t-il comme l'aide le dit ; `--resume` demande-t-il de repasser les droits ? | les essais du lot 1b, puis du lot 4 | décisions 13, 23 et 30 ; forme du lot 4 |
+| `--resume` avec `-p` demande-t-il de repasser les droits du type ? | l'essai du lot 4 | forme du lot 4 |
 | Une session peut-elle confier une tâche sans terminal et en recevoir le compte rendu (commande `sd`) ? | l'utilisateur, après le lot 1 | décision 25 : aujourd'hui non |
