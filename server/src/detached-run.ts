@@ -1,8 +1,10 @@
 // LANCEMENT DÉTACHÉ D'UN `claude -p` — ce que les passes des automates (automation-run.ts) ont en commun avec tout
 // autre `claude -p` que le serveur lance et doit retrouver après son propre redémarrage : la commande part détachée,
 // son entrée et sa sortie sont des fichiers d'un dossier (`.pass-in`, `.pass-out`), on sait dire si son pid vit encore,
-// l'arrêter, et lire ce qu'elle a imprimé. Rien ici ne connaît un automate, un créneau ni un historique.
-import { execFileSync, spawn } from 'node:child_process';
+// l'arrêter, et lire ce qu'elle a imprimé. Rien ici ne connaît un automate, un créneau ni un historique. Les tâches
+// sans terminal lancées à la demande (headless.ts) s'en servent aussi : elles gardent en plus la sortie d'erreur
+// (`errFile`) et arrêtent l'arbre entier du process (`killTree`).
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { closeSync, openSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
@@ -25,8 +27,9 @@ export function readClaudeOut(out: string): { result: string; sessionId: string 
 /** `interrupted` : passe reprise après un redémarrage du serveur, disparue sans avoir rien répondu. */
 export interface RunEnd { code: number | null; out: string; timedOut: boolean; error?: string; interrupted?: boolean }
 
-/** `pid` : appelé dès que la commande est partie, avec son pid (le témoin de la passe le garde). */
-export type RunSpawn = (exe: string, args: string[], cwd: string, prompt: string, timeoutMs: number, runDir: string, pid?: (pid: number) => void) => Promise<RunEnd>;
+/** `pid` : appelé dès que la commande est partie, avec son pid (le témoin de la passe le garde). `errFile` : nom
+ *  d'un fichier du dossier où va la sortie d'erreur de la commande ; absent, elle est perdue. */
+export type RunSpawn = (exe: string, args: string[], cwd: string, prompt: string, timeoutMs: number, runDir: string, pid?: (pid: number) => void, errFile?: string) => Promise<RunEnd>;
 
 /** Ce que la passe a imprimé dans `.pass-out` ; vide si le fichier n'est pas là. */
 export function readOut(runDir: string): string {
@@ -35,14 +38,15 @@ export function readOut(runDir: string): string {
 
 /** `claude -p` DÉTACHÉ, entrée et sortie dans des fichiers du dossier de la passe : il survit au serveur qui le
  *  lance. Arrêté au délai. Jamais de shell. */
-export const spawnDetached: RunSpawn = (exe, args, cwd, prompt, timeoutMs, runDir, pid) => new Promise((ok) => {
+export const spawnDetached: RunSpawn = (exe, args, cwd, prompt, timeoutMs, runDir, pid, errFile) => new Promise((ok) => {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const k of ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SSE_PORT']) delete env[k];
   let child; const fds: number[] = [];
   try {
     writeFileSync(join(runDir, IN), prompt, 'utf8');
     fds.push(openSync(join(runDir, IN), 'r')); fds.push(openSync(join(runDir, OUT), 'w'));
-    child = spawn(exe, args, { cwd, windowsHide: true, detached: true, stdio: [fds[0]!, fds[1]!, 'ignore'], env });
+    if (errFile) fds.push(openSync(join(runDir, errFile), 'w'));
+    child = spawn(exe, args, { cwd, windowsHide: true, detached: true, stdio: [fds[0]!, fds[1]!, errFile ? fds[2]! : 'ignore'], env });
   } catch (e) { ok({ code: null, out: '', timedOut: false, error: (e as Error).message }); return; }
   finally { for (const fd of fds) try { closeSync(fd); } catch { /* déjà fermé */ } }
   let timedOut = false; let done = false;
@@ -69,3 +73,11 @@ export const killClaude = (pid: number, exe: string): void => {
     if (name && (name.includes(want) || name.includes('claude') || /^node(\.exe)?$/.test(basename(name)))) process.kill(pid);
   } catch { /* plus là, ou illisible : on ne tue pas à l'aveugle */ }
 };
+
+/** Arrête `pid` ET ce qu'il a lancé (serveurs MCP, commandes) : `taskkill /T /F` sous Windows, le groupe du process
+ *  ailleurs (une commande partie détachée mène le sien). Ne vérifie RIEN : à l'appelant de savoir que ce pid est
+ *  bien le sien. Asynchrone ; rend vrai si l'ordre est parti sans erreur. */
+export const killTree = (pid: number): Promise<boolean> => new Promise((ok) => {
+  if (process.platform === 'win32') { execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 15000 }, (e) => ok(!e)); return; }
+  try { process.kill(-pid, 'SIGTERM'); ok(true); } catch { try { process.kill(pid, 'SIGTERM'); ok(true); } catch { ok(false); } }
+});

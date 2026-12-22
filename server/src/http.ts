@@ -48,6 +48,7 @@ import { defaultShortcuts, defaultStarters } from './commands.ts';
 import { BranchCommands } from './branch-commands.ts';
 import { Automations } from './automations.ts';
 import { PromptRunner } from './automation-run.ts';
+import { Tasks, launchedBy, pidGuard } from './headless.ts';
 import { Deployments } from './deployments.ts';
 import { Gestures } from './gestures.ts';
 import { Worktrees } from './worktrees.ts';
@@ -130,7 +131,7 @@ export function vendorFile(path: string): [string, string] | null {
   return m ? [`vendor/monaco/${m[1]}`, m[2] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8'] : null;
 }
 const JSON_TYPE = 'application/json; charset=utf-8';
-export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/datadog/embed', '/api/prompts', '/api/config/claude', '/api/config/channels', '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/notion-tasks', '/api/teams-mandates', '/api/teams-thread', '/api/teams-share', '/api/teams-pieces', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/memories', '/api/memory-file', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/followup', '/api/transcript', '/api/prompt-history', '/api/mention-files', '/api/indicators', '/api/find', '/api/sessions-table', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/mcp-host', '/api/config', '/config.schema.json']);
+export const REMOTE_OK = new Set([...Object.keys(PAGE), '/api/datadog/embed', '/api/prompts', '/api/config/claude', '/api/config/channels', '/api/ping', '/api/state', '/api/push', '/api/page-doc', '/api/teams-conversations', '/api/notion-tasks', '/api/teams-mandates', '/api/teams-thread', '/api/teams-share', '/api/teams-pieces', '/api/detach-options', '/api/closed', '/api/consumption', '/api/claude-changelog', '/api/memories', '/api/memory-file', '/api/screen', '/api/explain', '/api/review', '/api/review/file', '/api/review/places', '/api/pr-feedback', '/api/followup', '/api/transcript', '/api/prompt-history', '/api/mention-files', '/api/indicators', '/api/find', '/api/sessions-table', '/api/folders', '/api/commands', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/delivery-diff', '/api/tag-vocab', '/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/headless', '/api/headless/file', '/api/deployments', '/api/worktrees', '/api/launcher/cards', '/api/image', '/api/files', '/api/file', '/api/team/item', '/api/account/remote-state', '/api/mcp-host', '/api/config', '/config.schema.json']);
 export const REMOTE_NEVER = new Set(['/api/stop', '/api/hook', '/api/test-busy', '/api/relay/restart', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/launcher/mode', '/api/team/accept', '/api/connections/login', '/api/account/login', '/api/account/moves/save', '/api/mcp-host/login', '/api/environments/release']);
 /** Édition de config.json (config-edit.ts) : depuis le poste, ou à distance par son propriétaire. */
 export const CONFIG_ROUTES = new Set(['/api/config', '/api/config/check', '/api/config/save', '/api/config/folders', '/api/config/channels', '/api/config/claude', '/api/config/claude/set']);
@@ -151,11 +152,14 @@ export function peerRelayed(method: string, op: string): boolean {
   if (method === 'GET') return REMOTE_OK.has(path);
   return method === 'POST' && !REMOTE_NEVER.has(path);
 }
-export const ACTIONS = new Set(['/api/account/moves/save', '/api/environments/release', '/api/environments/refresh', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/launcher/ask', '/api/focus', '/api/reopen', '/api/copy-follow', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/relaunch', '/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/reboot-planned', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/owed-off', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/notion-seen', '/api/notion-link', '/api/notion-followup', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-validation-hold', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/automations/propose', '/api/automations/seen', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/merge', '/api/merge-note', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
+export const ACTIONS = new Set(['/api/account/moves/save', '/api/environments/release', '/api/environments/refresh', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/launcher/ask', '/api/focus', '/api/reopen', '/api/copy-follow', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/relaunch', '/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/reboot-planned', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/owed-off', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/notion-seen', '/api/notion-link', '/api/notion-followup', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-validation-hold', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/automations/propose', '/api/automations/seen', '/api/headless/new', '/api/headless/stop', '/api/headless/seen', '/api/headless/resume', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/merge', '/api/merge-note', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/detach', '/api/merge', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher/ask', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/delivery-diff', '/api/launcher/answer', '/api/test-launcher-alerts']);
 const AUTOMATION_ROUTES = new Set(['/api/automations', '/api/automations/file', '/api/automations/details', '/api/automations/history', '/api/automations/order', '/api/automations/propose', '/api/automations/seen']);
+/** Module « headless » (headless.ts) : les tâches sans terminal lancées à la demande — la liste et un fichier (des
+ *  lectures), lancer, arrêter, marquer vue, reprendre dans un terminal (des actions). */
+export const HEADLESS_ROUTES = new Set(['/api/headless', '/api/headless/file', '/api/headless/new', '/api/headless/stop', '/api/headless/seen', '/api/headless/resume']);
 const DEPLOYMENT_ROUTES = new Set(['/api/deployments']);
 const GESTURE_ROUTES = new Set(['/api/gestures']);
 export const CONNECTION_ROUTES = new Set(['/api/connections/login']);
@@ -249,6 +253,8 @@ export class Server {
   readonly d: Dashboard;
   readonly launcher: Launcher;
   readonly automations: Automations;
+  /** Tâches sans terminal lancées à la demande (module « headless ») ; null : module éteint. */
+  readonly headless: Tasks | null;
   readonly deployments: Deployments;
   readonly gestures: Gestures;
   readonly worktrees: Worktrees;
@@ -362,6 +368,23 @@ export class Server {
     this.launcher = new Launcher(d); this.automations = new Automations(d); this.automations.openSession = (cwd, prompt, name) => this.actions.newSession(cwd, prompt, '', '', '', undefined, '', name);
     if (d.cfg.primary && d.cfg.allowWrite && !d.cfg.noBackground && d.cfg.modules.automations.some((a) => a.run)) { this.automations.runner = new PromptRunner(process.env.SD_CLAUDE_EXE ?? 'claude'); this.automations.runner.recover(d.cfg.modules.automations); } this.deployments = new Deployments(d); this.gestures = new Gestures(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); d.repoSlug = (p) => this.worktrees.slugOf(p); d.prodOf = (url) => this.deployments.stageOf(url); d.linkedWorktree = (p) => this.worktrees.linkedContaining(p); d.linkedGen = () => this.worktrees.generation; d.prWorktree = (u) => this.worktrees.prPlace(u); d.aidlcOf = (sid) => (this.cfg.modules.aidlc ? this.aidlc.of(sid) : null); d.flagsOf = (sid) => (this.cfg.modules.flags ? this.flags.of(sid) : null); this.launcher.flagsOf = (hd) => (this.cfg.modules.flags ? this.flags.ofTicket(hd) : null); d.trackingOf = (sid) => (this.cfg.modules.tracking ? this.tracking.of(sid) : null); this.launcher.trackingOf = (hd) => (this.cfg.modules.tracking ? this.tracking.ofTicket(hd) : null); this.search = new Search(d); this.remoteSearch = new RemoteSearch(this.search); this.consumption = new Consumption(() => d.projectsDir); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
     this.watch.close = (pid) => this.actions.close(pid, false);
+    // Tâches sans terminal (headless.ts) : un seul serveur les lance et écrit leurs dossiers, comme pour les passes des
+    // automates ; les autres lisent. Un pid gardé n'est le sien que si son fichier de session nomme la tâche.
+    const hm = d.cfg.modules.headless;
+    if (hm) {
+      const guard = pidGuard((pid) => d.sessionIdOfPid(pid));
+      this.headless = new Tasks({ exe: process.env.SD_CLAUDE_EXE ?? 'claude', root: hm.root || d.sf('headless-tasks'), module: hm, ...guard,
+        noRun: !d.cfg.allowWrite ? T('serveur à côté en lecture seule : les tâches se lancent depuis le serveur principal du poste', 'read-only side server: tasks are started from the main server of this machine')
+          : !d.cfg.primary || d.cfg.noBackground ? T('ce serveur ne lance pas de tâche sans terminal : seul le serveur principal du poste le fait', 'this server starts no task without a terminal: only the main server of this machine does') : null,
+        folder: async (want) => {
+          const f = (await d.newFolders()).find((x) => ieq(x.path, want)); if (f) return { path: f.path, untrusted: f.untrusted === true };
+          const wt = d.knownWorktree?.(want) ?? null; return wt && exists(wt) ? { path: wt, untrusted: d.trusted(wt) === false } : null;
+        },
+        log: (o) => { try { addContent(this.actions.sentLog, JSON.stringify({ at: nowMs(), ...o })); } catch { /* journal seulement */ } },
+        notify: (title, text, sessionId) => this.watch.notify('headless', { sessionId, pid: 0 }, title, text) });
+      this.headless.onEnd = () => { this.#dirty = true; this.#wake?.(); };
+      this.headless.recover();
+    } else this.headless = null;
     this.watch.reopen = (ids) => this.actions.reopenMany(ids);
     this.later = new RelaunchLater(d.sf('sessions-dashboard-relaunch-later.json'));
     this.rebootPlan = new RebootPlan(d.sf(`sessions-dashboard-reboot-planned${d.cfg.suffix}.json`), d.bootMs);
@@ -1260,6 +1283,7 @@ export class Server {
             // Automates « prompt » (automation-run.ts) : le créneau dû est lancé ici, la passe tourne détachée de la boucle.
             // Redémarrage prévu : aucune passe ne démarre (reboot-planned.ts) ; le créneau manqué suit la règle de l'automate.
             if (this.automations.runner && !this.rebootPlan.active) try { await this.automations.runTick(now); } catch { /* idem */ }
+            this.headless?.tick(now);   // garde des dossiers de tâches, une fois par jour
             // Réglage `autoAccountCopy` : le dialogue de reprise sous un autre compte, validé seul (account-copy.ts).
             if (this.cfg.primary && this.cfg.allowWrite && this.cfg.autoAccountCopy) try { await this.accountCopy.tick((st as { sessions: never[] }).sessions, now); } catch (e) { this.logError(`reprise sous un autre compte : ${(e as Error).message}`); }
             // Copie à la reprise sous un autre compte, validée par le serveur ou à la main : la copie hérite (resume-copy.ts).
@@ -1332,7 +1356,7 @@ export class Server {
       const held = isAction && this.rebootPlan.active ? rebootGate(path, byHandOf({ site: header(req, 'sec-fetch-site'), peer: header(req, PEER_HEADER) !== undefined, hand: header(req, HAND_HEADER) })) : null;
       if (headless) { status = 409; body = JSON.stringify({ code: 4, error: T('automate sans terminal (claude -p) : il se pilote depuis son lanceur', 'automation without a terminal (claude -p): drive it from its launcher') }); }
       else if (held) { req.resume(); status = 409; body = JSON.stringify({ error: held, rebootPlanned: true }); }
-      else if ((!this.launcher.enabled && LAUNCHER_ROUTES.has(path)) || (!this.cfg.modules.teams && TEAMS_ROUTES.has(path)) || (!this.cfg.modules.notion && NOTION_ROUTES.has(path)) || (!this.automations.enabled && AUTOMATION_ROUTES.has(path)) || (!this.deployments.enabled && DEPLOYMENT_ROUTES.has(path)) || (!this.gestures.enabled && GESTURE_ROUTES.has(path)) || (!this.cfg.modules.team && TEAM_ROUTES.has(path)) || (!this.cfg.modules.connections.length && CONNECTION_ROUTES.has(path)) || (!this.environments && ENVIRONMENT_ROUTES.has(path)) || (!this.cfg.modules.push && PUSH_ROUTES.has(path)) || (!this.prompts.enabled && PROMPT_ROUTES.has(path)) || (!this.cfg.modules.datadog && DATADOG_ROUTES.has(path))) { req.resume(); status = 404; body = '{}'; }
+      else if ((!this.launcher.enabled && LAUNCHER_ROUTES.has(path)) || (!this.cfg.modules.teams && TEAMS_ROUTES.has(path)) || (!this.cfg.modules.notion && NOTION_ROUTES.has(path)) || (!this.automations.enabled && AUTOMATION_ROUTES.has(path)) || (!this.headless && HEADLESS_ROUTES.has(path)) || (!this.deployments.enabled && DEPLOYMENT_ROUTES.has(path)) || (!this.gestures.enabled && GESTURE_ROUTES.has(path)) || (!this.cfg.modules.team && TEAM_ROUTES.has(path)) || (!this.cfg.modules.connections.length && CONNECTION_ROUTES.has(path)) || (!this.environments && ENVIRONMENT_ROUTES.has(path)) || (!this.cfg.modules.push && PUSH_ROUTES.has(path)) || (!this.prompts.enabled && PROMPT_ROUTES.has(path)) || (!this.cfg.modules.datadog && DATADOG_ROUTES.has(path))) { req.resume(); status = 404; body = '{}'; }
       else if (TEAMS_ROUTES.has(path)) { const r = await this.teams.handle(path, q, payload); status = r.status; body = r.body; }
       else if (NOTION_ROUTES.has(path)) { const r = await this.notion.handle(path, payload); status = r.status; body = r.body; }
       else switch (path) {
@@ -1623,6 +1647,44 @@ export class Server {
           const err = this.worktrees.remove(psString(pget(j, 'path')), psString(pget(j, 'head')));
           if (err) status = 409;
           body = JSON.stringify(err ? { error: err } : { ok: true });
+          break;
+        }
+        // Module « headless » (headless.ts) : tâches sans terminal lancées à la demande.
+        case '/api/headless': {                          // la liste : 48 heures, plus avec `hours` (30 jours au plus)
+          let h = parseIntZero(q.get('hours')); if (h <= 0) h = 48;
+          body = JSON.stringify(this.headless!.view(Math.min(24 * 30, h), await this.d.openSessions()));
+          break;
+        }
+        case '/api/headless/file': {
+          const f = this.headless!.file(q.get('id') ?? '', q.get('name') ?? '');
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          if (f.body) { type = f.type!; body = f.body; } else { status = f.status; body = '{}'; }
+          break;
+        }
+        case '/api/headless/new': {                      // lancer : la provenance est dite ici, jamais lue dans la demande
+          const j = await payload();
+          if (!isObjBody(j)) { status = 400; body = '{}'; break; }
+          const by = launchedBy({ peer: header(req, PEER_HEADER) !== undefined, page: header(req, 'sec-fetch-site')?.trim().toLowerCase() === 'same-origin',
+            remote: header(req, 'tailscale-user-login') !== undefined || header(req, 'x-forwarded-for') !== undefined || !isLoopback(req.socket.remoteAddress) });
+          const r = await this.headless!.start({ kind: psString(pget(j, 'kind')), text: psString(pget(j, 'text')), cwd: psString(pget(j, 'cwd')), model: psString(pget(j, 'model')), notify: pget(j, 'notify') === true }, by);
+          status = r.status; body = JSON.stringify(r.body);
+          break;
+        }
+        case '/api/headless/stop': case '/api/headless/seen': {   // arrêter (l'ordre part, la fin est constatée ensuite) ; « Vu »
+          const j = await payload();
+          if (!isObjBody(j)) { status = 400; body = '{}'; break; }
+          const r = path === '/api/headless/stop' ? this.headless!.stop(psString(pget(j, 'id'))) : this.headless!.seen(psString(pget(j, 'id')));
+          status = r.status; body = JSON.stringify(r.body);
+          break;
+        }
+        case '/api/headless/resume': {                   // la conversation d'une tâche finie, rouverte dans un onglet de ce poste
+          const j = await payload();
+          if (!isObjBody(j)) { status = 400; body = '{}'; break; }
+          const id = psString(pget(j, 'id')); const can = this.headless!.resumable(id);
+          if ('status' in can) { status = can.status; body = JSON.stringify(can.body); break; }
+          const error = await this.actions.reopen(id);
+          if (error) { status = 409; body = JSON.stringify({ error }); break; }
+          const r = this.headless!.resumed(id); status = r.status; body = JSON.stringify(r.body);
           break;
         }
         case '/api/automations/file': {

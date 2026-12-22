@@ -244,6 +244,33 @@
         }
       ]
     },
+    "headless": {
+      "kinds": [
+        {
+          "id": "ticket",
+          "label": "Create a ticket",
+          "icon": "🎫",
+          "promptFile": "C:\\path\\to\\create-ticket.md",
+          "cwd": "C:\\path\\to\\repo",
+          "model": "sonnet",
+          "args": [
+            "--tools",
+            "Read,Grep,Glob",
+            "--mcp-config",
+            "C:\\path\\to\\tickets-mcp.json",
+            "--strict-mcp-config",
+            "--allowedTools",
+            "mcp__tickets__search,mcp__tickets__create",
+            "--permission-prompts",
+            "none",
+            "--max-budget-usd",
+            "1"
+          ],
+          "timeoutMinutes": 10,
+          "can": "search and create tickets, read the repository"
+        }
+      ]
+    },
     "automations": [
       {
         "id": "cleanup",

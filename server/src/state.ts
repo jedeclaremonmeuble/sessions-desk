@@ -1102,6 +1102,12 @@ export class Dashboard {
     if (next !== this.#acctSince) { this.#acctSince = next; try { setContentAtomic(file, JSON.stringify(next)); } catch { /* gardé en mémoire */ } }
     return { account, since: account && next && next.uuid === account.uuid ? next.since : 0 };
   }
+  /** L'identifiant de session que porte le fichier de session du process `pid` ; null : pas de fichier, ou illisible.
+   *  Un pid se réattribue : c'est ce qui dit qu'un pid gardé est encore celui de la session attendue (headless.ts). */
+  sessionIdOfPid(pid: number): string | null {
+    const s = readJson(join(this.sessionsDir, `${Math.trunc(pid)}.json`)) as Record<string, unknown> | undefined;
+    return s && typeof s === 'object' && !Array.isArray(s) && typeof s.sessionId === 'string' && s.sessionId ? s.sessionId : null;
+  }
   async openSessions(): Promise<Session[]> {
     const now = nowMs(); const budget = { n: 3 };
     const acct = this.accountNow(now);

@@ -1,6 +1,6 @@
 // Garde-fous de sécurité du serveur Node, testés sans serveur : Host admis par le relais, corps plafonné, options de
 // lancement de claude, dossier dont le chemin contient « ; ». Ce qui se compare au .ps1 est dans test/parity.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,8 +8,9 @@ import { Readable } from 'node:stream';
 import { afterAll, describe, expect, test } from 'vitest';
 import { accountLoginScript, Actions, SEMICOLON_REFUSED } from '../src/actions.ts';
 import { parseArgs } from '../src/config.ts';
-import { ACTIONS, CONFIG_ROUTES, DATADOG_ROUTES, ENVIRONMENT_ROUTES, MAX_BODY, peerRelayed, PROMPT_ROUTES, PROMPTS_DRAFT, PUSH_ROUTES, readBody, relayHostOk, REMOTE_NEVER, REMOTE_OK, TASK_CLASS, vendorFile } from '../src/http.ts';
+import { ACTIONS, CONFIG_ROUTES, DATADOG_ROUTES, ENVIRONMENT_ROUTES, HEADLESS_ROUTES, MAX_BODY, peerRelayed, PROMPT_ROUTES, PROMPTS_DRAFT, PUSH_ROUTES, readBody, relayHostOk, REMOTE_NEVER, REMOTE_OK, TASK_CLASS, vendorFile } from '../src/http.ts';
 import { peerRoute } from '../src/peers.ts';
+import { NEW_SESSION_ROUTES, rebootGate } from '../src/reboot-planned.ts';
 import { claudeArgsOk, loadSettings, parseClaudeArgs } from '../src/modules.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-securite-'));
@@ -217,6 +218,28 @@ describe('routes des automates (automations.ts)', () => {
   test('ouvrir une session sur un geste proposé est une action, jamais à distance', () => {
     expect(ACTIONS.has('/api/automations/propose')).toBe(true);
     expect(REMOTE_OK.has('/api/automations/propose')).toBe(false);
+  });
+});
+
+describe('routes des tâches sans terminal (headless.ts)', () => {
+  test('la liste et un fichier se lisent à distance ; lancer, arrêter, marquer vue et reprendre sont des actions', () => {
+    for (const p of ['/api/headless', '/api/headless/file']) { expect(REMOTE_OK.has(p), p).toBe(true); expect(ACTIONS.has(p), p).toBe(false); }
+    for (const p of ['/api/headless/new', '/api/headless/stop', '/api/headless/seen', '/api/headless/resume']) {
+      expect(ACTIONS.has(p), p).toBe(true); expect(REMOTE_OK.has(p), p).toBe(false);
+      expect(REMOTE_NEVER.has(p), p).toBe(false);                          // le propriétaire, par le relais, comme /api/new
+    }
+    // Toutes derrière le module : éteint, aucune n'existe (404, vérifié sur un serveur dans headless-http.test.ts).
+    expect([...HEADLESS_ROUTES].sort()).toEqual(['/api/headless', '/api/headless/file', '/api/headless/new', '/api/headless/resume', '/api/headless/seen', '/api/headless/stop']);
+  });
+  test('redémarrage prévu : ni tâche neuve ni reprise dans un terminal ; arrêter et « Vu » passent', () => {
+    for (const p of ['/api/headless/new', '/api/headless/resume']) { expect(NEW_SESSION_ROUTES.has(p), p).toBe(true); expect(rebootGate(p, true), p).not.toBeNull(); }
+    for (const p of ['/api/headless/stop', '/api/headless/seen']) expect(rebootGate(p, false), p).toBeNull();
+  });
+  test('la commande `sd` des sessions ne lance pas de tâche : une session ne se donne pas les droits d\'un autre type', () => {
+    expect(readFileSync(new URL('../src/sd.ts', import.meta.url), 'utf8')).not.toContain('/api/headless');
+  });
+  test('pas encore relayées vers un autre poste : les routes à plusieurs segments attendent leur liste fermée', () => {
+    for (const p of ['headless/new', 'headless/stop', 'headless/file']) expect(peerRoute(`/api/peer/poste/${p}`), p).toBeNull();
   });
 });
 

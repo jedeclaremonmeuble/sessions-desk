@@ -1,0 +1,86 @@
+// Routes des tâches sans terminal sur un serveur Node réel (port de test, profil factice) : module éteint, aucune
+// n'existe ; allumé, l'état le dit, la liste se lit (à distance aussi, par le propriétaire seulement) et les actions
+// passent les contrôles d'une action. Le serveur de test tourne en --no-background : il ne tient pas les tâches, donc
+// rien n'est jamais lancé — ni `claude`, ni onglet.
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { buildFixture, call, post, startServer, TS_ORIGIN, TS_OWNER, type Fixture, type Srv } from './parity/harness.ts';
+
+let fx: Fixture; let s: Srv | null = null;
+beforeAll(async () => { fx = await buildFixture(); }, 60000);
+afterAll(async () => { await s?.stop(); fx?.cleanup(); });
+
+const READS = ['/api/headless', '/api/headless/file?id=aaaaaaaa-0000-0000-0000-000000000001&name=report.md'];
+const WRITES = ['/api/headless/new', '/api/headless/stop', '/api/headless/seen', '/api/headless/resume'];
+const ID = 'aaaaaaaa-0000-0000-0000-00000000dead';
+const owner = { 'tailscale-user-login': TS_OWNER, 'x-forwarded-for': '100.64.0.1' };
+const intrus = { 'tailscale-user-login': 'intrus@example.com', 'x-forwarded-for': '100.64.0.2' };
+
+describe('module « headless » éteint', () => {
+  test('aucune de ses routes n\'existe : 404, comme une route inconnue', async () => {
+    s = await startServer('node', fx);
+    expect((await call(s, '/api/state')).json().modules.headless).toBe(false);
+    for (const p of READS) expect((await call(s, p)).code, p).toBe(404);
+    for (const p of WRITES) expect((await post(s, p, { id: ID, kind: 'read', text: 'x' })).code, p).toBe(404);
+    await s.stop(); s = null;
+  }, 60000);
+});
+
+describe('module « headless » allumé', () => {
+  beforeAll(async () => {
+    const file = join(fx.root, 'sessions-desk-config.json'), cfg = JSON.parse(readFileSync(file, 'utf8'));
+    cfg.modules.headless = { kinds: [
+      { id: 'ticket', label: 'Créer un ticket', icon: '🎫', cwd: fx.work, args: ['--tools', 'Read', '--mcp-config', join(fx.root, 'mcp-secret.json'), '--strict-mcp-config', '--permission-prompts', 'none'], can: 'créer des tickets' },
+      { id: 'large', label: 'Trop large', cwd: fx.work, args: ['--dangerously-skip-permissions'] },
+    ] };
+    writeFileSync(file, JSON.stringify(cfg));
+    s = await startServer('node', fx);
+  }, 60000);
+
+  test('l\'état le dit, et nomme le type refusé avec sa raison', async () => {
+    const st = (await call(s!, '/api/state')).json();
+    expect(st.modules.headless).toBe(true);
+    expect(st.configWarnings.join('\n')).toMatch(/modules\.headless\.kinds, type « large » refusé : --dangerously-skip-permissions/);
+  });
+  test('la liste : les types sans leurs options, le type refusé, et pourquoi ce serveur ne lance pas', async () => {
+    const r = await call(s!, '/api/headless');
+    expect(r.code).toBe(200);
+    const v = r.json();
+    expect(v).toMatchObject({ canRun: false, peak: 0, tasks: [], refused: [{ id: 'large', why: expect.stringMatching(/ne saute jamais/) }] });
+    expect(v.why).toMatch(/serveur principal/);
+    expect(v.kinds.map((k: { id: string }) => k.id)).toEqual(['read', 'ticket']);
+    expect(v.kinds[1]).toEqual({ id: 'ticket', label: 'Créer un ticket', icon: '🎫', tools: ['outils : Read', 'serveurs MCP déclarés'], can: 'créer des tickets', cwdChoice: false, model: '', builtin: false });
+    expect(r.body).not.toContain('mcp-secret'); expect(r.body).not.toContain('--permission-prompts');
+    expect((await call(s!, '/api/headless?hours=720')).code).toBe(200);
+    // En anglais quand la page le demande.
+    expect((await call(s!, '/api/headless', { headers: { 'x-sd-lang': 'en' } })).json().kinds[0]).toMatchObject({ label: 'Free, read only', tools: expect.arrayContaining(['tools: Read, Grep, Glob']) });
+  });
+  test('lecture à distance : le propriétaire seulement ; un fichier inconnu ou mal nommé n\'est pas servi', async () => {
+    expect((await call(s!, '/api/headless', { headers: owner })).code).toBe(200);
+    expect((await call(s!, '/api/headless', { headers: intrus })).code).toBe(403);
+    expect((await call(s!, READS[1]!, { headers: owner })).code).toBe(404);
+    expect((await call(s!, `/api/headless/file?id=${ID}&name=task.json`)).code).toBe(403);
+    expect((await call(s!, `/api/headless/file?id=${ID}&name=..%5C..%5Cconfig.json`)).code).toBe(403);
+  });
+  test('actions : un POST de la page seulement ; ce serveur ne tient pas les tâches, il le dit et ne lance rien', async () => {
+    for (const p of WRITES) {
+      expect((await call(s!, p)).code, p).toBe(403);
+      expect((await call(s!, p, { method: 'POST', origin: null, body: '{}' })).code, p).toBe(403);
+      expect((await call(s!, p, { method: 'POST', origin: 'https://ailleurs.example.com', body: '{}' })).code, p).toBe(403);
+      expect((await post(s!, p, [])).code, p).toBe(400);
+      expect((await post(s!, p, {}, { origin: TS_ORIGIN, headers: intrus })).code, p).toBe(403);
+    }
+    const fresh = await post(s!, '/api/headless/new', { kind: 'read', text: 'Quelles routes ne sont pas testées ?', cwd: fx.work, by: 'page' });
+    expect(fresh.code).toBe(409); expect(fresh.json().error).toMatch(/serveur principal/);
+    for (const p of ['/api/headless/stop', '/api/headless/seen', '/api/headless/resume']) expect((await post(s!, p, { id: ID })).code, p).toBe(409);
+    expect((await call(s!, '/api/headless')).json().tasks).toEqual([]);
+  });
+  test('redémarrage prévu : une tâche neuve est refusée avant tout', async () => {
+    const page = { headers: { 'sec-fetch-site': 'same-origin' } };
+    await post(s!, '/api/reboot-planned', { on: true }, page);
+    const r = await post(s!, '/api/headless/new', { kind: 'read', text: 'x', cwd: fx.work }, page);
+    expect(r.code).toBe(409); expect(r.json()).toMatchObject({ rebootPlanned: true });
+    await post(s!, '/api/reboot-planned', { on: false }, page);
+  });
+});

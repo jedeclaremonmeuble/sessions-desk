@@ -927,7 +927,8 @@
                     "aidlc",
                     "point",
                     "environment",
-                    "reply"
+                    "reply",
+                    "headless"
                   ]
                 }
               },
@@ -1003,7 +1004,8 @@
                   "aidlc",
                   "point",
                   "environment",
-                  "reply"
+                  "reply",
+                  "headless"
                 ]
               }
             },
@@ -1608,6 +1610,86 @@
           },
           "description": "Scheduled scripts of this machine.",
           "maxItems": 20
+        },
+        "headless": {
+          "description": "Tasks without a terminal, started on request from the \"New session\" form: an instruction typed in the page, run with `claude -p` under the rights of a kind. A built-in kind `read` (files of a chosen folder, read only) is always there.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "root": {
+              "$ref": "#/$defs/path",
+              "description": "Folder of the tasks, one sub-folder per task, kept 30 days. Default: under the state folder of the server."
+            },
+            "kinds": {
+              "type": "array",
+              "description": "The declared kinds of task. A kind whose `args` do not pass the check is refused, and the page says why.",
+              "maxItems": 20,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "label",
+                  "args"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "Lowercase letters, digits and '-', 40 characters at most. `read` is the built-in kind.",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+                  },
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "icon": {
+                    "type": "string",
+                    "maxLength": 8
+                  },
+                  "promptFile": {
+                    "$ref": "#/$defs/path",
+                    "description": "The frame of the kind, a text file (64 KB at most) put before the typed instruction, read again at each task."
+                  },
+                  "cwd": {
+                    "$ref": "#/$defs/path",
+                    "description": "Folder the task runs in. Needed unless `cwdChoice` is true."
+                  },
+                  "cwdChoice": {
+                    "type": "boolean",
+                    "description": "The form may pick the folder, among those \"New session\" offers; a folder not trusted yet is refused."
+                  },
+                  "model": {
+                    "type": "string",
+                    "description": "Model of the task unless the form picks one; the machine's default when absent.",
+                    "pattern": "^[\\w.\\[\\]-]{1,60}$"
+                  },
+                  "args": {
+                    "type": "array",
+                    "description": "Options passed as they are to `claude -p`: everything the task loads. Must hold `--tools` (or `--restricted`), a permission mode (`--permission-mode`) or `--permission-prompts none`, and `--strict-mcp-config` (always; name the kind's own servers with `--mcp-config`). Refused: skipped permissions, and the options the server sets itself (`-p`, `--output-format`, `--session-id`, `--json-schema`, `--resume`, `--continue`, `--model`).",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 400,
+                      "pattern": "^[^\\r\\n]*$"
+                    },
+                    "maxItems": 40
+                  },
+                  "timeoutMinutes": {
+                    "type": "number",
+                    "description": "The task is stopped after that long (30 by default).",
+                    "minimum": 1,
+                    "maximum": 240
+                  },
+                  "can": {
+                    "type": "string",
+                    "description": "What the kind may do, in your words: shown in the form next to the tools read from `args`.",
+                    "maxLength": 200
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },
