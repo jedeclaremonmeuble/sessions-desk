@@ -172,7 +172,9 @@ describe('types donnés en exemple', () => {
     for (const h of [...blocks, example]) {
       for (const k of h.kinds) expect(headlessArgsRefusal(k.args as string[]), String(k.id)).toBeNull();
       const m = parseHeadless(h, env)!;
-      expect(m.refused).toEqual([]); expect(m.kinds.map((k) => k.id)).toEqual(['read', ...h.kinds.map((k) => k.id)]);
+      expect(m.refused).toEqual([]); expect(m.kinds.map((k) => k.id)).toEqual(['session', 'read', ...h.kinds.map((k) => k.id)]);
+      // Des types RESTREINTS : chacun pose son option de permission, ses options restent telles quelles.
+      expect(m.kinds.slice(2).map((k) => k.args)).toEqual(h.kinds.map((k) => k.args));
     }
   });
   test('prudents : outils nommés, serveurs MCP du type seulement, aucun outil de commande, un plafond de dépense, un délai court, ce qu\'il peut', () => {

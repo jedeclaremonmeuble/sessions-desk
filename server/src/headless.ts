@@ -1,7 +1,8 @@
 // TÂCHES SANS TERMINAL, À LA DEMANDE — module « headless » (modules.ts, HeadlessModule). Une consigne saisie dans la
-// page est jouée en `claude -p` sous les droits d'un TYPE de tâche : le type intégré `read` (des fichiers à lire, rien
-// d'autre) ou un type déclaré dans la configuration, dont les options ont passé le contrôle (`headlessArgsRefusal`).
-// Le code ne connaît ni prompt ni outil : tout vient du réglage, protégé.
+// page est jouée en `claude -p` sous les droits d'un TYPE de tâche : le type intégré `session` (« Comme une session » :
+// les options d'une session ouverte depuis la page, plus un mode de permission — `Tasks.argsOf`), le type intégré
+// `read` (des fichiers à lire, rien d'autre) ou un type déclaré dans la configuration, dont les options ont passé le
+// contrôle (`headlessArgsRefusal`). Le code ne connaît ni prompt ni outil : tout vient du réglage, protégé.
 //
 // UNE TÂCHE. Son identifiant EST l'identifiant de sa session (`--session-id`, fixé ici) : la conversation se lit dès
 // la première seconde, et deux tâches lancées au même instant ne se marchent pas dessus. Dossier `<root>/<id>/` :
@@ -36,7 +37,7 @@ import { extname, isAbsolute, join } from 'node:path';
 import { plainName } from './automations.ts';
 import { IN, OUT, killTree, pidAlive, readOut, spawnDetached, type RunEnd, type RunSpawn } from './detached-run.ts';
 import { T } from './i18n.ts';
-import { argValues, type HeadlessKind, type HeadlessModule } from './modules.ts';
+import { argValues, headlessSessionArgs, type HeadlessKind, type HeadlessModule } from './modules.ts';
 import { GUID, ieq, setContentAtomic } from './util.ts';
 
 const HOUR = 3600e3;
@@ -130,21 +131,32 @@ export function taskArgs(kind: Pick<HeadlessKind, 'args'>, id: string, model: st
 }
 
 /** Ce qu'un type peut toucher, lu dans ses `args` et non dans ce qu'il dit de lui : ses outils, ceux qui passent sans
- *  accord, ceux qu'il retire, son mode, et s'il déclare des serveurs MCP (leur fichier n'est pas lu). Pure. */
+ *  accord, ceux qu'il retire, son mode, et s'il déclare des serveurs MCP (leur fichier n'est pas lu). Un type qui ne
+ *  retire rien (ni `--tools`, ni `--restricted`, ni `--strict-mcp-config`) se dit « comme une session ». Pure. */
 export function kindTools(args: string[]): string[] {
   const list = (...names: string[]): string[] | null => { const v = argValues(args, ...names); return v ? v.flatMap((x) => x.split(',')).map((x) => x.trim()).filter(Boolean) : null; };
   const out: string[] = [];
-  const tools = list('--tools'); const restricted = argValues(args, '--restricted') !== null;
-  if (tools) out.push(tools.length ? T(`outils : ${tools.join(', ')}`, `tools: ${tools.join(', ')}`) : T('aucun outil intégré', 'no built-in tool'));
+  const tools = list('--tools'); const restricted = argValues(args, '--restricted') !== null; const strict = argValues(args, '--strict-mcp-config') !== null;
+  const open = !tools && !restricted && !strict;
+  if (open) out.push(T('comme une session ouverte depuis la page : réglages, outils et connecteurs du poste', 'like a session opened from the page: settings, tools and connectors of the machine'));
+  else if (tools) out.push(tools.length ? T(`outils : ${tools.join(', ')}`, `tools: ${tools.join(', ')}`) : T('aucun outil intégré', 'no built-in tool'));
   else out.push(restricted ? T('outils intégrés, sans ceux qui lancent une commande ou du code', 'built-in tools, without those that run a command or code') : T('tous les outils intégrés de Claude Code', 'every built-in tool of Claude Code'));
   const allowed = list('--allowedTools', '--allowed-tools'); if (allowed?.length) out.push(T(`sans accord : ${allowed.join(', ')}`, `without approval: ${allowed.join(', ')}`));
   const denied = list('--disallowedTools', '--disallowed-tools'); if (denied?.length) out.push(T(`retirés : ${denied.join(', ')}`, `removed: ${denied.join(', ')}`));
-  const mode = list('--permission-mode'); if (mode?.length) out.push(T(`mode de permission : ${mode[0]}`, `permission mode: ${mode[0]}`));
+  const mode = list('--permission-mode');
+  if (open && mode?.[0] === 'auto') out.push(T('mode auto : personne n\'approuve en route, ce que le mode refuse est refusé', 'auto mode: nobody approves on the way, what the mode refuses is refused'));
+  else if (mode?.length) out.push(T(`mode de permission : ${mode[0]}`, `permission mode: ${mode[0]}`));
   if (restricted) out.push(T('réglages du poste ignorés, fichiers confinés au dossier', 'machine settings ignored, files confined to the folder'));
   if (argValues(args, '--mcp-config') !== null) out.push(T('serveurs MCP déclarés', 'declared MCP servers'));
-  else if (argValues(args, '--strict-mcp-config') !== null) out.push(T('aucun serveur MCP', 'no MCP server'));
+  else if (strict) out.push(T('aucun serveur MCP', 'no MCP server'));
+  if (!open && !strict) out.push(T('serveurs MCP et connecteurs du poste', 'MCP servers and connectors of the machine'));
   return out;
 }
+
+/** Libellé et « ce qu'il peut » d'un type intégré, dans la langue de la demande. */
+const builtinText = (k: Pick<HeadlessKind, 'id'>): { label: string; can: string } => (k.id === 'session'
+  ? { label: T('Comme une session', 'Like a session'), can: T('agit sans qu\'on la voie : elle écrit, lance des commandes et appelle les connecteurs du poste', 'acts without being watched: it writes, runs commands and calls the connectors of the machine') }
+  : { label: T('Libre, lecture seule', 'Free, read only'), can: T('lire les fichiers du dossier choisi, rien d\'autre', 'read the files of the chosen folder, nothing else') });
 
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null);
 const line = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
@@ -310,6 +322,9 @@ export interface TasksOpts {
   notify?: (title: string, text: string, sessionId: string) => void;
   /** Le dernier relevé de coût du transcript de la session `id`, en dollars ; null : pas de transcript, pas de relevé. */
   cost?: (id: string) => number | null;
+  /** La ligne `claudeArgs` du poste, relue à chaque lancement (elle s'applique à chaud) : les options d'une session
+   *  ouverte depuis la page, que reçoit le type « Comme une session ». */
+  claudeArgs?: () => string;
 }
 
 export class Tasks {
@@ -327,6 +342,7 @@ export class Tasks {
   readonly #log: (o: Record<string, unknown>) => void;
   readonly #notify: (title: string, text: string, sessionId: string) => void;
   readonly #cost: (id: string) => number | null;
+  readonly #claudeArgs: () => string;
   /** Tâches connues, par identifiant, avec la date de leur `task.json` quand il a été lu sur disque. */
   #tasks = new Map<string, { t: Task; mtime: number }>();
   #scannedAt = 0; #loaded = false;
@@ -342,7 +358,16 @@ export class Tasks {
     this.#spawn = o.spawn ?? spawnDetached; this.#now = o.now ?? Date.now; this.#pollMs = o.pollMs ?? POLL_MS;
     this.#alive = o.alive ?? (() => false); this.#owns = o.owns ?? (() => false); this.#kill = o.kill ?? killTree;
     this.#folder = o.folder ?? (async () => null); this.#log = o.log ?? (() => undefined); this.#notify = o.notify ?? (() => undefined);
-    this.#cost = o.cost ?? (() => null);
+    this.#cost = o.cost ?? (() => null); this.#claudeArgs = o.claudeArgs ?? (() => '');
+  }
+
+  /** Les options de `claude -p` d'un type, à l'instant : celles du type, sauf « Comme une session » (intégré), qui
+   *  reçoit celles d'une session ouverte depuis la page et le mode de permission du réglage. `model` : le modèle
+   *  que la demande pose, '' sans. */
+  argsOf(kind: Pick<HeadlessKind, 'id' | 'args' | 'builtin'>, model = ''): string[] {
+    if (!(kind.builtin && kind.id === 'session')) return kind.args;
+    let line = ''; try { line = this.#claudeArgs(); } catch { /* aucune option */ }
+    return headlessSessionArgs(typeof line === 'string' ? line : '', this.module.sessionMode ?? 'auto', model);
   }
 
   /** Plus grand nombre de tâches en même temps depuis le démarrage de ce serveur. */
@@ -415,7 +440,7 @@ export class Tasks {
     this.#log({ headless: 'start', id, kind: kind.id, by, running: this.#live.size });
     // L'arrêt au délai est celui d'ici (l'arbre, après contrôle) ; celui du lancement détaché ne vient qu'en secours.
     const timer = setTimeout(() => { this.#timers.delete(id); this.#end(t, 'timeout'); }, timeoutMs); timer.unref(); this.#timers.set(id, timer);
-    void this.#spawn(this.#exe, taskArgs(kind, id, model), cwd, taskPrompt(frame, text, dir), timeoutMs + BACKSTOP_MS, dir, (pid) => { t.pid = pid; this.#save(t); }, ERR)
+    void this.#spawn(this.#exe, taskArgs({ args: this.argsOf(kind, model) }, id, model), cwd, taskPrompt(frame, text, dir), timeoutMs + BACKSTOP_MS, dir, (pid) => { t.pid = pid; this.#save(t); }, ERR)
       .catch((e: unknown): RunEnd => ({ code: null, out: '', timedOut: false, error: (e as Error).message }))
       .then((end) => this.#finish(t, end, this.#now()))
       .catch(() => undefined);
@@ -527,8 +552,8 @@ export class Tasks {
       });
     return {
       now, since, canRun: this.noRun === null, why: this.noRun, peak: this.#peak,
-      kinds: this.module.kinds.map((k) => ({ id: k.id, label: k.builtin ? T('Libre, lecture seule', 'Free, read only') : k.label, icon: k.icon, tools: kindTools(k.args),
-        can: k.builtin ? T('lire les fichiers du dossier choisi, rien d\'autre', 'read the files of the chosen folder, nothing else') : k.can, cwdChoice: k.cwdChoice, model: k.model, builtin: k.builtin })),
+      kinds: this.module.kinds.map((k) => ({ id: k.id, label: k.builtin ? builtinText(k).label : k.label, icon: k.icon, tools: kindTools(this.argsOf(k)),
+        can: k.builtin ? builtinText(k).can : k.can, cwdChoice: k.cwdChoice, model: k.model, builtin: k.builtin })),
       refused: this.module.refused, tasks, ids: [...this.#tasks.keys()],
     };
   }

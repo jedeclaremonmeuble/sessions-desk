@@ -392,7 +392,8 @@ export class Server {
         log: (o) => { try { addContent(this.actions.sentLog, JSON.stringify({ at: nowMs(), ...o })); } catch { /* journal seulement */ } },
         notify: (title, text, sessionId) => this.watch.notify('headless', { sessionId, pid: 0 }, title, text),
         // Tâche finie sans réponse (arrêt, délai) : son coût, s'il se lit dans son transcript.
-        cost: (id) => { const f = d.metaCache.get(id)?.path ?? d.findTranscript(id); return f ? transcriptCost(f) : null; } });
+        cost: (id) => { const f = d.metaCache.get(id)?.path ?? d.findTranscript(id); return f ? transcriptCost(f) : null; },
+        claudeArgs: () => d.cfg.claudeArgs });
       this.headless.onEnd = () => { this.#dirty = true; this.#wake?.(); };
       this.headless.recover();
     } else this.headless = null;

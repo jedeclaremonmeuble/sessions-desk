@@ -470,7 +470,8 @@ function htDraft(f, id) {
   return { id: id || '', cwd: f.cwd || '', host: f.host || '', prompt: f.text || '', model: f.model || '', branch: '', forkFrom: '', forkTitle: '', tags: [], attachments: [],
     headless: true, kind: f.kind || '', notify: !!f.notify };
 }
-// htKindPick : le type choisi dans le formulaire — celui demandé s'il est proposé, sinon le premier.
+// htKindPick : le type choisi dans le formulaire — celui demandé s'il est proposé, sinon le premier (« Comme une
+// session » sur un poste à jour ; un poste plus ancien, qui ne l'a pas, donne son premier type à lui).
 function htKindPick(kinds, want) {
   const l = kinds || [];
   return l.find(k => k.id === want) || l[0] || null;
@@ -903,7 +904,7 @@ function renderTaskDetail(it, force) {
     fact(T('Dossier', 'Folder'), t.cwd || '—');
     if (t.model) fact(T('Modèle', 'Model'), t.model);
     fact(T('Lancée par', 'Started by'), htByText(t.by, !!H));
-    if (t.denials) fact(T('Refus', 'Denials'), T(t.denials + (t.denials > 1 ? ' outils refusés' : ' outil refusé') + ' en route : le type ne les permet pas', t.denials + ' tool call(s) denied on the way: the kind does not allow them'));
+    if (t.denials) fact(T('Refus', 'Denials'), T(t.denials + (t.denials > 1 ? ' outils refusés' : ' outil refusé') + ' en route : le type, ou son mode de permission, ne les permet pas', t.denials + ' tool call(s) denied on the way: the kind, or its permission mode, does not allow them'));
     if (t.notify) fact(T('Avis', 'Notice'), T('prévient à la fin', 'notifies at the end'));
     // Un coût qui n'est pas celui de la réponse finale se dit : lu dans le transcript, ou inconnu.
     if (t.costFrom === 'transcript' && typeof t.costUsd === 'number') fact(T('Coût', 'Cost'), htCost(t, LOCALE) + T(' — dernier relevé du transcript : la tâche n’a pas rendu de réponse finale, la fin peut y manquer', ' — last record of the transcript: the task returned no final answer, the end may be missing'));

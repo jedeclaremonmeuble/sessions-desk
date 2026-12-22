@@ -351,6 +351,10 @@ describe('formulaire « Nouvelle session », mode sans terminal', () => {
     expect(htKindPick(kinds, 'ticket')).toBe(kinds[1]);
     expect(htKindPick(kinds, 'retiré')).toBe(kinds[0]);
     expect(htKindPick(kinds, '')).toBe(kinds[0]);
+    // « Comme une session » est proposée en premier : choisie d'office. Un poste plus ancien ne l'a pas : son premier type.
+    const now = [{ id: 'session' }, { id: 'read' }, { id: 'ticket' }];
+    expect(htKindPick(now, '')).toBe(now[0]); expect(htKindPick(now, 'read')).toBe(now[1]);
+    expect(htKindPick(kinds, 'session')).toBe(kinds[0]);
     expect(htKindPick([], 'ticket')).toBeNull();
     expect(htKindPick(null, 'ticket')).toBeNull();
   });
