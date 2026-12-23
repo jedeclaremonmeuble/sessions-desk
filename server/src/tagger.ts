@@ -83,7 +83,9 @@ export interface Acc {
   toolsKey?: string;
 }
 /** Version de la forme de `acc` : un fichier plus ancien est relu depuis le début (les champs manquants n'y sont pas). */
-export const ACC_VERSION = 2;
+export const ACC_VERSION = 3;
+/** Le texte vient-il d'une autre session (même marque que sd.ts et quiet.ts ; ce fichier est autonome) ? PURE. */
+export const fromSession = (text: string): boolean => /^\s*(?:<pasted_content[^>]*>\s*)?📨 Session (?:«|\()/u.test(text);
 export interface TagFile {
   sessionId: string; rulesVersion: number | string; accVersion?: number; computedAt: number; transcriptLen: number; acc: Acc; hdPending: boolean;
   llm?: LlmResult | null; tags: Tag[];
@@ -268,7 +270,9 @@ export function feedLine(acc: Acc, line: string): void {
       acc.firstUser = true; acc.users = 1;
       acc.firstText = body.replace(/\s+/g, ' ').trim().slice(0, 2000);
       acc.kind = launchKind(body);
-      if (ticketRe) for (const m of body.slice(0, 8000).matchAll(ticketRe)) { const id = m[0]; if (!acc.hd.includes(id) && acc.hd.length < 3) acc.hd.push(id); }
+      // Un premier message envoyé par une AUTRE session (commande `sd` : « 📨 Session « titre » (id) : … ») cite les
+      // tickets de l'expéditrice, pas forcément celui de cette session : on n'en tire aucun ticket.
+      if (ticketRe && !fromSession(body)) for (const m of body.slice(0, 8000).matchAll(ticketRe)) { const id = m[0]; if (!acc.hd.includes(id) && acc.hd.length < 3) acc.hd.push(id); }
     }
   }
   if (isResult && j.type === 'user' && !j.isSidechain && Array.isArray(j.message?.content)) {

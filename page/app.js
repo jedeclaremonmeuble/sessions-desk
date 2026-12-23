@@ -518,7 +518,8 @@ const citedIds = text => tkIds(text, tk());
 // nulle part ailleurs. null : aucun, ou pas de module « tickets ».
 function sessionTicket(it, t, vals) {
   if (!it || !t) return null;
-  const tags = it.tags || [], prompts = (it.prompts || []).slice().reverse();
+  // Un message envoyé par une autre session (« 📨 Session « … » … ») cite les tickets de l'expéditrice : il ne compte pas.
+  const tags = it.tags || [], prompts = (it.prompts || []).filter(p => !(p && /^\s*(?:<pasted_content[^>]*>\s*)?📨 Session (?:«|\()/u.test(String(p.text || '')))).slice().reverse();
   const asked = (vals || []).filter(v => v && !v.withdrawn && v.hd).sort((a, b) => (b.at || 0) - (a.at || 0));
   for (const s of [it.topicHd, it.title, it.name, ...tags.map(x => x && x.axis === 'hd' && x.v), ...prompts.map(p => p && p.text), ...asked.map(v => v.hd)]) {
     const ids = tkIds(s || '', t); if (ids.length) return ids[0];

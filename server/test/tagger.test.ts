@@ -78,6 +78,12 @@ describe('lecture et décision', () => {
     expect(vals(tags, 'fonction')).toEqual(['pdial-rdv']);
     expect(vals(tags, 'hd')).toEqual(['HD-555555', 'HD-444444']);
   });
+  test('un premier message envoyé par une autre session ne donne aucun ticket : ce sont ceux de l\'expéditrice', () => {
+    const acc = feed([user('📨 Session « Tableau HD-111111 » (abcd1234) : cadre ce sujet, voisin de HD-222222')]);
+    expect(acc.hd).toEqual([]); expect(acc.firstText).toContain('cadre ce sujet');
+    expect(feed([user('<pasted_content id="x">\n📨 Session (unknown) : HD-333333')]).hd).toEqual([]);
+    expect(feed([user('Reprends le message 📨 Session « a » de HD-444444')]).hd).toEqual(['HD-444444']);   // cité au milieu : compte
+  });
   test('le domaine de la demande HD prime ; « Autre » et un domaine hors liste ne comptent pas', () => {
     const acc = feed([user('HD-555555'), tool('Edit', { file_path: W + 'Application\\Twilio\\A.cs' })]);
     // Un seul fichier de téléphonie écrit : pas assez pour un 2e domaine (au moins 2 fichiers).

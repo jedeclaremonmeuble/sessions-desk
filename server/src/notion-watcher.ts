@@ -251,7 +251,8 @@ export function sessionTicketId(s: TicketSource, pattern: string): string | null
   if (!pattern) return null;
   let rx: RegExp; try { rx = new RegExp(`\\b(?:${pattern})(?![0-9A-Za-z])`, 'i'); } catch { return null; }
   const tags = (Array.isArray(s.tags) ? s.tags : []).map((t) => (isObj(t) && t.axis === 'hd' ? t.v : ''));
-  const prompts = (Array.isArray(s.prompts) ? s.prompts : []).map((p) => (isObj(p) ? p.text : '')).reverse();
+  // Un message envoyé par une autre session (« 📨 Session « … » … ») cite les tickets de l'expéditrice : il ne compte pas.
+  const prompts = (Array.isArray(s.prompts) ? s.prompts : []).map((p) => (isObj(p) ? p.text : '')).filter((t) => typeof t !== 'string' || !/^\s*(?:<pasted_content[^>]*>\s*)?📨 Session (?:«|\()/u.test(t)).reverse();
   for (const v of [s.topicHd, s.title, s.name, ...tags, ...prompts]) {
     const m = typeof v === 'string' ? rx.exec(v) : null;
     if (m) return (m[1] || m[0]).slice(0, 80);
@@ -294,6 +295,14 @@ export function holdCreated(holders: Holders, f: Pick<Feature, 'pageId' | 'edite
   list.push({ sessionId, first: at, last: at, label: '', toldAt: at, editSeen: f.editedAt, created: true });   // nom et dernière vue : holdStep, à cette passe
   if (list.length > MAX_HOLDERS) list.splice(0, list.length - MAX_HOLDERS);
   return true;
+}
+/** La session tient-elle encore la fiche, pour la recevoir et en être tenue au courant ? Sa créatrice, toujours ; une
+ *  autre, tant que son ticket la désigne (il a pu changer, ou n'être qu'un ticket cité par une autre session). Une
+ *  session absente (fermée) garde sa place. Sa place reste dans l'histoire de la fiche dans tous les cas. PURE. */
+export function stillHolds(h: Pick<Holder, 'created'>, f: Pick<Feature, 'pageId'>, s: TicketSource | undefined, features: readonly Feature[], pattern: string): boolean {
+  if (h.created || !s) return true;
+  const id = sessionTicketId(s, pattern);
+  return !!id && featureFor(id, features)?.pageId === f.pageId;
 }
 /** Le message qui remet sa fiche à une session, en une ligne. `others` : combien d'autres sessions l'ont tenue. Le
  *  contenu de la fiche n'y est pas : la session le lit elle-même, et il lui est présenté comme une donnée. PURE. */
@@ -922,6 +931,7 @@ export async function trackFeatures(cfg: NotionConfig, dir: string, deps: Pick<P
     const held = new Map(Object.entries(readLinks(dir)).filter(([, l]) => !!l.deliveredAt && !l.followup).map(([id, l]) => [id, l.sessionId]));
     const boxes = Object.values(readFollowups(dir).pages).filter((p) => !!p.box);     // fiches où le veilleur écrit son cadre
     for (const d of handoverDue(holders, features, sessions, held)) {
+      if (!stillHolds(d.h, d.f, sessions.find((x) => x.sessionId === d.h.sessionId), features, cfg.ticketPattern)) continue;
       if (!d.silent) {
         const err = await deps.send(d.pid, featurePrompt(d.f, d.others));
         if (err) { res.errors.push(`fiche ${d.f.pageId.slice(0, 8)} : non remise (${err})`); continue; }
@@ -937,7 +947,9 @@ export async function trackFeatures(cfg: NotionConfig, dir: string, deps: Pick<P
     for (const f of features) for (const h of Object.hasOwn(holders, f.pageId) ? holders[f.pageId]! : []) {
       if (h.toldAt === now) continue;                       // remise à cette passe : rien d'autre
       const fx = { ...f, editedAt: recordEditedAt(f.editedAt, boxes.find((p) => p.pageId === f.pageId)) };   // nos écritures ne sont la modification de personne
-      const s = sessions.find((x) => x.sessionId === h.sessionId), step = featureStep(h, fx, s, now, after);
+      const s = sessions.find((x) => x.sessionId === h.sessionId);
+      if (!stillHolds(h, f, s, features, cfg.ticketPattern)) continue;   // son ticket ne la désigne plus : plus rien ne lui en revient
+      const step = featureStep(h, fx, s, now, after);
       if (step.edit === 'tell') {
         try { noteNews(dir, h.sessionId, f.pageId, featureEditPrompt(f)); } catch (e) { res.errors.push(`fiche ${f.pageId.slice(0, 8)} : modification non notée (${(e as Error).message})`); continue; }
         res.told++;
