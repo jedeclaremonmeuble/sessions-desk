@@ -201,7 +201,8 @@ export interface Feature { pageId: string; base: string; baseLabel: string; titl
  *  la fiche lui a été remise (une fois par session et par fiche). */
 export interface Holder { sessionId: string; first: number; last: number; label: string; toldAt?: number;
   /** Dernière modification de la fiche que la session connaît (remise, signalée, ou tenue pour la sienne). */ editSeen?: number;
-  /** Le changement de sa liste de tâches (son heure) pour lequel un rappel lui a déjà été fait. */ remindedFor?: number }
+  /** Le changement de sa liste de tâches (son heure) pour lequel un rappel lui a déjà été fait. */ remindedFor?: number;
+  /** La session a créé la fiche : elle la tient quel que soit son ticket. */ created?: boolean }
 export type Holders = Record<string, Holder[]>;
 /** Une fiche et ses sessions. `dup` : une autre fiche porte le même ticket, aucune des deux n'est rapprochée. */
 export interface FeatureRow extends Feature { holders: Holder[]; dup?: boolean; /** Une reprise demandée, pas encore ouverte, ou refusée. */ resume?: { at: number; error?: string } }
@@ -273,7 +274,26 @@ export function holdStep(holders: Holders, features: readonly Feature[], session
     if (now - h.last > 3_600_000) changed = true;
     h.last = now;
   }
+  // La session qui a créé une fiche la tient sans que son ticket la cite : sa place est tenue à jour comme les autres.
+  for (const list of Object.values(holders)) for (const h of list) {
+    const s = h.created ? sessions.find((x) => x.sessionId === h.sessionId && !x.headless) : undefined;
+    if (!s || h.last === now) continue;
+    const label = str(s.title, 120) || str(s.name, 120);
+    if (h.label !== label && label) { h.label = label; changed = true; }
+    if (now - h.last > 3_600_000) changed = true;
+    h.last = now;
+  }
   return changed;
+}
+/** La session `sessionId` a créé la fiche `f` : elle la tient, déjà remise (elle vient de l'écrire), ce qu'elle a
+ *  écrit jusqu'à la lecture de la base connu d'elle. Une place qu'elle avait déjà (par son ticket) est marquée.
+ *  Rend vrai si `holders` a changé. MODIFIE `holders`. */
+export function holdCreated(holders: Holders, f: Pick<Feature, 'pageId' | 'editedAt'>, sessionId: string, at: number): boolean {
+  const list = (holders[f.pageId] ??= []), h = list.find((x) => x.sessionId === sessionId);
+  if (h) { if (h.created && h.toldAt) return false; h.created = true; if (!h.toldAt) { h.toldAt = at; h.editSeen = Math.max(h.editSeen ?? 0, f.editedAt); } return true; }
+  list.push({ sessionId, first: at, last: at, label: '', toldAt: at, editSeen: f.editedAt, created: true });   // nom et dernière vue : holdStep, à cette passe
+  if (list.length > MAX_HOLDERS) list.splice(0, list.length - MAX_HOLDERS);
+  return true;
 }
 /** Le message qui remet sa fiche à une session, en une ligne. `others` : combien d'autres sessions l'ont tenue. Le
  *  contenu de la fiche n'y est pas : la session le lit elle-même, et il lui est présenté comme une donnée. PURE. */
@@ -710,6 +730,17 @@ export function moveLinks(dir: string, from: string, to: string, now: number): n
   if (n) writeAtomic(linksFile(dir), JSON.stringify(links));
   n += moveFollowups(dir, from, to);
   rmSync(newsFile(dir, from), { force: true });   // la session qui reprend tient la fiche elle-même : elle la reçoit, ou la suit déjà
+  // La fiche qu'elle a créée : la session qui reprend la tient aussi, sans la recevoir une seconde fois ; l'histoire garde l'ancienne.
+  const holders = readHolders(dir); let held = false;
+  for (const list of Object.values(holders)) {
+    const h = list.find((x) => x.sessionId === from && x.created);
+    if (!h || list.some((x) => x.sessionId === to && x.created)) continue;
+    const t = list.find((x) => x.sessionId === to), keep = { created: true, toldAt: h.toldAt ?? now, editSeen: Math.max(h.editSeen ?? 0, t?.editSeen ?? 0), ...(h.remindedFor ? { remindedFor: h.remindedFor } : {}) };
+    if (t) Object.assign(t, keep); else list.push({ sessionId: to, first: now, last: now, label: h.label, ...keep });
+    if (list.length > MAX_HOLDERS) list.splice(0, list.length - MAX_HOLDERS);
+    held = true; n++;
+  }
+  if (held) writeAtomic(holdersFile(dir), JSON.stringify({ v: 1, holders }));
   const born = readCreated(dir, from);                       // créées et pas encore rangées : elles suivent aussi
   if (Object.keys(born).length) {
     writeCreated(dir, to, { ...readCreated(dir, to), ...Object.fromEntries(Object.entries(born).map(([id, c]) => [id, { ...c, sessionId: to }])) });
@@ -884,7 +915,7 @@ export async function trackFeatures(cfg: NotionConfig, dir: string, deps: Pick<P
   const holders = readHolders(dir), features = Object.values(file.features);
   const resumed = res && deps.open ? await openResumes(cfg, dir, deps.open, file.features, holders, now, res) : false;
   // Un ticket porté par deux fiches ne rapproche personne : `featureFor` n'en choisit aucune.
-  const sessions = cfg.ticketPattern && features.some((f) => f.ticket) ? await deps.sessions() : [];
+  const sessions = (cfg.ticketPattern && features.some((f) => f.ticket)) || Object.values(holders).some((l) => l.some((h) => h.created)) ? await deps.sessions() : [];
   if (!sessions) return;
   let changed = holdStep(holders, features, sessions, cfg.ticketPattern, now) || resumed;
   if (res) {
@@ -929,17 +960,20 @@ export function takeCreated(cfg: NotionConfig, dir: string, file: TasksFile, now
   if (!sids.length) return;
   const links = readLinks(dir), fb = cfg.bases.filter((b) => b.feature).map((b) => file.bases.find((x) => x.id === b.id));
   const featuresReadAt = fb.length ? Math.min(...fb.map((b) => (b && !b.error ? b.at : 0))) : null;
-  let changed = false;
+  let changed = false, held = false;
+  const holders = file.features ? readHolders(dir) : {};
   for (const sid of sids) {
     const inbox = readCreated(dir, sid), left: Record<string, Created> = {};
     for (const [id, c] of Object.entries(inbox)) {
       const step = createdStep(c, file.features, links, featuresReadAt, now);
       if (step === 'wait') { left[id] = c; continue; }
       if (step === 'link') { links[id] = createdLink(c); changed = true; res.created++; }
+      if (step === 'feature' && holdCreated(holders, file.features![id]!, c.sessionId, c.at)) { held = true; res.created++; }
     }
     writeCreated(dir, sid, left);
   }
   if (changed) { mkdirSync(dir, { recursive: true }); writeAtomic(linksFile(dir), JSON.stringify(links)); }
+  if (held) { mkdirSync(dir, { recursive: true }); writeAtomic(holdersFile(dir), JSON.stringify({ v: 1, holders })); }
 }
 
 /** Remet les pages confiées qui ne l'ont pas encore été : session à ouvrir, ou message à une session au repos. Une

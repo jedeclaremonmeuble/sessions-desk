@@ -4,7 +4,7 @@
   son connecteur, et rien ne les rattache à elle sur Sessions Desk. Il faut les retrouver dans Notion, puis les lier
   à la main depuis l'écran 📄. Besoin de l'utilisateur : chaque page qu'une session crée apparaît dans les liens de
   cette session, sans geste à la main.
-- Date : 21/12/2026. **Lot 1 codé le 23/12/2026** (`createdFromHook`, `takeCreated` dans `server/src/notion-watcher.ts`) ; lot 2 à faire.
+- Date : 21/12/2026. **Lots 1 et 2 codés le 23/12/2026** (`createdFromHook`, `takeCreated`, `holdCreated` dans `server/src/notion-watcher.ts`).
 - Voisins : le cadrage du connecteur Notion et celui de la fiche de fonctionnalité (même dossier), dont celui-ci est
   la suite ; `docs/ARCHITECTURE.md`, ligne « Tasks from Notion pages » ; `server/src/notion-watcher.ts`.
 
@@ -147,6 +147,15 @@ Apporte seul : le besoin de départ, pour toute page qui n'est pas une fiche.
 ### Lot 2 — la session qui crée une fiche la tient
 
 Apporte seul : le cas réel du constat, sans toucher la propriété « Ticket ».
+
+Écarts à ce qui suit, décidés en codant :
+
+- **`holdStep` n'avait rien à retirer** : il ne retire une session que d'une fiche sortie de la base. Il tient
+  désormais à jour le nom et la dernière vue de la créatrice, que son ticket ne désigne pas.
+- **À une passation, l'ancienne session reste dans l'histoire de la fiche** ; la session qui reprend y prend une place
+  à elle, déjà remise.
+- **La puce 🧵 montre la première fiche tenue** : une session qui tient la fiche de son ticket et celle qu'elle a créée
+  voit les deux dans l'écran Notion, une seule sur sa ligne.
 
 - `takeCreated` reconnaît une fiche (décision 6) et ajoute la session à ses sessions, `toldAt` posé (décision 3).
   `holdStep` ne retire pas la créatrice quand son ticket ne cite pas la fiche (une marque `created` sur la place).
