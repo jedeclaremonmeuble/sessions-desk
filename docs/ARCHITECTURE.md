@@ -1323,8 +1323,9 @@ When the diagnosis concludes to a manual action of kind `config` (`view.fixKinds
 click is the go-ahead for that one change, the session dry-runs it, applies it, checks it, and stops whenever the
 proposal, the current state and the dry run do not agree. A new version of a form's script counts as a setting: when
 its tool has no dry run, reading the version in force and publishing with it as the lease stand in for one, and the
-way back is to publish the previous version again. The session sends no message and closes nothing (tag
-`fonction: reglage-applique`, one of `TAKEN_FN`). The launcher is not told: closing stays the user's order.
+way back is to publish the previous version again. The session sends no message. It closes the request itself, without an
+announcement, once it has seen the setting take effect (not merely read its value back); it leaves it open when another
+question on it still awaits an answer (tag `fonction: reglage-applique`, one of `TAKEN_FN`). The launcher is not told.
 The session's sheet shows the way back (`sessionRequest`, pure; `ticketLink`): on the line of its tags, the request's
 reference as a link to the ticket (module `tickets`) and its stage with the launcher, which opens the request in the page.
 The link itself is core: without the launcher, `ticketLink` shows the ticket the session cites (`sessionTicket`: its current topic, `topicHd`, which ignores

@@ -2496,7 +2496,8 @@ function manualHandoffPrompt(hd, runDir, decided) {
 // l'outil du réglage (essai à blanc d'abord), applique puis constate. Elle s'arrête dès que la proposition, l'état de
 // départ ou l'essai ne se recoupent pas. Une nouvelle version du script d'un formulaire est un réglage comme un autre :
 // sans essai à blanc, la relecture de la version en vigueur et le bail sur cette version en tiennent lieu. Rien d'autre
-// n'est couvert : ni code, ni script à exécuter, ni données, ni message, ni clôture.
+// n'est couvert : ni code, ni script à exécuter, ni données, ni message. La clôture en est la suite logique : la session
+// clôt la demande une fois l'EFFET constaté, sans annonce, et s'arrête si une autre question y attend une réponse.
 function configApplyPrompt(hd, runDir, decided) {
   const said = String(decided || '').replace(/\s+/g, ' ').trim();
   return ['Le diagnostic de la demande ' + refOf(hd) + ' conclut à un changement de configuration (un réglage), pas à un correctif de code. Applique la mise à jour de configuration telle qu’il la propose : mon clic sur ce bouton est mon go pour ce changement-là, et pour lui seul.',
@@ -2505,7 +2506,8 @@ function configApplyPrompt(hd, runDir, decided) {
     'Passe par l’outil prévu pour ce réglage, avec un essai à blanc d’abord quand il en offre un. Si l’essai donne ce que le diagnostic propose, applique sans me redemander, puis relis le réglage pour constater le résultat.',
     'Une nouvelle version du script d’un formulaire, publiée par l’outil ou la route prévus pour ce formulaire, est un réglage au même titre qu’une clé de configuration : ce go la couvre. Si l’outil n’offre pas d’essai à blanc, relis la version en vigueur et vérifie que c’est bien celle d’où part la version proposée, puis publie en donnant cette version comme bail. Pour défaire, on republie la version précédente.',
     'Arrête-toi et demande-moi avant d’écrire si la proposition est ambiguë ou laisse plusieurs options, si l’état actuel ou l’essai à blanc diffère de ce que le diagnostic annonce, ou si le changement touche plus que ce qui est proposé.',
-    'Ce go ne couvre rien d’autre : ni code, ni PR, ni migration, ni script à exécuter, ni correction de données en production. N’envoie aucun message à qui que ce soit et ne clos pas la demande. À la fin, dis-moi ce qui a changé (avant → après) et comment le défaire : je clos la demande moi-même.'].join('\n\n');
+    'Ce go ne couvre rien d’autre : ni code, ni PR, ni migration, ni script à exécuter, ni correction de données en production. N’envoie aucun message à qui que ce soit, hors les notes de suivi sur la demande.',
+    'Quand tu as constaté l’effet du réglage là où la demande l’attend (pas seulement sa valeur relue), clos la demande comme livrée, sans annonce et sans me redemander. Si l’effet vient plus tard (passe de nuit, déploiement), surveille-le et ne clos qu’après l’avoir vu. Ne clos pas, et dis-moi pourquoi, si l’effet n’est pas celui attendu ou si la demande porte une autre question ou carte sans réponse que celle à laquelle ce go répond. À la fin, dis-moi ce qui a changé (avant → après) et comment le défaire.'].join('\n\n');
 }
 // Ce que dit l'en-tête du bloc de relecture (PURE, testée : server/test/page-pure.test.ts) : commits ajoutés, ou PR réécrite (rebase,
 // force-push) dont il faut tout relire, ou rien à relire (la PR porte de nouveau la tête contrôlée). Refus pour conflit et
@@ -2729,8 +2731,8 @@ function renderOrders(it) {
         prompt: manualHandoffPrompt(hd, r.dir, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'geste-confie' }] }, hd), null, launcherHost(data))
       : o === 'apply' ? openNew(null, takeoverForm({ title: 'Appliquer le réglage proposé pour ' + refOf(hd),
         prompt: configApplyPrompt(hd, r.dir, dd ? decidedWhen(dd.at) + ' — ' + decidedSummary(dd) : ''), tags: [{ axis: 'fonction', v: 'reglage-applique' }],
-        note: T('Premier message d’une session neuve, qui applique la mise à jour de configuration proposée par le diagnostic de ' + refOf(hd) + ' : choisis le dossier du dépôt concerné, puis « Lancer ». Ton clic sur « Lancer » est le go pour ce changement, et lui seul ; la session s’arrête si l’état actuel ou l’essai à blanc ne correspond pas à la proposition. Une fois le réglage constaté, « Geste fait — clore la demande » clôt la demande.',
-          'First message of a fresh session, which applies the configuration update proposed by the diagnosis of ' + refOf(hd) + ': choose the folder of the repository concerned, then "Launch". Your click on "Launch" is the go-ahead for this change, and this change only; the session stops if the current state or the dry run does not match the proposal. Once the setting is checked, "Action done — close the request" closes the request.') }, hd), null, launcherHost(data))
+        note: T('Premier message d’une session neuve, qui applique la mise à jour de configuration proposée par le diagnostic de ' + refOf(hd) + ' : choisis le dossier du dépôt concerné, puis « Lancer ». Ton clic sur « Lancer » est le go pour ce changement, et lui seul ; la session s’arrête si l’état actuel ou l’essai à blanc ne correspond pas à la proposition. Une fois l’effet du réglage constaté, elle clôt la demande.',
+          'First message of a fresh session, which applies the configuration update proposed by the diagnosis of ' + refOf(hd) + ': choose the folder of the repository concerned, then "Launch". Your click on "Launch" is the go-ahead for this change, and this change only; the session stops if the current state or the dry run does not match the proposal. Once it has seen the setting take effect, it closes the request.') }, hd), null, launcherHost(data))
       : o === 'session' ? openNew(null, takeoverForm({ title: 'Reprendre la livraison de ' + refOf(hd) + (pr ? ' (PR #' + pr + ')' : ''),
         prompt: resumePrompt(hd, pr || '?', it.wait && it.wait.refusalKind, it.wait && it.wait.detail), tags: [{ axis: 'fonction', v: 'livraison-refusee' }] }, hd), null, launcherHost(data))
       : (o === 'adopt' || o === 'resolved') ? toggleAdopt(it)
