@@ -18,7 +18,9 @@ export type Hold = 'open' | 'note' | 'replied';
 
 /** Une notification d'attente : la session qu'elle concerne (sessionId nul : aucune en particulier, le clic ouvre la
  *  page), son titre, son texte, et qui n'a pas répondu. */
-export interface WaitAlert { session: { sessionId: string | null; pid: number }; title: string; text: string; who: string }
+export interface WaitAlert { session: { sessionId: string | null; pid: number }; title: string; text: string; who: string;
+  /** Jamais fondue dans la notification groupée : elle ne dit pas « sans réponse » (réponse reçue, non remise). */
+  solo?: true }
 
 export interface WaitsSource {
   /** Le résumé du module, publié tel quel dans l'état (champ `teams`) ; null : rien à publier. */
@@ -28,7 +30,7 @@ export interface WaitsSource {
   /** Les sessions retenues, par identifiant de session. */
   holding(): Map<string, Hold>;
   /** Les attentes restées sans réponse à notifier MAINTENANT : chacune n'est rendue qu'une fois. */
-  alerts(st: { now: number; sessions: readonly { sessionId: string; pid: number; title?: unknown; name?: unknown }[] }): WaitAlert[];
+  alerts(st: { now: number; sessions: readonly { sessionId: string; pid: number; title?: unknown; name?: unknown; status?: unknown }[] }): WaitAlert[];
   /** Les récaps groupés à notifier maintenant, chacun une seule fois. */
   digests(now: number): { title: string; text: string }[];
 }
@@ -36,6 +38,8 @@ export interface WaitsSource {
 /** Plusieurs alertes au même tour — les attentes sur ticket arrivent toutes à l'échéance du matin — ⇒ UNE notification,
  * qui les compte et nomme les trois premières ; son clic ouvre la page. Une seule alerte : telle quelle. Pure. */
 export function waitAlertsGrouped(list: WaitAlert[]): WaitAlert[] {
+  const solo = list.filter((a) => a.solo);
+  if (solo.length) return [...waitAlertsGrouped(list.filter((a) => !a.solo)), ...solo];
   if (list.length < 2) return list;
   const short = (s: string) => (s.length > 48 ? s.slice(0, 47) + '…' : s);
   const names = [...new Set(list.map((a) => a.who))];

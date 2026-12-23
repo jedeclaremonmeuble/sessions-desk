@@ -75,6 +75,73 @@ export function teamsAlertsDue(summary: unknown, alerted: Set<string>, st: Alert
   return out;
 }
 
+/** Une réponse reçue attend d'être remise depuis ce délai : on le dit. */
+export const UNDELIVERED_AFTER_MS = 15 * 60_000;
+/** Puis de nouveau à ce rythme, tant qu'elle n'est pas remise. */
+export const UNDELIVERED_AGAIN_MS = 2 * 3600_000;
+
+/** Une échéance d'annonce vient-elle d'être franchie ? La première UNDELIVERED_AFTER_MS après `since`, puis une tous
+ *  les UNDELIVERED_AGAIN_MS. `prev` : heure de la passe précédente (0 : aucune, rien n'est franchi). Pure. */
+export function undeliveredCrossed(since: number, now: number, prev: number): boolean {
+  const first = since + UNDELIVERED_AFTER_MS;
+  if (!(since > 0) || !(prev > 0) || now < first) return false;
+  return prev < first + Math.floor((now - first) / UNDELIVERED_AGAIN_MS) * UNDELIVERED_AGAIN_MS;
+}
+const agoText = (ms: number): string => { const min = Math.round(ms / 60_000); return min >= 120 ? `${Math.round(min / 60)} h` : `${min} min`; };
+
+/** RÉPONSE REÇUE, JAMAIS REMISE : une attente `replied` dont la réponse n'arrive pas à sa session — console
+ *  inaccessible, dialogue ouvert dans le terminal, invite non vide, session qui ne se rouvre pas… Le veilleur réessaie
+ *  à chaque passe et garde la raison (`lastError`), mais rien ne le disait : la réponse pouvait attendre des heures.
+ *  Notifiée quand une échéance est FRANCHIE entre deux passes (`prev` : heure de la passe précédente, 0 : aucune) :
+ *  UNDELIVERED_AFTER_MS après la réponse, puis tous les UNDELIVERED_AGAIN_MS. Rien à garder : un redémarrage du
+ *  serveur ne rejoue pas une annonce. Pas pour une session au travail : la réponse lui sera remise à la fin de son
+ *  tour, c'est le cas normal. Une notification par session, pour sa réponse la plus ancienne. Pure. */
+export function teamsUndeliveredDue(summary: unknown, st: AlertState, prev: number): WaitAlert[] {
+  const out: WaitAlert[] = [];
+  const sessions = (summary as { sessions?: Record<string, unknown> } | null)?.sessions;
+  if (!sessions || typeof sessions !== 'object' || !(prev > 0)) return out;
+  for (const [sid, list] of Object.entries(sessions)) {
+    const s = st.sessions.find((x) => x.sessionId === sid);
+    if (s && psString(s.status).toLowerCase() === 'busy') continue;
+    const late = ((Array.isArray(list) ? list : [list]) as Record<string, unknown>[])
+      .filter((w) => w && w.status === 'replied' && Number(w.repliedAt) > 0)
+      .sort((a, b) => Number(a.repliedAt) - Number(b.repliedAt))[0];
+    if (!late) continue;
+    const at = Number(late.repliedAt);
+    if (!undeliveredCrossed(at, st.now, prev)) continue;
+    const who = late.replyFrom ? psString(late.replyFrom) : late.chatLabel ? psString(late.chatLabel) : 'Teams';
+    const label = s ? psString(s.title ?? s.name) : sid.slice(0, 8), since = agoText(st.now - at);
+    const why = typeof late.lastError === 'string' && late.lastError ? psString(late.lastError) : s ? `session ${psString(s.status)}` : 'session fermée';
+    out.push({ session: { sessionId: sid, pid: s ? Number(s.pid) : 0 }, title: `💬 ${label} : réponse de ${who} non remise depuis ${since}`, text: `Raison : ${why}. Le veilleur réessaie, mais la session ne l'a pas lue — « ${psString(late.excerpt)} »`, who, solo: true });
+  }
+  return out;
+}
+
+/** FIL CONFIÉ dont la remise échoue : même règle que teamsUndeliveredDue, sur les liens du veilleur (`_links.json`,
+ *  `errorSince` : depuis quand la remise échoue sans interruption). Une notification par session, pour son fil en
+ *  échec depuis le plus longtemps. Pure. */
+export function teamsLinksUndeliveredDue(links: unknown, st: AlertState, prev: number): WaitAlert[] {
+  const out: WaitAlert[] = [];
+  const chats = obj(obj(links)?.chats);
+  if (!chats) return out;
+  const worst = new Map<string, Obj>();
+  for (const l of Object.values(chats)) {
+    const o = obj(l);
+    if (!o || typeof o.sessionId !== 'string' || typeof o.lastError !== 'string' || !o.lastError || !(Number(o.errorSince) > 0)) continue;
+    const cur = worst.get(o.sessionId);
+    if (!cur || Number(o.errorSince) < Number(cur.errorSince)) worst.set(o.sessionId, o);
+  }
+  for (const [sid, l] of worst) {
+    const s = st.sessions.find((x) => x.sessionId === sid);
+    if (s && psString(s.status).toLowerCase() === 'busy') continue;
+    const at = Number(l.errorSince);
+    if (!undeliveredCrossed(at, st.now, prev)) continue;
+    const label = s ? psString(s.title ?? s.name) : sid.slice(0, 8);
+    out.push({ session: { sessionId: sid, pid: s ? Number(s.pid) : 0 }, title: `💬 ${label} : fil Teams confié non remis depuis ${agoText(st.now - at)}`, text: `Raison : ${psString(l.lastError)}. Le veilleur réessaie, mais la session n'a pas lu les derniers messages du fil.`, who: 'fil confié', solo: true });
+  }
+  return out;
+}
+
 /** La source d'attentes du module « teams ». `dir` : le dossier d'état du veilleur ; `on` : le module est-il allumé
  *  (lu à chaque appel) — éteint, la source ne lit rien et ne rend rien. */
 export class TeamsWaits implements WaitsSource {
@@ -106,6 +173,14 @@ export class TeamsWaits implements WaitsSource {
   }
   forget(): void { this.#cache = { k: '', value: null }; }
   holding(): Map<string, Hold> { return this.#on() ? teamsHolding(this.summary()) : new Map(); }
-  alerts(st: AlertState): WaitAlert[] { return this.#on() ? teamsAlertsDue(this.summary(), this.#alerted, st) : []; }
+  /** Heure de la passe précédente (teamsUndeliveredDue). */
+  #prev = 0;
+  alerts(st: AlertState): WaitAlert[] {
+    const prev = this.#prev; this.#prev = st.now;
+    if (!this.#on()) return [];
+    let links: unknown = null;
+    try { links = readJson(join(this.#dir(), '_links.json')) ?? null; } catch { /* illisible : rien à dire des fils */ }
+    return [...teamsAlertsDue(this.summary(), this.#alerted, st), ...teamsUndeliveredDue(this.summary(), st, prev), ...teamsLinksUndeliveredDue(links, st, prev)];
+  }
   digests(now: number): { title: string; text: string }[] { return this.#on() ? teamsDigestsDue(this.summary(), this.#alerted, now) : []; }
 }
