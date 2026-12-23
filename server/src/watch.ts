@@ -438,7 +438,7 @@ export function toastLaunch(url: string, kind: string, session: { sessionId: str
   if (kind === 'reply') return `${url}?view=chats`;   // un collègue a répondu à un prompt rapide : l'écran des conversations
   if (kind === 'environment') return `${url}?view=envs`;   // emplacements tous pris, libération en échec : l'écran des environnements   // un point peut être repris : l'écran des points, où il est marqué
   if (kind === 'headless') return url + pageQuery(kind, session.sessionId && /^[0-9a-f-]{36}$/i.test(session.sessionId) ? session.sessionId : null);   // une tâche sans terminal : sa ligne sur l'écran « Sans terminal »
-  if (kind === 'launch' || kind === 'handoff' || kind === 'connection') return url;
+  if (kind === 'launch' || kind === 'handoff' || kind === 'connection' || kind === 'call') return url;
   const sid = session.sessionId && /^[0-9a-f-]{36}$/i.test(session.sessionId) ? session.sessionId : null;
   if (!(session.pid > 0)) return sid ? `${url}?sel=${sid}` : url;
   return `cc-focus://${session.pid}${sid ? '/' + sid : ''}`;

@@ -168,7 +168,7 @@ describe('routes relayées', () => {
   test('ne se relaie jamais : ce que le pair refuse à distance, l’état, la configuration, l’onglet, le dépôt de fichier, un relais', () => {
     for (const op of ['stop', 'hook', 'reveal', 'edit', 'worktree-remove', 'test-busy']) expect(peerRelayed('POST', op), op).toBe(false);
     for (const op of PEER_LOCAL) { expect(peerRelayed('GET', op), op).toBe(false); expect(peerRelayed('POST', op), op).toBe(false); }
-    expect([...PEER_LOCAL].sort()).toEqual(['attach', 'focus', 'merge-note', 'peer', 'ping', 'push', 'state', 'upload']);
+    expect([...PEER_LOCAL].sort()).toEqual(['attach', 'focus', 'merge-note', 'peer', 'ping', 'push', 'state', 'teams-call-wait', 'upload']);
     for (const m of ['GET', 'POST']) expect(peerRelayed(m, 'config'), m).toBe(false);
     // Une lecture hors de REMOTE_OK, une écriture demandée en GET, une autre méthode.
     for (const op of ['close', 'send', 'new', 'hook', 'inconnue']) expect(peerRelayed('GET', op), op).toBe(false);

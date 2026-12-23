@@ -1831,6 +1831,7 @@ notification and with the same delays (`delays.notifyAfterSeconds`, `delays.noti
 | `point` | The ticket a point left open was waiting for is finished (`modules.tickets.done`), or the pull request it was waiting for is merged, or in production when that is what it waited for: the point can be resumed |
 | `aidlc` | The plan of a session moved on (`aidlc` module): its work started, a phase is finished, the plan is finished — see [Milestones of a plan](#milestones-of-a-plan). No desktop notification: a line in the page's notifications only |
 | `reply` | A colleague answered a Teams message sent from the [Quick prompt](#quick-prompts) box; the click opens the Conversations screen |
+| `call` | Someone you wanted to call [when available](#quick-prompts) is free and the call is opening, the wait ran out, or their availability can no longer be read |
 
 Without `on`, the command runs for all of them. It is run without a shell, once per event, 30 s at most, four at a
 time at most (the rest of a burst is dropped). It gets the event as JSON on its standard input:
@@ -2152,6 +2153,19 @@ app of the device you are on picks up and asks you to confirm — the server tak
 needed. The link names the person by their sign-in address: a typed address, someone from the organization's
 directory (below), or a 1:1 chat whose other member the directory knows. Without the directory, a 1:1 chat cannot be
 called from the box: type the address instead.
+
+**Call them when they are free.** **📞 When available**, next to **Call**, waits for the person instead: the server
+reads their Teams availability about every 30 seconds, page open or not, and opens the call in the Teams app of the
+machine it runs on once they have been "Available" for two readings in a row — with a desktop notification (kind
+`call`). Teams still asks you to confirm before dialling, so nobody's phone rings without your click.
+
+- You choose how long to wait: 2 hours, 1 hour, or until 6 pm. The waits in progress show at the top of the sessions
+  column, with what holds each one back and **Cancel**. When the time is up, a notification says so.
+- The call does not open while your own Teams status is busy, away or offline: the wait goes on until you are both free.
+- One wait is one call: it ends when the call opens, answered or not. Waits survive a restart of the server.
+- It needs the main server on Windows, on the machine that reads Teams itself, with `"presence": true` in its
+  `modules.teams` (see [Contacts and their Teams availability](#contacts-and-their-teams-availability); the contacts
+  strip does not have to be on). On a machine that reads Teams through another one, the button does not show.
 
 **No session is opened, and none is kept.** Each draft is one `claude -p` call with no tool and no MCP server, on a
 small model: it lasts a few seconds, then nothing runs and nothing stays in memory. A resident session would hold a
