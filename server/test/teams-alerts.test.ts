@@ -2,7 +2,8 @@
 // rien pour une alerte déjà ancienne au démarrage.
 import { describe, expect, it, test } from 'vitest';
 import type { Session } from '../src/state.ts';
-import { teamsHolding, teamsAlertsDue, teamsUndeliveredDue, teamsLinksUndeliveredDue, UNDELIVERED_AFTER_MS, UNDELIVERED_AGAIN_MS } from '../src/teams-waits.ts';
+import { teamsHolding, teamsAlertsDue, teamsUndeliveredDue, teamsLinksUndeliveredDue, teamsInboundUndeliveredDue, INBOUND_STALE_MS, UNDELIVERED_AFTER_MS, UNDELIVERED_AGAIN_MS } from '../src/teams-waits.ts';
+import { inboundFail, type InboundChat } from '../src/teams-watcher.ts';
 import { waitAlertsGrouped as teamsAlertsGrouped } from '../src/waits.ts';
 
 const now = 1_800_000_000_000;
@@ -126,5 +127,49 @@ describe('teamsLinksUndeliveredDue', () => {
     expect(teamsLinksUndeliveredDue(links({ errorSince: undefined }), { now, sessions: idle }, now - 2000)).toEqual([]);
     expect(teamsLinksUndeliveredDue(links(), { now, sessions: [{ ...sess[0]!, status: 'busy' } as unknown as Session] }, now - 2000)).toEqual([]);
     expect(teamsLinksUndeliveredDue(null, { now, sessions: idle }, now - 2000)).toEqual([]);
+  });
+});
+
+describe('teamsInboundUndeliveredDue', () => {
+  const SID = 'aaaaaaaa-1111';
+  const idle = [{ ...sess[0]!, status: 'idle' } as unknown as Session];
+  const inbound = (o: Record<string, unknown> = {}) => ({ v: 1, since: 0, opened: [], chats: { 'chat-1': { handledAt: 1, label: 'Camille', sessionId: SID, lastError: 'invite non vide', errorSince: now - UNDELIVERED_AFTER_MS, errorAt: now - 1000, ...o } } });
+  test('message entrant en échec depuis le délai : annoncé une fois, avec la raison et la session', () => {
+    const a = teamsInboundUndeliveredDue(inbound(), { now, sessions: idle }, now - 2000);
+    expect(a).toHaveLength(1);
+    expect(a[0]!.title).toBe('💬 Message de Camille non remis depuis 15 min');
+    expect(a[0]!.text).toContain('Raison : invite non vide');
+    expect(a[0]!.session).toEqual({ sessionId: SID, pid: Number(sess[0]!.pid) });
+    expect(a[0]!.solo).toBe(true);
+    expect(teamsInboundUndeliveredDue(inbound(), { now: now + 2000, sessions: idle }, now)).toEqual([]);
+  });
+  test('aucune session ouverte pour lui (plafond, ouverture impossible) : annoncé sans session', () => {
+    const a = teamsInboundUndeliveredDue(inbound({ sessionId: undefined, lastError: 'plafond horaire atteint' }), { now, sessions: idle }, now - 2000);
+    expect(a).toHaveLength(1);
+    expect(a[0]!.session).toEqual({ sessionId: null, pid: 0 });
+  });
+  test('refus qui n\'est plus renouvelé, remise passée, session au travail, fichier absent : rien', () => {
+    expect(teamsInboundUndeliveredDue(inbound({ errorAt: now - INBOUND_STALE_MS - 1 }), { now, sessions: idle }, now - 2000)).toEqual([]);
+    expect(teamsInboundUndeliveredDue(inbound({ errorAt: undefined }), { now, sessions: idle }, now - 2000)).toEqual([]);
+    expect(teamsInboundUndeliveredDue(inbound({ lastError: null, errorSince: null }), { now, sessions: idle }, now - 2000)).toEqual([]);
+    expect(teamsInboundUndeliveredDue(inbound(), { now, sessions: [{ ...sess[0]!, status: 'busy' } as unknown as Session] }, now - 2000)).toEqual([]);
+    expect(teamsInboundUndeliveredDue(null, { now, sessions: idle }, now - 2000)).toEqual([]);
+  });
+});
+
+describe('inboundFail', () => {
+  test('la date du premier échec tient tant que les échecs se suivent, et repart après un trou', () => {
+    const e: InboundChat = { handledAt: 0 };
+    inboundFail(e, 'session blocked', 1000);
+    expect(e).toMatchObject({ lastError: 'session blocked', errorSince: 1000, errorAt: 1000 });
+    inboundFail(e, 'invite non vide', 1000 + 120_000);
+    expect(e).toMatchObject({ lastError: 'invite non vide', errorSince: 1000, errorAt: 121_000 });
+    inboundFail(e, 'invite non vide', 121_000 + 3600_000);
+    expect(e.errorSince).toBe(121_000 + 3600_000);
+  });
+  test('après une remise (errorSince vidé), l\'échec suivant repart de maintenant', () => {
+    const e: InboundChat = { handledAt: 0, lastError: null, errorSince: null, errorAt: 1000 };
+    inboundFail(e, 'x', 2000);
+    expect(e.errorSince).toBe(2000);
   });
 });

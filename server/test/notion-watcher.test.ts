@@ -191,6 +191,18 @@ describe('une page confiée', () => {
     expect(idle.sent).toHaveLength(1); expect(idle.sent[0]!.pid).toBe(42); expect(idle.sent[0]!.text).not.toContain('\n');
     expect(readLinks(dir)[P1]).toMatchObject({ deliveredAt: NOW + 2000 }); expect(readLinks(dir)[P1]!.error).toBeUndefined();
   });
+  test('remise en échec : la date du premier échec est gardée, puis retirée à la remise', async () => {
+    const dir = tmp(), blocked = fake([page(P1, 'Une', 'À faire')], { sessions: [{ sessionId: S1, pid: 42, status: 'blocked' }] });
+    await runPass(cfg(), dir, blocked.deps, NOW);
+    expect(linkPage(dir, P1, S1, NOW)).toBeNull();
+    await runPass(cfg(), dir, blocked.deps, NOW + 1000);
+    expect(readLinks(dir)[P1]!.errorSince).toBe(NOW + 1000);
+    await runPass(cfg(), dir, blocked.deps, NOW + 5000);
+    expect(readLinks(dir)[P1]!.errorSince).toBe(NOW + 1000);
+    const idle = fake([page(P1, 'Une', 'À faire')], { sessions: [{ sessionId: S1, pid: 42, status: 'idle' }] });
+    await runPass(cfg(), dir, idle.deps, NOW + 6000);
+    expect(readLinks(dir)[P1]!.errorSince).toBeUndefined(); expect(readLinks(dir)[P1]!.deliveredAt).toBe(NOW + 6000);
+  });
   test('sans dossier, serveur injoignable, automate : rien n\'est ouvert ni remis', async () => {
     const dir = tmp(), noCwd = parseNotionConfig({ enabled: true, me: ME, bases: [{ id: BASE, person: 'Assigné', todo: ['À faire'] }] });
     const f = fake([page(P1, 'Une', 'À faire')]);

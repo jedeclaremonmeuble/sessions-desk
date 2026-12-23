@@ -360,7 +360,7 @@ export function featureRows(features: Record<string, Feature> | undefined, holde
 
 /** Une page confiée à une session. `fresh` : la session est à ouvrir (dans `cwd`, avec `model`) ; `deliveredAt` : la
  *  page lui a été remise ; `error` : pourquoi la dernière remise a échoué. */
-export interface PageLink { sessionId: string; at: number; title: string; url: string; fresh?: boolean; cwd?: string; model?: string; note?: string; deliveredAt?: number; error?: string;
+export interface PageLink { sessionId: string; at: number; title: string; url: string; fresh?: boolean; cwd?: string; model?: string; note?: string; deliveredAt?: number; error?: string; /** Depuis quand la remise échoue (le serveur l'annonce : notion-http.ts). */ errorSince?: number;
   /** Remise unique : le lien tombe après la première remise. */ once?: boolean;
   /** Dernière modification de la page que la session connaît (remise, signalée, ou tenue pour la sienne). */ editSeen?: number;
   /** La suppression de la page lui a été signalée. */ goneTold?: boolean;
@@ -831,8 +831,8 @@ export async function deliverLinks(cfg: NotionConfig, dir: string, deps: PassDep
   if (!sessions) { res.errors.push('serveur injoignable : pages non remises'); res.deferred += todo.length; return; }
   let changed = false;
   const set = (l: PageLink, error: string | null, pageId = '') => {
-    if (error) { if (l.error !== error) { l.error = error; changed = true; } res.deferred++; return; }
-    delete l.error; l.deliveredAt = now; changed = true;
+    if (error) { if (l.error !== error) { l.error = error; changed = true; } if (!l.errorSince) { l.errorSince = now; changed = true; } res.deferred++; return; }
+    delete l.error; delete l.errorSince; l.deliveredAt = now; changed = true;
     const known = Object.hasOwn(file.tasks, pageId) ? file.tasks[pageId]!.editedAt : 0; if (known) l.editSeen = known;
     if (l.once) delete links[pageId];                        // remise unique : rien n'est suivi
   };

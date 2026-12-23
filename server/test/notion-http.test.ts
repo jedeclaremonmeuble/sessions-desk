@@ -5,8 +5,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { ALERT_MS, NOTION_ROUTES, NotionHttp, notionAlertsDue, notionHolding } from '../src/notion-http.ts';
-import { joinWaits, type Hold } from '../src/waits.ts';
+import { ALERT_MS, NOTION_ROUTES, NotionHttp, notionAlertsDue, notionHolding, notionUndeliveredDue } from '../src/notion-http.ts';
+import { joinWaits, UNDELIVERED_AFTER_MS, UNDELIVERED_AGAIN_MS, type Hold } from '../src/waits.ts';
 import { readResumes, readFollowups, readLinks, writeBoard } from '../src/notion-watcher.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-notion-http-'));
@@ -115,3 +115,29 @@ describe('attentes Notion vues par le cœur', () => {
   });
 });
 
+describe('notionUndeliveredDue', () => {
+  const now = 10 * 3600_000, sessions = [{ sessionId: 'a', pid: 7, title: 'Session A', status: 'idle' }];
+  const links = (o: Record<string, unknown> = {}) => ({ p1: { sessionId: 'a', at: 1, title: 'Une', url: '', error: 'remise impossible : invite non vide', errorSince: now - UNDELIVERED_AFTER_MS, ...o } });
+  test('page en échec depuis le délai : annoncée une fois, puis de nouveau au rythme long', () => {
+    const a = notionUndeliveredDue(links(), { now, sessions }, now - 2000);
+    expect(a).toHaveLength(1);
+    expect(a[0]!.session).toEqual({ sessionId: 'a', pid: 7 });
+    expect(a[0]!.title).toContain('15 min'); expect(a[0]!.text).toContain('Une'); expect(a[0]!.text).toContain('invite non vide');
+    expect(a[0]!.solo).toBe(true);
+    expect(notionUndeliveredDue(links(), { now: now + 2000, sessions }, now)).toEqual([]);
+    expect(notionUndeliveredDue(links(), { now: now + UNDELIVERED_AGAIN_MS, sessions }, now + UNDELIVERED_AGAIN_MS - 2000)).toHaveLength(1);
+  });
+  test('session fermée : annoncée sans session ; une seule annonce par session, pour la plus ancienne', () => {
+    expect(notionUndeliveredDue(links({ error: 'session fermée' }), { now, sessions: [] }, now - 2000)[0]!.session).toEqual({ sessionId: null, pid: 0 });
+    const two = { ...links({ errorSince: now - 60_000 }), p2: { sessionId: 'a', at: 1, title: 'Deux', url: '', error: 'x', errorSince: now - UNDELIVERED_AFTER_MS } };
+    const a = notionUndeliveredDue(two, { now, sessions }, now - 2000);
+    expect(a).toHaveLength(1); expect(a[0]!.who).toBe('Deux');
+  });
+  test('page remise, échec sans date, session au travail, première passe, fichier absent : rien', () => {
+    expect(notionUndeliveredDue(links({ deliveredAt: 5 }), { now, sessions }, now - 2000)).toEqual([]);
+    expect(notionUndeliveredDue(links({ errorSince: undefined }), { now, sessions }, now - 2000)).toEqual([]);
+    expect(notionUndeliveredDue(links(), { now, sessions: [{ ...sessions[0]!, status: 'busy' }] }, now - 2000)).toEqual([]);
+    expect(notionUndeliveredDue(links(), { now, sessions }, 0)).toEqual([]);
+    expect(notionUndeliveredDue(null, { now, sessions }, now - 2000)).toEqual([]);
+  });
+});
