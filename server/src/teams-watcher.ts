@@ -1121,8 +1121,17 @@ export interface InboundChat {
   handledAt: number;
   label?: string | null; email?: string | null; internal?: boolean;
   sessionId?: string; openedAt?: number; from?: string; lastError?: string | null;
+  /** Depuis quand la remise échoue sans interruption, et dernier échec noté (le serveur l'annonce : teams-waits.ts). */
+  errorSince?: number | null; errorAt?: number | null;
   /** Dernier message remis à la session ouverte (« une session s'en occupe » ne vaut que jusque-là). */
   sessionUpTo?: number;
+}
+/** Passes manquées au-delà desquelles un échec n'est plus « sans interruption » : il repart de maintenant. */
+const INBOUND_RUN_MS = 10 * 60_000;
+/** Note un échec de remise sur un chat entrant : la raison, et depuis quand ça dure. */
+export function inboundFail(e: InboundChat, err: string, now: number): void {
+  e.errorSince = (e.errorAt && now - e.errorAt <= INBOUND_RUN_MS ? e.errorSince : null) ?? now;
+  e.lastError = err; e.errorAt = now;
 }
 export interface InboundState { v: 1; since: number; chats: Record<string, InboundChat>; opened: number[] }
 
@@ -5678,24 +5687,24 @@ export async function runInbound(dir: string, cfg: WatcherConfig, meId: string, 
       const who = e.label ?? 'un collègue';
       res.preview.push(`${who} : ${v.kind}${v.kind === 'skip' ? ` (${v.why})` : v.kind === 'request' ? ` (${v.burst.length} message(s))` : ''}`);
       if (v.kind === 'none' || v.kind === 'pending') continue;
-      if (v.kind === 'skip') { e.handledAt = v.upTo; e.lastError = null; res.skipped++; continue; }
+      if (v.kind === 'skip') { e.handledAt = v.upTo; e.lastError = null; e.errorSince = null; res.skipped++; continue; }
       if (opts.dryRun) continue;
       // Sa session est encore ouverte : la suite lui revient, on n'en ouvre pas une deuxième.
       const open = e.sessionId ? (await deps.sessions())?.find((x) => x.sessionId === e.sessionId && !x.headless) : undefined;
       if (open) {
-        if (open.status !== 'idle' && open.status !== 'shell') { e.lastError = `session ${open.status}`; res.deferred++; continue; }
+        if (open.status !== 'idle' && open.status !== 'shell') { inboundFail(e, `session ${open.status}`, now); res.deferred++; continue; }
         saveEvidence(validationsDir(dir), open.sessionId, 'inbound', c.id, v.burst);
         const err = await deps.send(open.pid, inboundFollowUp(who, v.burst, opts.selfCmd, open.sessionId, replyThreshold(e.email, ic) !== 'jamais', c.id)).catch((x: Error) => x.message);
-        if (err) { e.lastError = err; res.deferred++; continue; }
-        open.status = 'busy'; e.handledAt = v.upTo; e.sessionUpTo = v.upTo; e.lastError = null; res.followed++; res.read.push(c.id);
+        if (err) { inboundFail(e, err, now); res.deferred++; continue; }
+        open.status = 'busy'; e.handledAt = v.upTo; e.sessionUpTo = v.upTo; e.lastError = null; e.errorSince = null; res.followed++; res.read.push(c.id);
         continue;
       }
-      if (st.opened.length >= ic.maxPerHour) { e.lastError = 'plafond horaire atteint'; res.deferred++; continue; }
+      if (st.opened.length >= ic.maxPerHour) { inboundFail(e, 'plafond horaire atteint', now); res.deferred++; continue; }
       const sid = deps.newId();
       saveEvidence(validationsDir(dir), sid, 'inbound', c.id, v.burst);
       const err = await deps.open(sid, inboundPrompt(c.id, who, v.burst, opts.selfCmd, sid, replyThreshold(e.email, ic) !== 'jamais')).catch((x: Error) => x.message);
-      if (err) { e.lastError = `ouverture impossible : ${err}`; res.errors.push(`demande entrante : ${err}`); res.deferred++; continue; }
-      Object.assign(e, { sessionId: sid, openedAt: now, from: v.burst[0]!.from, handledAt: v.upTo, sessionUpTo: v.upTo, lastError: null });
+      if (err) { inboundFail(e, `ouverture impossible : ${err}`, now); res.errors.push(`demande entrante : ${err}`); res.deferred++; continue; }
+      Object.assign(e, { sessionId: sid, openedAt: now, from: v.burst[0]!.from, handledAt: v.upTo, sessionUpTo: v.upTo, lastError: null, errorSince: null });
       st.opened.push(now); res.opened++; res.read.push(c.id);
     } catch (x) { res.errors.push(String((x as Error).message)); }
   }

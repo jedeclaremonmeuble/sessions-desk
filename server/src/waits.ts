@@ -63,3 +63,19 @@ export function joinWaits(main: WaitsSource, others: readonly Pick<WaitsSource, 
     digests: (now) => main.digests(now),
   };
 }
+
+/** REMISE EN SOUFFRANCE — une réponse, un message ou une page qu'un veilleur n'arrive pas à remettre à sa session :
+ *  premier délai avant de le dire. Les veilleurs passent toutes les deux minutes et remettent d'ordinaire dans la passe. */
+export const UNDELIVERED_AFTER_MS = 15 * 60_000;
+/** Puis de nouveau à ce rythme, tant qu'elle n'est pas remise. */
+export const UNDELIVERED_AGAIN_MS = 2 * 3600_000;
+
+/** Une échéance d'annonce vient-elle d'être franchie ? La première UNDELIVERED_AFTER_MS après `since`, puis une tous
+ *  les UNDELIVERED_AGAIN_MS. `prev` : heure de la passe précédente (0 : aucune, rien n'est franchi). Pure. */
+export function undeliveredCrossed(since: number, now: number, prev: number): boolean {
+  const first = since + UNDELIVERED_AFTER_MS;
+  if (!(since > 0) || !(prev > 0) || now < first) return false;
+  return prev < first + Math.floor((now - first) / UNDELIVERED_AGAIN_MS) * UNDELIVERED_AGAIN_MS;
+}
+/** « 20 min », « 3 h » : depuis quand, dans le titre d'une annonce. Pure. */
+export const agoText = (ms: number): string => { const min = Math.round(ms / 60_000); return min >= 120 ? `${Math.round(min / 60)} h` : `${min} min`; };

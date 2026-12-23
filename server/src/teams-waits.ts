@@ -8,6 +8,7 @@
 import { join } from 'node:path';
 import { sessionRooms } from './teams-watcher.ts';
 import { fileStamp, psString, readJson } from './util.ts';
+import { agoText, undeliveredCrossed } from './waits.ts';
 import type { Hold, WaitAlert, WaitsSource } from './waits.ts';
 
 type Obj = Record<string, unknown>;
@@ -75,19 +76,7 @@ export function teamsAlertsDue(summary: unknown, alerted: Set<string>, st: Alert
   return out;
 }
 
-/** Une réponse reçue attend d'être remise depuis ce délai : on le dit. */
-export const UNDELIVERED_AFTER_MS = 15 * 60_000;
-/** Puis de nouveau à ce rythme, tant qu'elle n'est pas remise. */
-export const UNDELIVERED_AGAIN_MS = 2 * 3600_000;
-
-/** Une échéance d'annonce vient-elle d'être franchie ? La première UNDELIVERED_AFTER_MS après `since`, puis une tous
- *  les UNDELIVERED_AGAIN_MS. `prev` : heure de la passe précédente (0 : aucune, rien n'est franchi). Pure. */
-export function undeliveredCrossed(since: number, now: number, prev: number): boolean {
-  const first = since + UNDELIVERED_AFTER_MS;
-  if (!(since > 0) || !(prev > 0) || now < first) return false;
-  return prev < first + Math.floor((now - first) / UNDELIVERED_AGAIN_MS) * UNDELIVERED_AGAIN_MS;
-}
-const agoText = (ms: number): string => { const min = Math.round(ms / 60_000); return min >= 120 ? `${Math.round(min / 60)} h` : `${min} min`; };
+export { UNDELIVERED_AFTER_MS, UNDELIVERED_AGAIN_MS, undeliveredCrossed } from './waits.ts';
 
 /** RÉPONSE REÇUE, JAMAIS REMISE : une attente `replied` dont la réponse n'arrive pas à sa session — console
  *  inaccessible, dialogue ouvert dans le terminal, invite non vide, session qui ne se rouvre pas… Le veilleur réessaie
@@ -142,6 +131,32 @@ export function teamsLinksUndeliveredDue(links: unknown, st: AlertState, prev: n
   return out;
 }
 
+/** Passé ce délai sans nouvel échec noté, un refus du veilleur n'est plus d'actualité (il passe toutes les deux minutes). */
+export const INBOUND_STALE_MS = 10 * 60_000;
+
+/** MESSAGE ENTRANT d'un collègue (hors fil confié) que le veilleur n'arrive pas à remettre : session ouverte pour lui
+ *  qui ne le prend pas, ouverture impossible, plafond horaire. Même règle que teamsUndeliveredDue, sur `_inbound.json`
+ *  (`errorSince` : depuis quand la remise échoue sans interruption ; `errorAt` : dernier échec noté — un chat que le
+ *  veilleur ne regarde plus garde son dernier refus, qui ne vaut plus rien). Une notification par chat ; sans session
+ *  (rien n'a pu être ouvert), elle n'en nomme aucune. Pure. */
+export function teamsInboundUndeliveredDue(inbound: unknown, st: AlertState, prev: number): WaitAlert[] {
+  const out: WaitAlert[] = [];
+  const chats = obj(obj(inbound)?.chats);
+  if (!chats) return out;
+  for (const c of Object.values(chats)) {
+    const o = obj(c);
+    if (!o || typeof o.lastError !== 'string' || !o.lastError || !(Number(o.errorSince) > 0) || !(st.now - Number(o.errorAt) <= INBOUND_STALE_MS)) continue;
+    const sid = typeof o.sessionId === 'string' ? o.sessionId : null;
+    const s = sid ? st.sessions.find((x) => x.sessionId === sid) : undefined;
+    if (s && psString(s.status).toLowerCase() === 'busy') continue;
+    const at = Number(o.errorSince);
+    if (!undeliveredCrossed(at, st.now, prev)) continue;
+    const who = o.label ? psString(o.label) : 'un collègue';
+    out.push({ session: { sessionId: s ? sid : null, pid: s ? Number(s.pid) : 0 }, title: `💬 Message de ${who} non remis depuis ${agoText(st.now - at)}`, text: `Raison : ${psString(o.lastError)}. Le veilleur réessaie, mais aucune session ne l'a lu${s ? ` (${psString(s.title ?? s.name)})` : ''}.`, who, solo: true });
+  }
+  return out;
+}
+
 /** La source d'attentes du module « teams ». `dir` : le dossier d'état du veilleur ; `on` : le module est-il allumé
  *  (lu à chaque appel) — éteint, la source ne lit rien et ne rend rien. */
 export class TeamsWaits implements WaitsSource {
@@ -180,7 +195,9 @@ export class TeamsWaits implements WaitsSource {
     if (!this.#on()) return [];
     let links: unknown = null;
     try { links = readJson(join(this.#dir(), '_links.json')) ?? null; } catch { /* illisible : rien à dire des fils */ }
-    return [...teamsAlertsDue(this.summary(), this.#alerted, st), ...teamsUndeliveredDue(this.summary(), st, prev), ...teamsLinksUndeliveredDue(links, st, prev)];
+    let inbound: unknown = null;
+    try { inbound = readJson(join(this.#dir(), '_inbound.json')) ?? null; } catch { /* illisible : rien à dire des messages entrants */ }
+    return [...teamsAlertsDue(this.summary(), this.#alerted, st), ...teamsUndeliveredDue(this.summary(), st, prev), ...teamsLinksUndeliveredDue(links, st, prev), ...teamsInboundUndeliveredDue(inbound, st, prev)];
   }
   digests(now: number): { title: string; text: string }[] { return this.#on() ? teamsDigestsDue(this.summary(), this.#alerted, now) : []; }
 }

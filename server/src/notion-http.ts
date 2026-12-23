@@ -9,8 +9,9 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { T } from './i18n.ts';
-import { askDone, askResume, boardFile, linkPage, markSeen, moveLinks, notionId, parseNotionConfig, tasksView, unlinkPage, wantFollowup } from './notion-watcher.ts';
-import type { Hold, WaitAlert } from './waits.ts';
+import { askDone, askResume, boardFile, linkPage, markSeen, moveLinks, notionId, readLinks, parseNotionConfig, tasksView, unlinkPage, wantFollowup } from './notion-watcher.ts';
+import { agoText, undeliveredCrossed } from './waits.ts';
+import type { Hold, WaitAlert, WaitsSource } from './waits.ts';
 import { exists, fileStamp, isObjBody, nowMs, pget, psString, psTruthy, readJson } from './util.ts';
 
 /** Les routes du module : refusées par le serveur quand il est éteint (404), servies par `NotionHttp.handle` sinon. */
@@ -42,6 +43,32 @@ export function notionAlertsDue(board: unknown, alerted: Set<string>, st: { now:
   return out;
 }
 
+/** PAGE CONFIÉE, JAMAIS REMISE : un lien du veilleur sans `deliveredAt` dont la remise échoue (`error`) depuis
+ *  `errorSince` — session fermée, dialogue ouvert dans le terminal, console inaccessible, ouverture impossible. Le
+ *  veilleur réessaie à chaque passe et la page le montre, mais rien ne le disait. Notifiée quand une échéance est
+ *  franchie entre deux passes (`undeliveredCrossed`), pas pour une session au travail : la page lui sera remise à la
+ *  fin de son tour. Une notification par session, pour sa page en échec depuis le plus longtemps. PURE. */
+export function notionUndeliveredDue(links: unknown, st: Parameters<WaitsSource['alerts']>[0], prev: number): WaitAlert[] {
+  const out: WaitAlert[] = [];
+  if (!links || typeof links !== 'object' || Array.isArray(links)) return out;
+  type L = { sessionId: string; title?: unknown; error: string; errorSince: number };
+  const worst = new Map<string, L>();
+  for (const v of Object.values(links as Record<string, unknown>)) {
+    const l = v as Partial<L> & { deliveredAt?: unknown } | null;
+    if (!l || typeof l !== 'object' || l.deliveredAt || typeof l.sessionId !== 'string' || typeof l.error !== 'string' || !l.error || !(Number(l.errorSince) > 0)) continue;
+    const cur = worst.get(l.sessionId);
+    if (!cur || Number(l.errorSince) < cur.errorSince) worst.set(l.sessionId, l as L);
+  }
+  for (const [sid, l] of worst) {
+    const s = st.sessions.find((x) => x.sessionId === sid);
+    if (s && psString(s.status).toLowerCase() === 'busy') continue;
+    if (!undeliveredCrossed(l.errorSince, st.now, prev)) continue;
+    const page = psString(l.title) || T('(page Notion)', '(Notion page)'), since = agoText(st.now - l.errorSince);
+    out.push({ session: { sessionId: s ? sid : null, pid: s ? Number(s.pid) : 0 }, title: T(`📄 Page Notion non remise depuis ${since}`, `📄 Notion page not delivered for ${since}`), text: T(`${page} — raison : ${l.error}. Le veilleur réessaie, mais la session ne l'a pas reçue.`, `${page} — reason: ${l.error}. The watcher keeps trying, but the session has not received it.`), who: page, solo: true });
+  }
+  return out;
+}
+
 /** Ce que le serveur donne au module. */
 export interface NotionHttpDeps {
   /** Dossier d'état du veilleur. */
@@ -65,7 +92,15 @@ export class NotionHttp {
   constructor(deps: NotionHttpDeps) { this.#c = deps; }
   /** Contrat des attentes (waits.ts) : les sessions qui attendent une réponse en commentaire, et celles à notifier. */
   holding(): Map<string, Hold> { return this.#c.on() ? notionHolding(this.summary()) : new Map(); }
-  alerts(st: { now: number; sessions: readonly { sessionId: string; pid: number }[] }): WaitAlert[] { return this.#c.on() ? notionAlertsDue(this.summary(), this.#alerted, st) : []; }
+  /** Heure de la passe précédente (notionUndeliveredDue). */
+  #prev = 0;
+  alerts(st: Parameters<WaitsSource['alerts']>[0]): WaitAlert[] {
+    const prev = this.#prev; this.#prev = st.now;
+    if (!this.#c.on()) return [];
+    let links: unknown = null;
+    try { links = readLinks(this.#dir()); } catch { /* illisible : rien à dire des pages */ }
+    return [...notionAlertsDue(this.summary(), this.#alerted, st), ...notionUndeliveredDue(links, st, prev)];
+  }
   #dir(): string { return this.#c.dir(); }
 
   /** Le résumé du veilleur, publié tel quel dans l'état (`notion`) ; null : module éteint. */
