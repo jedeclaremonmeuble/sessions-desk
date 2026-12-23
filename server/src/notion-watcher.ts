@@ -63,6 +63,11 @@
 // `install-hook`) la joint au prochain message qu'elle reçoit. Et quand sa LISTE DE TÂCHES a changé depuis dix minutes sans que la fiche bouge, un
 // rappel lui demande d'y reporter le changement — une fois par changement, au repos seulement. Le veilleur compare
 // des dates : il ne lit pas le contenu de la fiche.
+// PAGES CRÉÉES PAR UNE SESSION : le hook PostToolUse (`record`) note aussi chaque page qu'une session crée par son
+// connecteur (`notion-create-pages`), dans `_created/<session>.json`, et lance une passe tout de suite. La passe la
+// range parmi les pages confiées, déjà remise (rien n'est envoyé pour elle) : ensuite, comme une page confiée, ses
+// modifications faites par d'autres et ses commentaires reviennent à la session. Une fiche de fonctionnalité créée
+// ainsi n'est pas une page confiée : elle garde son chemin, par le ticket.
 // PAGE DE SUIVI (`followup` : une base à part) : l'autre écriture. Le veilleur y crée une ligne par session suivie et
 // recopie dans sa page le document que le serveur compose (voir « page de suivi d'une session », plus bas).
 //
@@ -74,6 +79,7 @@
 //   _waits.json    attentes des sessions qui ont posé une question en commentaire
 //   _auto.json     ouvertures toutes seules : depuis quand par base, heures des ouvertures, pages déjà ouvertes
 //   _followups.json pages de suivi : par page, les blocs de chaque entrée ; sessions dont le suivi est demandé ou arrêté
+//   _created/<id>.json pages créées par cette session, notées par le hook, que la passe range dans _links.json ; effacé alors
 //   _features.json fiches de fonctionnalité : par fiche, les sessions qui l'ont tenue (id, première et dernière vue, nom)
 //   _news/<id>.json modifications de fiches à joindre au prochain message de cette session ; effacé par le hook qui les joint
 //   _seen.json     pointages « Vu » de l'utilisateur par page — écrit par les boutons de la page seulement
@@ -82,7 +88,7 @@
 // Fichier autonome (aucun import local) : le déploiement le copie tel quel dans ~/.claude/scripts/notion-watcher/.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -368,7 +374,9 @@ export interface PageLink { sessionId: string; at: number; title: string; url: s
   /** Session ouverte toute seule : pour une nouvelle ligne (`row`) ou un commentaire qui attend l'utilisateur (`mention`). */ auto?: 'row' | 'mention';
   /** Dernier état écrit dans Notion pour ce lien ; `doneOffer` : la base a un état « fait » ; `doneAsked` : « Fait » demandé depuis la page ; `statusDenied` : écriture refusée, plus tentée. */
   statusSet?: 'started' | 'done'; doneOffer?: boolean; doneAsked?: boolean; statusDenied?: string;
-  /** La page de suivi de la session, écrite par le veilleur : seuls ses commentaires lui sont remis. */ followup?: boolean }
+  /** La page de suivi de la session, écrite par le veilleur : seuls ses commentaires lui sont remis. */ followup?: boolean;
+  /** Page créée par la session elle-même (hook `record`), rangée déjà remise. */ created?: boolean;
+  /** Page créée que l'intégration ne voit pas : heure du dernier refus ; relue une fois par jour seulement. */ unreadable?: number }
 export type Links = Record<string, PageLink>;
 export interface BaseState { id: string; label: string; at: number; count: number; error?: string }
 export interface TasksFile { v: 1; at: number; bases: BaseState[]; tasks: Record<string, Task>; error?: string; /** Fiches des bases `feature`, par page ; absent sans telle base. */ features?: Record<string, Feature> }
@@ -416,17 +424,75 @@ export function replyDue(list: readonly Comment[]): number {
 /** Une session attend la réponse à sa question, posée en commentaire sur une page. */
 export interface Wait { sessionId: string; pageId: string; at: number; excerpt: string; status: 'open' | 'replied'; reply?: { who: string; at: number; text: string } }
 export type Waits = Record<string, Wait>;
-export const HOOK_MATCHER = 'mcp__.*notion-create-comment', WAIT_DAYS = 30;
+export const HOOK_MATCHER = 'mcp__.*notion-create-(comment|pages)', WAIT_DAYS = 30;
 export const waitKey = (w: { sessionId: string; pageId: string }): string => `${w.sessionId}:${w.pageId}`;
 /** Hook PostToolUse → attente à noter. null : autre outil, appel en échec, page illisible, ou commentaire sans
  *  question (pas de « ? ») — un compte rendu n'attend personne. PURE. */
 export function waitFromHook(hook: unknown, now: number): Wait | null {
   const h = isObj(hook) ? hook : null, input = h && isObj(h.tool_input) ? h.tool_input : null;
-  if (!h || !input || typeof h.tool_name !== 'string' || !new RegExp(`^${HOOK_MATCHER}$`).test(h.tool_name) || typeof h.session_id !== 'string' || !/^[\w-]{1,80}$/.test(h.session_id)) return null;
+  if (!h || !input || typeof h.tool_name !== 'string' || !/^mcp__.*notion-create-comment$/.test(h.tool_name) || typeof h.session_id !== 'string' || !/^[\w-]{1,80}$/.test(h.session_id)) return null;
   const pageId = notionId(input.page_id), text = (typeof input.markdown === 'string' ? input.markdown : (Array.isArray(input.rich_text) ? input.rich_text : []).map((r) => (isObj(r) && isObj(r.text) && typeof r.text.content === 'string' ? r.text.content : '')).join('')).replace(/\s+/g, ' ').trim();
   if (!pageId || !text.includes('?')) return null;
   if (/"is_?error"\s*:\s*true/i.test(JSON.stringify(h.tool_response ?? null))) return null;
   return { sessionId: h.session_id, pageId, at: now, excerpt: text.slice(0, 200), status: 'open' };
+}
+/** Une page qu'une session vient de créer, notée par le hook. `inBase` : créée dans une base (une source de données) :
+ *  peut-être une fiche, que la passe reconnaîtra quand elle aura relu sa base. */
+export interface Created { sessionId: string; pageId: string; at: number; title: string; url: string; inBase?: boolean }
+/** Les pages de la réponse d'un outil : `{ pages: [...] }`, tel quel, en texte JSON, ou dans les blocs de contenu d'une
+ *  réponse MCP (`[{ type: 'text', text }]`, `content`, `structuredContent`). PURE. */
+function pagesIn(v: unknown, depth = 0): unknown[] {
+  if (depth > 8) return [];
+  if (typeof v === 'string') { const t = v.trim(); if (!/^[[{]/.test(t)) return []; try { return pagesIn(JSON.parse(t), depth + 1); } catch { return []; } }
+  if (Array.isArray(v)) return v.flatMap((x) => pagesIn(x, depth + 1));
+  if (!isObj(v)) return [];
+  if (Array.isArray(v.pages)) return v.pages;
+  return [v.text, v.content, v.result, v.structuredContent].flatMap((x) => pagesIn(x, depth + 1));
+}
+const titleOf = (props: unknown): string => {
+  if (!isObj(props)) return '';
+  if (typeof props.title === 'string') return props.title;
+  for (const v of Object.values(props)) if (isObj(v) && v.type === 'title') return plain(v.title);
+  return '';
+};
+/** Hook PostToolUse → pages créées par la session (`notion-create-pages`, par n'importe quel connecteur Notion). [] :
+ *  autre outil, appel en échec, session ou réponse illisible. L'id, l'adresse et le titre viennent de la réponse de
+ *  l'outil (le titre, à défaut, de la demande) : rien n'est demandé à Notion. PURE. */
+export function createdFromHook(hook: unknown, now: number): Created[] {
+  const h = isObj(hook) ? hook : null;
+  if (!h || typeof h.tool_name !== 'string' || !/^mcp__.*notion-create-pages$/.test(h.tool_name) || typeof h.session_id !== 'string' || !/^[\w-]{1,80}$/.test(h.session_id)) return [];
+  if (/"is_?error"\s*:\s*true/i.test(JSON.stringify(h.tool_response ?? null))) return [];
+  const input = isObj(h.tool_input) ? h.tool_input : {}, asked = Array.isArray(input.pages) ? input.pages : [];
+  const parent = isObj(input.parent) ? input.parent : {}, inBase = !!(parent.data_source_id || parent.database_id);
+  const out: Created[] = [];
+  pagesIn(h.tool_response).forEach((p, i) => {
+    const o = isObj(p) ? p : null, url = o && typeof o.url === 'string' && /^https:\/\//.test(o.url) ? o.url.slice(0, 400) : '';
+    const pageId = o ? notionId(o.id) ?? (url ? notionId(url.replace(/[?#].*$/, '')) : null) : null;
+    if (!pageId || out.some((c) => c.pageId === pageId) || out.length >= 50) return;
+    const title = (titleOf(o!.properties) || (isObj(asked[i]) ? titleOf((asked[i] as Record<string, unknown>).properties) : '')).replace(/\s+/g, ' ').trim().slice(0, 300);
+    out.push({ sessionId: h.session_id as string, pageId, at: now, title, url, ...(inBase ? { inBase: true } : {}) });
+  });
+  return out;
+}
+/** Ce que devient une page créée à cette passe : `link`, rangée parmi les pages confiées ; `feature`, c'est une fiche
+ *  (elle garde son chemin, par le ticket) ; `drop`, déjà confiée (à cette session ou à une autre : on n'y touche pas) ;
+ *  `wait`, créée dans une base et la base des fiches n'a pas été relue depuis — la passe suivante tranchera (un jour au
+ *  plus, puis `link`). `featuresReadAt` : la plus ancienne lecture des bases de fiches ; null, aucune telle base. PURE. */
+export function createdStep(c: Pick<Created, 'pageId' | 'at' | 'inBase'>, features: Record<string, unknown> | undefined, links: Links, featuresReadAt: number | null, now: number): 'link' | 'feature' | 'drop' | 'wait' {
+  if (Object.hasOwn(links, c.pageId)) return 'drop';
+  if (features && Object.hasOwn(features, c.pageId)) return 'feature';
+  if (c.inBase && featuresReadAt !== null && featuresReadAt < c.at && now - c.at < CREATED_WAIT_MS) return 'wait';
+  return 'link';
+}
+export const CREATED_WAIT_MS = 86_400_000, UNREADABLE_RETRY_MS = 86_400_000;
+/** Le lien d'une page créée : déjà remise, sans `editSeen` — la session y écrit souvent après l'avoir créée, et la
+ *  page n'a pas encore été lue : sa première lecture (`firstRead`) fixe ce que la session en connaît. PURE. */
+export const createdLink = (c: Created): PageLink => ({ sessionId: c.sessionId, at: c.at, title: c.title, url: c.url, deliveredAt: c.at, created: true });
+/** Première lecture d'une page créée : tout ce qui précède est de la session (elle l'a créée, puis y a écrit). Rend
+ *  vrai si le lien a changé. MODIFIE `l`. */
+export function firstRead(l: PageLink | null, t: Pick<Task, 'editedAt'> | undefined): boolean {
+  if (!l?.created || l.editSeen !== undefined || !t) return false;
+  l.editSeen = Math.max(t.editedAt, l.deliveredAt ?? 0); return true;
 }
 /** La réponse à une attente : le dernier commentaire d'une autre personne postérieur à la question. PURE. */
 export function waitReply(w: Wait, pc: PageComments | undefined): Comment | null {
@@ -448,7 +514,8 @@ export function waitLostPrompt(w: Wait): string {
 }
 
 export interface TaskRow extends Task { rank: Rank; sessionId?: string; fresh?: boolean; error?: string; /** Ses derniers commentaires (trois au plus). */ comments?: Comment[]; /** Sa session s'est ouverte toute seule. */ auto?: 'row' | 'mention'; /** État écrit dans Notion pour ce lien ; « Fait » proposable ; écriture refusée. */ statusSet?: 'started' | 'done'; doneOffer?: boolean; statusDenied?: string;
-  /** Une session y attend une réponse à sa question. */ waiting?: { at: number; status: 'open' | 'replied'; excerpt: string } }
+  /** Une session y attend une réponse à sa question. */ waiting?: { at: number; status: 'open' | 'replied'; excerpt: string };
+  /** Créée par la session qui la tient ; hors de portée de l'intégration. */ created?: boolean; unreadable?: boolean }
 export interface TasksView { at: number; connected: boolean; error: string | null; bases: BaseState[]; rows: TaskRow[]; todo: number; /** Fiches de fonctionnalité et leurs sessions ; absent sans base de fiches. */ features?: FeatureRow[] }
 const ORDER: Record<Rank, number> = { reply: 0, todo: 1, held: 2, seen: 3, off: 4 };
 
@@ -461,25 +528,26 @@ export function tasksRows(file: TasksFile | undefined, links: Links, seen: Seen,
     const pc = comments && Object.hasOwn(comments.pages, t.pageId) ? comments.pages[t.pageId]! : undefined;
     const l = Object.hasOwn(links, t.pageId) ? links[t.pageId] : undefined, w = waited.get(t.pageId), rank = taskRank(t, Object.hasOwn(seen, t.pageId) ? seen[t.pageId]! : 0, !!l || !!w, pc?.replyAt ?? 0);
     if (rank === 'off') continue;
-    rows.push({ ...t, rank, ...(pc?.list.length ? { comments: pc.list.slice(-3) } : {}), ...(w ? { waiting: { at: w.at, status: w.status, excerpt: w.excerpt }, ...(l ? {} : { sessionId: w.sessionId }) } : {}), ...(l ? { sessionId: l.sessionId, ...(l.fresh && !l.deliveredAt ? { fresh: true } : {}), ...(l.error ? { error: l.error } : {}), ...(l.auto ? { auto: l.auto } : {}), ...(l.statusSet ? { statusSet: l.statusSet } : {}), ...(l.statusSet === 'started' && l.doneOffer && !l.doneAsked ? { doneOffer: true } : {}), ...(l.statusDenied ? { statusDenied: l.statusDenied } : {}) } : {}) });
+    rows.push({ ...t, rank, ...(pc?.list.length ? { comments: pc.list.slice(-3) } : {}), ...(w ? { waiting: { at: w.at, status: w.status, excerpt: w.excerpt }, ...(l ? {} : { sessionId: w.sessionId }) } : {}), ...(l ? { sessionId: l.sessionId, ...(l.fresh && !l.deliveredAt ? { fresh: true } : {}), ...(l.error ? { error: l.error } : {}), ...(l.auto ? { auto: l.auto } : {}), ...(l.statusSet ? { statusSet: l.statusSet } : {}), ...(l.statusSet === 'started' && l.doneOffer && !l.doneAsked ? { doneOffer: true } : {}), ...(l.statusDenied ? { statusDenied: l.statusDenied } : {}), ...(l.created ? { created: true } : {}) } : {}) });
   }
   // Une page confiée que la passe n'a pas encore lue : on la montre avec ce que le lien en sait.
   for (const [pageId, l] of Object.entries(links)) if (!rows.some((r) => r.pageId === pageId))
-    rows.push({ pageId, base: '', baseLabel: '', title: l.title || '(page Notion)', url: l.url, status: '', people: [], editedAt: l.at, createdAt: l.at, todo: false, rank: 'held', sessionId: l.sessionId, ...(l.fresh && !l.deliveredAt ? { fresh: true } : {}), ...(l.error ? { error: l.error } : {}) });
+    rows.push({ pageId, base: '', baseLabel: '', title: l.title || '(page Notion)', url: l.url, status: '', people: [], editedAt: l.at, createdAt: l.at, todo: false, rank: 'held', sessionId: l.sessionId, ...(l.fresh && !l.deliveredAt ? { fresh: true } : {}), ...(l.error ? { error: l.error } : {}), ...(l.created ? { created: true } : {}), ...(l.unreadable ? { unreadable: true } : {}) });
   return rows.sort((a, b) => ORDER[a.rank] - ORDER[b.rank] || b.editedAt - a.editedAt);
 }
 
 /** Ce que l'état du serveur publie : allumé, connecté, le nombre de tâches à traiter, et par session les pages qu'elle
  *  tient (ce que sa fiche montre). */
 export interface SessionPage { pageId: string; title: string; url: string; status: string; base: string; people: string[]; editedAt: number; since: number; gone?: boolean; error?: string; /** Son dernier commentaire. */ comment?: { who: string; at: number; text: string };
-  /** La session y attend une réponse (`replied` : arrivée, pas encore remise). */ waiting?: { at: number; status: 'open' | 'replied'; excerpt: string } }
+  /** La session y attend une réponse (`replied` : arrivée, pas encore remise). */ waiting?: { at: number; status: 'open' | 'replied'; excerpt: string };
+  /** Créée par la session ; l'intégration ne la voit pas (ni modification ni commentaire ne reviendra). */ created?: boolean; unreadable?: boolean }
 export interface Board { v: 1; at: number; enabled: boolean; connected: boolean; error: string | null; todo: number; sessions: Record<string, SessionPage[]>;
   /** Pages de suivi, par session ; absent sans base de suivi. */ followup?: NonNullable<ReturnType<typeof followupBoard>>;
   /** Fiches de fonctionnalité et les sessions qui les ont tenues ; absent sans base de fiches. */ features?: FeatureRow[] }
 export function boardOf(file: TasksFile | undefined, links: Links, seen: Seen, st: { enabled: boolean; connected: boolean; now: number }, comments?: CommentsFile, waits: Waits = {}): Board {
   const rows = tasksRows(file, links, seen, comments, waits), sessions: Record<string, SessionPage[]> = {};
   for (const r of rows) if (r.sessionId && !links[r.pageId]?.followup) (sessions[r.sessionId] ??= []).push({ pageId: r.pageId, title: r.title, url: r.url, status: r.status, base: r.baseLabel, people: r.people, editedAt: r.editedAt,
-    since: links[r.pageId]?.at ?? r.waiting?.at ?? 0, ...(r.waiting ? { waiting: r.waiting } : {}), ...(r.gone ? { gone: true } : {}), ...(r.error ? { error: r.error } : {}),
+    since: links[r.pageId]?.at ?? r.waiting?.at ?? 0, ...(r.waiting ? { waiting: r.waiting } : {}), ...(r.gone ? { gone: true } : {}), ...(r.error ? { error: r.error } : {}), ...(r.created ? { created: true } : {}), ...(r.unreadable ? { unreadable: true } : {}),
     ...(r.comments?.length ? { comment: { who: r.comments[r.comments.length - 1]!.who, at: r.comments[r.comments.length - 1]!.at, text: r.comments[r.comments.length - 1]!.text.slice(0, 200) } } : {}) });
   return { v: 1, at: st.now, enabled: st.enabled, connected: st.connected, error: file?.error ?? null, todo: rows.filter((r) => r.rank === 'todo' || r.rank === 'reply').length, sessions };
 }
@@ -506,6 +574,7 @@ export function pagePrompt(t: { title: string; url: string; status: string; base
  *  distingue) ; `wait` : session fermée ou sans terminal, on verra plus tard ; null : rien de nouveau. PURE. */
 export function editStep(l: PageLink, t: Pick<Task, 'editedAt' | 'gone'> | undefined, s: { status: string; headless?: boolean } | undefined): 'tell' | 'own' | 'wait' | null {
   if (!l.deliveredAt || l.once || l.followup || !t) return null;   // page de suivi : ses modifications sont les nôtres
+  if (l.created && l.editSeen === undefined) return null;          // page créée pas encore lue : `firstRead` d'abord
   const fresh = t.gone ? !l.goneTold : t.editedAt > (l.editSeen ?? l.deliveredAt);
   if (!fresh) return null;
   if (!s || s.headless) return 'wait';
@@ -534,6 +603,21 @@ const waitsFile = (dir: string) => join(dir, '_waits.json'), holdersFile = (dir:
  *  effacé par le hook qui le joint. Hors de `_features.json`, que la passe récrit d'un bloc. */
 const newsDir = (dir: string) => join(dir, '_news'), newsFile = (dir: string, sessionId: string) => join(newsDir(dir), `${sessionId}.json`);
 export const NEWS_DAYS = 30;
+/** Pages créées par une session, écrites par le hook et rangées par la passe : un fichier par session, hors de
+ *  `_links.json`, que la passe récrit d'un bloc (une écriture du hook pendant une passe y serait perdue). */
+const createdDir = (dir: string) => join(dir, '_created'), createdFile = (dir: string, sessionId: string) => join(createdDir(dir), `${sessionId}.json`);
+type CreatedInbox = { v: 1; pages: Record<string, Created> };
+const readCreated = (dir: string, sessionId: string): Record<string, Created> => { const n = readJson<CreatedInbox>(createdFile(dir, sessionId)); return n && n.v === 1 && isObj(n.pages) ? n.pages : {}; };
+const writeCreated = (dir: string, sessionId: string, pages: Record<string, Created>): void => {
+  if (!Object.keys(pages).length) { rmSync(createdFile(dir, sessionId), { force: true }); return; }
+  mkdirSync(createdDir(dir), { recursive: true }); writeAtomic(createdFile(dir, sessionId), JSON.stringify({ v: 1, pages } satisfies CreatedInbox));
+};
+/** Note les pages qu'une session vient de créer (le hook). */
+export function recordCreated(dir: string, list: readonly Created[]): void {
+  for (const sid of new Set(list.map((c) => c.sessionId))) writeCreated(dir, sid, { ...readCreated(dir, sid), ...Object.fromEntries(list.filter((c) => c.sessionId === sid).map((c) => [c.pageId, c])) });
+}
+/** Les sessions qui ont des pages créées à ranger. */
+const createdSessions = (dir: string): string[] => { try { return readdirSync(createdDir(dir)).filter((n) => n.endsWith('.json')).map((n) => n.slice(0, -5)).filter((id) => /^[\w-]{1,80}$/.test(id)); } catch { return []; } };
 type News = { v: 1; pages: Record<string, string> };
 const readNews = (dir: string, sessionId: string): Record<string, string> => { const n = readJson<News>(newsFile(dir, sessionId)); return n && n.v === 1 && isObj(n.pages) ? n.pages : {}; };
 /** Note, pour `sessionId`, la modification d'une fiche ; une plus récente de la même fiche remplace la précédente. */
@@ -626,6 +710,11 @@ export function moveLinks(dir: string, from: string, to: string, now: number): n
   if (n) writeAtomic(linksFile(dir), JSON.stringify(links));
   n += moveFollowups(dir, from, to);
   rmSync(newsFile(dir, from), { force: true });   // la session qui reprend tient la fiche elle-même : elle la reçoit, ou la suit déjà
+  const born = readCreated(dir, from);                       // créées et pas encore rangées : elles suivent aussi
+  if (Object.keys(born).length) {
+    writeCreated(dir, to, { ...readCreated(dir, to), ...Object.fromEntries(Object.entries(born).map(([id, c]) => [id, { ...c, sessionId: to }])) });
+    writeCreated(dir, from, {}); n += Object.keys(born).length;
+  }
   if (n) writeBoard(dir, now);
   return n;
 }
@@ -677,7 +766,7 @@ export interface PassDeps {
   /** Le document de suivi d'une session, composé par le serveur (`/api/followup`) ; null : illisible. Absent : aucune page de suivi. */
   followup?: (sessionId: string) => Promise<unknown>;
 }
-export interface PassResult { bases: number; tasks: number; opened: number; delivered: number; deferred: number; /** Modifications signalées à la session qui tient la page, ou notées pour son prochain message (fiches). */ told: number; /** Pages dont les commentaires ont été lus, et commentaires remis à une session. */ commented: number; said: number; /** Réponses remises à une session qui attendait. */ answered: number; /** Sessions décidées toutes seules à cette passe. */ auto: number; /** États écrits dans Notion. */ written: number; /** Pages de suivi créées ou mises à jour. */ followed: number; /** Fiches de fonctionnalité remises à une session, et rappels de les mettre à jour. */ handed: number; reminded: number; errors: string[] }
+export interface PassResult { bases: number; tasks: number; opened: number; delivered: number; deferred: number; /** Modifications signalées à la session qui tient la page, ou notées pour son prochain message (fiches). */ told: number; /** Pages dont les commentaires ont été lus, et commentaires remis à une session. */ commented: number; said: number; /** Réponses remises à une session qui attendait. */ answered: number; /** Sessions décidées toutes seules à cette passe. */ auto: number; /** États écrits dans Notion. */ written: number; /** Pages de suivi créées ou mises à jour. */ followed: number; /** Fiches de fonctionnalité remises à une session, et rappels de les mettre à jour. */ handed: number; reminded: number; /** Pages créées par une session, rangées parmi ses pages. */ created: number; errors: string[] }
 /** Lignes lues par base et par passe : les cent plus récemment modifiées. */
 const PAGE_SIZE = 100;
 
@@ -728,20 +817,31 @@ export async function readBases(cfg: NotionConfig, dir: string, deps: Pick<PassD
   // Une page où une session a seulement posé une question peut être hors de portée : la session commente avec l'accès de
   // l'utilisateur, l'intégration ne voit que ce qui est partagé avec elle. `unreadable` la rend à `settleWaits`.
   const asked = new Set(Object.values(readWaits(dir)).map((w) => w.pageId));
+  // Une page CRÉÉE par une session peut l'être aussi (racine d'un espace) : son lien le note (`unreadable`), et elle
+  // n'est plus relue qu'une fois par jour, sans erreur — elle a pu être partagée depuis.
+  let linksChanged = false;
   for (const pageId of new Set([...Object.keys(links), ...cfg.pages, ...asked])) {
-    if (Object.hasOwn(out.tasks, pageId)) continue;
+    const l = Object.hasOwn(links, pageId) ? links[pageId]! : null;
+    if (Object.hasOwn(out.tasks, pageId)) { if (l?.unreadable) { delete l.unreadable; linksChanged = true; } if (firstRead(l, out.tasks[pageId])) linksChanged = true; continue; }   // une base l'a rendue : elle est lisible
     const before = old?.tasks[pageId], base = cfg.bases.find((b) => b.id === before?.base) ?? null;
+    const alone = !asked.has(pageId) && !cfg.pages.includes(pageId);
+    if (l?.created && l.unreadable && alone && now - l.unreadable < UNREADABLE_RETRY_MS) continue;
     try {
       const t = rowOf(await deps.notion('GET', `/pages/${pageId}`), base, cfg.me);
       if (t) out.tasks[pageId] = base ? t : { ...t, base: before?.base ?? '', baseLabel: before?.baseLabel ?? '' };
+      if (l?.unreadable) { delete l.unreadable; linksChanged = true; }
+      if (firstRead(l, t ?? undefined)) linksChanged = true;
     } catch (e) {
-      if (asked.has(pageId) && isUnreadable((e as Error).message)) { unreadable.add(pageId); if (!Object.hasOwn(links, pageId) && !cfg.pages.includes(pageId)) continue; }
+      const blind = isUnreadable((e as Error).message);
+      if (asked.has(pageId) && blind) { unreadable.add(pageId); if (!Object.hasOwn(links, pageId) && !cfg.pages.includes(pageId)) continue; }
+      if (l?.created && blind && alone) { l.unreadable = now; linksChanged = true; continue; }
       if (before) out.tasks[pageId] = before;
       res.errors.push(`page ${pageId.slice(0, 8)} : ${(e as Error).message.slice(0, 200)}`);
     }
   }
   res.tasks = Object.values(out.tasks).filter((t) => t.todo).length;
   mkdirSync(dir, { recursive: true }); writeAtomic(tasksFile(dir), JSON.stringify(out));
+  if (linksChanged) writeAtomic(linksFile(dir), JSON.stringify(links));
   return out;
 }
 
@@ -820,6 +920,26 @@ export async function trackFeatures(cfg: NotionConfig, dir: string, deps: Pick<P
     }
   }
   if (changed) { mkdirSync(dir, { recursive: true }); writeAtomic(holdersFile(dir), JSON.stringify({ v: 1, holders })); }
+}
+
+/** Range les pages créées par les sessions (`_created/`) parmi les pages confiées, déjà remises (`createdStep`). Une
+ *  fiche n'y va pas : elle se rattache par son ticket. */
+export function takeCreated(cfg: NotionConfig, dir: string, file: TasksFile, now: number, res: PassResult): void {
+  const sids = createdSessions(dir);
+  if (!sids.length) return;
+  const links = readLinks(dir), fb = cfg.bases.filter((b) => b.feature).map((b) => file.bases.find((x) => x.id === b.id));
+  const featuresReadAt = fb.length ? Math.min(...fb.map((b) => (b && !b.error ? b.at : 0))) : null;
+  let changed = false;
+  for (const sid of sids) {
+    const inbox = readCreated(dir, sid), left: Record<string, Created> = {};
+    for (const [id, c] of Object.entries(inbox)) {
+      const step = createdStep(c, file.features, links, featuresReadAt, now);
+      if (step === 'wait') { left[id] = c; continue; }
+      if (step === 'link') { links[id] = createdLink(c); changed = true; res.created++; }
+    }
+    writeCreated(dir, sid, left);
+  }
+  if (changed) { mkdirSync(dir, { recursive: true }); writeAtomic(linksFile(dir), JSON.stringify(links)); }
 }
 
 /** Remet les pages confiées qui ne l'ont pas encore été : session à ouvrir, ou message à une session au repos. Une
@@ -1091,9 +1211,9 @@ export function withHook(text: string, command: string, event: 'PostToolUse' | '
 }
 
 export async function runPass(cfg: NotionConfig, dir: string, deps: PassDeps, now: number, dry = false): Promise<PassResult> {
-  const res: PassResult = { bases: 0, tasks: 0, opened: 0, delivered: 0, deferred: 0, told: 0, commented: 0, said: 0, answered: 0, auto: 0, written: 0, followed: 0, handed: 0, reminded: 0, errors: [] };
+  const res: PassResult = { bases: 0, tasks: 0, opened: 0, delivered: 0, deferred: 0, told: 0, commented: 0, said: 0, answered: 0, auto: 0, written: 0, followed: 0, handed: 0, reminded: 0, created: 0, errors: [] };
   const unreadable = new Set<string>(), file = await readBases(cfg, dir, deps, now, res, unreadable);
-  if (!dry) autoOpen(cfg, dir, file, now, res);
+  if (!dry) { autoOpen(cfg, dir, file, now, res); takeCreated(cfg, dir, file, now, res); }
   await deliverLinks(cfg, dir, deps, file, now, res, dry);
   if (!dry) await followStatus(cfg, dir, deps, file, res);
   if (!dry) await tellEdits(dir, deps, file, res);
@@ -1485,8 +1605,17 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === 'record') {
     // Hook PostToolUse : ne doit jamais gêner l'outil — toute erreur est avalée et journalisée. Les automates (claude -p) n'attendent pas.
     const ep = process.env.CLAUDE_CODE_ENTRYPOINT; if (ep && ep !== 'cli') return 0;
-    try { const w = cfg.enabled ? waitFromHook(JSON.parse(await stdin()), Date.now()) : null; if (w) { recordWait(dir, w, Date.now()); console.log('attente Notion notée : la réponse te sera remise'); } }
-    catch (e) { log(dir, { hookError: String((e as Error).message) }); }
+    try {
+      const j: unknown = cfg.enabled ? JSON.parse(await stdin()) : null, now = Date.now(), w = j ? waitFromHook(j, now) : null, born = j ? createdFromHook(j, now) : [];
+      if (w) { recordWait(dir, w, now); console.log('attente Notion notée : la réponse te sera remise'); }
+      if (born.length) {
+        recordCreated(dir, born);
+        // Une passe tout de suite, détachée, pour que la page s'affiche sans attendre la tâche planifiée ; si une passe
+        // tourne déjà, son verrou fait renoncer celle-ci, et la suivante range la page.
+        if (connected(dir)) spawn(process.execPath, [fileURLToPath(import.meta.url), ...(ci >= 0 ? ['--config', cfgFile] : [])], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+        console.log(`page${born.length > 1 ? 's' : ''} Notion rattachée${born.length > 1 ? 's' : ''} à ta session sur Sessions Desk`);
+      }
+    } catch (e) { log(dir, { hookError: String((e as Error).message) }); }
     return 0;
   }
   if (cmd === 'news') {

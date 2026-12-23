@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, test } from 'vitest';
-import { askDone, statusProp, statusStep, autoPick, readAuto, type AutoState, HOOK_MATCHER, readWaits, recordWait, waitFromHook, waitPrompt, withHook, boardFile, commentOf, commentPrompt, replyDue, editPrompt, editStep, linkPage, markSeen, moveLinks, notionId, pagePrompt, parseNotionConfig, readLinks, rowOf, runPass, taskRank, tasksView, unlinkPage, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
+import { createdFromHook, createdStep, recordCreated, askDone, statusProp, statusStep, autoPick, readAuto, type AutoState, HOOK_MATCHER, readWaits, recordWait, waitFromHook, waitPrompt, withHook, boardFile, commentOf, commentPrompt, replyDue, editPrompt, editStep, linkPage, markSeen, moveLinks, notionId, pagePrompt, parseNotionConfig, readLinks, rowOf, runPass, taskRank, tasksView, unlinkPage, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-notion-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -447,6 +447,74 @@ describe('une session qui commente attend sa réponse', () => {
   });
 });
 
+describe('une page créée par une session', () => {
+  const idle = [{ sessionId: S1, pid: 42, status: 'idle' }];
+  const res1 = (id = P1, title = 'Compte rendu') => ({ pages: [{ id, url: `https://app.notion.com/p/${id.replace(/-/g, '')}?pvs=204`, properties: { title } }] });
+  const hook = (o: Record<string, unknown> = {}, response: unknown = res1()) => ({ session_id: S1, tool_name: 'mcp__notion__notion-create-pages', tool_input: { parent: { teamspace_id: 'x' }, pages: [{ properties: { title: 'Demandé' } }] }, tool_response: response, ...o });
+  test('createdFromHook : la réponse de l\'outil, sous toutes ses formes ; rien pour un autre outil ou un échec', () => {
+    expect(createdFromHook(hook(), 5)).toEqual([{ sessionId: S1, pageId: P1, at: 5, title: 'Compte rendu', url: `https://app.notion.com/p/${P1.replace(/-/g, '')}?pvs=204` }]);
+    expect(createdFromHook(hook({}, [{ type: 'text', text: JSON.stringify(res1(P2)) }]), 5).map((c) => c.pageId)).toEqual([P2]);      // blocs de contenu MCP
+    expect(createdFromHook(hook({}, JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(res1(P3)) }] })), 5).map((c) => c.pageId)).toEqual([P3]);
+    expect(createdFromHook(hook({}, { pages: [{ id: P1, url: 'https://app.notion.com/p/x' }] }), 5)[0]!.title).toBe('Demandé');      // titre de la demande, à défaut
+    expect(createdFromHook(hook({ tool_input: { parent: { data_source_id: 'd' } } }), 5)[0]!.inBase).toBe(true);
+    expect(createdFromHook(hook({}, { pages: [{ url: `https://app.notion.com/p/Titre-${P2.replace(/-/g, '')}?pvs=204` }] }), 5)[0]!.pageId).toBe(P2);
+    expect(createdFromHook(hook({}, { isError: true, pages: [] }), 5)).toEqual([]);
+    expect(createdFromHook(hook({ tool_name: 'mcp__notion__notion-update-page' }), 5)).toEqual([]);
+    expect(createdFromHook(hook({ session_id: '../x' }), 5)).toEqual([]); expect(createdFromHook(null, 5)).toEqual([]);
+    expect(waitFromHook(hook(), 5)).toBeNull();                                                               // une création n'attend personne
+    expect(new RegExp(`^${HOOK_MATCHER}$`).test('mcp__claude_ai_Notion__notion-create-pages')).toBe(true);
+    expect(new RegExp(`^${HOOK_MATCHER}$`).test('mcp__notion__notion-create-comment')).toBe(true);
+  });
+  test('createdStep : déjà confiée, fiche, base des fiches pas encore relue', () => {
+    const c = { pageId: P1, at: 100 }, b = { ...c, inBase: true };
+    expect(createdStep(c, undefined, {}, null, 200)).toBe('link');
+    expect(createdStep(c, undefined, { [P1]: { sessionId: 'autre', at: 0, title: '', url: '' } }, null, 200)).toBe('drop');
+    expect(createdStep(c, { [P1]: {} }, {}, 50, 200)).toBe('feature');
+    expect(createdStep(b, {}, {}, 50, 200)).toBe('wait'); expect(createdStep(b, {}, {}, 150, 200)).toBe('link'); expect(createdStep(c, {}, {}, 50, 200)).toBe('link');
+    expect(createdStep(b, {}, {}, 50, 100 + 86_400_000)).toBe('link');                                       // un jour au plus
+  });
+  test('rangée déjà remise : rien n\'est envoyé ; ses propres écritures ne lui reviennent pas, celles d\'un autre si', async () => {
+    const dir = tmp();
+    recordCreated(dir, createdFromHook(hook(), NOW));
+    const f = fake([], { sessions: idle }), r = await runPass(cfg(), dir, f.deps, NOW + 1000);
+    expect(r).toMatchObject({ created: 1, delivered: 0, errors: [] }); expect(f.sent).toEqual([]);
+    expect(readLinks(dir)[P1]).toMatchObject({ sessionId: S1, deliveredAt: NOW, created: true, title: 'Compte rendu' }); expect(readLinks(dir)[P1]!.editSeen).toBeUndefined();
+    expect(JSON.parse(readFileSync(boardFile(dir), 'utf8')).sessions[S1]).toMatchObject([{ pageId: P1, title: 'Compte rendu', created: true }]);
+    const own = fake([page(P1, 'Compte rendu', '', [], '2026-12-07T10:07:00Z')], { sessions: idle });          // la session y a écrit, puis s'est mise au repos
+    expect((await runPass(cfg(), dir, own.deps, NOW + 600_000)).told).toBe(0); expect(own.sent).toEqual([]);
+    expect(readLinks(dir)[P1]!.editSeen).toBe(Date.parse('2026-12-07T10:07:00Z'));
+    const other = fake([page(P1, 'Compte rendu', '', [], '2026-12-07T11:00:00Z')], { sessions: idle });
+    expect((await runPass(cfg(), dir, other.deps, NOW + 3_600_000 + 600_000)).told).toBe(1); expect(other.sent).toHaveLength(1);
+    expect((await runPass(cfg(), dir, fake([], { sessions: idle }).deps, NOW + 7_200_000)).created).toBe(0);  // la boîte est vide
+  });
+  test('une page déjà confiée à une autre session n\'est pas reprise', async () => {
+    const dir = tmp(); linkPage(dir, P1, 'autre', NOW);
+    recordCreated(dir, createdFromHook(hook(), NOW)); await runPass(cfg(), dir, fake([page(P1, 'Une', 'À faire')]).deps, NOW + 1000);
+    expect(readLinks(dir)[P1]!.sessionId).toBe('autre'); expect(readLinks(dir)[P1]!.created).toBeUndefined();
+  });
+  test('hors de portée de l\'intégration : notée, sans erreur, relue une fois par jour', async () => {
+    const dir = tmp();
+    recordCreated(dir, createdFromHook(hook(), NOW)); await runPass(cfg(), dir, fake([]).deps, NOW);
+    const f = fake([]), r = await runPass(cfg(), dir, f.deps, NOW + 600_000);
+    expect(r.errors).toEqual([]); expect(f.calls).toContain(`GET /pages/${P1}`); expect(readLinks(dir)[P1]!.unreadable).toBe(NOW + 600_000);
+    expect(JSON.parse(readFileSync(boardFile(dir), 'utf8')).sessions[S1]).toMatchObject([{ pageId: P1, created: true, unreadable: true }]);
+    const later = fake([]); await runPass(cfg(), dir, later.deps, NOW + 3_600_000); expect(later.calls).not.toContain(`GET /pages/${P1}`);
+    const shared = fake([]), api = shared.deps.notion; let read = 0;                                           // partagée depuis : relue au bout d'un jour
+    shared.deps.notion = (async (m: 'GET', p: string, b?: unknown) => (p === `/pages/${P1}` ? (read++, page(P1, 'Compte rendu', '')) : api(m, p, b))) as typeof api;
+    await runPass(cfg(), dir, shared.deps, NOW + 600_000 + 86_400_000);
+    expect(read).toBe(1); expect(readLinks(dir)[P1]!.unreadable).toBeUndefined();
+    expect(tasksView(dir).rows).toMatchObject([{ pageId: P1, rank: 'held', created: true }]);
+  });
+  test('une passation emporte les pages créées, rangées ou non', async () => {
+    const dir = tmp();
+    recordCreated(dir, createdFromHook(hook(), NOW)); await runPass(cfg(), dir, fake([]).deps, NOW);
+    recordCreated(dir, createdFromHook(hook({}, res1(P2, 'Deux')), NOW + 1000));
+    expect(moveLinks(dir, S1, 'neuve', NOW + 2000)).toBe(2);
+    await runPass(cfg(), dir, fake([]).deps, NOW + 3000);
+    expect(Object.fromEntries(Object.entries(readLinks(dir)).map(([id, l]) => [id, l.sessionId]))).toEqual({ [P1]: 'neuve', [P2]: 'neuve' });
+  });
+});
+
 describe('une session ouverte toute seule', () => {
   const DAY = 86_400_000, T0 = Date.parse('2026-12-07T08:00:00Z');
   const open = (o: Record<string, unknown> = {}, more: Record<string, unknown> = {}) => parseNotionConfig({ enabled: true, me: ME, bases: [{ id: BASE, label: 'Tâches', person: 'Assigné', status: 'État', todo: ['À faire'], cwd: 'C:\code\depot', open: true, ...o }], ...more });
@@ -596,6 +664,15 @@ describe('le journal des passes, écrit par le programme', () => {
     expect(line.errors).toBe(6);
     expect(line.why).toEqual(Array(5).fill('page cccccccc : Notion 500 internal_server_error : Unexpected error'));
     expect(text).not.toContain(TOKEN);
+  });
+  test('le hook `record` note une page créée par la session, sans rien demander à Notion', async () => {
+    const dir = tmp(), conf = join(dir, 'config.json'), env: NodeJS.ProcessEnv = { ...process.env, SD_NOTION_DIR: dir, SD_CONFIG: conf, CLAUDE_CODE_ENTRYPOINT: 'cli' };
+    delete env.SD_NOTION_TOKEN;                                                                               // pas connecté : aucune passe lancée
+    writeFileSync(conf, JSON.stringify({ modules: { notion: { enabled: true, bases: [] } } }));
+    const hook = { session_id: S1, tool_name: 'mcp__notion__notion-create-pages', tool_input: { pages: [{ properties: { title: 'Note' } }] }, tool_response: [{ type: 'text', text: JSON.stringify({ pages: [{ id: P1, url: 'https://app.notion.com/p/x' }] }) }] };
+    const out = await new Promise<string>((ok, ko) => { const c = execFile(process.execPath, [WATCHER, 'record'], { env }, (e, so) => (e ? ko(e) : ok(so))); c.stdin!.end(JSON.stringify(hook)); });
+    expect(out).toContain('rattachée à ta session');
+    expect(JSON.parse(readFileSync(join(dir, '_created', `${S1}.json`), 'utf8')).pages[P1]).toMatchObject({ sessionId: S1, title: 'Note' });
   });
   test('une passe sans erreur n\'écrit pas de texte', async () => {
     const { line } = await passLine([P1], 200);

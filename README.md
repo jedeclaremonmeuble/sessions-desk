@@ -3319,6 +3319,14 @@ it when the module is on; the previous file is kept as `settings.json.bak-notion
 page turns out to be out of its reach, the wait is dropped and the session, if open, is told that no reply will come. A comment without a
 question mark — a report — waits for nobody.
 
+**A page a session creates is its page.** The same hook notes each page a session creates with its Notion connector
+(the `create-pages` tool): the page shows among that session's pages within seconds (the hook starts a pass), marked
+"created by the session". Nothing is sent to the session for it; afterwards, as for a page you handed over, an edit
+made by someone else while the session is idle and other people's comments reach it. A page only edited by a session
+is not attached. A feature record created this way is not attached as a page: it keeps its own path, by its ticket.
+The watcher reads with the integration's access: a page out of its reach (created at the root of a teamspace, say)
+still shows, said to be out of reach, and is read again once a day in case it was shared since.
+
 **A session opened by itself.** `"open": true` on a base (which must have a `cwd`) opens a session without a click
 for each row to do **created after** the setting was turned on — never the rows that were already there, never the
 same page twice, not a row you marked "seen" or handed over yourself. `openMax` caps it per base and per 24 hours (5
