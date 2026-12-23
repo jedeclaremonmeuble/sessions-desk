@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, test } from 'vitest';
-import { createdFromHook, createdStep, recordCreated, CREATED_MARGIN_MS, askDone, statusProp, statusStep, autoPick, readAuto, type AutoState, HOOK_MATCHER, readWaits, recordWait, waitFromHook, waitPrompt, withHook, boardFile, commentOf, commentPrompt, replyDue, editPrompt, editStep, linkPage, markSeen, moveLinks, notionId, pagePrompt, parseNotionConfig, readLinks, rowOf, runPass, taskRank, tasksView, unlinkPage, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
+import { createdFromHook, createdStep, recordCreated, askDone, statusProp, statusStep, autoPick, readAuto, type AutoState, HOOK_MATCHER, readWaits, recordWait, waitFromHook, waitPrompt, withHook, boardFile, commentOf, commentPrompt, replyDue, editPrompt, editStep, linkPage, markSeen, moveLinks, notionId, pagePrompt, parseNotionConfig, readLinks, rowOf, runPass, taskRank, tasksView, unlinkPage, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-notion-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -478,10 +478,11 @@ describe('une page créée par une session', () => {
     recordCreated(dir, createdFromHook(hook(), NOW));
     const f = fake([], { sessions: idle }), r = await runPass(cfg(), dir, f.deps, NOW + 1000);
     expect(r).toMatchObject({ created: 1, delivered: 0, errors: [] }); expect(f.sent).toEqual([]);
-    expect(readLinks(dir)[P1]).toMatchObject({ sessionId: S1, deliveredAt: NOW, editSeen: NOW + CREATED_MARGIN_MS, created: true, title: 'Compte rendu' });
+    expect(readLinks(dir)[P1]).toMatchObject({ sessionId: S1, deliveredAt: NOW, created: true, title: 'Compte rendu' }); expect(readLinks(dir)[P1]!.editSeen).toBeUndefined();
     expect(JSON.parse(readFileSync(boardFile(dir), 'utf8')).sessions[S1]).toMatchObject([{ pageId: P1, title: 'Compte rendu', created: true }]);
-    const own = fake([page(P1, 'Compte rendu', '', [], '2026-12-07T10:01:00Z')], { sessions: idle });
+    const own = fake([page(P1, 'Compte rendu', '', [], '2026-12-07T10:07:00Z')], { sessions: idle });          // la session y a écrit, puis s'est mise au repos
     expect((await runPass(cfg(), dir, own.deps, NOW + 600_000)).told).toBe(0); expect(own.sent).toEqual([]);
+    expect(readLinks(dir)[P1]!.editSeen).toBe(Date.parse('2026-12-07T10:07:00Z'));
     const other = fake([page(P1, 'Compte rendu', '', [], '2026-12-07T11:00:00Z')], { sessions: idle });
     expect((await runPass(cfg(), dir, other.deps, NOW + 3_600_000 + 600_000)).told).toBe(1); expect(other.sent).toHaveLength(1);
     expect((await runPass(cfg(), dir, fake([], { sessions: idle }).deps, NOW + 7_200_000)).created).toBe(0);  // la boîte est vide

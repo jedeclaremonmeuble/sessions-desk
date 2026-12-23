@@ -121,8 +121,9 @@ Apporte seul : le besoin de départ, pour toute page qui n'est pas une fiche.
 
 - **Une page illisible est relue une fois par jour**, pas jamais (décision 7) : elle a pu être partagée avec
   l'intégration depuis. Une base qui la rend la dit lisible aussitôt.
-- **La création est connue de la session pendant deux minutes** (`editSeen` deux minutes après) : Notion arrondit la
-  dernière modification à la minute, et la session écrit souvent dans la page juste après l'avoir créée.
+- **La première lecture de la page fixe ce que la session en connaît** (`firstRead`) : la session écrit souvent dans
+  la page après l'avoir créée, et une passe qui la trouverait au repos lui signalerait sinon ses propres écritures.
+  Une modification faite par un autre avant cette première lecture (cinq minutes au plus) n'est donc pas signalée.
 - **Une page créée dans une base attend que les bases de fiches aient été relues** (un jour au plus) avant d'être
   rangée : sinon une fiche toute neuve deviendrait une page confiée. Une fiche reconnue est laissée à son ticket
   jusqu'au lot 2.

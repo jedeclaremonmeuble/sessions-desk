@@ -484,11 +484,16 @@ export function createdStep(c: Pick<Created, 'pageId' | 'at' | 'inBase'>, featur
   if (c.inBase && featuresReadAt !== null && featuresReadAt < c.at && now - c.at < CREATED_WAIT_MS) return 'wait';
   return 'link';
 }
-/** Délai de lecture d'une page créée : Notion arrondit sa dernière modification à la minute, et la session y écrit
- *  souvent juste après l'avoir créée. Ce n'est la modification de personne d'autre. */
-export const CREATED_MARGIN_MS = 120_000, CREATED_WAIT_MS = 86_400_000, UNREADABLE_RETRY_MS = 86_400_000;
-/** Le lien d'une page créée : déjà remise, sa création déjà connue de la session. PURE. */
-export const createdLink = (c: Created): PageLink => ({ sessionId: c.sessionId, at: c.at, title: c.title, url: c.url, deliveredAt: c.at, editSeen: c.at + CREATED_MARGIN_MS, created: true });
+export const CREATED_WAIT_MS = 86_400_000, UNREADABLE_RETRY_MS = 86_400_000;
+/** Le lien d'une page créée : déjà remise, sans `editSeen` — la session y écrit souvent après l'avoir créée, et la
+ *  page n'a pas encore été lue : sa première lecture (`firstRead`) fixe ce que la session en connaît. PURE. */
+export const createdLink = (c: Created): PageLink => ({ sessionId: c.sessionId, at: c.at, title: c.title, url: c.url, deliveredAt: c.at, created: true });
+/** Première lecture d'une page créée : tout ce qui précède est de la session (elle l'a créée, puis y a écrit). Rend
+ *  vrai si le lien a changé. MODIFIE `l`. */
+export function firstRead(l: PageLink | null, t: Pick<Task, 'editedAt'> | undefined): boolean {
+  if (!l?.created || l.editSeen !== undefined || !t) return false;
+  l.editSeen = Math.max(t.editedAt, l.deliveredAt ?? 0); return true;
+}
 /** La réponse à une attente : le dernier commentaire d'une autre personne postérieur à la question. PURE. */
 export function waitReply(w: Wait, pc: PageComments | undefined): Comment | null {
   const after = (pc?.list ?? []).filter((c) => !c.me && c.at > w.at);
@@ -569,6 +574,7 @@ export function pagePrompt(t: { title: string; url: string; status: string; base
  *  distingue) ; `wait` : session fermée ou sans terminal, on verra plus tard ; null : rien de nouveau. PURE. */
 export function editStep(l: PageLink, t: Pick<Task, 'editedAt' | 'gone'> | undefined, s: { status: string; headless?: boolean } | undefined): 'tell' | 'own' | 'wait' | null {
   if (!l.deliveredAt || l.once || l.followup || !t) return null;   // page de suivi : ses modifications sont les nôtres
+  if (l.created && l.editSeen === undefined) return null;          // page créée pas encore lue : `firstRead` d'abord
   const fresh = t.gone ? !l.goneTold : t.editedAt > (l.editSeen ?? l.deliveredAt);
   if (!fresh) return null;
   if (!s || s.headless) return 'wait';
@@ -813,28 +819,29 @@ export async function readBases(cfg: NotionConfig, dir: string, deps: Pick<PassD
   const asked = new Set(Object.values(readWaits(dir)).map((w) => w.pageId));
   // Une page CRÉÉE par une session peut l'être aussi (racine d'un espace) : son lien le note (`unreadable`), et elle
   // n'est plus relue qu'une fois par jour, sans erreur — elle a pu être partagée depuis.
-  let blindChanged = false;
+  let linksChanged = false;
   for (const pageId of new Set([...Object.keys(links), ...cfg.pages, ...asked])) {
     const l = Object.hasOwn(links, pageId) ? links[pageId]! : null;
-    if (Object.hasOwn(out.tasks, pageId)) { if (l?.unreadable) { delete l.unreadable; blindChanged = true; } continue; }   // une base l'a rendue : elle est lisible
+    if (Object.hasOwn(out.tasks, pageId)) { if (l?.unreadable) { delete l.unreadable; linksChanged = true; } if (firstRead(l, out.tasks[pageId])) linksChanged = true; continue; }   // une base l'a rendue : elle est lisible
     const before = old?.tasks[pageId], base = cfg.bases.find((b) => b.id === before?.base) ?? null;
     const alone = !asked.has(pageId) && !cfg.pages.includes(pageId);
     if (l?.created && l.unreadable && alone && now - l.unreadable < UNREADABLE_RETRY_MS) continue;
     try {
       const t = rowOf(await deps.notion('GET', `/pages/${pageId}`), base, cfg.me);
       if (t) out.tasks[pageId] = base ? t : { ...t, base: before?.base ?? '', baseLabel: before?.baseLabel ?? '' };
-      if (l?.unreadable) { delete l.unreadable; blindChanged = true; }
+      if (l?.unreadable) { delete l.unreadable; linksChanged = true; }
+      if (firstRead(l, t ?? undefined)) linksChanged = true;
     } catch (e) {
       const blind = isUnreadable((e as Error).message);
       if (asked.has(pageId) && blind) { unreadable.add(pageId); if (!Object.hasOwn(links, pageId) && !cfg.pages.includes(pageId)) continue; }
-      if (l?.created && blind && alone) { l.unreadable = now; blindChanged = true; continue; }
+      if (l?.created && blind && alone) { l.unreadable = now; linksChanged = true; continue; }
       if (before) out.tasks[pageId] = before;
       res.errors.push(`page ${pageId.slice(0, 8)} : ${(e as Error).message.slice(0, 200)}`);
     }
   }
   res.tasks = Object.values(out.tasks).filter((t) => t.todo).length;
   mkdirSync(dir, { recursive: true }); writeAtomic(tasksFile(dir), JSON.stringify(out));
-  if (blindChanged) writeAtomic(linksFile(dir), JSON.stringify(links));
+  if (linksChanged) writeAtomic(linksFile(dir), JSON.stringify(links));
   return out;
 }
 
