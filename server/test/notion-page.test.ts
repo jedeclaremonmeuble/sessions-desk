@@ -8,7 +8,7 @@ import { join } from 'node:path';
 const js = readFileSync(join(import.meta.dirname, '..', '..', 'page', 'notion.js'), 'utf8').replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
 const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
 const line = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{.*\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
-type Page = { pageId?: string; title?: string; url?: string; status?: string; base?: string; baseLabel?: string; people?: string[]; editedAt?: number; gone?: boolean; rank?: string };
+type Page = { pageId?: string; title?: string; url?: string; status?: string; base?: string; baseLabel?: string; people?: string[]; editedAt?: number; gone?: boolean; rank?: string; created?: boolean; unreadable?: boolean };
 const page = new Function(`const T = (fr) => fr; const ago = (ms) => Math.round(ms / 60000) + ' min';${cut('notionGroups')}${cut('notionCommentText')}${cut('notionFacts')}${line('notionUrl')}${cut('notionPagesOf')}${cut('notionHeadText')}${cut('notionPageRef')}${cut('followupView')}${cut('notionFeatureOf')}${cut('notionOtherHolders')}${cut('notionOwnHolder')}${cut('notionFeatureSync')}${cut('notionFeatureOrder')}${cut('notionHolderMarks')}${cut('notionSharedCount')}${cut('notionFeatureFacts')}; return { notionFeatureOf, notionOtherHolders, notionOwnHolder, notionFeatureSync, notionFeatureOrder, notionHolderMarks, notionSharedCount, notionFeatureFacts, notionGroups, notionFacts, notionUrl, notionPagesOf, notionHeadText, notionPageRef, notionCommentText, followupView };`)() as {
   notionFeatureOf: (it: unknown, host: unknown) => Fiche | null;
   notionOtherHolders: (f: Fiche | null, sessionId: string) => { sessionId: string }[];
@@ -43,6 +43,8 @@ describe('écran des tâches Notion', () => {
     expect(page.notionFacts({ baseLabel: 'Tâches', status: 'À faire', people: ['Alex Martin', 'Camille Durand'], editedAt: NOW - 600_000 }, NOW)).toBe('Tâches · À faire · Alex Martin, Camille Durand · modifiée il y a 10 min');
     expect(page.notionFacts({ base: 'Tâches', gone: true }, 0)).toBe('Tâches · supprimée dans Notion');
     expect(page.notionFacts({}, NOW)).toBe('');
+    expect(page.notionFacts({ created: true }, 0)).toBe('créée par la session');
+    expect(page.notionFacts({ created: true, unreadable: true }, 0)).toBe('créée par la session · hors de portée de l’intégration : ni modification ni commentaire ne reviendra');
   });
   test('une adresse qui n\'est pas https n\'est pas un lien', () => {
     expect(page.notionUrl('https://www.notion.so/x')).toBe('https://www.notion.so/x');

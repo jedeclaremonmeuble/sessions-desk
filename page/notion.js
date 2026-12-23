@@ -49,6 +49,8 @@ function notionFacts(p, now) {
   if (p.people && p.people.length) out.push(p.people.join(', '));
   if (p.editedAt && now) out.push(T('modifiée il y a ' + ago(Math.max(0, now - p.editedAt)), 'edited ' + ago(Math.max(0, now - p.editedAt)) + ' ago'));
   if (p.gone) out.push(T('supprimée dans Notion', 'deleted in Notion'));
+  if (p.created) out.push(T('créée par la session', 'created by the session'));
+  if (p.unreadable) out.push(T('hors de portée de l’intégration : ni modification ni commentaire ne reviendra', 'out of the integration’s reach: no edit or comment will come back'));
   return out.join(' · ');
 }
 // Une adresse de page Notion telle que le veilleur l'a lue : https seulement (le relevé d'un autre poste n'est pas

@@ -4,7 +4,7 @@
   son connecteur, et rien ne les rattache à elle sur Sessions Desk. Il faut les retrouver dans Notion, puis les lier
   à la main depuis l'écran 📄. Besoin de l'utilisateur : chaque page qu'une session crée apparaît dans les liens de
   cette session, sans geste à la main.
-- Date : 21/12/2026. **Rien n'est codé.**
+- Date : 21/12/2026. **Lot 1 codé le 23/12/2026** (`createdFromHook`, `takeCreated` dans `server/src/notion-watcher.ts`) ; lot 2 à faire.
 - Voisins : le cadrage du connecteur Notion et celui de la fiche de fonctionnalité (même dossier), dont celui-ci est
   la suite ; `docs/ARCHITECTURE.md`, ligne « Tasks from Notion pages » ; `server/src/notion-watcher.ts`.
 
@@ -116,6 +116,16 @@ tests appellent le faux serveur Notion, jamais le vrai.
 ### Lot 1 — une page créée s'affiche dans les liens de la session
 
 Apporte seul : le besoin de départ, pour toute page qui n'est pas une fiche.
+
+Écarts à ce qui suit, décidés en codant :
+
+- **Une page illisible est relue une fois par jour**, pas jamais (décision 7) : elle a pu être partagée avec
+  l'intégration depuis. Une base qui la rend la dit lisible aussitôt.
+- **La création est connue de la session pendant deux minutes** (`editSeen` deux minutes après) : Notion arrondit la
+  dernière modification à la minute, et la session écrit souvent dans la page juste après l'avoir créée.
+- **Une page créée dans une base attend que les bases de fiches aient été relues** (un jour au plus) avant d'être
+  rangée : sinon une fiche toute neuve deviendrait une page confiée. Une fiche reconnue est laissée à son ticket
+  jusqu'au lot 2.
 
 - **Hook** : `HOOK_MATCHER` devient `mcp__.*notion-create-(comment|pages)`. `record` aiguille selon l'outil :
   `waitFromHook` pour un commentaire (inchangé), `createdFromHook` (pure) pour une création. Celle-ci lit `session_id`,
