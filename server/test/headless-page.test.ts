@@ -15,7 +15,7 @@ const SRC = {
   htSpan: cut('htSpan', 'seconds'), htLinks: cut('htLinks', 't'), htLook: cut('htLook', 't'), htView: cut('htView', 't, now'), htActs: cut('htActs', 't, write, live'),
   htAgain: cut('htAgain', 't'), htCell: cut('htCell', 'tasks, since'), htGroupOf: cut('htGroupOf', 'tasks, ids, open'), newFormMode: cut('newFormMode', 'offered, fork, prefill, cwd, want, kept'),
   htDraft: cut('htDraft', 'f, id'), htKindPick: cut('htKindPick', 'kinds, want'), headlessBanner: cut('headlessBanner', 'entrypoint, task'),
-  htFarTasks: cut('htFarTasks', 'machine, tasks, shift, at, down'), htMerge: cut('htMerge', 'own, far'), htShown: cut('htShown', 'tasks, pick'), htLive: cut('htLive', 'tasks'),
+  htFarTasks: cut('htFarTasks', 'machine, tasks, shift, at, down'), htShift: cut('htShift', 'prev, raw'), htMerge: cut('htMerge', 'own, far'), htShown: cut('htShown', 'tasks, pick'), htLive: cut('htLive', 'tasks'),
   htSpread: cut('htSpread', 'tasks, since, hosts'), htHostChoices: cut('htHostChoices', 'here, peers, no, keep'),
   htPassRows: cut('htPassRows', 'autos, open, since, locale'), htWider: cut('htWider', 'autos, wide'), htRunRows: cut('htRunRows', 'items, ref'), htOtherView: cut('htOtherView', 't, now'),
   htRecent: cut('htRecent', 'rows, from'), htByOrigin: cut('htByOrigin', 'rows, origin'), htOrigins: cut('htOrigins', 'rows, on'), htOriginSpread: cut('htOriginSpread', 'rows, since'), htHostsOf: cut('htHostsOf', 'hosts, rows'),
@@ -46,6 +46,7 @@ const htKindPick = load('htKindPick');
 const headlessBanner = load('headlessBanner');
 const htFarTasks = load('htFarTasks');
 const htMerge = load('htMerge', 'htFarTasks');
+const htShift = load('htShift');
 const htShown = load('htShown');
 const htLive = load('htLive');
 const htSpread = load('htSpread', 'htSection', 'htCounts');
@@ -323,6 +324,18 @@ describe('tâches de plusieurs postes', () => {
     expect(htFarTasks('portable', [task({ id: ID(3), endedAt: null })], NaN, NOW, true)[0]).toMatchObject({ endedAt: null, startedAt: NOW - 10 * M, far: { down: true } });
     expect(htFarTasks('portable', null, 0, NOW, false)).toEqual([]);
     expect(JSON.stringify(htFarTasks('portable', [task({ id: ID(3) })], 0, NOW, false))).not.toContain('args');
+  });
+  test('écart d’horloge d’un poste : stable d’un relevé à l’autre, les dates de ses tâches ne bougent pas', () => {
+    expect(htShift(NaN, 420)).toBe(420);                 // premier relevé
+    expect(htShift(420, 437)).toBe(420);                 // quelques ms de trajet en plus ou en moins : rien ne bouge
+    expect(htShift(420, 395)).toBe(420);
+    expect(htShift(420, 9000)).toBe(420);                // une réponse lente n’est pas un changement d’heure
+    expect(htShift(420, 60420)).toBe(60420);             // l’horloge d’un poste a changé
+    expect(htShift(420, -2000)).toBe(-2000);
+    expect(htShift(420, NaN)).toBe(420);                 // relevé sans heure : l’écart retenu reste
+    expect(htShift(NaN, NaN)).toBe(0);
+    const at = (shift: number) => htFarTasks('portable', [task({ id: ID(3), endedAt: 2000 })], shift, NOW, false)[0].endedAt;
+    expect(at(htShift(420, 437))).toBe(at(420));
   });
   test('fusion : celles d’ici d’abord, puis les postes par ordre de nom ; tous les identifiants gardés ; un poste par vue lue', () => {
     const m = htMerge(own, { portable: far([task({ id: ID(4), state: 'failed' })]), fixe: far([task({ id: ID(5) }), task({ id: ID(1) })], { down: true, at: NOW - 5 * M }), jamais: null, vide: { view: null } });

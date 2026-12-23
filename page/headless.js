@@ -478,6 +478,15 @@ function htFarTasks(machine, tasks, shift, at, down) {
   return (tasks || []).filter(t => t && t.id).map(t => ({ ...t, machine, far: { at, down: !!down }, startedAt: mv(t.startedAt), endedAt: mv(t.endedAt), seenAt: mv(t.seenAt), resumedAt: mv(t.resumedAt), ...(t.at ? { at: mv(t.at) } : {}),
     ...(t.turnAt ? { turnAt: mv(t.turnAt) } : {}), ...(Array.isArray(t.turns) && t.turns.length ? { turns: t.turns.map(x => (x && typeof x === 'object' ? { ...x, askedAt: mv(x.askedAt), answeredAt: mv(x.answeredAt) } : x)) } : {}) }));
 }
+// htShift : l'écart d'horloge retenu pour un autre poste. `raw` : celui que donne ce relevé (l'heure d'ici moins la
+// sienne) — il porte le temps de trajet de la réponse, qui varie d'un relevé à l'autre ; `prev` : celui retenu jusque-là.
+// Tant que `raw` reste proche de `prev` (jusqu'à 1 s de moins, jusqu'à 15 s de plus : une réponse lente), `prev`
+// reste : sinon chaque relevé déplacerait de quelques millisecondes toutes les dates des tâches de ce poste, et le
+// détail d'une tâche, qui se redessine quand elles changent, se redessinerait à chaque relevé.
+function htShift(prev, raw) {
+  if (!Number.isFinite(raw)) return Number.isFinite(prev) ? prev : 0;
+  return Number.isFinite(prev) && raw >= prev - 1000 && raw <= prev + 15000 ? prev : raw;
+}
 // htMerge : les tâches de tous les postes lus. `own` : la vue de ce poste (null : module éteint ici, ou pas encore lue) ;
 // `far` : nom → { view, at, down, shift }. Celles d'ici d'abord, puis les postes par ordre de nom ; un identifiant déjà
 // rendu n'est pas redit. `ids` : tous les identifiants de tâches gardés, de tous les postes ; `hosts` : un par poste lu
@@ -607,7 +616,7 @@ async function htRead(host) {
   let v; try { const r = await fetch(htApi(host, '/api/headless?hours=' + htHours), { cache:'no-store', signal: AbortSignal.timeout(HT_READ_MS) }); v = r.ok ? await r.json() : r.status === 404 ? null : undefined; } catch { v = undefined; }
   htBusy.delete(host);
   if (!host) { if (v !== undefined) htOwn = v; }
-  else if (v) { htNo.delete(host); htFar[host] = { view: v, at: Date.now(), down: false, shift: typeof v.now === 'number' ? Date.now() - skew - v.now : 0 }; }
+  else if (v) { htNo.delete(host); htFar[host] = { view: v, at: Date.now(), down: false, shift: htShift(htFar[host] ? htFar[host].shift : NaN, typeof v.now === 'number' ? Date.now() - skew - v.now : NaN) }; }
   else if (v === null) { htNo.add(host); delete htFar[host]; }
   else if (htFar[host]) htFar[host].down = true;
   htAdopt();
@@ -1072,7 +1081,8 @@ function renderTaskDetail(it, force) {
   const sig = JSON.stringify([t.state, t.at, t.stopping, t.endedAt, t.seenAt, t.resumedAt, t.summary, t.question, t.error, t.files, t.created, t.links, t.costUsd, t.costFrom, at, it.resumed, canWrite, K, H, htDown(t), A, turns, htSending.has(t.id)]);
   if (detailKey !== it.key || force || (renderTaskDetail.sig !== sig && !htTyping())) {
     if (detailKey !== it.key) { htFile = null; htGoTo = null; }
-    const typing = detailKey === it.key ? htFocusKept() : null;
+    // La même tâche redessinée (son état a changé, son compte rendu vient d'être lu) : on reste où on lisait.
+    const typing = detailKey === it.key ? htFocusKept() : null, keepScroll = detailKey === it.key ? main.scrollTop : 0;
     renderTaskDetail.sig = sig; detailKey = it.key; main.replaceChildren();
     const head = el('div'); head.id = 'head'; const body = el('div'); body.id = 'body'; main.append(head, body);
     // Elle bute sur une question : la question, et de quoi y répondre d'ici. Une question à laquelle on ne répond plus
@@ -1150,6 +1160,7 @@ function renderTaskDetail(it, force) {
     else body.append(el('div', 'empty', t.state === 'scheduled' ? T('Cette tâche n’est pas encore partie : sa conversation se lira ici.', 'This task has not started yet: its conversation will read here.')
       : t.state === 'cancelled' ? T('Cette tâche a été annulée avant son heure : il n’y a pas de conversation.', 'This task was cancelled before its time: there is no conversation.')
       : T('Cette tâche n’est jamais partie : il n’y a pas de conversation.', 'This task never started: there is no conversation.')));
+    main.scrollTop = keepScroll;
     if (htGoTo) { const x = body.querySelector(htGoTo === 'draft.txt' ? '.htpaste' : '.htreport'); if (x) { htGoTo = null; x.scrollIntoView({ block: 'nearest' }); } }
     htFocusBack(typing);
   }

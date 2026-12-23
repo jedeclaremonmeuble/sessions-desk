@@ -988,7 +988,8 @@ signature.**
   (`htHosts`, from `host.headless`). `loadHeadless` reads each machine apart (`htRead`, 15 s at most) and shows
   each answer as it comes (`htAdopt`), so a slow peer delays nothing: `htOwn` is this machine's view, `htFar` the
   others' (`{ view, at, down, shift }`), `htAll` their merge. Pure: `htFarTasks` marks a task with its `machine`
-  and brings its dates to this machine's clock, `htMerge` gives `{ tasks, ids, hosts }`, `htShown` applies the
+  and brings its dates to this machine's clock (`htShift` keeps the clock offset of a machine from one reading to the
+  next, so those dates do not move by a few milliseconds each time and redraw the detail of a task), `htMerge` gives `{ tasks, ids, hosts }`, `htShown` applies the
   machine filter of the screen (`htPick`, shown with more than one machine), `htLive` drops the tasks of a machine
   that stopped answering — kept on screen from its last reading, marked, with no gesture — before any count
   (`htCounts`, the ⚙ badge, `headlessCell`), and `htSpread` writes the per-machine lines of the tooltips. **Every
