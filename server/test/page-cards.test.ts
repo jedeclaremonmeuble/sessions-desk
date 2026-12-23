@@ -358,6 +358,7 @@ describe('réponse qu’aucun run n’a suivie', () => {
     expect(fns.decisionTodo(both, { kind: 'none' }, '111111')).toMatchObject({ effect: 'close' });
     // La question est à envoyer : une réponse que le lanceur n'a pas encore lue tient aussi devant ce « à toi ».
     expect(fns.decidedHolds('send', { state: 'pending', effect: '' })).toBe('pending');
+    expect(fns.decidedHolds('answer', { state: 'pending', effect: '' })).toBe('pending');
   });
   test('decisionTodo : rien à dire quand un run a suivi, ou quand la réponse n’attendait rien', () => {
     const d = answered([{ questionId: 'suivi', selected: ['doublon'] }]);

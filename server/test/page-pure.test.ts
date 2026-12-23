@@ -908,6 +908,13 @@ describe('runTodo', () => {
     expect(runTodo(it(send, { view: { todo: send, ask } }), false)).toEqual({ kind: 'send', text: '✉️ Question à envoyer à Alex Martin' });
     expect(runTodo(it(send), false)).toEqual({ kind: 'send', text: '✉️ Question à envoyer' });
     expect(runTodo(it(send, { view: { todo: send, ask } }), true)).toBeNull();
+    // Questions du diagnostic à l'utilisateur, carte non lisible d'ici : une décision, pas un feu vert.
+    const answer = { kind: 'answer', stage: 'diagnosis-held' };
+    expect(runTodo(it(answer, { view: { todo: answer, answers: 1 } }), false)).toEqual({ kind: 'answer', text: '⚖️ Décision attendue' });
+    expect(runTodo(it(answer, { view: { todo: answer, answers: 2 } }), false)).toEqual({ kind: 'answer', text: '⚖️ 2 décisions attendues' });
+    expect(runTodo(it(answer, { view: { todo: answer, answers: 2 } }), true)).toBeNull();
+    // Carte lisible : c'est elle qui parle.
+    expect(runTodo(it(answer, { view: { todo: answer, answers: 1 } }, { cards: [{ kind: 'arbitrage' }] }), false)).toEqual({ kind: 'question', text: '❓ Question pour toi' });
     expect(runTodo(it({ kind: 'other', stage: 'dev-failed' }), false)).toEqual({ kind: 'other', text: '👉 dev en échec' });
     // Étape sans libellé : dite telle quelle.
     expect(runTodo(it({ kind: 'other', stage: 'etape-nouvelle' }), false)).toEqual({ kind: 'other', text: '👉 etape-nouvelle' });
