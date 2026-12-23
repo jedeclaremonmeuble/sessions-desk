@@ -156,10 +156,20 @@ Apporte seul : le cas réel du constat, sans toucher la propriété « Ticket »
   quinze secondes du hook ; une erreur est avalée et journalisée, comme `record` aujourd'hui.
 - **Une session d'un autre poste.** Le hook joue sur le poste où tourne la session ; un seul poste lit Notion
   (décision 17 du connecteur). Sur un poste où le module est éteint, rien n'est rattaché.
+- **Une session lancée par une autre hérite de la fiche de l'autre** (constaté le 21/12/2026, sur la session qui a
+  écrit ce cadrage). Ce risque existe déjà, sans ces lots. Une session ouverte par une autre, sans ticket à elle,
+  reçoit un premier message qui cite le ticket de la session qui l'envoie (ici, dans le titre de l'expéditrice).
+  `sessionTicketId` lit les messages quand le titre, le nom et les étiquettes ne citent rien : la session a pris ce
+  ticket pour le sien. Elle a reçu la fiche, puis, deux jours plus tard, l'avis d'une modification qui ne la
+  concernait pas. Le lot 2 l'aggraverait si la créatrice d'une fiche en devenait aussi le ticket : il ne le fait pas
+  (décision 3, la place de la créatrice ne passe pas par le ticket). Piste : que `sessionTicketId` ne lise pas un
+  message envoyé par une autre session (`/api/send` peut le marquer), ni l'en-tête qui nomme l'expéditrice
+  (« 📨 Session « … » »).
 
-Ce qu'on ne fera pas : rattacher une page seulement modifiée ; écrire quoi que ce soit dans Notion pour ce
-rattachement (partage avec l'intégration, propriété « Ticket ») ; envoyer un message à la session pour la page
-qu'elle vient de créer ; changer la règle qui donne son ticket à une session.
+Ce qu'on ne fera pas dans ces lots : rattacher une page seulement modifiée ; écrire quoi que ce soit dans Notion pour
+ce rattachement (partage avec l'intégration, propriété « Ticket ») ; envoyer un message à la session pour la page
+qu'elle vient de créer ; changer la règle qui donne son ticket à une session (voir le risque ci-dessus, qui appelle
+un correctif à part).
 
 ## 5. Questions ouvertes
 
@@ -168,3 +178,4 @@ qu'elle vient de créer ; changer la règle qui donne son ticket à une session.
 | Faut-il, plus tard, rattacher aussi une page seulement modifiée, à la demande de la session ? | l'utilisateur, après deux semaines du lot 1 | une commande du veilleur de plus ; rien d'office (décision 1) |
 | Combien des pages créées l'intégration voit-elle ? | la mesure du lot 1 | si presque aucune, partager la racine de l'espace avec l'intégration (geste dans Notion, hors dépôt) ou se contenter de l'affichage |
 | Une session d'un autre poste doit-elle rattacher ses pages au poste qui lit Notion ? | l'utilisateur, après le lot 1 | un relais de la boîte entre postes ; un lot de plus |
+| Le ticket d'une session se lit-il encore dans un message qu'une autre session lui a envoyé ? | l'utilisateur, avant un correctif à part | si non, `sessionTicketId` (et `sessionTicket` côté page, dont il est la copie) ignore ces messages ; une session lancée par une autre ne reçoit plus la fiche de l'expéditrice |
