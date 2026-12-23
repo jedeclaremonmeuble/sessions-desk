@@ -3323,7 +3323,7 @@ question mark — a report — waits for nobody.
 (the `create-pages` tool): the page shows among that session's pages within seconds (the hook starts a pass), marked
 "created by the session". Nothing is sent to the session for it; afterwards, as for a page you handed over, an edit
 made by someone else while the session is idle and other people's comments reach it. A page only edited by a session
-is not attached. A feature record created this way is not attached as a page: it keeps its own path, by its ticket.
+is not attached. A feature record created this way is not attached as a page: the session that created it holds the record, whatever its own ticket — shown on it (🧵) without being sent to it, followed by a handoff — and the sessions of the record's ticket get it as before.
 The watcher reads with the integration's access: a page out of its reach (created at the root of a teamspace, say)
 still shows, said to be out of reach, and is read again once a day in case it was shared since.
 

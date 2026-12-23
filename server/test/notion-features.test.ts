@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, test } from 'vitest';
-import { askResume, featureResumePrompt, readResumes, boardFile, citesTicket, featureFor, featureOf, featureEditPrompt, featurePrompt, featureRemindPrompt, featureRows, featureStep, handoverDue, REMIND_AFTER_MS, tasksChangedAt, holdStep, linkPage, moveLinks, noteNews, takeNews, parseNotionConfig, readHolders, runPass, sessionTicketId, tasksView, type Feature, type Holders, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
+import { holdCreated, recordCreated, readLinks, askResume, featureResumePrompt, readResumes, boardFile, citesTicket, featureFor, featureOf, featureEditPrompt, featurePrompt, featureRemindPrompt, featureRows, featureStep, handoverDue, REMIND_AFTER_MS, tasksChangedAt, holdStep, linkPage, moveLinks, noteNews, takeNews, parseNotionConfig, readHolders, runPass, sessionTicketId, tasksView, type Feature, type Holders, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-notion-feat-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -260,6 +260,51 @@ describe('ce qui attend le prochain message d\'une session', () => {
     expect(run('sdk-cli')).toBe('');
     expect(JSON.parse(run())).toEqual({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'modifiée' } });
     expect(run()).toBe('');
+  });
+});
+
+describe('la session qui crée une fiche la tient', () => {
+  const made = (pageId: string, at: number, sessionId = S1) => ({ sessionId, pageId, at, title: 'Fiche', url: `https://app.notion.com/p/${pageId.replace(/-/g, '')}`, inBase: true });
+  test('holdCreated : une place neuve, déjà remise ; une place prise par le ticket est marquée ; une seconde fois, rien', () => {
+    const h: Holders = {};
+    expect(holdCreated(h, feat(F1, 'HD-222222', NOW), S1, NOW - 1000)).toBe(true);
+    expect(h[F1]).toEqual([{ sessionId: S1, first: NOW - 1000, last: NOW - 1000, label: '', toldAt: NOW - 1000, editSeen: NOW, created: true }]);
+    expect(holdCreated(h, feat(F1, 'HD-222222', NOW), S1, NOW)).toBe(false);
+    const t: Holders = { [F1]: [{ sessionId: S2, first: 1, last: 2, label: 'x' }] };
+    expect(holdCreated(t, feat(F1, 'HD-222222', NOW), S2, NOW - 5)).toBe(true);
+    expect(t[F1]![0]).toMatchObject({ sessionId: S2, created: true, toldAt: NOW - 5, editSeen: NOW, label: 'x' });
+  });
+  test('la fiche d\'un autre ticket que le sien : tenue sans message, pas posée en page confiée ; les sessions de son ticket la reçoivent', async () => {
+    const dir = tmp(), pages = [fiche(F1, 'Origine', 'HD-111111'), fiche(F2, 'Cadrage', 'HD-222222')];
+    const open = [{ sessionId: S1, pid: 1, status: 'idle', title: 'Tableau HD-111111' }, { sessionId: S2, pid: 2, status: 'idle', title: 'HD-222222 suite' }];
+    recordCreated(dir, [made(F2, NOW)]);
+    const f = fake(pages, open), r = await runPass(cfg(), dir, f.deps, NOW + 1000);
+    expect(r.created).toBe(1); expect(readLinks(dir)).toEqual({});
+    expect(readHolders(dir)[F2]!.map((h) => [h.sessionId, !!h.created, h.toldAt])).toEqual([[S1, true, NOW], [S2, false, NOW + 1000]]);
+    expect(readHolders(dir)[F2]![0]!.label).toBe('Tableau HD-111111');                                     // tenue à jour comme les autres
+    expect(f.sent.filter((m) => m.startsWith('1 ')).every((m) => m.includes('Origine'))).toBe(true);           // S1 ne reçoit que la fiche de son ticket
+    expect(f.sent.some((m) => m.startsWith('2 ') && m.includes('Cadrage'))).toBe(true);
+    const later = fake(pages, open); await runPass(cfg(), dir, later.deps, NOW + 10 * 60_000);
+    expect(later.sent).toEqual([]); expect(readHolders(dir)[F2]!.find((h) => h.sessionId === S1)).toBeTruthy();   // sa place reste
+  });
+  test('créée après la lecture de la base : attend sa relecture, puis tenue', async () => {
+    const dir = tmp(), open = [{ sessionId: S1, pid: 1, status: 'idle', title: 'sans ticket' }];
+    await runPass(cfg(), dir, fake([fiche(F1, 'Origine', 'HD-111111')], open).deps, NOW);
+    recordCreated(dir, [made(F2, NOW + 60_000)]);
+    const pages = [fiche(F1, 'Origine', 'HD-111111'), fiche(F2, 'Neuve', 'HD-222222')];
+    await runPass(cfg(), dir, fake(pages, open).deps, NOW + 120_000);                                       // base pas encore due
+    expect(readHolders(dir)[F2]).toBeUndefined(); expect(readLinks(dir)).toEqual({});
+    const f = fake(pages, open); await runPass(cfg(), dir, f.deps, NOW + 6 * 60_000);
+    expect(readHolders(dir)[F2]).toMatchObject([{ sessionId: S1, created: true }]); expect(f.sent).toEqual([]);
+  });
+  test('une passation : la session qui reprend tient la fiche créée, sans la recevoir ; l\'histoire garde l\'ancienne', async () => {
+    const dir = tmp(), pages = [fiche(F2, 'Cadrage', 'HD-222222')];
+    recordCreated(dir, [made(F2, NOW)]); await runPass(cfg(), dir, fake(pages, [{ sessionId: S1, pid: 1, status: 'idle', title: 'x' }]).deps, NOW + 1000);
+    expect(moveLinks(dir, S1, S2, NOW + 2000)).toBe(1);
+    const f = fake(pages, [{ sessionId: S2, pid: 2, status: 'idle', title: 'y' }]); await runPass(cfg(), dir, f.deps, NOW + 10 * 60_000);
+    expect(f.sent).toEqual([]);
+    expect(readHolders(dir)[F2]!.map((h) => [h.sessionId, !!h.created, !!h.toldAt])).toEqual([[S1, true, true], [S2, true, true]]);
+    expect(moveLinks(dir, S1, S2, NOW + 3000)).toBe(0);                                                     // une fois
   });
 });
 
