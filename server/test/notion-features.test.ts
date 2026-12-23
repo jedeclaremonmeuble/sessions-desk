@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, test } from 'vitest';
-import { holdCreated, recordCreated, readLinks, askResume, featureResumePrompt, readResumes, boardFile, citesTicket, featureFor, featureOf, featureEditPrompt, featurePrompt, featureRemindPrompt, featureRows, featureStep, handoverDue, REMIND_AFTER_MS, tasksChangedAt, holdStep, linkPage, moveLinks, noteNews, takeNews, parseNotionConfig, readHolders, runPass, sessionTicketId, tasksView, type Feature, type Holders, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
+import { stillHolds, holdCreated, recordCreated, readLinks, askResume, featureResumePrompt, readResumes, boardFile, citesTicket, featureFor, featureOf, featureEditPrompt, featurePrompt, featureRemindPrompt, featureRows, featureStep, handoverDue, REMIND_AFTER_MS, tasksChangedAt, holdStep, linkPage, moveLinks, noteNews, takeNews, parseNotionConfig, readHolders, runPass, sessionTicketId, tasksView, type Feature, type Holders, type NotionCall, type PassDeps } from '../src/notion-watcher.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-notion-feat-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -76,6 +76,8 @@ describe('le ticket d\'une session', () => {
     expect(sessionTicketId({ title: 'HD-222222 — export' }, PATTERN)).toBe('222222');
     expect(sessionTicketId({ title: 'sans ticket', name: 'hd-333333' }, PATTERN)).toBe('333333');
     expect(sessionTicketId({ tags: [{ axis: 'domaine', v: 'HD-999999' }, { axis: 'hd', v: 'HD-444444' }] }, PATTERN)).toBe('444444');
+    expect(sessionTicketId({ title: 'x', prompts: [{ text: 'HD-555555' }, { text: '📨 Session « Tableau HD-777777 » (ab12cd34) : HD-777777' }] }, PATTERN)).toBe('555555');   // message d'une autre session : ignoré
+    expect(sessionTicketId({ title: 'x', prompts: [{ text: '📨 Session (unknown) : HD-777777' }] }, PATTERN)).toBeNull();
     expect(sessionTicketId({ prompts: [{ text: 'regarde HD-555555' }, { text: 'puis HD-666666' }] }, PATTERN)).toBe('666666');
   });
   test('aucun ticket cité, pas de motif, motif illisible : null ; un numéro plus long n\'est pas ce ticket', () => {
@@ -260,6 +262,26 @@ describe('ce qui attend le prochain message d\'une session', () => {
     expect(run('sdk-cli')).toBe('');
     expect(JSON.parse(run())).toEqual({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'modifiée' } });
     expect(run()).toBe('');
+  });
+});
+
+describe('une session dont le ticket ne désigne plus la fiche', () => {
+  test('stillHolds : la créatrice, toujours ; une session fermée garde sa place ; sinon, tant que son ticket la désigne', () => {
+    const fs = [feat(F1, 'HD-111111'), feat(F2, 'HD-222222')];
+    expect(stillHolds({}, fs[0]!, { title: 'HD-111111' }, fs, PATTERN)).toBe(true);
+    expect(stillHolds({}, fs[0]!, { title: 'HD-222222' }, fs, PATTERN)).toBe(false);
+    expect(stillHolds({}, fs[0]!, { title: 'sans ticket' }, fs, PATTERN)).toBe(false);
+    expect(stillHolds({ created: true }, fs[0]!, { title: 'HD-222222' }, fs, PATTERN)).toBe(true);
+    expect(stillHolds({}, fs[0]!, undefined, fs, PATTERN)).toBe(true);
+  });
+  test('ni modification ni rappel ne lui revient ; sa place reste dans l\'histoire de la fiche', async () => {
+    const dir = tmp(), T0 = Date.parse('2026-12-09T09:00:00Z');
+    const s = (title: string) => [{ sessionId: S1, pid: 1, status: 'idle', statusSince: T0 - HOUR, title }];
+    await runPass(cfg(), dir, fake([fiche(F1, 'Lecteur PDF', 'HD-111111')], s('HD-111111')).deps, NOW);
+    const edited = [fiche(F1, 'Lecteur PDF', 'HD-111111', '2026-12-09T10:20:00Z')];
+    const r = await runPass(cfg(), dir, fake(edited, s('autre sujet')).deps, NOW + 30 * 60_000);
+    expect(r.told).toBe(0); expect(takeNews(dir, S1)).toBe('');
+    expect(readHolders(dir)[F1]!.map((h) => h.sessionId)).toEqual([S1]);
   });
 });
 

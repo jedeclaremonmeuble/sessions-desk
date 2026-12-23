@@ -4,7 +4,7 @@
   son connecteur, et rien ne les rattache à elle sur Sessions Desk. Il faut les retrouver dans Notion, puis les lier
   à la main depuis l'écran 📄. Besoin de l'utilisateur : chaque page qu'une session crée apparaît dans les liens de
   cette session, sans geste à la main.
-- Date : 21/12/2026. **Lots 1 et 2 codés le 23/12/2026** (`createdFromHook`, `takeCreated`, `holdCreated` dans `server/src/notion-watcher.ts`).
+- Date : 21/12/2026. **Lots 1 et 2 codés le 23/12/2026** (`createdFromHook`, `takeCreated`, `holdCreated` dans `server/src/notion-watcher.ts`), ainsi que le correctif du risque « une session lancée par une autre » (même jour).
 - Voisins : le cadrage du connecteur Notion et celui de la fiche de fonctionnalité (même dossier), dont celui-ci est
   la suite ; `docs/ARCHITECTURE.md`, ligne « Tasks from Notion pages » ; `server/src/notion-watcher.ts`.
 
@@ -198,4 +198,4 @@ un correctif à part).
 | Faut-il, plus tard, rattacher aussi une page seulement modifiée, à la demande de la session ? | l'utilisateur, après deux semaines du lot 1 | une commande du veilleur de plus ; rien d'office (décision 1) |
 | Combien des pages créées l'intégration voit-elle ? | la mesure du lot 1 | si presque aucune, partager la racine de l'espace avec l'intégration (geste dans Notion, hors dépôt) ou se contenter de l'affichage |
 | Une session d'un autre poste doit-elle rattacher ses pages au poste qui lit Notion ? | l'utilisateur, après le lot 1 | un relais de la boîte entre postes ; un lot de plus |
-| Le ticket d'une session se lit-il encore dans un message qu'une autre session lui a envoyé ? | l'utilisateur, avant un correctif à part | si non, `sessionTicketId` (et `sessionTicket` côté page, dont il est la copie) ignore ces messages ; une session lancée par une autre ne reçoit plus la fiche de l'expéditrice |
+| ~~Le ticket d'une session se lit-il encore dans un message qu'une autre session lui a envoyé ?~~ Non, décidé le 23/12/2026 et corrigé : l'étiqueteur (`fromSession`, premier message), la page (`sessionTicket`) et le veilleur (`sessionTicketId`) ignorent ces messages en entier, pas seulement l'en-tête (le corps cite aussi les tickets de l'expéditrice) ; une session que son ticket ne désigne plus ne reçoit plus rien de la fiche (`stillHolds`), sa place reste dans l'histoire | l'utilisateur, avant un correctif à part | si non, `sessionTicketId` (et `sessionTicket` côté page, dont il est la copie) ignore ces messages ; une session lancée par une autre ne reçoit plus la fiche de l'expéditrice |

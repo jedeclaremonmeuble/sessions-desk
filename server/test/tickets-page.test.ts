@@ -37,6 +37,7 @@ describe('tickets dans la page', () => {
     expect(sessionTicket({ title: 'Export ABC-111111', prompts: [{ text: 'ABC-333333' }] }, T1)).toBe('111111');
     expect(sessionTicket({ title: 'Export', tags: [{ axis: 'hd', v: 'ABC-444444' }] }, T1)).toBe('444444');
     expect(sessionTicket({ title: 'Export', prompts: [{ text: 'ABC-555555' }, { text: 'puis ABC-666666' }] }, T1)).toBe('666666');
+    expect(sessionTicket({ title: 'Export', prompts: [{ text: 'ABC-555555' }, { text: '📨 Session « Tableau ABC-777777 » (ab12cd34) : vois ABC-777777' }] }, T1)).toBe('555555');   // message d'une autre session : ignoré
     expect(sessionTicket({ title: 'Export ABC-111111' }, null)).toBeNull();
     expect(sessionTicket({ title: 'Rien à voir' }, T1)).toBeNull();
   });
