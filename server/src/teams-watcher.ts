@@ -1498,6 +1498,8 @@ export interface ConvLink {
   cwd?: string; model?: string;
   /** Remises faites ; dernière erreur de remise (session occupée, fermée…). */
   n?: number; lastError?: string | null; reopenedAt?: number;
+  /** Depuis quand la remise échoue sans interruption (absent : la dernière est passée) : le serveur l'annonce (teams-waits.ts). */
+  errorSince?: number | null;
   /** Messages de référence choisis par l'utilisateur (un ou plusieurs) : la première remise part d'eux, avec ce qui les entoure. */
   anchors?: string[];
   /** Ancienne forme (un seul message), encore lue. */
@@ -2674,8 +2676,8 @@ export async function runLinks(dir: string, cfg: Pick<WatcherConfig, 'inbound'>,
     if (!burst.length) continue;
     if (!first && now - burst.at(-1)!.at < GROUP_MS) continue;
     if (opts.dryRun) continue;
-    const fail = (e: string, extra: Partial<ConvLink> = {}) => { done[chatId] = { lastError: e, ...extra }; res.deferred++; };
-    const ok = () => { done[chatId] = { upTo: burst.at(-1)!.at, n: (link.n ?? 0) + 1, lastError: null, fresh: false }; res.delivered++; if (!chan) res.read.push(chatId); };   // un canal n'a pas d'état « lu »
+    const fail = (e: string, extra: Partial<ConvLink> = {}) => { done[chatId] = { lastError: e, errorSince: link.errorSince ?? now, ...extra }; res.deferred++; };
+    const ok = () => { done[chatId] = { upTo: burst.at(-1)!.at, n: (link.n ?? 0) + 1, lastError: null, errorSince: null, fresh: false }; res.delivered++; if (!chan) res.read.push(chatId); };   // un canal n'a pas d'état « lu »
     const ask: LinkAsk = { anchors: linkAnchors(link), note: link.note, once: link.once };
     // Chat de groupe : à la première remise, la session apprend qui mentionner (elle n'est pas passée par « room »).
     const mentions = first && !chan && c.type === 'group' && deps.people ? roomMentions(await deps.people(chatId).catch(() => [])) : '';
