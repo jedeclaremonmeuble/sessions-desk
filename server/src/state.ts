@@ -13,6 +13,7 @@ import type { Config } from './config.ts';
 import type { Driver } from './driver.ts';
 import { modulesView } from './modules.ts';
 import { broadcastRows, isHistoryFromSession, lastNewsAt, lastReplyAt, turnEndOf } from './quiet.ts';
+import { UNREACHABLE_AFTER, twinPids, type SendFails } from './reach.ts';
 import { expandPasted, recallList, type RecallRow } from './recall.ts';
 import { bgTasksNow, interruptionNow, type BgTask, type Interruption } from './hook-events.ts';
 import { KeptSuggestions, lastTurn, SuggestionHistory } from './kept-suggestion.ts';
@@ -308,6 +309,8 @@ export class Dashboard {
   readonly bgTasks = new Map<string, { at: number; tasks: BgTask[] }>();
   /** Dernière interruption d'un tour (hook « Interrupt ») : par qui, pourquoi, d'où. */
   readonly interrupts = new Map<string, Interruption>();
+  /** Envois refusés de suite pour console inaccessible, par pid (reach.ts) : tenu par Actions.send, en mémoire. */
+  readonly sendFails = new Map<number, SendFails>();
   readonly metaCache = new Map<string, Meta>();
   /** Le cache gardé sur disque entre deux démarrages (meta-store.ts) : ce qui a changé depuis la dernière écriture. */
   #metaGen = 0; #metaSaved = 0; #metaSavedAt = 0; #metaSaving = false;
@@ -1204,6 +1207,14 @@ export class Dashboard {
         ...(tracking ? { tracking } : {}),
       } as Session);
     }
+    // Session qu'on n'atteint plus (reach.ts) : process jumeaux d'une même session, envois refusés en boucle. Absents sinon.
+    const twins = twinPids(out);
+    for (const x of out) {
+      const t = twins.get(Number(x.pid)), f = this.sendFails.get(Number(x.pid));
+      if (t) x.twins = t;
+      if (f && f.n >= UNREACHABLE_AFTER) x.unreachable = { n: f.n, since: f.since };
+    }
+    for (const pid of this.sendFails.keys()) if (!alive.has(pid)) this.sendFails.delete(pid);
     this.kept.prune(new Set(out.map((x) => x.sessionId)));
     return out;
   }

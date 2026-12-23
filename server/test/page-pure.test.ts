@@ -465,6 +465,23 @@ describe('accountTag', () => {
   });
 });
 
+describe('reachTag', () => {
+  const { reachTag } = load(grab('reachTag'), ['reachTag']);
+  test('rien à dire : pas d’étiquette', () => { expect(reachTag!(null, null, '')).toBeNull(); expect(reachTag!([], null, '')).toBeNull(); });
+  test('deux process pour la même session : étiquette rouge qui nomme l’autre pid', () => {
+    const g = reachTag!([200], null, '');
+    expect(g).toMatchObject({ text: '2 process', bad: true });
+    expect(g.tip).toContain('autre pid : 200');
+  });
+  test('envois refusés en boucle : ils l’emportent, et le doublon reste dit', () => {
+    const g = reachTag!([200], { n: 517, since: NOW }, '15:19');
+    expect(g).toMatchObject({ text: 'console injoignable', bad: true });
+    expect(g.tip).toContain('517 envois de suite refusés depuis 15:19');
+    expect(g.tip).toContain('autre pid : 200');
+    expect(reachTag!(null, { n: 3, since: NOW }, '').tip).not.toContain('pid');
+  });
+});
+
 describe('laterPlan', () => {
   const { laterPlan } = load(grab('laterPlan'), ['laterPlan']);
   const it = (o: Record<string, unknown>) => ({ kind: 'open', sessionId: 's-' + o.key, status: 'busy', ...o });

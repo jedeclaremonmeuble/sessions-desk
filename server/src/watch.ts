@@ -18,6 +18,7 @@ import { autoCloseKey, autoClosePlan, closedBecause } from './auto-close.ts';
 import { owedDismissed } from './owed-off.ts';
 import { snoozePass, type Snoozes } from './snooze.ts';
 import { owedReminders } from './owed-remind.ts';
+import { reachAlerts } from './reach.ts';
 import { waitAlertsGrouped, type Hold } from './waits.ts';
 import { Actions } from './actions.ts';
 import { LATER_GONE_MS, laterKey, laterStep, quotaBlocked, type RelaunchLater } from './relaunch-later.ts';
@@ -141,6 +142,8 @@ export class Watch {
 
   /** Rappel d'une réponse attendue (`delays.notifyOwedAfterMinutes`, owed-remind.ts) : heure de la passe précédente. */
   #owedPrev = 0;
+  /** Ce que reachAlerts a déjà annoncé (reach.ts). */
+  #reachSaid: Map<string, string> = new Map();
   #owedRemind(st: { now: number; sessions: Session[] }): void {
     const delay = (this.d.cfg.notifyOwedAfterMinutes || 0) * 60_000, prev = this.#owedPrev;
     this.#owedPrev = st.now;
@@ -369,6 +372,8 @@ export class Watch {
     if (!held) try { await this.#autoLaunch(st); } catch { /* idem */ }
     try { this.#snoozeWake(st); } catch { /* idem */ }
     try { this.#owedRemind(st); } catch { /* idem */ }
+    // Session qu'on n'atteint plus (reach.ts) : process jumeaux, envois refusés en boucle — une annonce par cas.
+    try { const r = reachAlerts(st.sessions, this.#reachSaid); this.#reachSaid = r.said; for (const x of r.alerts) this.notify('waiting', x.session, x.title, x.text); } catch { /* idem */ }
     try { this.#autoClose(st); } catch { /* idem */ }
     if (!held) try { this.#autoReopen(st); } catch { /* idem */ }
     if (!held) try { this.#relaunchLater(st); } catch { /* idem */ }
