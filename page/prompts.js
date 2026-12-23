@@ -9,6 +9,47 @@
 // Teams de l'appareil ouvre (elle demande de confirmer l'appel) ; le serveur n'y est pour rien.
 const promptsOff = () => !(data && data.modules && data.modules.prompts);
 let promptsOpen = false;
+// « Dès que disponible » : le serveur du poste surveille la présence Teams de la personne et ouvre l'appel quand elle se
+// libère (server/src/teams-call-waits.ts). Les attentes en cours (`data.callWaits`) se lisent sous l'en-tête, avec « Annuler ».
+
+// promptCallKey est PURE (testée par server/test/prompts-page.test.ts) : du lien d'appel (promptCallLink), la personne
+// telle que le serveur la surveille — son adresse de connexion ou son id Entra ; '' sans lien.
+function promptCallKey(link) {
+  const m = /[?&]users=([^&]+)$/.exec(String(link || ''));
+  return m ? decodeURIComponent(m[1]).replace(/^8:orgid:/, '') : '';
+}
+
+// callWaitText est PURE (testée) : la ligne d'une attente — qui, jusqu'à quand (`hour`, déjà écrite), ce qui la retient.
+function callWaitText(w, hour, fr) {
+  const words = fr ? { Busy:'occupé·e', BusyIdle:'occupé·e', DoNotDisturb:'ne pas déranger', Away:'absent·e', BeRightBack:'de retour bientôt', Offline:'hors ligne', Available:'disponible, vérification…', AvailableIdle:'inactif·ve' }
+    : { Busy:'busy', BusyIdle:'busy', DoNotDisturb:'do not disturb', Away:'away', BeRightBack:'be right back', Offline:'offline', Available:'available, checking…', AvailableIdle:'idle' };
+  const why = w.held === 'you' ? (fr ? 'disponible, mais ton statut Teams ne l’est pas' : 'available, but your own Teams status is not')
+    : w.held === 'error' ? (fr ? 'disponibilité illisible' : 'availability unreadable')
+    : w.held === 'them' ? words[w.availability] || (fr ? 'statut inconnu' : 'unknown status') : (fr ? 'première lecture…' : 'first reading…');
+  return '📞 ' + w.label + ' · ' + why + ' · ' + (fr ? 'jusqu’à ' : 'until ') + hour;
+}
+let callWaitsSig = '';
+function callWaitsDraw() {
+  const box = $('callwaits'); if (!box || !data) return;
+  const list = Array.isArray(data.callWaits) ? data.callWaits : [], sig = JSON.stringify([LANG, canWrite, list]);
+  if (sig === callWaitsSig) return;
+  callWaitsSig = sig; box.hidden = !list.length; box.replaceChildren();
+  for (const w of list) {
+    const row = el('div', 'callwait');
+    row.append(el('span', null, callWaitText(w, new Date(w.until).toLocaleTimeString(T('fr-FR', 'en-GB'), { hour:'2-digit', minute:'2-digit' }), T('fr', 'en') === 'fr')));
+    if (canWrite) {
+      const b = el('button', '', T('Annuler', 'Cancel')); b.type = 'button'; b.setAttribute('aria-label', T('Ne plus attendre ' + w.label, 'Stop waiting for ' + w.label));
+      b.onclick = async () => {
+        b.disabled = true;
+        try { const r = await postJson('/api/teams-call-wait', { action:'cancel', id: w.id }); say(r.error || T('attente annulée : ', 'wait cancelled: ') + w.label); if (r.error) b.disabled = false; }
+        catch { b.disabled = false; say(T('échec de la demande', 'request failed')); }
+      };
+      row.append(b);
+    }
+    box.append(row);
+  }
+}
+setInterval(callWaitsDraw, 1000);
 
 // promptPeople est PURE (testée par server/test/prompts-page.test.ts) : les personnes avec qui un chat 1:1 existe, lues
 // dans la vue par conversation — une par nom, la conversation la plus récente d'abord.
@@ -118,6 +159,10 @@ async function openPrompts() {
       const err = el('div', 'hint prompterr');
       const no = el('button', '', T('Fermer', 'Close')), callB = el('button', 'promptcall', ''), draftB = el('button', '', ''), sendB = el('button', 'primary', '');
       no.type = callB.type = draftB.type = sendB.type = 'button';
+      const calls = el('div', 'promptcalls'), laterB = el('button', '', T('📞 Dès que disponible', '📞 When available')), until = el('select');
+      laterB.type = 'button'; until.setAttribute('aria-label', T('Attendre jusqu’à', 'Wait until'));
+      for (const [v, fr2, en2] of [['2h', 'pendant 2 h', 'for 2 h'], ['1h', 'pendant 1 h', 'for 1 h'], ['evening', 'jusqu’à 18 h', 'until 6 pm']]) { const o = el('option', null, T(fr2, en2)); o.value = v; until.append(o); }
+      calls.append(callB, laterB, until); toBox.append(calls);
       const target = () => promptTarget(to.value, people);
       const toTeams = () => cur.output === 'teams' && teamsOn;
       const paint = () => {
@@ -135,7 +180,11 @@ async function openPrompts() {
         sendB.disabled = !!busy || !out.value.trim() || (toTeams() && !ready);
         sendB.title = toTeams() ? T('Poste ce texte dans le chat 1:1, en ton nom  ( Ctrl+Entrée dans le texte )', 'Posts this text in the 1:1 chat, in your name  ( Ctrl+Enter in the text )') : '';
         const link = toTeams() ? promptCallLink(t, users) : '';
-        callB.hidden = !toTeams();
+        calls.hidden = !toTeams();
+        // Servi par le poste qui lit Teams lui-même : c'est sur son écran que l'appel s'ouvre.
+        laterB.hidden = until.hidden = !Array.isArray(data.callWaits) || !!teamsHub(data);
+        laterB.disabled = !!busy || !link;
+        laterB.title = T('Surveille son statut Teams et ouvre l’appel sur le poste dès que vous êtes disponibles tous les deux ; Teams demande de confirmer avant d’appeler', 'Watches their Teams status and opens the call on the desktop as soon as you are both available; Teams asks you to confirm before dialling');
         callB.textContent = '📞 ' + (link ? T('Appeler ' + t.label, 'Call ' + t.label) : T('Appeler', 'Call'));
         callB.disabled = !!busy || !link;
         callB.title = link ? T('Ouvre un appel vocal Teams vers cette personne, dans l’application Teams de cet appareil  ( Ctrl+Maj+Entrée )', 'Opens a Teams voice call to this person, in the Teams app of this device  ( Ctrl+Shift+Enter )')
@@ -146,6 +195,15 @@ async function openPrompts() {
         const t = target(), link = toTeams() ? promptCallLink(t, users) : ''; if (!link || busy) return;
         const a = el('a'); a.href = link; a.rel = 'noopener'; a.hidden = true; d.append(a); a.click(); a.remove();
         say(T('appel Teams ouvert vers ', 'Teams call opened to ') + t.label); end(true);
+      };
+      const callLater = async () => {
+        const t = target(), who = toTeams() ? promptCallKey(promptCallLink(t, users)) : ''; if (!who || busy) return;
+        busy = 'call'; err.textContent = ''; paint();
+        try {
+          const r = await postJson('/api/teams-call-wait', { action:'add', who, label: t.label, until: until.value });
+          if (r.error) err.textContent = r.error; else { say(T('appel dès que disponible : ', 'call when available: ') + t.label); end(true); return; }
+        } catch { err.textContent = T('échec de la demande', 'request failed'); }
+        busy = ''; paint();
       };
       const draft = async () => {
         const text = input.value.trim(); if (!text || busy) return;
@@ -183,8 +241,8 @@ async function openPrompts() {
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && e.shiftKey) { e.preventDefault(); call(); return; }
         if (e.key === 'Enter') { e.preventDefault(); input.focus(); }
       };
-      no.onclick = () => end(null); callB.onclick = call; draftB.onclick = () => void draft(); sendB.onclick = () => void send();
-      const btns = el('div', 'askbtns'); btns.append(no, callB, draftB, sendB);
+      no.onclick = () => end(null); callB.onclick = call; laterB.onclick = () => void callLater(); draftB.onclick = () => void draft(); sendB.onclick = () => void send();
+      const btns = el('div', 'askbtns'); btns.append(no, draftB, sendB);
       d.append(tabs, toBox, inBox, out, err, btns);
       paint();
       setTimeout(() => (cur.output === 'teams' ? to : input).focus(), 0);

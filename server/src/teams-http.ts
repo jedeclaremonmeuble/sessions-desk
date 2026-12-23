@@ -9,6 +9,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CallWaits, openCall, type CallReading } from './teams-call-waits.ts';
 import { T } from './i18n.ts';
 import { DeliveryKick, linkedPending, type KickSession, type KickSummary } from './teams-kick.ts';
 import { DIRECTORY_FRESH_MS, presenceKeys, type PresencePerson, ROOM_ICONS, applyAction, directoryFile, type DirectoryList, followReply, repliesDue, replyFollowFile, saveReplyFollow, type ConvState, type ReplyFollow, attDir, conversationThread, conversationsView, dismissDigest, linkConversation, mandateJournal, markConversationSeen, moveSession, nameTicket, holdToolQuestion, sessionChats, setMandate, setOwnMandate, holdReply, type SessionChat, readDigests, sessionRooms, shareWaits, unlinkConversation } from './teams-watcher.ts';
@@ -43,6 +44,8 @@ export const PRESENCE_FRESH_MS = 30_000, PRESENCE_RETRY_MS = 2 * 60_000, PRESENC
 interface PresenceHeld { at: number; people: PresencePerson[]; error: string | null; failAt: number; read: Promise<void> | null }
 /** Après un échec de lecture de l'annuaire (droit non accordé, jeton refusé), pas de nouvel essai avant ce délai. */
 export const PEOPLE_RETRY_MS = 5 * 60_000;
+/** « 📞 Dès que disponible » : poser ou annuler une attente d'appel (teams-call-waits.ts). Une écriture de fichier, dans la file. */
+export const TEAMS_CALL_WAIT = '/api/teams-call-wait';
 const GRAPH_MAX = 8 * 1024 * 1024;
 /** Une pièce écrite sur le poste, telle que la page la reçoit. */
 export interface Piece { message: string; name: string; path: string; size: number; image: boolean }
@@ -69,7 +72,7 @@ export function listPieces(root: string, sessionId: string, ids: readonly string
   return out;
 }
 /** Les routes du module : refusées par le serveur quand il est éteint (404), servies par `TeamsHttp.handle` sinon. */
-export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-validation-hold', '/api/teams-mandate', '/api/teams-mandates', '/api/teams-reply-queue', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', '/api/teams-room-icon', TEAMS_GRAPH, TEAMS_ROOM, TEAMS_ATTACHMENT, TEAMS_PIECES, TEAMS_PIECES_READ, TEAMS_DIRECT, TEAMS_PEOPLE, TEAMS_PRESENCE]);
+export const TEAMS_ROUTES = new Set(['/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-validation-hold', '/api/teams-mandate', '/api/teams-mandates', '/api/teams-reply-queue', '/api/teams-conversations', '/api/teams-seen', '/api/teams-thread', '/api/teams-reply', '/api/teams-link', '/api/teams-digest', '/api/teams-share', '/api/teams-room-icon', TEAMS_CALL_WAIT, TEAMS_GRAPH, TEAMS_ROOM, TEAMS_ATTACHMENT, TEAMS_PIECES, TEAMS_PIECES_READ, TEAMS_DIRECT, TEAMS_PEOPLE, TEAMS_PRESENCE]);
 
 /** Ce que le serveur donne au module. */
 export interface TeamsHttpDeps {
@@ -86,7 +89,9 @@ export interface TeamsHttpDeps {
   /** Une action vient de changer les attentes : le résumé gardé est à relire. */
   changed: () => void;
   /** Toast et ligne des notifications de la page : un envoi fait en arrière-plan qui a échoué. */
-  notify: (title: string, text: string, kind?: 'reply') => void;
+  notify: (title: string, text: string, kind?: 'reply' | 'call') => void;
+  /** Ce serveur peut-il surveiller une présence et ouvrir un appel (principal, écriture, tâches de fond, Windows) ? Absent : non. */
+  calls?: boolean;
   /** Tests : remplace le lancement du veilleur (args, demande sur stdin → erreur ou null). */
   run?: (args: string[], text: string) => Promise<string | null>;
   /** Tests : remplace une demande au veilleur qui rend sa réponse (args, demande sur stdin → statut et corps). */
@@ -112,7 +117,18 @@ export class TeamsHttp {
   #peopleFail: { at: number; error: string } | null = null;
   /** Présences lues, par liste demandée (ce poste et ceux qui lisent Teams par lui n'ont pas forcément la même). */
   readonly #presence = new Map<string, PresenceHeld>();
-  constructor(deps: TeamsHttpDeps) { this.#c = deps; }
+  /** Attentes « 📞 Dès que disponible ». */
+  readonly #calls: CallWaits;
+  constructor(deps: TeamsHttpDeps) {
+    this.#c = deps;
+    this.#calls = new CallWaits({ dir: () => this.#dir(), open: openCall, notify: (a, b) => { try { deps.notify(a, b, 'call'); } catch { /* notification seulement */ } },
+      me: () => { const id = (readJson(join(this.#dir(), '_me.json')) as { id?: unknown } | undefined)?.id; return typeof id === 'string' ? presenceKeys([id])?.[0] ?? null : null; },
+      presence: async (people) => JSON.parse((await this.presence(JSON.stringify({ people }))).body) as CallReading });
+  }
+  /** Les attentes d'appel, pour la page ; null : ce serveur n'en tient pas. */
+  callWaits(): ReturnType<CallWaits['view']> | null { return this.#c.calls && this.#c.on() ? this.#calls.view() : null; }
+  /** Passage de la boucle : la lecture de présence éventuelle se fait derrière. */
+  callTick(): void { if (this.#c.calls && this.#c.on()) void this.#calls.tick(nowMs).catch(() => { /* fichier d'état refusé : retenté au passage suivant */ }); }
   #dir(): string { return this.#c.dir(); }
 
   /** Passation : ce qui tenait à l'ancienne session suit la neuve. null : fait, ou module éteint ; sinon l'erreur. */
@@ -400,6 +416,18 @@ export class TeamsHttp {
         : hd.length > 0 && hd.length <= 40 && typeof on === 'boolean'
         ? setMandate(this.#dir(), hd, on, nowMs(), typeof pat === 'string' && pat ? pat : null) : T('demande invalide', 'invalid request');
       this.#c.changed();
+      body = JSON.stringify({ error: err });
+      break;
+    }
+    case TEAMS_CALL_WAIT: {                          // « 📞 Dès que disponible » : `{ action: 'add', who, label, until }` ou `{ action: 'cancel', id }`
+      const j = await payload();
+      if (!isObjBody(j)) { status = 400; body = '{}'; break; }
+      const action = psString(pget(j, 'action')), conf = readJson(this.#c.configFile) as { modules?: { teams?: { presence?: unknown } } } | undefined;
+      const err = !this.#c.calls ? T('ce serveur n’ouvre pas d’appel', 'this server does not open calls')
+        : action === 'cancel' ? this.#calls.cancel(psString(pget(j, 'id')))
+        : action !== 'add' ? T('demande invalide', 'invalid request')
+        : conf?.modules?.teams?.presence !== true ? T('présence Teams éteinte sur ce poste ("presence": true dans modules.teams, puis « login »)', 'Teams presence is off on this machine ("presence": true in modules.teams, then "login")')
+        : this.#calls.add(psString(pget(j, 'who')), psString(pget(j, 'label')), psString(pget(j, 'until')), nowMs());
       body = JSON.stringify({ error: err });
       break;
     }

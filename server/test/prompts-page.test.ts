@@ -15,9 +15,27 @@ const promptTarget = extract('promptTarget', 'typed, people');
 const promptToHint = extract('promptToHint', 'typed, target, fr, dir');
 const promptDirectory = extract('promptDirectory', 'people, users');
 const promptCallLink = extract('promptCallLink', 'target, users');
+const promptCallKey = extract('promptCallKey', 'link');
+const callWaitText = extract('callWaitText', 'w, hour, fr');
 
 const row = (chatId: string, label: string | null, lastAt: number, type = 'oneOnOne') => ({ chatId, label, lastAt, type });
 const PEOPLE = [{ chatId: 'c1', label: 'Camille Martin' }, { chatId: 'c2', label: 'Élodie Durand' }, { chatId: 'c3', label: 'Camille Bernard' }];
+
+describe('« Dès que disponible »', () => {
+  test('promptCallKey : la personne à surveiller, tirée du lien d’appel', () => {
+    expect(promptCallKey(promptCallLink({ to: 'camille.martin@example.com', label: 'Camille' }, []))).toBe('camille.martin@example.com');
+    expect(promptCallKey(promptCallLink({ to: 'u5', label: 'Sans Adresse', upn: '' }, []))).toBe('u5');
+    for (const v of ['', null, undefined, 'msteams:/l/chat']) expect(promptCallKey(v)).toBe('');
+  });
+  test('callWaitText : qui, ce qui retient l’appel, jusqu’à quand', () => {
+    const w = { label: 'Camille Martin', held: 'them', availability: 'DoNotDisturb' };
+    expect(callWaitText(w, '16:30', true)).toBe('📞 Camille Martin · ne pas déranger · jusqu’à 16:30');
+    expect(callWaitText({ ...w, availability: 'Inconnu' }, '16:30', true)).toContain('statut inconnu');
+    expect(callWaitText({ ...w, held: 'you', availability: 'Available' }, '16:30', true)).toContain('ton statut Teams');
+    expect(callWaitText({ ...w, held: 'error' }, '16:30', false)).toBe('📞 Camille Martin · availability unreadable · until 16:30');
+    expect(callWaitText({ ...w, held: null, availability: '' }, '16:30', true)).toContain('première lecture');
+  });
+});
 
 describe('promptPeople', () => {
   test('les chats 1:1 nommés, le plus récent d’abord ; ni groupe, ni réunion, ni canal, ni chat sans nom', () => {

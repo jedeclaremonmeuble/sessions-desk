@@ -1605,8 +1605,12 @@ textarea.dflash { animation:sd-dictflash 1s ease-out; } @keyframes sd-dictflash 
 .promptdlg .promptout { border-left:3px solid var(--accent, currentColor); }
 .promptdlg .prompterr:empty { display:none; }
 .promptdlg .prompterr { color:var(--waiting); }
-.promptdlg .askbtns .promptcall { margin-right:auto; }
-.promptdlg .askbtns .promptcall[hidden] { display:none; }
+.promptdlg .promptcalls { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.promptdlg .promptcalls select { width:auto; flex:none; }
+.promptdlg .promptcalls[hidden], .promptdlg .promptcalls [hidden] { display:none; }
+/* Attentes « 📞 Dès que disponible » (prompts.js), sous le bandeau des interlocuteurs. */
+.callwaits { display:flex; flex-direction:column; gap:4px; margin-top:8px; font-size:calc(12px * var(--subk, 1)); } .callwaits[hidden] { display:none; }
+.callwait { display:flex; align-items:center; gap:8px; } .callwait span { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; }
 .teamnote { margin:0; padding:10px 12px; border:1px solid var(--line); border-radius:6px; white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; min-height:120px; flex:1 1 auto; font-size:12px; }
 .mergekeep, .mergelaw { display:flex; flex-direction:column; gap:6px; }
 .teamhist { display:flex; align-items:center; gap:6px; cursor:pointer; }
