@@ -20,6 +20,7 @@ import { workLeft } from './auto-close.ts';
 import { BTW_EXPECT, BTW_KEYS, btwOpen } from './btw.ts';
 import { addContent, GUID, ieq, isDir, netTrim, nowMs, psArray, psIntZero, psString, sleep } from './util.ts';
 import { T } from './i18n.ts';
+import { noteSend } from './reach.ts';
 import { commandOf, Commands, defaultStarters } from './commands.ts';
 import { baseRefOf, branchStarterOf } from './branch-commands.ts';
 import { UNTRUSTED_REFUSED } from './trust.ts';
@@ -172,6 +173,8 @@ export class Actions {
     const cut = suggested && line.endsWith('…');
     let code = 2;
     try { code = cut ? await this.d.driver.call('sendKeys', { pid, items: ['\u0001Tab', '\u0001Enter'] }) : await this.d.driver.call('send', { pid, line }); } catch { /* inaccessible */ }
+    // Série de refus « console inaccessible » (reach.ts) : l'état la porte, la surveillance l'annonce.
+    { const fails = this.d.sendFails as Dashboard['sendFails'] | undefined, f = noteSend(fails?.get(pid), code, nowMs()); if (f) fails?.set(pid, f); else fails?.delete(pid); }   // absent d'un tableau de bord de test
     addContent(this.sentLog, JSON.stringify({ at: nowMs(), pid, sessionId: sess.sessionId, title: sess.title, code, text: line, suggested, queued, ...(auto ? { auto: true } : {}), ...(guessed ? { guessed: true } : {}), ...(kept ? { kept: true } : {}), ...(cut ? { cut: true } : {}), ...(commandOf(line) ? { command: commandOf(line) } : {}) }));
     // Une relance du veilleur n'est pas toi : elle ne marque pas « vue » une réponse que tu n'as pas encore lue.
     if (code === 0) {

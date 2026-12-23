@@ -3942,6 +3942,24 @@ function accountTagEl(it, cls) {
   const l = hostOf(it, data).relaunchLater, g = accountTag(!!it.formerAccount, (l && it.sessionId && l[it.sessionId]) || null); if (!g) return null;
   const x = el('span', cls + ' navtag' + (g.bad ? ' bad' : ''), g.text); x.title = g.tip; return x;
 }
+// ── Session qu'on n'atteint plus (serveur : reach.ts) ──
+// `twins` : les autres pid qui portent la même session (reprise à la main dans un second terminal) ; `unreachable` :
+// série en cours d'envois refusés pour console inaccessible ({ n, since }). reachTag est PURE (testée) :
+// (twins ou null, unreachable ou null, heure de début déjà mise en forme) → null, ou { text, tip, bad }. Les refus
+// l'emportent : ce sont eux qui font attendre des messages.
+function reachTag(twins, unreachable, since) {
+  const n = twins && twins.length ? twins.length + 1 : 0;
+  const two = n ? T('Elle tourne dans ' + n + ' terminaux à la fois (autre pid : ' + twins.join(', ') + '), sans doute après une reprise à la main. Ce qui lui est envoyé peut partir vers celui où tu n’es pas : ferme l’un des deux.', 'It runs in ' + n + ' terminals at once (other pid: ' + twins.join(', ') + '), probably after a manual resume. What is sent to it may go to the one you are not in: close one of them.') : '';
+  if (unreachable && unreachable.n > 0) return { text: T('console injoignable', 'console unreachable'), bad: true,
+    tip: T(unreachable.n + ' envois de suite refusés' + (since ? ' depuis ' + since : '') + ' : rien ne lui est remis, ni tes messages ni les réponses qu’elle attend. Regarde son terminal, ou relance-la dans un nouvel onglet.', unreachable.n + ' sends in a row refused' + (since ? ' since ' + since : '') + ': nothing reaches it, neither your messages nor the replies it waits for. Look at its terminal, or restart it in a new tab.') + (two ? '\n' + two : '') };
+  if (n) return { text: T(n + ' process', n + ' processes'), bad: true, tip: two };
+  return null;
+}
+function reachTagEl(it, cls) {
+  if (!isLive(it)) return null;
+  const u = it.unreachable || null, g = reachTag(Array.isArray(it.twins) ? it.twins : null, u, u && u.since ? new Date(u.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''); if (!g) return null;
+  const x = el('span', cls + ' navtag' + (g.bad ? ' bad' : ''), g.text); x.title = g.tip; return x;
+}
 // POINTS D'ATTENTION d'une session (parmi `it.points`, serveur : points.ts) : ce qu'elle a déclaré en livrant
 // (`sd caveat`) — une limite à connaître (`note`), ou une décision prise par défaut (`default`) — et que la personne
 // n'a pas encore vu. La session les porte elle-même : celle d'un autre poste apporte les siens. Ils se montrent
@@ -6282,6 +6300,7 @@ function mosaicTile(t) {
     { const x = flagTagEl(it, 'tag'); if (x) sub.append(' ', x); }
     { const x = trackTagEl(it, 'tag'); if (x) sub.append(' ', x); }
     { const x = accountTagEl(it, 'tag'); if (x) sub.append(' ', x); }
+    { const x = reachTagEl(it, 'tag'); if (x) sub.append(' ', x); }
     { const x = pointsPillEl(it, 'tag'); if (x) sub.append(' ', x); }
     const fu = mosaicFull.get(t.key);
     const body = t.text ? mdBody('mbody', (fu && fu.text) || t.text, it) : el('div', 'mbody plain', T('(pas de message)', '(no message)'));
@@ -8342,6 +8361,7 @@ function renderList() {
       { const x = riskTagEl(it, 'tw'); if (x) sig(x); }
       { const x = trackTagEl(it, 'tw'); if (x) sig(x); }
       { const x = accountTagEl(it, 'tw'); if (x) sig(x); }
+      { const x = reachTagEl(it, 'tw'); if (x) sig(x); }
       const vals = validationsOf(it), vb = validationBadge(vals);
       if (vb) { const x = el('span', 'tw val' + (vals.refused || vals.unqualified || vals.pending ? ' ref' : vals.expected ? ' pre' : ''), vb); x.title = vals.items.filter(i => !i.withdrawn).map(i => validationLine(i, data.now) + '\n  ' + i.question).join('\n'); sig(x); }
       if (canWrite && closable(it)) {                    // « peut se fermer » (inactive, tout est mergé) : ✕ la ferme sans ouvrir la session
@@ -13147,6 +13167,7 @@ function renderDetail(force) {
   { const t = flagTagEl(it, 'tag'); if (t) chip.append(t); }
   { const t = trackTagEl(it, 'tag'); if (t) chip.append(t); }
   { const t = accountTagEl(it, 'tag'); if (t) chip.append(t); }
+  { const t = reachTagEl(it, 'tag'); if (t) chip.append(t); }
   for (const x of isLive(it) ? [interruptTag(it.interrupt), bgTasksTag(it.bgTasks)] : []) if (x) { const t = el('span', 'tag cl', x.text); t.title = x.tip; chip.append(t); }
   if (it.stale) { const t = el('span', 'tag cl', T('statut corrigé d\'après l\'écran', 'status corrected from the screen')); t.title = T('Claude Code la déclare encore « au travail », mais ' + (it.stale === 'hook' ? 'elle a signalé la fin de son tour (hook Stop)' : 'son écran montre un tour terminé'), 'Claude Code still reports it as "working", but ' + (it.stale === 'hook' ? 'it signalled the end of its turn (Stop hook)' : 'its screen shows a finished turn')); chip.append(t); }
   sline.append(chip);
