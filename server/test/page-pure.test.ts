@@ -1524,6 +1524,204 @@ describe('diagRecapOf', () => {
     expect(diagRecapOf(null, null)).toBeNull();
   });
 });
+// ───── Onglets du détail d'une demande et cartes de « Pour décider » ─────
+const mdStart = load(grab('mdStart'), ['mdStart']).mdStart!;
+const htmlMd = load(grab('htmlMd'), ['htmlMd']).htmlMd!;
+const diffCounts = load(grab('diffCounts'), ['diffCounts']).diffCounts!;
+const reviewRecapOf = load(grab('reviewRecapOf'), ['reviewRecapOf']).reviewRecapOf!;
+const devDiffOf = load(grab('devDiffOf'), ['devDiffOf']).devDiffOf!;
+const rdTabOf = load(grab('rdTabOf'), ['rdTabOf']).rdTabOf!;
+
+describe('mdStart', () => {
+  const para = (n: number): string => Array.from({ length: n }, (_, i) => 'Phrase numéro ' + (i + 1) + ' du paragraphe, assez longue pour compter.').join(' ');
+  test('un titre en tête : la première section, sans son titre, et il reste à lire', () => {
+    const s = mdStart('# fix: le titre de la PR\n\n## En bref\n\n' + para(3) + '\n\n## Ce qui change\n\nLa suite.');
+    expect(s).toEqual({ text: para(3), cut: true });
+  });
+  test('aucun titre : le début du texte ; un texte court tient en entier', () => {
+    expect(mdStart(para(3) + '\n\nSecond paragraphe.')).toEqual({ text: para(3) + '\n\nSecond paragraphe.', cut: false });
+    expect(mdStart('Une ligne.')).toEqual({ text: 'Une ligne.', cut: false });
+  });
+  test('une liste sous une ligne toute en gras : la ligne en gras tient lieu de titre', () => {
+    const items = ['- Premier point, avec ce que fait le correctif et pourquoi il tient en un seul endroit.', '- Deuxième point : le risque qui reste.', '- Troisième point.'];
+    const s = mdStart('## Relecture — HD-111111\n\n**En bref**\n' + items.join('\n') + '\n\n### Points vérifiés\n- autre');
+    expect(s).toEqual({ text: items.join('\n'), cut: true });
+  });
+  test('une salutation avant le premier titre n’est pas la matière : on prend la section suivante', () => {
+    const body = '- ' + para(2) + '\n- Deuxième point.';
+    expect(mdStart('Bonjour, merci pour votre retour.\n\n**En bref**\n\n' + body + '\n\n**Détail**\n\nSuite.').text).toBe(body);
+  });
+  test('aucune section assez longue : tout le texte, sans ses titres', () => {
+    expect(mdStart('# Titre\n\nCourt.\n\n## Suite\n\nCourt aussi.')).toEqual({ text: 'Court.\n\nCourt aussi.', cut: false });
+  });
+  test('trop de lignes : coupé entre deux lignes', () => {
+    expect(mdStart(Array.from({ length: 9 }, (_, i) => '- point ' + (i + 1) + ' de la liste, avec un peu de texte').join('\n')).text.split('\n').length).toBe(6);   // la borne par défaut
+    const lines = Array.from({ length: 12 }, (_, i) => '- point ' + (i + 1) + ' de la liste, avec un peu de texte');
+    const s = mdStart(lines.join('\n'), 5);
+    expect(s).toEqual({ text: lines.slice(0, 5).join('\n'), cut: true });
+  });
+  test('trop de caractères : la ligne qui déborde n’est pas prise', () => {
+    const a = '- ' + 'a'.repeat(150), b = '- ' + 'b'.repeat(150), c = '- ' + 'c'.repeat(150);
+    expect(mdStart([a, b, c].join('\n'), 8, 320)).toEqual({ text: [a, b].join('\n'), cut: true });
+  });
+  test('un premier paragraphe plus long que la borne : coupé à la fin d’une phrase, sinon d’un mot', () => {
+    const s = mdStart(para(40), 8, 300);
+    expect(s.cut).toBe(true);
+    expect(s.text.length).toBeLessThanOrEqual(302);
+    expect(s.text).toMatch(/pour compter\. …$/);
+    const w = mdStart(Array.from({ length: 80 }, () => 'mot').join(' '), 8, 100);
+    expect(w.text).toMatch(/mot…$/);
+    expect(w.text.length).toBeLessThanOrEqual(101);
+  });
+  test('un « # » dans un bloc de code n’est pas un titre ; un bloc coupé est refermé', () => {
+    const code = '```sh\n# un commentaire\n' + Array.from({ length: 6 }, (_, i) => 'commande ' + i + ' --avec une option longue').join('\n') + '\n```';
+    expect(mdStart('## Test\n\n' + code + '\n\n## Suite\n\nfin', 20).text).toBe(code);
+    const s = mdStart('## Test\n\n' + code, 4);
+    expect(s.cut).toBe(true);
+    expect(s.text.split('\n').at(-1)).toBe('```');
+    expect(s.text.split('\n').filter((l: string) => l.startsWith('```')).length).toBe(2);
+  });
+  test('vide, blanc, titres seuls ou absent : rien', () => {
+    for (const t of ['', '  \n\n ', '# Titre\n\n## Autre', null, undefined]) expect(mdStart(t)).toEqual({ text: '', cut: false });
+  });
+  test('fins de ligne Windows', () => {
+    expect(mdStart('# Titre\r\n\r\n' + para(3) + '\r\n').text).toBe(para(3));
+  });
+});
+
+describe('htmlMd', () => {
+  test('paragraphes, liste, gras et code : le texte d’une note, en markdown simple', () => {
+    const html = '<p>Bonjour,</p>\n<p><strong>⚡ En bref</strong></p>\n<ul>\n<li>Premier <strong>point</strong> avec <code>un_nom</code>.</li>\n<li>Second&nbsp;point &amp; fin.</li>\n</ul>\n<p><b>Détail</b></p><p>Ligne une<br>ligne deux</p>';
+    expect(htmlMd(html)).toBe('Bonjour,\n\n**⚡ En bref**\n\n- Premier **point** avec `un_nom`.\n- Second point & fin.\n\n**Détail**\n\nLigne une\nligne deux');
+  });
+  test('titres, liens, entités, style et commentaires', () => {
+    expect(htmlMd('<style>p{color:red}</style><!-- note --><h2 class="x">Cause</h2><p>Voir <a href="https://example.com/a?b=1&amp;c=2">la page</a> : 3 &lt; 5, l&#39;export &#x2192; &eacute;chec &inconnue;.</p>'))
+      .toBe('## Cause\n\nVoir la page : 3 < 5, l\'export → échec &inconnue;.');
+    expect(htmlMd('&amp;lt;')).toBe('&lt;');
+  });
+  test('avec mdStart : le début d’une note, sans sa salutation ni son titre en gras', () => {
+    const li = '<li>Un point assez long pour compter comme de la matière, avec ce qui a été trouvé.</li>';
+    expect(mdStart(htmlMd('<p>Bonjour,</p><p><strong>En bref</strong></p><ul>' + li + li + '</ul><p><strong>Détail</strong></p><p>Suite.</p>')))
+      .toEqual({ text: Array(2).fill('- Un point assez long pour compter comme de la matière, avec ce qui a été trouvé.').join('\n'), cut: true });
+  });
+  test('vide ou absent : rien', () => {
+    expect(htmlMd('')).toBe('');
+    expect(htmlMd(null)).toBe('');
+  });
+});
+
+describe('diffCounts', () => {
+  const diff = ['diff --git a/src/a.ts b/src/a.ts', 'index 111..222 100644', '--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1,3 +1,4 @@', ' const a = 1;', '-const b = 2;', '+const b = 3;', '+const c = 4;',
+    'diff --git a/q.sql b/q.sql', 'new file mode 100644', '--- /dev/null', '+++ b/q.sql', '@@ -0,0 +1,2 @@', '+-- un commentaire', '+select 1;',
+    'diff --git a/old.sql b/old.sql', 'deleted file mode 100644', '--- a/old.sql', '+++ /dev/null', '@@ -1,1 +0,0 @@', '--- une ligne de code retirée qui commence par deux tirets'].join('\n');
+  test('fichiers, lignes ajoutées et retirées — les en-têtes « --- » et « +++ » ne comptent pas', () => {
+    expect(diffCounts(diff)).toEqual({ files: 3, added: 4, removed: 2 });
+  });
+  test('ce qui n’est pas un diff, ou rien : null', () => {
+    expect(diffCounts('+ une liste\n- en markdown')).toBeNull();
+    expect(diffCounts('')).toBeNull();
+    expect(diffCounts(null)).toBeNull();
+  });
+});
+
+describe('reviewRecapOf', () => {
+  const f = (...names: string[]) => names.map((name) => ({ name, size: 1 }));
+  test('la dernière relecture terminée, et le fichier où la lire : review.md, sinon sa note', () => {
+    const runs = [
+      { dir: 'HD-111111\\d1-dev', at: 10, phase: 'dev', files: f('pr.md') },
+      { dir: 'HD-111111\\d2-relecture', at: 20, phase: 'relecture', files: f('devnote.html', 'review.md', 'pr.diff') },
+      { dir: 'HD-111111\\d3-relecture', at: 30, phase: 'relecture', files: f('devnote.html') },
+      { dir: 'HD-111111\\d4-relecture', at: 40, phase: 'relecture', running: true, files: f('review.md') },
+    ];
+    expect(reviewRecapOf(runs)).toEqual({ dir: 'HD-111111\\d3-relecture', phase: 'relecture', at: 30, text: 'devnote.html' });
+    expect(reviewRecapOf(runs.slice(0, 2))).toEqual({ dir: 'HD-111111\\d2-relecture', phase: 'relecture', at: 20, text: 'review.md' });
+  });
+  test('relecture sans fichier : le verdict seul ; aucune relecture : rien', () => {
+    expect(reviewRecapOf([{ dir: 'a', at: 1, phase: 'relecture', files: f('prompt.txt') }])).toMatchObject({ dir: 'a', text: null });
+    expect(reviewRecapOf([{ dir: 'a', at: 1, phase: 'dev', files: f('review.md') }])).toBeNull();
+    expect(reviewRecapOf(null)).toBeNull();
+  });
+});
+
+describe('devDiffOf', () => {
+  const dev = { dir: 'd2-dev', at: 20 };
+  test('le pr.diff de la relecture qui a suivi le développement ; à défaut son propre diff.patch', () => {
+    const runs = [
+      { dir: 'd1-relecture', at: 10, phase: 'relecture', files: [{ name: 'pr.diff', size: 10 }] },
+      { dir: 'd2-dev', at: 20, phase: 'dev', files: [{ name: 'pr.md', size: 10 }, { name: 'diff.patch', size: 10 }] },
+      { dir: 'd3-relecture', at: 30, phase: 'relecture', files: [{ name: 'pr.diff', size: 10 }] },
+      { dir: 'd4-relecture', at: 40, phase: 'relecture', running: true, files: [{ name: 'pr.diff', size: 10 }] },
+    ];
+    expect(devDiffOf(runs, dev)).toEqual({ dir: 'd3-relecture', name: 'pr.diff' });
+    expect(devDiffOf(runs.slice(0, 2), dev)).toEqual({ dir: 'd2-dev', name: 'diff.patch' });
+  });
+  test('diff trop gros, absent, ou pas de développement : rien', () => {
+    expect(devDiffOf([{ dir: 'd2-dev', at: 20, phase: 'dev', files: [{ name: 'diff.patch', size: 3e6 }] }], dev)).toBeNull();
+    expect(devDiffOf([{ dir: 'd2-dev', at: 20, phase: 'dev', files: [{ name: 'pr.md', size: 1 }] }], dev)).toBeNull();
+    expect(devDiffOf([{ dir: 'd2-dev', at: 20, phase: 'dev', files: [{ name: 'diff.patch', size: 1 }] }], null)).toBeNull();
+  });
+});
+
+describe('rdTabOf', () => {
+  test('la main à l’utilisateur : « Pour décider », quel que soit le dernier onglet choisi', () => {
+    expect(rdTabOf('user', false, 'run', true)).toBe('decide');
+    expect(rdTabOf('user', true, undefined, true)).toBe('decide');
+  });
+  test('un run tourne : le run', () => {
+    expect(rdTabOf('launcher', true, 'talk', true)).toBe('run');
+  });
+  test('sinon le dernier onglet choisi pour la demande ; à défaut « Pour décider » s’il y a de quoi lire', () => {
+    expect(rdTabOf('done', false, 'talk', true)).toBe('talk');
+    expect(rdTabOf('done', false, undefined, true)).toBe('decide');
+    expect(rdTabOf('done', false, 'inconnu', true)).toBe('decide');
+  });
+  test('rien à lire encore : le run, même quand la main est à l’utilisateur', () => {
+    expect(rdTabOf('launcher', true, undefined, false)).toBe('run');
+    expect(rdTabOf('user', false, undefined, false)).toBe('run');
+    expect(rdTabOf(undefined, false, undefined, false)).toBe('run');
+  });
+});
+
+describe('rdTabsStick', () => {
+  const rdTabsStick = load(grabConst('RD_TABS_MAX') + grab('rdTabsStick'), ['rdTabsStick']).rdTabsStick!;
+  test('la barre d’onglets colle tant que le bloc collant entier reste sous 45 % de la zone', () => {
+    expect(rdTabsStick(317, 36, 1000)).toBe(true);
+    expect(rdTabsStick(317, 36, 690)).toBe(false);
+    expect(rdTabsStick(0, 36, 690)).toBe(true);
+    expect(rdTabsStick(100, 0, 690)).toBe(false);
+  });
+});
+
+describe('onglets du détail d’une demande', () => {
+  const tabs = /\nconst RD_TABS = \[([^\]]*)\];/.exec(js)![1]!.match(/'[^']+'/g)!.map((s) => s.slice(1, -1));
+  const paneOf = [.../(\w+):'(\w+)'/g[Symbol.matchAll](/\nconst RD_PANE_OF = \{([^}]*)\};/.exec(js)![1]!)].map((m) => [m[1]!, m[2]!]);
+  test('chaque bloc rangé va dans un onglet qui existe, et le détail le construit sous cet identifiant', () => {
+    expect(tabs).toEqual(['decide', 'talk', 'req', 'run']);
+    expect(paneOf.length).toBeGreaterThan(5);
+    for (const [id, tab] of paneOf) {
+      expect(tabs, id).toContain(tab);
+      expect(js, id).toMatch(new RegExp("\\.id = '" + id + "'"));
+    }
+  });
+  test('le détail range son corps en onglets, choisit l’onglet avant de le construire, et remplit « Pour décider » à chaque passe', () => {
+    const body = grab('renderRunDetail');
+    expect(body.indexOf('rdOpen(it, detailKey)')).toBeGreaterThan(-1);
+    expect(body.indexOf('rdOpen(it, detailKey)')).toBeLessThan(body.indexOf('detailKey = dk'));
+    expect(body.indexOf('rdPanes(it)')).toBeGreaterThan(body.indexOf("ob.id = 'orders'"));
+    expect(body.indexOf('rdPanes(it)')).toBeLessThan(body.indexOf('watchRunStick()'));
+    expect(body).toContain('fillDecide(it)');
+  });
+  test('désigner un run montre son onglet : chronologie, run d’une décision, run de livraison, run précis', () => {
+    expect(grab('renderTimeline')).toMatch(/row\.onclick = \(\) => \{[^\n]*rdShowTab\(it\.key, 'run'\)/);
+    expect(grab('openRunAt')).toContain("rdShowTab(it.key, 'run')");
+    // Le parcours : l'onglet avant le défilement, qui ne mesure rien dans un onglet caché.
+    const rail = grab('renderRail');
+    expect(rail.indexOf("rdShowTab(it.key, 'run')")).toBeGreaterThan(-1);
+    expect(rail.indexOf("rdShowTab(it.key, 'run')")).toBeLessThan(rail.indexOf('railReveal()'));
+    expect(grab('railReveal')).toContain('!t.offsetParent');
+    expect((js.match(/runPick\.set\(it\.key, \w+(\.\w+)?\); runFile = null; rdShowTab\(it\.key, 'run'\)/g) ?? []).length).toBe(3);
+  });
+});
 describe('devDescText', () => {
   test('la première ligne de pr.md devient un titre ; un texte déjà titré ou un autre fichier restent tels quels', () => {
     expect(devDescText('pr.md', 'fix: le titre\n\n## Le besoin')).toBe('# fix: le titre\n\n## Le besoin');

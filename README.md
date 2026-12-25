@@ -2548,10 +2548,15 @@ delivery, another pull request, a dead development or two weeks without follow-u
 what it is waiting for, and you can remove it at any time. Without such an order, nothing ships without your click.
 
 A request's detail starts with one sentence saying who has the ball and what to do, then the orders (the expected
-one stands out); both stay on screen while you scroll, unless an open order form makes them too tall. A line under
-the orders opens the field to ask the diagnosis a question. Then comes a single timeline, newest first: its runs, what you answered and the ticket's exchanges, with
-the time that passed between them. The request, what was diagnosed and developed (folded) and the run shown (files,
-conversation) follow.
+one stands out); both stay on screen while you scroll, unless an open order form makes them too tall. Under them, four tabs.
+"To decide" shows the beginning of what the runs already wrote, newest first — what the last review concluded, what
+the pull request changes (with the files and lines of its diff), what the diagnosis found, the last exchange — each
+with a link to the whole text; nothing there is a generated summary. Below the cards, a line opens the field to ask
+the diagnosis a question, then come what was diagnosed and developed, folded. "Exchanges" is a single timeline,
+newest first: the request's runs, what you answered and the ticket's exchanges, with the time that passed between
+them. "The request" is the ticket itself, and "Run and conversation" the run shown (files, conversation). A request
+opens on "To decide" when it waits for you, on the run while one is working, otherwise on the tab you last chose for
+it; picking a run shows its tab. In a tall enough window the tabs stay on screen too.
 
 When the detail is wide enough, the request's runs and what you gave from the page stand in a column on the right
 that stays on screen while you scroll: phase, outcome, date, minutes and cost of each run, the long waits between

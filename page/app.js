@@ -16128,7 +16128,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === 's' && chainOn && selected) { e.preventDefault(); chainSkip(); }
   else if (e.key === 'c') { const it = selected && byKey(selected); if (it) copyCmd(it); }
   else if (e.key === 'b') back();
-  else if (e.key === 'h') { const it = selected && byKey(selected); if (it && $('screen')) setConvView(convView() === 'conv' ? 'screen' : 'conv'); else if ($('conv')) $('conv').scrollIntoView({ block:'start' }); }
+  else if (e.key === 'h') { const it = selected && byKey(selected); if (it && $('screen')) setConvView(convView() === 'conv' ? 'screen' : 'conv'); else if ($('conv') && !rdConvShow()) $('conv').scrollIntoView({ block:'start' }); }
   else if (e.key === 'z') { if ($('dstick') && $('conv')) { e.preventDefault(); toggleReading(); } }
   else if (e.key === 'x') { const it = selected && byKey(selected); if (it && it.kind !== 'run') it.kind === 'closed' ? setHidden([it], !it.hidden) : closeSession(it); }
   else if (e.key === '+') { e.preventDefault(); newMode ? closeNew() : openNew(); }
