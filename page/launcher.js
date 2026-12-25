@@ -1314,7 +1314,11 @@ let rdRailSig = null, rdRailAll = false, rdRailKey = null;   // « tout déplier
 function railSel(box) { const s = getSelection(); return !!(s && String(s) && s.anchorNode && box.contains(s.anchorNode)); }
 // La colonne est-elle à l'écran ? (masquée par la feuille de style quand la zone est étroite, par renderRail quand
 // la demande n'a qu'une ligne.) La chronologie s'y règle : filtre par défaut, mention « affiché plus bas ».
-function railOn() { const x = $('rdrail'); return !!x && getComputedStyle(x).display !== 'none'; }
+// Rien n'est mesuré ici : railOn est appelée PENDANT la reconstruction du corps, quand main ne contient encore que
+// son début — une mesure y forcerait une mise en page, et le défilement de main retomberait à zéro (un clic sur un
+// fichier du run renvoyait en haut de la page). La largeur est lue après coup par railPlace (`rdWide`).
+let rdWide = false;
+function railOn() { const c = $('rdcols'); return rdWide && !!c && !c.classList.contains('norail'); }
 // Bas de l'en-tête collant de main, compté depuis le haut de son contenu (0 sans en-tête collant) : le parcours colle
 // dessous, et le run choisi s'y cale. Mesuré, pas supposé : sa hauteur dépend de la demande et de la largeur.
 function railStick(main) {
@@ -1339,7 +1343,12 @@ function railReveal() {
 }
 // Où le parcours colle, et la hauteur qu'il peut prendre avant de défiler lui-même : sous l'en-tête collant.
 function railPlace() {
-  const box = $('rdrail'), main = $('main'); if (!box || !main || !railOn()) return;
+  const box = $('rdrail'), cols = $('rdcols'), main = $('main'); if (!box || !cols || !main) return;
+  // La feuille de style dit si la zone est assez large (--rdwide, posée par la requête de conteneur) ; un changement
+  // redessine la chronologie sans attendre le prochain passage.
+  const wide = getComputedStyle(cols).getPropertyValue('--rdwide').trim() === '1';
+  if (wide !== rdWide) { rdWide = wide; renderDetail(); }
+  if (!railOn()) return;
   const cs = getComputedStyle(main), top = railStick(main), room = Math.max(160, main.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0) - top);
   if (box.style.top !== top + 'px') box.style.top = top + 'px';
   if (box.style.maxHeight !== room + 'px') box.style.maxHeight = room + 'px';
@@ -1361,13 +1370,14 @@ function renderRail(it) {
   requestAnimationFrame(railPlace);   // après l'en-tête, rempli plus bas dans le même passage
   const sig = JSON.stringify([r.dir, rdRailAll, pend, it.costTotal, runs.map(x => [x.run.dir, x.run.running, x.run.outcome, x.run.verdict, x.run.minutes, x.run.costUsd, x.look]), given.map(g => g.at), live ? Math.floor(now / 60000) : 0]);
   if (sig === rdRailSig) return;
-  if (railSel(box)) return;
+  // Colonne encore vide (corps en reconstruction) : rien à protéger, et lire la sélection forcerait une mise en page.
+  if (box.firstChild && railSel(box)) return;
   rdRailSig = sig;
   const { rows, more } = railRows(requestTimeline(runs.map(x => x.run), given, [], now), r.dir, rdRailAll, RAIL_SHOWN);
   // Une seule ligne : rien à choisir, la colonne prendrait la place du contenu pour rien.
   const off = rows.length + more < 2; cols.classList.toggle('norail', off);
   if (off) { box.replaceChildren(); return; }
-  const keep = box.scrollTop, byDir = new Map(runs.map(x => [x.run.dir, x])), headDir = (runs.find(i => i.run.running) || runs[0]).run.dir, sp = runSpan(runs, now);
+  const keep = box.firstChild ? box.scrollTop : 0, byDir = new Map(runs.map(x => [x.run.dir, x])), headDir = (runs.find(i => i.run.running) || runs[0]).run.dir, sp = runSpan(runs, now);
   const when = t => new Date(t).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
   const h = el('h2', null, [T('Parcours', 'Path'), plural(runs.length, 'run', 'runs'), it.costTotal != null ? money(it.costTotal) : null, sp ? dur(sp.totalMin) : null].filter(Boolean).join(' · '));
   if (sp) h.title = dur(sp.totalMin) + (sp.running ? T(' jusqu’ici', ' so far') : T(' au total', ' in all')) + T(', dont ', ': ') + dur(sp.workMin) + T(' de travail et ', ' of work and ') + dur(sp.waitMin) + T(' d’attente', ' of waiting');
@@ -1400,7 +1410,7 @@ function renderRail(it) {
     const b = el('button', 'quick', T('Voir tout le parcours (' + more + ' de plus)', 'Show the whole path (' + more + ' more)'));
     b.onclick = () => { rdRailAll = true; renderRail(it); }; box.append(b);
   }
-  box.scrollTop = keep;
+  if (keep) box.scrollTop = keep;
 }
 // Détail d'une DEMANDE du lanceur, du plus utile au plus détaillé : où on en est et quoi faire (en-tête), les gestes,
 // la chronologie, la demande elle-même, ce qui a été développé, puis le run affiché (fichiers, conversation — suivie

@@ -1416,7 +1416,11 @@ nothing assumes a height. It is redrawn only when its signature changes (`render
 keeps its own scroll, and is left alone while text is selected in it. The style sheet shows it only when `main`
 is at least 780 px wide inside (a container query, so the phone layout and a small window with the list open never
 get it), and `renderRail` removes it (`#rdcols.norail`) for a request with a single row. `railOn` says whether it
-is on screen, and the timeline follows: with the column, no "shown below" tag, a click on one of its runs reveals
+is on screen without measuring anything: it runs while the body is being rebuilt, when `main` holds only its first
+elements, and a forced layout there would drop the scroll of `main` to zero (a click on a run file sent the user
+back to the top). The width comes from `--rdwide`, set by the container query and read after the build by
+`railPlace` (`rdWide`); for the same reason `renderRail` reads neither its scroll nor the selection while the
+column is empty. The timeline follows: with the column, no "shown below" tag, a click on one of its runs reveals
 the run too, and the filter defaults to the exchanges (`tlPick`, pure) — a filter the browser remembers always
 wins, and "All" stays the default when there is no exchange or no column. The rules the style sheet wrote for the
 direct children of `#body` (file buttons, file view, actions) are repeated for those of `#rdmain`.

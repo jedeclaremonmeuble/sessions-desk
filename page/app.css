@@ -1325,6 +1325,7 @@ button.sending, button.sending:disabled { opacity:1; cursor:progress; }
    une seule ligne. `top` et `max-height` sont posés par la page (railPlace), sous l'en-tête collant s'il y en a un. */
 #rdcols { display:grid; grid-template-columns:minmax(0, 1fr); } #rdrail { display:none; }
 @container (min-width: 780px) {
+  #rdcols { --rdwide:1; }
   #rdcols:not(.norail) { grid-template-columns:minmax(0, 1fr) 224px; gap:0 22px; align-items:start; }
   #rdcols:not(.norail) > #rdrail { display:block; position:sticky; top:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; padding-left:14px; border-left:1px solid var(--line); }
 }
