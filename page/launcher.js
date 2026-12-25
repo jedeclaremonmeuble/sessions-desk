@@ -1158,7 +1158,20 @@ function runStick(headH, ordersH, viewH) {
   const orders = head && ordersH > 0 && headH + ordersH <= viewH * RD_STICK_MAX;
   return { head, orders, top: (head ? headH : 0) + (orders ? ordersH : 0) };
 }
-let rdWatch = null, rdScroll = false;
+// LA mesure de ce qui reste collé en haut du détail : le bas du bloc collant (en-tête, ordres quand ils collent, barre
+// d'onglets si elle colle un jour), dans l'unité d'un `top` collant — compté depuis le bord intérieur de la zone, sous
+// sa marge haute. 0 quand rien ne colle (téléphone, en-tête trop haut). Le parcours (railStick) et la conversation
+// (runStuck) la lisent tous les deux : un bloc de plus qui colle s'ajoute ici, et nulle part ailleurs.
+const RD_STUCK = ['head', 'orders', 'rdtabs'];
+function rdStuck() {
+  let n = 0;
+  for (const id of RD_STUCK) {
+    const e = $(id), cs = e && e.offsetParent ? getComputedStyle(e) : null;
+    if (cs && cs.position === 'sticky') n = Math.max(n, (parseFloat(cs.top) || 0) + e.offsetHeight);
+  }
+  return Math.max(0, n);
+}
+let rdWatch = null, rdScroll = false, rdStuckWas = -1;
 function fitRunStick() {
   const main = $('main'), head = $('head'), ob = $('orders');
   if (!main || !head || !head.classList.contains('rdhead')) return;
@@ -1169,17 +1182,21 @@ function fitRunStick() {
   head.classList.toggle('free', !s.head); head.classList.toggle('stuck', stuck && s.head && !s.orders);
   // Pour les blocs qui collent plus bas (colonne des runs, onglets) : le `top` où finit le bloc collant.
   main.style.setProperty('--rdtop', Math.max(0, s.top - pad) + 'px');
-  if (!ob) return;
-  const was = ob.classList.contains('rdstick'), top = Math.max(0, hh - pad);
-  ob.style.top = top + 'px'; ob.classList.toggle('rdstick', s.orders); ob.classList.toggle('stuck', stuck && s.orders);
-  // Un formulaire ouvert depuis les ordres collés les rend trop hauts pour coller : ils retournent à leur place, plus
-  // haut dans la page — on y défile, pour que le formulaire ne s'ouvre pas hors de l'écran.
-  if (was && !s.orders) { const t = ob.getBoundingClientRect().top - main.getBoundingClientRect().top - (s.head ? hh : 0); if (t < 0) main.scrollTop += t; }
+  if (ob) {
+    const was = ob.classList.contains('rdstick'), top = Math.max(0, hh - pad);
+    ob.style.top = top + 'px'; ob.classList.toggle('rdstick', s.orders); ob.classList.toggle('stuck', stuck && s.orders);
+    // Un formulaire ouvert depuis les ordres collés les rend trop hauts pour coller : ils retournent à leur place, plus
+    // haut dans la page — on y défile, pour que le formulaire ne s'ouvre pas hors de l'écran.
+    if (was && !s.orders) { const t = ob.getBoundingClientRect().top - main.getBoundingClientRect().top - (s.head ? hh : 0); if (t < 0) main.scrollTop += t; }
+  }
+  // Le bloc collant a changé de hauteur : le parcours et la conversation se recalent sans attendre le prochain dessin.
+  const now = rdStuck(); if (now !== rdStuckWas) { rdStuckWas = now; railPlace(); runConvFit(); }
 }
 function watchRunStick() {
   const main = $('main');
   if (!rdScroll) { rdScroll = true; main.addEventListener('scroll', fitRunStick, { passive: true }); }
-  if (typeof ResizeObserver !== 'function') { fitRunStick(); return; }
+  // Jamais de mesure ici : le corps est en reconstruction, une mise en page forcée remettrait le défilement à zéro.
+  if (typeof ResizeObserver !== 'function') { requestAnimationFrame(fitRunStick); return; }
   if (rdWatch) rdWatch.disconnect();
   rdWatch = new ResizeObserver(fitRunStick);
   for (const e of [main, $('head'), $('orders')]) if (e) rdWatch.observe(e);
@@ -1385,11 +1402,10 @@ function railSel(box) { const s = getSelection(); return !!(s && String(s) && s.
 // fichier du run renvoyait en haut de la page). La largeur est lue après coup par railPlace (`rdWide`).
 let rdWide = false;
 function railOn() { const c = $('rdcols'); return rdWide && !!c && !c.classList.contains('norail'); }
-// Bas de l'en-tête collant de main, compté depuis le haut de son contenu (0 sans en-tête collant) : le parcours colle
-// dessous, et le run choisi s'y cale. Mesuré, pas supposé : sa hauteur dépend de la demande et de la largeur.
+// Bas du bloc collant de main (en-tête, et ordres quand ils collent), compté depuis le haut de son contenu (0 quand
+// rien ne colle) : le parcours colle dessous, et le run choisi s'y cale. Mesuré par rdStuck, pas supposé.
 function railStick(main) {
-  const st = [...main.children].find(c => getComputedStyle(c).position === 'sticky' && c.offsetHeight);
-  return st ? Math.max(0, (parseFloat(getComputedStyle(st).top) || 0) + st.offsetHeight) : 0;
+  return rdStuck();
 }
 // Amène le bloc « Run affiché » en haut de la zone visible, sous l'en-tête collant. Rejoué pendant trois secondes : la
 // note du run, lue à son ouverture, reconstruit le corps (le défilement repart de zéro), et ce qui est au-dessus
@@ -1630,14 +1646,12 @@ function runConvRoom(mainH, stuck, padBottom) {
 function runConvWheel(gap, dy) {
   return dy > 0 && gap > 1 ? Math.min(dy, gap) : 0;
 }
-// Ce qui reste collé en haut de la page quand elle défile : l'en-tête, la barre d'onglets — mesurés, jamais supposés.
+// Ce qui reste collé en haut de la page quand elle défile (en-tête, ordres, barre d'onglets : rdStuck), compté ici
+// depuis le BORD de la zone, marge haute comprise — le bloc collant la recouvre, et la conversation se mesure depuis
+// ce bord. Sans la marge, la boîte calée commençait sous l'en-tête, plus haut que son bas de toute la marge.
 function runStuck() {
-  let n = 0;
-  for (const id of ['head', 'rdtabs']) {
-    const e = $(id), cs = e && e.offsetParent ? getComputedStyle(e) : null;
-    if (cs && cs.position === 'sticky') n = Math.max(n, (parseFloat(cs.top) || 0) + e.offsetHeight);
-  }
-  return n;
+  const n = rdStuck(), m = $('main');
+  return n > 0 && m ? n + (parseFloat(getComputedStyle(m).paddingTop) || 0) : 0;
 }
 // De combien la conversation est plus bas que sa place sous l'en-tête (négatif : plus haut) ; null si elle ne s'affiche
 // pas. Le rapport `k` ramène les mesures d'écran aux px de défilement (réglage de taille de la page).

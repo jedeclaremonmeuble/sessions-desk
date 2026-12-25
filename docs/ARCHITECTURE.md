@@ -1318,8 +1318,14 @@ redrawn on every tick and would wipe an instruction being typed: both are sticky
 under the header (`fitRunStick`, run by a `ResizeObserver` and on scroll, sets their `top`). `runStick` (pure)
 keeps the sticky block short: a header taller than 40 % of the area does not stick, and the orders stick only while
 header and orders together stay under half of it — an open order form or a list of cards makes them too tall, they
-go back to their place and the area scrolls to them. `--rdtop` on `main` is the `top` at which the sticky block
-ends, for whatever sticks further down. Nothing sticks in the phone layout. The flag and tracking blocks, redrawn
+go back to their place and the area scrolls to them. Nothing sticks in the phone layout. One function says how
+much is stuck at the top, `rdStuck`: the bottom of the sticky block (`#head`, `#orders` and `#rdtabs`, each
+counted only when its computed position is sticky), in the unit of a sticky `top`, that is from the inner edge
+of `main`, under its top padding. The runs column (`railStick`) and the conversation (`runStuck`, which adds
+the top padding since the box is measured from the edge of `main`) both read it, and `fitRunStick` places them
+again as soon as it changes; something else that sticks is added to `RD_STUCK` and nowhere else. `--rdtop` on
+`main` is the `top` at which header and orders end, for a style rule that makes a block stick right under them.
+`watchRunStick` runs at the end of the body rebuild and measures nothing there (see the trap below). The flag and tracking blocks, redrawn
 with the header, sit under it in `#headx` and scroll away. All of it is tested in `page-head.test.ts`. The body,
 rebuilt only when the run shown changes, follows: the orders (the one the request waits for stands out), the **timeline**, the request itself
 (`fillRequest`), what was developed, then the run shown — its cost, its banner, "Resume in a tab", its files and its
@@ -1355,7 +1361,7 @@ detail) keeps its own scroll: "↓ end", staying on the last message of a live r
 per tab all read the scroll of `.convlist`. Left at its default height (`--paneh`, tuned for a session's detail) at the
 bottom of a page that already scrolls, it made two scrolls to fight with. In this detail `runConvFit` (called on every
 draw and on a window resize) gives the box at most the visible height of the page — `runConvRoom`, pure: the height
-of `main`, minus what stays stuck at its top (`runStuck` measures `#head` and `#rdtabs` when they are sticky), minus
+of `main`, minus what stays stuck at its top (`runStuck`: the sticky block as `rdStuck` measures it, orders included when they stick), minus
 its bottom padding (`#conv.fillv`, `--convh`); a short conversation stays short, and under 240 px the default height
 is kept. So once the page is scrolled to its end the box fills the window. The wheel is routed by a capture listener
 on `main` (before the core's relay for panes at an edge, `PANES`): downwards over the conversation, the page scrolls
@@ -1426,8 +1432,8 @@ time) as its title. `railRows` (pure, `page-rail.test.ts`) turns the rows of `re
 the exchanges — into plain rows and folds the older ones (`RAIL_SHOWN`), never the run shown. A click on a run
 selects it as the timeline does, then `railReveal` scrolls `main` so that the "Run shown" block sits at the top
 of the visible area; it does so again for three seconds, because the run's note, read when the run opens, rebuilds
-the body, and it stops at the first wheel, click or key. The column is sticky in the scroll of `main`, under a
-sticky header if `main` has one: `railStick` measures it, `railPlace` sets the column's `top` and `max-height`,
+the body, and it stops at the first wheel, click or key. The column is sticky in the scroll of `main`, under the
+sticky block (header, and orders when they stick): `railStick` reads it from `rdStuck`, `railPlace` sets the column's `top` and `max-height`,
 nothing assumes a height. It is redrawn only when its signature changes (`renderRail`, called on every tick),
 keeps its own scroll, and is left alone while text is selected in it. The style sheet shows it only when `main`
 is at least 780 px wide inside (a container query, so the phone layout and a small window with the list open never
