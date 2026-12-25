@@ -2551,6 +2551,12 @@ A request's detail starts with one sentence saying who has the ball and what to 
 one stands out), then a single timeline, newest first: its runs, what you answered and the ticket's exchanges, with
 the time that passed between them. The request, what was developed and the run shown (files, conversation) follow.
 
+When the detail is wide enough, the request's runs and what you gave from the page stand in a column on the right
+that stays on screen while you scroll: phase, outcome, date, minutes and cost of each run, the long waits between
+them, the total as its title. A click on a run shows it and brings it to the top of the area. The timeline then
+shows the exchanges only, unless you chose another filter. In a narrower area, on a phone, or for a request with a
+single run, the column is not there and the timeline keeps the runs.
+
 The conversation of the run shown takes the height of the window: "Conversation ↓", beside the run's state, brings
 it under the header, and the wheel then reads it to its end; "↑ request", in its bar, goes back to the top.
 

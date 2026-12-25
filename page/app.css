@@ -1319,6 +1319,31 @@ button.sending, button.sending:disabled { opacity:1; cursor:progress; }
 .tl-row .tl-text.open { display:block; white-space:pre-wrap; }
 .tl-row.pend { --c:var(--mute); color:var(--mute); } .tl-row.pend .tl-dot { background:transparent; box-shadow:inset 0 0 0 1.5px var(--c); }
 .tl-gap { margin:1px 0 1px 52px; padding-left:14px; border-left:1px dashed var(--line); color:var(--mute); font-size:calc(11px * var(--subk, 1)); line-height:1.7; }
+/* Détail d'une demande du lanceur en deux colonnes : le contenu (#rdmain) et le parcours de la demande (#rdrail),
+   collant dans le défilement de main. Requête de conteneur sur main : en dessous de 780 px de large (liste ouverte
+   dans une petite fenêtre, téléphone) la colonne disparaît, et la chronologie garde ses runs. `norail` : demande à
+   une seule ligne. `top` et `max-height` sont posés par la page (railPlace), sous l'en-tête collant s'il y en a un. */
+#rdcols { display:grid; grid-template-columns:minmax(0, 1fr); } #rdrail { display:none; }
+@container (min-width: 780px) {
+  #rdcols { --rdwide:1; }
+  #rdcols:not(.norail) { grid-template-columns:minmax(0, 1fr) 224px; gap:0 22px; align-items:start; }
+  #rdcols:not(.norail) > #rdrail { display:block; position:sticky; top:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; padding-left:14px; border-left:1px solid var(--line); }
+}
+#rdrail > h2 { margin-top:0; } #rdrail > .quick { margin:6px 0 0 19px; font-size:calc(11px * var(--subk, 1)); padding:1px 8px; }
+.rr-list { --c:var(--line); } .rr { display:flex; gap:10px; padding:4px 6px; border-radius:6px; position:relative; }
+.rr .rr-dot { flex:none; width:9px; height:9px; margin-top:6px; border-radius:50%; background:var(--c); }
+.rr .rr-t { flex:1; min-width:0; overflow-wrap:anywhere; line-height:1.35; } .rr .rr-t b { font-weight:600; }
+.rr .rr-t small { display:block; color:var(--mute); font-size:calc(11.5px * var(--subk, 1)); font-variant-numeric:tabular-nums; }
+.rr.run { cursor:pointer; } .rr.run:hover { background:color-mix(in srgb, var(--c) 9%, transparent); }
+.rr.run.on { background:color-mix(in srgb, var(--shell) 12%, var(--card)); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--shell) 45%, transparent); }
+.rr.run.live .rr-dot { animation:sd-blink 1.2s ease-in-out infinite; box-shadow:0 0 0 3px color-mix(in srgb, var(--c) 25%, transparent); } .rr.run.live .rr-t b { color:var(--c); }
+.rr.given { --c:var(--shell); } .rr.given .rr-dot { border-radius:2px; } .rr.given b { color:var(--shell); }
+.rr.pend { --c:var(--mute); color:var(--mute); } .rr.pend .rr-dot { background:transparent; box-shadow:inset 0 0 0 1.5px var(--c); }
+.rr-gap { margin:1px 0 1px 10px; padding-left:14px; border-left:1px dashed var(--line); color:var(--mute); font-size:calc(11px * var(--subk, 1)); line-height:1.7; }
+@media (prefers-reduced-motion: reduce) { .rr.run.live .rr-dot { animation:none; } }
+/* Ce que le corps réglait sur ses enfants directs vaut pour la colonne principale, qui les porte désormais. */
+#rdmain > .loader { margin-left:0; } #rdmain > .lf { display:flex; flex-wrap:wrap; gap:4px; margin:0 0 6px; } #rdmain > .lf .quick { font-size:calc(11px * var(--subk, 1)); padding:1px 8px; } #rdmain > .lf .quick.on { border-color:var(--shell); color:var(--shell); }
+#rdmain > .lview { margin-left:0; } #rdmain > img.lview { max-width:100%; } #rdmain > #dacts { margin:8px 0 0; }
 .orders .actions button.lead { border-color:var(--ask); box-shadow:inset 0 0 0 1px var(--ask); font-weight:600; }
 #runhead .chip { margin-right:6px; } #body > #dacts { margin:8px 0 0; }
 /* Détail d'un run : résultat constaté (report.json / verdict.json), demande de bout en bout, note HTML rendue */
