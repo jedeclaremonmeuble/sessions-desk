@@ -873,6 +873,11 @@ img.lview { max-width:calc(100% - 22px); padding:0; }
 /* Détail d'un run du lanceur (groupe 🤖 de la liste) : barre de fichiers et fichier affiché, sans le retrait des lignes de la vue 🤖. */
 #body > .lf { display:flex; flex-wrap:wrap; gap:4px; margin:0 0 6px; } #body > .lf .quick { font-size:calc(11px * var(--subk, 1)); padding:1px 8px; } #body > .lf .quick.on { border-color:var(--shell); color:var(--shell); }
 #body > .lview { margin-left:0; } #body > img.lview { max-width:100%; }
+/* Conversation du run affiché : au plus la hauteur visible de la page sous l'en-tête (--convh, mesurée par runConvFit,
+   launcher.js) ; le fil reste ce qui défile. Sans la classe (rien de mesuré, fenêtre trop basse), la hauteur d'avant. */
+#conv.fillv:not([hidden]) { display:flex; flex-direction:column; max-height:var(--convh); } #conv.fillv > * { flex:none; }
+#conv.fillv > .convlist { flex:0 1 auto; min-height:0; max-height:none; }
+#runhead .rdgo { margin-left:10px; padding:1px 9px; font-size:calc(12px * var(--subk, 1)); } .convbar > button.quick.rdup { margin-left:0; }
 @media (max-width: 820px) { .lrun .lh { grid-template-columns:14px 80px minmax(0, 1fr); } .lrun .lo, .lrun .lm { grid-column:3; } .lrun .lp { grid-column:2; } }
 /* Pièces jointes (glisser-déposer, Ctrl+V, « Joindre ») */
 .attach { display:flex; flex-wrap:wrap; gap:6px; align-items:center; flex-basis:100%; min-width:0; }
