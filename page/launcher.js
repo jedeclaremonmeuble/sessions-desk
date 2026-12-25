@@ -1118,6 +1118,72 @@ function launcherSaid(wait, run) {
   if (wait) return wait.detail && !wait.dropped ? String(wait.detail) : null;
   return run && run.stageDetail ? String(run.stageDetail) : null;
 }
+// ── UNE phrase d'état en tête du détail. La pastille (l'étape), la phrase « à toi » (guideOf), le bandeau de livraison
+// (deliveryState) et « Le lanceur dit » redisaient souvent la même chose : « À toi — PR à valider », puis « Pas encore en
+// production — PR ouverte, pas encore livrée ». On ne retire que la redite ; un bandeau qui apprend autre chose reste.
+// bandEcho est PURE (testée : server/test/page-head.test.ts) : g = l'entrée de guideOf, band = run.view.band, pend =
+// pendingDelivery(), kinds = view.fixKinds → true quand le bandeau de livraison ne dit rien que la phrase « à toi » ne
+// dise déjà. Jamais sans « à toi » (le bandeau est alors seul à dire où en est la livraison), ni pour une livraison
+// demandée, en cours, échouée ou faite, ni quand il nomme un type de geste ou un flag que la phrase ne nomme pas.
+function bandEcho(g, band, pend, kinds) {
+  if (!band || pend || !g || g.closed || g.running || g.decided || !g.todo) return false;
+  const k = g.todo.kind, ks = Array.isArray(kinds) ? kinds : [];
+  if (band.kind === 'pr-open') return k === 'pr' || k === 'refused';
+  if (band.kind === 'no-fix') return k === 'go' || k === 'answer' || k === 'scope';
+  if (band.kind === 'nothing-to-fix') return k === 'close' && ks.every(x => x === 'none' || x === 'external');
+  if (band.kind === 'manual-fix') return k === 'manual' && !ks.length;
+  return false;
+}
+// « Le lanceur dit : … » redit-il ce qui est déjà écrit au-dessus (pastille, phrase d'état, bandeau) ? Comparaison par
+// mots (sans accents ni casse, mots de 4 lettres et plus) : tous y sont, ou tous sauf un quand au moins quatre y sont
+// (« diagnostic posé, aucun correctif lancé » sous « diagnostic posé » et « aucun correctif prêt »). Un mot du lanceur
+// qui apporte autre chose (un verdict de relecture, les déploiements, le motif d'un refus) reste affiché.
+// PURE (testée : server/test/page-head.test.ts) : said = launcherSaid(), shown = les textes déjà affichés → booléen.
+function saidEcho(said, shown) {
+  const words = t => String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 4);
+  const mine = [...new Set(words(said))], seen = new Set((shown || []).flatMap(words));
+  if (!mine.length) return true;
+  const hit = mine.filter(w => seen.has(w)).length, miss = mine.length - hit;
+  return miss === 0 || (miss === 1 && hit >= 4);
+}
+// ── EN-TÊTE COLLANT du détail d'une demande : la demande, la phrase d'état et les ordres restent à l'écran quand on
+// fait défiler. Les ordres ne sont PAS déplacés dans l'en-tête (il est redessiné toutes les 2 s, une consigne en cours
+// de frappe y serait effacée) : #head et #orders collent l'un sous l'autre, chacun à sa place. Le bloc collant reste
+// court : un en-tête trop haut ne colle pas, et des ordres trop hauts (formulaire ouvert, cartes) non plus.
+// runStick est PURE (testée : server/test/page-head.test.ts) : hauteurs à l'écran de l'en-tête, des ordres et de la
+// zone → { head, orders, top } — qui colle, et la hauteur du bloc collant. Les ordres ne collent que sous l'en-tête.
+const RD_HEAD_MAX = 0.4, RD_STICK_MAX = 0.5;
+function runStick(headH, ordersH, viewH) {
+  const head = headH > 0 && headH <= viewH * RD_HEAD_MAX;
+  const orders = head && ordersH > 0 && headH + ordersH <= viewH * RD_STICK_MAX;
+  return { head, orders, top: (head ? headH : 0) + (orders ? ordersH : 0) };
+}
+let rdWatch = null, rdScroll = false;
+function fitRunStick() {
+  const main = $('main'), head = $('head'), ob = $('orders');
+  if (!main || !head || !head.classList.contains('rdhead')) return;
+  // Un `top` collant se compte depuis le bord intérieur de la zone (sous sa marge haute) ; l'en-tête, lui, la recouvre.
+  const pad = parseFloat(getComputedStyle(main).paddingTop) || 0, hh = head.offsetHeight;
+  // Téléphone : rien ne colle (app.css), donc rien à réserver sous le bloc.
+  const s = NARROW.matches ? { head: false, orders: false, top: 0 } : runStick(hh, ob ? ob.offsetHeight : 0, main.clientHeight), stuck = main.scrollTop > 0;
+  head.classList.toggle('free', !s.head); head.classList.toggle('stuck', stuck && s.head && !s.orders);
+  // Pour les blocs qui collent plus bas (colonne des runs, onglets) : le `top` où finit le bloc collant.
+  main.style.setProperty('--rdtop', Math.max(0, s.top - pad) + 'px');
+  if (!ob) return;
+  const was = ob.classList.contains('rdstick'), top = Math.max(0, hh - pad);
+  ob.style.top = top + 'px'; ob.classList.toggle('rdstick', s.orders); ob.classList.toggle('stuck', stuck && s.orders);
+  // Un formulaire ouvert depuis les ordres collés les rend trop hauts pour coller : ils retournent à leur place, plus
+  // haut dans la page — on y défile, pour que le formulaire ne s'ouvre pas hors de l'écran.
+  if (was && !s.orders) { const t = ob.getBoundingClientRect().top - main.getBoundingClientRect().top - (s.head ? hh : 0); if (t < 0) main.scrollTop += t; }
+}
+function watchRunStick() {
+  const main = $('main');
+  if (!rdScroll) { rdScroll = true; main.addEventListener('scroll', fitRunStick, { passive: true }); }
+  if (typeof ResizeObserver !== 'function') { fitRunStick(); return; }
+  if (rdWatch) rdWatch.disconnect();
+  rdWatch = new ResizeObserver(fitRunStick);
+  for (const e of [main, $('head'), $('orders')]) if (e) rdWatch.observe(e);
+}
 // ── CHRONOLOGIE d'une demande : UN fil, du plus récent au plus ancien — ses runs, ce que tu as répondu depuis la page,
 // et les échanges de la demande (notes, réponses, messages Teams). Avant : une frise de runs à l'horizontale d'un côté,
 // les échanges repliés de l'autre, et nulle part ce que l'utilisateur avait répondu.
@@ -1430,6 +1496,8 @@ function renderRunDetail(it, force) {
     if (detailKey !== dk && !(runFile && runFile.startsWith(r.dir + '/'))) { const n = !r.running && runNote(r.phase, r.files); if (n) openRunFile(it, n, true); else { runFile = null; runFileText = null; } }
     detailKey = dk; main.replaceChildren();
     const head = el('div'); head.id = 'head'; const acts = el('div'); acts.id = 'dacts'; const body = el('div'); body.id = 'body'; main.append(head, body);
+    // Sous l'en-tête collant, ce qui se consulte sans devoir rester à l'écran (flags, suivi) : redessiné avec lui.
+    { const more = el('div'); more.id = 'headx'; head.after(more); }
     if (res) body.append(resultCard(res));
     // Deux colonnes : `body` devient la colonne principale (#rdmain) d'un nouveau #body, à côté du parcours (#rdrail).
     railWrap(body, it);
@@ -1462,6 +1530,7 @@ function renderRunDetail(it, force) {
     }
     if (it.sessionId) { body.append(el('h2', null, T('Conversation complète', 'Full conversation')), convPane()); applyConvView(it); }
     else body.append(el('div', 'empty', it.scripted ? T('Étape scriptée du lanceur : aucune session Claude, donc pas de conversation (voir ses étapes ci-dessus quand elle en écrit, et ses fichiers).', 'Scripted launcher step: no Claude session, so no conversation (see its steps above when it writes some, and its files).') : T('Conversation introuvable : identifiant de session inconnu pour ce run.', 'Conversation not found: unknown session id for this run.')));
+    watchRunStick();
   }
   // L'étape de la demande change sans changement de run (ordre pris, livraison démarrée) : le corps n'est pas reconstruit,
   // le bloc « Piloter » doit suivre quand même — sinon « Livrer la PR » reste offert alors que la livraison tourne.
@@ -1476,7 +1545,7 @@ function renderRunDetail(it, force) {
   renderRail(it);
   renderTimeline(it);
   // EN-TÊTE (redessiné toutes les 2 s) : la demande, où elle en est, et ce qui est attendu — rien du run affiché.
-  const head = $('head'); head.replaceChildren(); head.className = it.look;
+  const head = $('head'), more = $('headx'); head.replaceChildren(); more.replaceChildren(); head.className = it.look + ' rdhead' + (head.classList.contains('free') ? ' free' : '') + (head.classList.contains('stuck') ? ' stuck' : '');
   // Run plus ancien choisi dans la chronologie : le « à toi », les cartes et le run en cours restent ceux de la DEMANDE.
   const vw = viewOf(it), wait = requestWait(it), withPr = it.pr ? it : (it.runs || []).find(x => x.pr) || it, req = (it.picked && byKey(it.key)) || it;
   head.append(el('div', 'dtitle', refOf(r.hd) + (r.title ? ' — ' + r.title : '')));
@@ -1488,11 +1557,13 @@ function renderRunDetail(it, force) {
   head.append(chip);
   { const a = prLink(withPr); if (a) head.append(' ', a); }
   { const dt = decidedTodo(req), dd = dt ? decidedState(req).all[0] : null;
-    const g = guideOf({ decided: dt ? { state: dt.state, effect: dt.effect, when: decidedWhen(dd.at), text: decidedSummary(dd) } : null, todo: req.todo || null, goGiven: goHeldFor(goHeld, r.hd, headDirOf(req)), cards: (req.cards || []).length, carried: !!req.carried, starting: !!(req.carried && req.carried.starting), running: !!req.run.running, phase: RUN_FR[req.run.phase] || req.run.phase, dropped: !!(wait && wait.dropped), ball: vw.ball, ask: vw.ask || null, external: (vw.fixKinds || []).includes('external'), closed: closedOf(req) === 'dropped', pr: withPr.pr || null, modes: runData, armed: (standingOf(r.hd) || {}).state === 'armed', asked: !!vw.asked,
-      refusal: req.todo && req.todo.kind === 'refused' && wait ? refusalHelp(wait.refusal) : null });
+    const gin = { decided: dt ? { state: dt.state, effect: dt.effect, when: decidedWhen(dd.at), text: decidedSummary(dd) } : null, todo: req.todo || null, goGiven: goHeldFor(goHeld, r.hd, headDirOf(req)), cards: (req.cards || []).length, carried: !!req.carried, starting: !!(req.carried && req.carried.starting), running: !!req.run.running, phase: RUN_FR[req.run.phase] || req.run.phase, dropped: !!(wait && wait.dropped), ball: vw.ball, ask: vw.ask || null, external: (vw.fixKinds || []).includes('external'), closed: closedOf(req) === 'dropped', pr: withPr.pr || null, modes: runData, armed: (standingOf(r.hd) || {}).state === 'armed', asked: !!vw.asked,
+      refusal: req.todo && req.todo.kind === 'refused' && wait ? refusalHelp(wait.refusal) : null }, g = guideOf(gin);
+    // Le bandeau de livraison et le mot du lanceur ne s'affichent que s'ils disent autre chose que cette phrase.
+    const pend = pendingDelivery(it.runs, wait), ds = closedOf(req) === 'dropped' ? null : deliveryState(vw.band, vw.stage, withPr.pr || null, pend, vw.fixKinds, flagsNamed(vw.fixFlags, vw.flags), settingsDue(vw.flags));
     const box = el('div', 'guide ' + g.look); box.append(el('div', 'gw', g.who), el('div', 'gt', g.text));
     if (g.next) box.append(el('div', 'gt gn', T('Ensuite, sans toi : ', 'Then, without you: ') + g.next + '.'));
-    { const said = launcherSaid(wait, req.run); if (said) box.append(el('div', 'gs', T('Le lanceur dit : ', 'The launcher says: ') + said)); }
+    { const said = launcherSaid(wait, req.run); if (said && !saidEcho(said, [chip.textContent, g.who, g.text, ds && ds.text])) box.append(el('div', 'gs', T('Le lanceur dit : ', 'The launcher says: ') + said)); }
     // Les erreurs de la fin du journal du contrôle en échec : de quoi juger, sans ouvrir un journal de plusieurs Mo.
     if (g.refusal && g.refusal.errors.length) {
       const d = el('details', 'gerr'); if (refusalOpen.has(String(r.hd))) d.open = true;
@@ -1501,11 +1572,11 @@ function renderRunDetail(it, force) {
         el('pre', null, g.refusal.errors.join('\n')));
       box.append(d);
     }
-    head.append(box); }
-  { const ds = closedOf(req) === 'dropped' ? null : deliveryState(vw.band, vw.stage, withPr.pr || null, pendingDelivery(it.runs, wait), vw.fixKinds, flagsNamed(vw.fixFlags, vw.flags), settingsDue(vw.flags)); if (ds) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
+    head.append(box);
+    if (ds && !bandEcho(gin, vw.band, pend, vw.fixKinds)) head.append(el('div', 'dstate ' + ds.look, ds.text)); }
   { const oc = closedOf(req) === 'dropped' ? null : openAtDelivery(vw.band, req.cards); if (oc) head.append(el('div', 'dstate cards', oc.text)); }
-  { const fb = vw.flags ? flagBlock({ flags: vw.flags }) : null; if (fb) head.append(fb); }
-  { const tb = vw.tracking ? trackBlock({ tracking: vw.tracking }) : null; if (tb) head.append(tb); }
+  { const fb = vw.flags ? flagBlock({ flags: vw.flags }) : null; if (fb) more.append(fb); }
+  { const tb = vw.tracking ? trackBlock({ tracking: vw.tracking }) : null; if (tb) more.append(tb); }
   { const lv = r.running ? runLiveLine(r.live, Date.now()) : null;
     if (lv) {
       const box = el('div', 'runlive' + (lv.stale ? ' stale' : ''));
@@ -1726,7 +1797,9 @@ function devDescText(name, text) {
   return name === 'pr.md' && /^[^#\s]/.test(t) ? '# ' + t : t;
 }
 const devTexts = new Map();                     // 'dir/nom' → texte (null : lecture en cours ; '' : illisible). Run terminé : lu une fois.
-let devxOpen = (() => { try { return localStorage.getItem('sd-devx-open') !== '0'; } catch { return true; } })();
+// Replié d'office (1 400 px dépliés sur une demande réelle, avant le run affiché) ; déplié, il le reste pour CETTE
+// demande tant que la page est ouverte.
+const devxOpen = new Set();
 let devxSig = null;
 function fillDevRecap(it) {
   const box = $('devx'); if (!box) return;
@@ -1743,8 +1816,8 @@ function fillDevRecap(it) {
   if (sig === devxSig) return;
   devxSig = sig; box.replaceChildren();
   if (!d) return;
-  const det = el('details', 'hdx devx'); det.open = devxOpen;
-  det.ontoggle = e => { if (e.target !== det) return; devxOpen = det.open; try { localStorage.setItem('sd-devx-open', devxOpen ? '1' : '0'); } catch {} };
+  const hd = String(it.run.hd), det = el('details', 'hdx devx'); det.open = devxOpen.has(hd);
+  det.ontoggle = e => { if (e.target !== det) return; if (det.open) devxOpen.add(hd); else devxOpen.delete(hd); };
   const when = new Date(d.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
   det.append(el('summary', null, T('🛠️ Développement — ce qui a été fait', '🛠️ Development — what was done') + ' · ' + (RUN_FR[d.phase] || d.phase) + T(' du ', ' of ') + when));
   const part = n => got(n) == null ? loader(T('lecture…', 'loading…')) : got(n).trim() ? mdRender({ t: devDescText(n, got(n)) }) : el('div', 'mute', T('(illisible)', '(unreadable)'));
@@ -1820,6 +1893,7 @@ function askLine(a) {
 }
 const askTexts = new Map();                     // dossier de la question → sa réponse (null : lecture en cours ; '' : illisible)
 const askDraft = new Map();                     // demande → question en cours de frappe (survit au changement de run affiché)
+const askOpen = new Set();                      // demandes dont le champ de question est déplié (replié d'office : 170 px sous les ordres)
 const askUi = { busy:false, res:null, ok:false, hd:null, target:null };
 let askSig = null, askPoll = 0;
 async function sendAsk(hd, ta) {
@@ -1856,14 +1930,19 @@ function fillAsk(it) {
   }
   // Une question tourne : la vue se relit sans attendre le rythme de la liste, tant qu'elle n'a pas répondu.
   if (rows.some(a => a.running) && !askPoll) askPoll = setTimeout(() => { askPoll = 0; loadRuns(); }, 5000);
-  const res = askUi.hd === hd ? askUi.res : null;
-  const sig = [hd, target ? target.dir : '', rows.map(a => a.dir + ':' + a.status + ':' + (a.noted ? 'n' : '') + ':' + (askTexts.get(a.dir) == null ? '…' : askTexts.get(a.dir).length)).join(','), askUi.busy, res || '', keep].join('|');
+  // Champ replié d'office : une ligne l'ouvre. Une question en cours de frappe, ou le retour d'un envoi, le tient ouvert.
+  const res = askUi.hd === hd ? askUi.res : null, open = askOpen.has(hd) || !!askDraft.get(hd) || !!res;
+  const sig = [open, hd, target ? target.dir : '', rows.map(a => a.dir + ':' + a.status + ':' + (a.noted ? 'n' : '') + ':' + (askTexts.get(a.dir) == null ? '…' : askTexts.get(a.dir).length)).join(','), askUi.busy, res || '', keep].join('|');
   if (sig === askSig) return;
   askSig = sig;
   let thread = box.querySelector('.askthread'), form = box.querySelector('.askform');
   if (!thread) {
     box.replaceChildren(el('h2', null, T('Questions sur le diagnostic', 'Questions about the diagnosis')));
-    thread = el('div', 'askthread'); form = el('div', 'askform'); box.append(thread, form);
+    thread = el('div', 'askthread'); form = el('div', 'askform');
+    const op = el('button', 'quick askopen', T('❓ Poser une question au diagnostic', '❓ Ask the diagnosis a question'));
+    op.title = T('Le diagnostic répond ici, sans être relancé : ni le run ni l’étape de la demande ne changent.', 'The diagnosis answers here, without being run again: neither the run nor the request’s stage changes.');
+    op.onclick = () => { askOpen.add(hd); renderDetail(); const t = $('askx') && $('askx').querySelector('textarea'); if (t) t.focus(); };
+    box.append(thread, op, form);
     const ta = el('textarea'); ta.rows = 3; ta.maxLength = 4000; ta.value = askDraft.get(hd) || '';
     ta.placeholder = T('Une précision avant de décider ? Pose ta question : le diagnostic répond ici, sans être relancé.', 'Need a detail before deciding? Ask: the diagnosis answers here, without being run again.');
     ta.oninput = () => askDraft.set(hd, ta.value);
@@ -1880,7 +1959,9 @@ function fillAsk(it) {
     thread.append(row);
   }
   const waitingOne = rows.some(a => a.running);
-  form.querySelector('textarea').style.display = form.querySelector('button').style.display = form.querySelector('.askhint').style.display = target ? '' : 'none';
+  box.querySelector('h2').style.display = rows.length || (target && open) ? '' : 'none';
+  box.querySelector('.askopen').style.display = target && !open ? '' : 'none';
+  form.querySelector('textarea').style.display = form.querySelector('button').style.display = form.querySelector('.askhint').style.display = target && open ? '' : 'none';
   form.querySelector('button').disabled = askUi.busy || waitingOne;
   form.querySelector('.askhint').textContent = !target ? '' : waitingOne ? T('Une question à la fois : la réponse arrive.', 'One question at a time: the answer is on its way.')
     : T('Posée au ' + (RUN_FR[target.phase] || target.phase) + ' du ' + new Date(target.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) + ', sur une copie de sa conversation : ni le run ni l’étape de la demande ne changent. '

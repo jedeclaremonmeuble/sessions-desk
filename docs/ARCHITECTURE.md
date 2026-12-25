@@ -482,7 +482,9 @@ it is a question asked to a finished diagnosis, which the launcher answers on a 
 without a terminal. The view lists those folders apart (`asks`, built by `askOf` from the folder's `question.json`),
 so they never count as the request's latest run, in its timeline or in its cost. The request's detail shows them
 under "Questions about the diagnosis", right below the orders (`fillAsk`, `page/launcher.js`; `askTarget`, `askRows` and `askLine` are pure),
-with the answer (`answer.md`, read through `/api/launcher/file`). Asking is `POST /api/launcher/ask`, an action that
+with the answer. The field itself is folded behind one line, "Ask the diagnosis a question"; it stays open for the
+request once opened (`askOpen`), while a question is being typed (`askDraft`) or after a send. Each question shows
+its answer (`answer.md`, read through `/api/launcher/file`). Asking is `POST /api/launcher/ask`, an action that
 only types the launcher's `question` command (`askArgs`), relayed to the launcher's machine like an order. The field
 is offered only when the launcher publishes `"abilities": ["question"]` in `versions.json`: an older launcher does
 not know the command. A question its folder still calls running, with no process, after 15 minutes reads as lost.
@@ -1304,8 +1306,22 @@ back" (`runGroup().aside`). The launcher's own status (health, errors, runs) com
 The detail of a launcher request (`renderRunDetail`) reads from the most useful to the most detailed. Its header,
 redrawn on every tick, is about the request, not the run shown: its stage, its pull request, then one sentence saying
 who has the ball and what to do (`guideOf`, pure: the words for the view's `todo` and `ball`, plus what only the page
-knows — cards, a subject taken over in a session), and the delivery band. The body, rebuilt only when the run shown
-changes, follows: the orders (the one the request waits for stands out), the **timeline**, the request itself
+knows — cards, a subject taken over in a session), and the delivery band. The state is said once: the delivery band
+is left out when the "your turn" sentence already says it (`bandEcho`, pure — an open pull request under "approve
+the PR" or a refused delivery, "no fix ready" under an awaited go-ahead, answer or scoping, "nothing to fix" or
+"manual action" under the matching order when the band names no kind the sentence does not), and "The launcher
+says" is left out when its words are already on screen (`saidEcho`, pure: every word of four letters or more, or all
+but one when at least four match). A band that says something else stays: delivery requested, under way, failed or
+done, flags, settings to set, a request carried by a session, cards left open at delivery. The header (`#head`) and
+the orders (`#orders`) stay on screen while the area scrolls. The orders are not moved into the header, which is
+redrawn on every tick and would wipe an instruction being typed: both are sticky where they are, the orders right
+under the header (`fitRunStick`, run by a `ResizeObserver` and on scroll, sets their `top`). `runStick` (pure)
+keeps the sticky block short: a header taller than 40 % of the area does not stick, and the orders stick only while
+header and orders together stay under half of it — an open order form or a list of cards makes them too tall, they
+go back to their place and the area scrolls to them. `--rdtop` on `main` is the `top` at which the sticky block
+ends, for whatever sticks further down. Nothing sticks in the phone layout. The flag and tracking blocks, redrawn
+with the header, sit under it in `#headx` and scroll away. All of it is tested in `page-head.test.ts`. The body,
+rebuilt only when the run shown changes, follows: the orders (the one the request waits for stands out), the **timeline**, the request itself
 (`fillRequest`), what was developed, then the run shown — its cost, its banner, "Resume in a tab", its files and its
 conversation. "Resume in a tab" opens a session that is another item of the list than the request (its key is the
 session id, not `hd:<n>`): the page shows it by itself once the state lists it (`runOpenStep`, pure), unless the user
@@ -1426,7 +1442,7 @@ wins, and "All" stays the default when there is no exchange or no column. The ru
 direct children of `#body` (file buttons, file view, actions) are repeated for those of `#rdmain`.
 
 Under the timeline, whatever run is displayed, the detail shows what was developed
-(`fillDevRecap`): the pull-request description the last finished development run wrote (`pr.md`, else the copy a
+(`fillDevRecap`), folded like the diagnosis recap next to it and kept open for a request once unfolded (`devxOpen`): the pull-request description the last finished development run wrote (`pr.md`, else the copy a
 review run received, `pr-body.md`) and, folded, that session's last message (`result.md`). `devRecapOf` (pure) picks
 the run from the file names the state already carries; the texts are read once through `/api/launcher/file`.
 
