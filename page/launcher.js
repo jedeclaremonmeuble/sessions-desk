@@ -1209,8 +1209,14 @@ function guideOf(g) {
 // « sur <sujet> », pour les phrases qui parlent d'une question posée à un collègue ; '' sans sujet. PURE.
 function askAbout(ask) { return ask && ask.subject ? T(' sur « ' + ask.subject + ' »', ' about "' + ask.subject + '"') : ''; }
 const TL_KINDS = ['all', 'run', 'given', 'msg'], TL_SHOWN = 14;
-let tlSig = null, tlAll = false, tlFilter = (() => { try { const v = localStorage.getItem('sd-tl-filter'); return TL_KINDS.includes(v) ? v : 'all'; } catch { return 'all'; } })();
+let tlSig = null, tlAll = false, tlFilter = (() => { try { const v = localStorage.getItem('sd-tl-filter'); return TL_KINDS.includes(v) ? v : null; } catch { return null; } })();
 const tlOpen = new Set();   // échanges dépliés (leur identifiant) : gardés d'un redessin à l'autre
+// Filtre en vigueur. Le choix que le navigateur garde (`sd-tl-filter`) l'emporte toujours ; sans choix, les échanges
+// seuls quand le parcours (#rdrail) porte déjà les runs et les réponses — et qu'il y a des échanges à montrer —,
+// sinon tout, comme avant. PURE (testée : server/test/page-rail.test.ts).
+function tlPick(stored, rail, msgs) {
+  return stored || (rail && msgs ? 'msg' : 'all');
+}
 const tlDay = t => new Date(t).toLocaleDateString(LOCALE, { weekday:'short', day:'2-digit', month:'2-digit' });
 // Redessinée seule quand elle change (runs, réponses, échanges, run affiché, filtre) : le corps du détail n'est
 // reconstruit qu'au changement de run, et un échange déplié ne se referme pas sous les yeux.
@@ -1218,19 +1224,20 @@ function renderTimeline(it) {
   const box = $('tl'), r = it.run; if (!box) return;
   const hd = String(r.hd), c = hdInfo[hd], h = c && c.value, ex = h && Array.isArray(h.exchanges) ? h.exchanges : [], runs = it.runs || [it];
   const given = givenRows(runData && runData.given, null, Date.now()).filter(g => g.hd === hd);
-  const pend = pendingDelivery(it.runs, requestWait(it)), live = runs.some(x => x.run.running);
-  const sig = JSON.stringify([r.dir, tlFilter, tlAll, [...tlOpen], pend, it.costTotal, runs.map(x => [x.run.dir, x.run.running, x.run.outcome, x.run.verdict, x.run.minutes, x.run.costUsd, x.run.detail, x.run.ended, x.run.repair && x.run.repair.outcome]),
+  const pend = pendingDelivery(it.runs, requestWait(it)), live = runs.some(x => x.run.running), rail = railOn();
+  const sig = JSON.stringify([r.dir, rail, tlFilter, tlAll, [...tlOpen], pend, it.costTotal, runs.map(x => [x.run.dir, x.run.running, x.run.outcome, x.run.verdict, x.run.minutes, x.run.costUsd, x.run.detail, x.run.ended, x.run.repair && x.run.repair.outcome]),
     given.map(g => g.at), ex.length, ex.length ? ex[ex.length - 1].id : 0, live ? Math.floor(Date.now() / 60000) : 0]);
   if (sig === tlSig) return;
   tlSig = sig; box.replaceChildren();
   const now = Date.now(), byDir = new Map(runs.map(x => [x.run.dir, x]));
   const all = requestTimeline(runs.map(x => x.run), given, ex, now), count = k => all.filter(e => e.kind === k).length;
-  const rows = tlFilter === 'all' ? all : requestTimeline(tlFilter === 'run' ? runs.map(x => x.run) : [], tlFilter === 'given' ? given : [], tlFilter === 'msg' ? ex : [], now);
+  const flt = tlPick(tlFilter, rail, count('msg'));
+  const rows = flt === 'all' ? all : requestTimeline(flt === 'run' ? runs.map(x => x.run) : [], flt === 'given' ? given : [], flt === 'msg' ? ex : [], now);
   box.append(el('h2', null, T('Chronologie de ' + refOf(hd), 'Timeline of ' + refOf(hd)) + ' (' + plural(runs.length, 'run', 'runs') + (it.costTotal != null ? ' · ' + money(it.costTotal) : '') + ')'));
   const sp = runSpan(runs, now);
   if (sp) {
     const line = el('div', 'rspan', dur(sp.totalMin) + (sp.running ? T(' jusqu’ici', ' so far') : T(' au total', ' in all')) + T(', dont ', ': ')
-      + dur(sp.workMin) + T(' de travail et ', ' of work and ') + dur(sp.waitMin) + T(' d’attente', ' of waiting') + T(' — le plus récent en haut ; cliquer sur un run pour l’afficher plus bas', ' — newest first; click a run to show it further down'));
+      + dur(sp.workMin) + T(' de travail et ', ' of work and ') + dur(sp.waitMin) + T(' d’attente', ' of waiting') + (rail ? T(' — le plus récent en haut', ' — newest first') : T(' — le plus récent en haut ; cliquer sur un run pour l’afficher plus bas', ' — newest first; click a run to show it further down')));
     line.title = T('Travail : la somme des durées des runs. Attente : le temps entre deux runs (feu vert, file du lanceur, déploiement).',
       'Work: the runs’ durations added up. Waiting: the time between two runs (go-ahead, launcher queue, deployment).');
     box.append(line);
@@ -1239,7 +1246,7 @@ function renderTimeline(it) {
   const bar = el('div', 'lf tl-filter');
   for (const k of TL_KINDS) {
     const n = k === 'all' ? all.length : count(k); if (k !== 'all' && !n) continue;
-    const b = el('button', 'quick' + (tlFilter === k ? ' on' : ''), FILTER_FR[k] + ' · ' + n);
+    const b = el('button', 'quick' + (flt === k ? ' on' : ''), FILTER_FR[k] + ' · ' + n);
     b.onclick = () => { tlFilter = k; tlAll = false; try { localStorage.setItem('sd-tl-filter', k); } catch {} renderTimeline(it); };
     bar.append(b);
   }
@@ -1260,11 +1267,11 @@ function renderTimeline(it) {
       row.className += ' ' + (rv.look || (x && x.look) || 'idle') + (shown ? ' on' : '');
       what.append(el('b', null, rv.named ? rv.icon + ' ' + rv.text : RUN_FR[xr.phase] || xr.phase),
         ' ' + [rv.named || rv.text === '—' ? null : rv.icon + ' ' + rv.text, xr.minutes != null ? Math.round(xr.minutes) + ' min' : null, xr.costUsd != null ? money(xr.costUsd) : null].filter(Boolean).join(' · '));
-      if (shown) what.append(el('span', 'tag cl', T('affiché plus bas', 'shown below')));
+      if (shown && !rail) what.append(el('span', 'tag cl', T('affiché plus bas', 'shown below')));
       for (const w of runWhy(xr, rv.look)) what.append(el('div', 'tl-sub', w));
-      row.title = (shown ? T('Run affiché plus bas', 'Run shown below') : T('Cliquer pour afficher ce run (fichiers, conversation)', 'Click to show this run (files, conversation)'))
+      row.title = (shown ? (rail ? T('Run affiché', 'Run shown') : T('Run affiché plus bas', 'Run shown below')) : T('Cliquer pour afficher ce run (fichiers, conversation)', 'Click to show this run (files, conversation)'))
         + (xr.running ? '' : T(' — code du lanceur : ', ' — launcher code: ') + ([xr.outcome, xr.verdict].filter(Boolean).join(' · ') || '—'));
-      row.onclick = () => { if (xr.dir === headDir) runPick.delete(it.key); else runPick.set(it.key, xr.dir); runFile = null; renderDetail(true); };
+      row.onclick = () => { if (xr.dir === headDir) runPick.delete(it.key); else runPick.set(it.key, xr.dir); runFile = null; renderDetail(true); if (rail) railReveal(); };
     } else if (e.kind === 'given') {
       const l = givenLine(e.given);
       what.append(el('b', null, T('Toi · ', 'You · ') + l.head)); if (l.more) what.append(' — ' + l.more);
@@ -1286,6 +1293,115 @@ function renderTimeline(it) {
     b.onclick = () => { tlAll = true; renderTimeline(it); }; box.append(b);
   }
 }
+// ── PARCOURS d'une demande (#rdrail) : ses runs et ce que l'utilisateur a donné depuis la page, en colonne à droite du
+// détail, toujours à l'écran. Avant, choisir un run dans la chronologie changeait un bloc affiché 2 400 px plus bas.
+// La colonne n'existe que si la zone est assez large (app.css : requête de conteneur sur main) et que la demande a
+// plus d'une ligne à y montrer ; sinon la chronologie reste telle qu'elle était, runs compris.
+// railRows est PURE (testée : server/test/page-rail.test.ts) : les lignes de requestTimeline (sans les échanges), le
+// run affiché, « tout déplier », le nombre de lignes montrées d'office → { rows, more }. Le run affiché n'est jamais
+// replié : la liste s'allonge jusqu'à lui.
+const RAIL_SHOWN = 8;
+function railRows(events, shown, all, limit) {
+  const ev = (events || []).filter(e => e && (e.kind === 'run' || e.kind === 'given'));
+  const at = ev.findIndex(e => e.kind === 'run' && e.run.dir === shown), keep = all ? ev.length : Math.max(limit, at + 1);
+  const rows = ev.slice(0, keep).map(e => e.kind === 'run'
+    ? { kind:'run', at: e.at, dir: e.run.dir, phase: e.run.phase, on: e.run.dir === shown, running: !!e.run.running, minutes: e.run.minutes != null ? Math.round(e.run.minutes) : null, cost: e.run.costUsd != null ? e.run.costUsd : null, gapMin: Math.round((e.gap || 0) / 60000) }
+    : { kind:'given', at: e.at, given: e.given, gapMin: Math.round((e.gap || 0) / 60000) });
+  return { rows, more: ev.length - rows.length };
+}
+let rdRailSig = null, rdRailAll = false, rdRailKey = null;   // « tout déplier » vaut pour la demande, pas pour le run
+// Du texte est-il sélectionné DANS le parcours ? (On ne le redessine pas dessous, et le clic qui finit la sélection ne choisit rien.)
+function railSel(box) { const s = getSelection(); return !!(s && String(s) && s.anchorNode && box.contains(s.anchorNode)); }
+// La colonne est-elle à l'écran ? (masquée par la feuille de style quand la zone est étroite, par renderRail quand
+// la demande n'a qu'une ligne.) La chronologie s'y règle : filtre par défaut, mention « affiché plus bas ».
+function railOn() { const x = $('rdrail'); return !!x && getComputedStyle(x).display !== 'none'; }
+// Bas de l'en-tête collant de main, compté depuis le haut de son contenu (0 sans en-tête collant) : le parcours colle
+// dessous, et le run choisi s'y cale. Mesuré, pas supposé : sa hauteur dépend de la demande et de la largeur.
+function railStick(main) {
+  const st = [...main.children].find(c => getComputedStyle(c).position === 'sticky' && c.offsetHeight);
+  return st ? Math.max(0, (parseFloat(getComputedStyle(st).top) || 0) + st.offsetHeight) : 0;
+}
+// Amène le bloc « Run affiché » en haut de la zone visible, sous l'en-tête collant. Rejoué pendant trois secondes : la
+// note du run, lue à son ouverture, reconstruit le corps (le défilement repart de zéro), et ce qui est au-dessus
+// (demande, diagnostic, développement) se remplit à la lecture. Dès que l'utilisateur défile, clique ou tape, on arrête.
+let rdRevealTok = 0;
+function railReveal() {
+  const main = $('main'); if (!main) return;
+  const tok = ++rdRevealTok, evs = ['wheel', 'touchstart', 'mousedown', 'keydown'], stop = () => { if (tok === rdRevealTok) rdRevealTok++; for (const e of evs) removeEventListener(e, stop, true); };
+  for (const e of evs) addEventListener(e, stop, { capture: true, passive: true });
+  const go = () => {
+    const rh = $('runhead'), t = rh && (rh.previousElementSibling || rh); if (tok !== rdRevealTok || !t) return;
+    const by = t.getBoundingClientRect().top - main.getBoundingClientRect().top - (parseFloat(getComputedStyle(main).paddingTop) || 0) - railStick(main) - 6;
+    if (Math.abs(by) >= 1) main.scrollTop += by;
+  };
+  go(); for (const ms of [150, 500, 1000, 2000, 3000]) setTimeout(go, ms);
+  setTimeout(stop, 3100);
+}
+// Où le parcours colle, et la hauteur qu'il peut prendre avant de défiler lui-même : sous l'en-tête collant.
+function railPlace() {
+  const box = $('rdrail'), main = $('main'); if (!box || !main || !railOn()) return;
+  const cs = getComputedStyle(main), top = railStick(main), room = Math.max(160, main.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0) - top);
+  if (box.style.top !== top + 'px') box.style.top = top + 'px';
+  if (box.style.maxHeight !== room + 'px') box.style.maxHeight = room + 'px';
+}
+// Coque du corps : #body > #rdcols > #rdmain (tout ce que le corps contenait, dans le même ordre) + #rdrail.
+function railWrap(rdmain, it) {
+  const body = el('div'), cols = el('div'), rail = el('div'); body.id = 'body'; cols.id = 'rdcols'; rail.id = 'rdrail';
+  rdmain.replaceWith(body); rdmain.id = 'rdmain'; cols.append(rdmain, rail); body.append(cols);
+  if (rdRailKey !== it.key) { rdRailKey = it.key; rdRailAll = false; }
+  rdRailSig = null; renderRail(it);
+}
+// Redessiné seul quand il change (runs, réponses, run affiché), jamais sous une sélection de texte faite dedans ;
+// son défilement est gardé. L'en-tête, lui, est refait toutes les 2 s.
+function renderRail(it) {
+  const box = $('rdrail'), cols = $('rdcols'), r = it.run; if (!box || !cols) return;
+  const hd = String(r.hd), runs = it.runs || [it], now = Date.now(), live = runs.some(x => x.run.running);
+  const given = givenRows(runData && runData.given, null, now).filter(g => g.hd === hd);
+  const pend = pendingDelivery(it.runs, requestWait(it));
+  requestAnimationFrame(railPlace);   // après l'en-tête, rempli plus bas dans le même passage
+  const sig = JSON.stringify([r.dir, rdRailAll, pend, it.costTotal, runs.map(x => [x.run.dir, x.run.running, x.run.outcome, x.run.verdict, x.run.minutes, x.run.costUsd, x.look]), given.map(g => g.at), live ? Math.floor(now / 60000) : 0]);
+  if (sig === rdRailSig) return;
+  if (railSel(box)) return;
+  rdRailSig = sig;
+  const { rows, more } = railRows(requestTimeline(runs.map(x => x.run), given, [], now), r.dir, rdRailAll, RAIL_SHOWN);
+  // Une seule ligne : rien à choisir, la colonne prendrait la place du contenu pour rien.
+  const off = rows.length + more < 2; cols.classList.toggle('norail', off);
+  if (off) { box.replaceChildren(); return; }
+  const keep = box.scrollTop, byDir = new Map(runs.map(x => [x.run.dir, x])), headDir = (runs.find(i => i.run.running) || runs[0]).run.dir, sp = runSpan(runs, now);
+  const when = t => new Date(t).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
+  const h = el('h2', null, [T('Parcours', 'Path'), plural(runs.length, 'run', 'runs'), it.costTotal != null ? money(it.costTotal) : null, sp ? dur(sp.totalMin) : null].filter(Boolean).join(' · '));
+  if (sp) h.title = dur(sp.totalMin) + (sp.running ? T(' jusqu’ici', ' so far') : T(' au total', ' in all')) + T(', dont ', ': ') + dur(sp.workMin) + T(' de travail et ', ' of work and ') + dur(sp.waitMin) + T(' d’attente', ' of waiting');
+  const list = el('div', 'rr-list');
+  if (pend) { const p = el('div', 'rr pend'), t = el('span', 'rr-t'); t.append(el('b', null, T('🚀 Livraison demandée', '🚀 Delivery requested')), el('small', null, (pend.at ? when(pend.at) + ' · ' : '') + T('⏳ prochaine passe du lanceur', '⏳ next launcher pass'))); p.append(el('span', 'rr-dot'), t); list.append(p); }
+  for (const x of rows) {
+    const row = el('div', 'rr ' + x.kind), t = el('span', 'rr-t');
+    if (x.kind === 'run') {
+      const i = byDir.get(x.dir), xr = i.run, rv = runVerdict(xr);
+      row.className += ' ' + (rv.look || i.look || 'idle') + (x.on ? ' on' : '') + (x.running ? ' live' : '');
+      t.append(el('b', null, rv.named ? rv.icon + ' ' + rv.text : RUN_FR[x.phase] || x.phase), rv.named || rv.text === '—' ? '' : ' ' + (x.running ? rv.icon + ' ' + rv.text : rv.icon),
+        el('small', null, [when(x.at), x.minutes != null ? x.minutes + ' min' : null, x.cost != null ? money(x.cost) : null].filter(Boolean).join(' · ')));
+      row.title = [x.on ? T('Run affiché — cliquer pour y aller', 'Run shown — click to go to it') : T('Cliquer pour afficher ce run (fichiers, conversation)', 'Click to show this run (files, conversation)'),
+        x.running ? null : rv.text + T(' — code du lanceur : ', ' — launcher code: ') + ([xr.outcome, xr.verdict].filter(Boolean).join(' · ') || '—'), ...runWhy(xr, rv.look)].filter(Boolean).join('\n');
+      row.onclick = () => {
+        if (railSel(box)) return;
+        if (!x.on) { if (x.dir === headDir) runPick.delete(it.key); else runPick.set(it.key, x.dir); runFile = null; renderDetail(true); }
+        railReveal();
+      };
+    } else {
+      const l = givenLine(x.given);
+      t.append(el('b', null, T('Toi · ', 'You · ') + l.head), el('small', null, when(x.at)));
+      row.title = [l.more, x.given.said ? T('Le lanceur : ', 'The launcher: ') + x.given.said : null].filter(Boolean).join('\n');
+    }
+    row.prepend(el('span', 'rr-dot')); row.append(t); list.append(row);
+    if (x.gapMin) list.append(el('div', 'rr-gap', '⏳ ' + dur(x.gapMin) + T(' d’attente', ' of waiting')));
+  }
+  box.replaceChildren(h, list);
+  if (more > 0) {
+    const b = el('button', 'quick', T('Voir tout le parcours (' + more + ' de plus)', 'Show the whole path (' + more + ' more)'));
+    b.onclick = () => { rdRailAll = true; renderRail(it); }; box.append(b);
+  }
+  box.scrollTop = keep;
+}
 // Détail d'une DEMANDE du lanceur, du plus utile au plus détaillé : où on en est et quoi faire (en-tête), les gestes,
 // la chronologie, la demande elle-même, ce qui a été développé, puis le run affiché (fichiers, conversation — suivie
 // en direct pendant le run).
@@ -1305,6 +1421,8 @@ function renderRunDetail(it, force) {
     detailKey = dk; main.replaceChildren();
     const head = el('div'); head.id = 'head'; const acts = el('div'); acts.id = 'dacts'; const body = el('div'); body.id = 'body'; main.append(head, body);
     if (res) body.append(resultCard(res));
+    // Deux colonnes : `body` devient la colonne principale (#rdmain) d'un nouveau #body, à côté du parcours (#rdrail).
+    railWrap(body, it);
     // Bloc « Piloter » dans le CORPS (reconstruit au changement de run seulement) : la consigne en cours de frappe ne
     // doit pas être effacée par le rafraîchissement de l'en-tête, toutes les 2 s.
     const ob = el('div', 'orders'); ob.id = 'orders'; body.append(ob); renderOrders(it);
@@ -1345,6 +1463,7 @@ function renderRunDetail(it, force) {
       const first = orderUi.sig === undefined; orderUi.sig = sig;
       if (!first) { if (stg === 'delivering') orderUi.open = null; renderOrders(it); }
     } }
+  renderRail(it);
   renderTimeline(it);
   // EN-TÊTE (redessiné toutes les 2 s) : la demande, où elle en est, et ce qui est attendu — rien du run affiché.
   const head = $('head'); head.replaceChildren(); head.className = it.look;

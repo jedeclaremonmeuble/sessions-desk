@@ -1403,6 +1403,24 @@ that passed between two rows when it exceeds 30 minutes. `requestTimeline` (pure
 follows a go-ahead given from the page is the same action and is not repeated. Filters keep one kind; the choice is
 remembered by the browser. It is redrawn only when its content changes, so an unfolded exchange stays open.
 
+**The path of a request, in a column.** The body of the detail is `#body > #rdcols > #rdmain + #rdrail`
+(`railWrap`): `#rdmain` holds everything the body held, in the same order, and `#rdrail` the request's runs and
+what the user gave from the page, newest first, with the long waits between two rows and the total (runs, cost,
+time) as its title. `railRows` (pure, `page-rail.test.ts`) turns the rows of `requestTimeline` — called without
+the exchanges — into plain rows and folds the older ones (`RAIL_SHOWN`), never the run shown. A click on a run
+selects it as the timeline does, then `railReveal` scrolls `main` so that the "Run shown" block sits at the top
+of the visible area; it does so again for three seconds, because the run's note, read when the run opens, rebuilds
+the body, and it stops at the first wheel, click or key. The column is sticky in the scroll of `main`, under a
+sticky header if `main` has one: `railStick` measures it, `railPlace` sets the column's `top` and `max-height`,
+nothing assumes a height. It is redrawn only when its signature changes (`renderRail`, called on every tick),
+keeps its own scroll, and is left alone while text is selected in it. The style sheet shows it only when `main`
+is at least 780 px wide inside (a container query, so the phone layout and a small window with the list open never
+get it), and `renderRail` removes it (`#rdcols.norail`) for a request with a single row. `railOn` says whether it
+is on screen, and the timeline follows: with the column, no "shown below" tag, a click on one of its runs reveals
+the run too, and the filter defaults to the exchanges (`tlPick`, pure) — a filter the browser remembers always
+wins, and "All" stays the default when there is no exchange or no column. The rules the style sheet wrote for the
+direct children of `#body` (file buttons, file view, actions) are repeated for those of `#rdmain`.
+
 Under the timeline, whatever run is displayed, the detail shows what was developed
 (`fillDevRecap`): the pull-request description the last finished development run wrote (`pr.md`, else the copy a
 review run received, `pr-body.md`) and, folded, that session's last message (`result.md`). `devRecapOf` (pure) picks
