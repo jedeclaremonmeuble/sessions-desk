@@ -2551,6 +2551,9 @@ A request's detail starts with one sentence saying who has the ball and what to 
 one stands out), then a single timeline, newest first: its runs, what you answered and the ticket's exchanges, with
 the time that passed between them. The request, what was developed and the run shown (files, conversation) follow.
 
+The conversation of the run shown takes the height of the window: "Conversation ↓", beside the run's state, brings
+it under the header, and the wheel then reads it to its end; "↑ request", in its bar, goes back to the top.
+
 **The automations of your other machines.** Each machine declares and runs its own automations. With
 [`peers`](#several-machines), the page of any of your machines shows them all: one group and one row per automation,
 its label followed by the name of its machine, with the pass history, the report, the files and the conversation of a

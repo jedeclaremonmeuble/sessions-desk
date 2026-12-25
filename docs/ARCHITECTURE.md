@@ -1334,6 +1334,21 @@ messages typed by another session and broadcasts, the same text typed in several
 business validation); the
 launcher only puts its own request first and adds the stage.
 
+**One wheel for the conversation of the run shown.** The conversation pane (`convPane`, shared with a session's
+detail) keeps its own scroll: "↓ end", staying on the last message of a live run, "load older" and the position kept
+per tab all read the scroll of `.convlist`. Left at its default height (`--paneh`, tuned for a session's detail) at the
+bottom of a page that already scrolls, it made two scrolls to fight with. In this detail `runConvFit` (called on every
+draw and on a window resize) gives the box at most the visible height of the page — `runConvRoom`, pure: the height
+of `main`, minus what stays stuck at its top (`runStuck` measures `#head` and `#rdtabs` when they are sticky), minus
+its bottom padding (`#conv.fillv`, `--convh`); a short conversation stays short, and under 240 px the default height
+is kept. So once the page is scrolled to its end the box fills the window. The wheel is routed by a capture listener
+on `main` (before the core's relay for panes at an edge, `PANES`): downwards over the conversation, the page scrolls
+first until the box sits under the header (`runConvWheel`, pure), what is left of the notch goes to the list; upwards,
+the list scrolls to its start, then the core's relay scrolls the page. The same listener passes the wheel on to the
+page when the file shown (`pre.lview`) is at one of its ends. "Conversation ↓" in the run's head brings the box
+there (`runConvGo`), "↑ request" in the conversation's bar goes back to the top of the page. Tests:
+`run-conv-page.test.ts`.
+
 The sticky header of a session's detail (`#dstick`) holds the name, the state line (state, folder, model, context) and
 the actions on one line when the area is wide. When they do not fit — a long title — `fitStick` moves the state line
 to a second line (class `two`, the layout of narrower areas) instead of letting it be clipped; `stickTwo` (pure) decides,

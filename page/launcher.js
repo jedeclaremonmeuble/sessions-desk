@@ -1399,6 +1399,7 @@ function renderRunDetail(it, force) {
     rh.append(rc);
     if (it.model) rh.append(modelBadge(it.model));
     if (it.tokens) rh.append(el('span', 'tok', T('  ·  contexte ', '  ·  context ')), ctxGauge(it.tokens));
+    if ($('conv')) rh.append(runConvLink());
     rh.append(el('div', 'meta', [T('🤖 lanceur · ', '🤖 launcher · ') + (RUN_FR[r.phase] || r.phase), T('lancé le ', 'started ') + new Date(r.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }),
       r.minutes != null ? Math.round(r.minutes) + ' min' : null, r.turns ? r.turns + T(' tours', ' turns') : null, r.costUsd != null ? (Math.round(r.costUsd * 100) / 100).toLocaleString(LOCALE) + ' $' : null,
       it.pid ? 'pid ' + it.pid : null, it.sessionId].filter(Boolean).join(' · ')));
@@ -1407,7 +1408,79 @@ function renderRunDetail(it, force) {
     if (runRefusal && runRefusal.sid === (r.sessionId || it.sessionId) && !r.running && Date.now() - runRefusal.at < 60000) rh.append(el('pre', 'orderres ko', T('⛔ Conversation non rouverte : ', '⛔ Conversation not reopened: ') + runRefusal.text));
   }
   actionBar($('dacts'), it, actionsFor(it, actionCtx(it)));
+  runConvFit();
 }
+// ── La conversation du run affiché : une seule molette ──
+// Elle restait une boîte de hauteur fixe (--paneh : la fenêtre moins 250 px, réglée pour le détail d'une session) tout
+// en bas d'une page qui défile déjà : il fallait amener la boîte à l'écran, puis défiler dedans, et la molette passait
+// de l'un à l'autre. Ici la boîte prend au plus la hauteur VISIBLE de la page sous l'en-tête collant (#conv.fillv,
+// --convh, app.css) : arrivée en bas de page, elle la remplit exactement. Le fil (.convlist) reste l'élément qui
+// défile — « ↓ fin », le maintien en bas pendant un run, « charger plus ancien » et la position gardée par onglet en
+// dépendent — et la molette est aiguillée : vers le bas, la PAGE défile d'abord jusqu'à ce que la boîte soit calée
+// sous l'en-tête, puis le fil ; vers le haut, le fil jusqu'à son début, puis la page (relais de app.js, PANES).
+// PURE (testée : server/test/run-conv-page.test.ts) : la hauteur laissée à la conversation, en px — celle de la zone
+// qui défile, moins ce qui reste collé en haut, sa marge du bas et un écart de 8 px. 0 : trop peu de place (moins de
+// 240 px), la boîte garde sa hauteur d'avant.
+function runConvRoom(mainH, stuck, padBottom) {
+  const h = Math.floor((+mainH || 0) - (+stuck || 0) - (+padBottom || 0) - 8);
+  return h >= 240 ? h : 0;
+}
+// PURE (testée) : de combien la PAGE défile pour un cran de molette `dy` donné sur la conversation, quand celle-ci
+// est encore `gap` px plus bas que sa place sous l'en-tête. 0 : la molette revient au fil (ou au relais de app.js).
+function runConvWheel(gap, dy) {
+  return dy > 0 && gap > 1 ? Math.min(dy, gap) : 0;
+}
+// Ce qui reste collé en haut de la page quand elle défile : l'en-tête, la barre d'onglets — mesurés, jamais supposés.
+function runStuck() {
+  let n = 0;
+  for (const id of ['head', 'rdtabs']) {
+    const e = $(id), cs = e && e.offsetParent ? getComputedStyle(e) : null;
+    if (cs && cs.position === 'sticky') n = Math.max(n, (parseFloat(cs.top) || 0) + e.offsetHeight);
+  }
+  return n;
+}
+// De combien la conversation est plus bas que sa place sous l'en-tête (négatif : plus haut) ; null si elle ne s'affiche
+// pas. Le rapport `k` ramène les mesures d'écran aux px de défilement (réglage de taille de la page).
+function runConvGap() {
+  const m = $('main'), w = $('conv'); if (!m || !w || !w.offsetParent) return null;
+  const mr = m.getBoundingClientRect(), k = mr.height ? m.offsetHeight / mr.height : 1;
+  return (w.getBoundingClientRect().top - mr.top) * k - runStuck() - 8;
+}
+function runConvGo() { const g = runConvGap(); if (g != null) $('main').scrollBy({ top: g, behavior: 'smooth' }); }
+function runConvLink() {
+  const b = el('button', 'quick rdgo', T('Conversation ↓', 'Conversation ↓')); b.type = 'button';
+  b.title = T('Amener la conversation de ce run en haut de la fenêtre', 'Bring this run’s conversation to the top of the window'); b.onclick = runConvGo;
+  return b;
+}
+// À chaque dessin du détail : le retour vers le haut de la demande dans la barre de la conversation (une fois), et la
+// hauteur de la boîte (la fenêtre ou l'en-tête ont pu changer).
+function runConvFit() {
+  const m = $('main'), w = $('conv'); if (!m || !w || !$('runhead')) return;
+  const bar = w.querySelector('.convbar');
+  if (bar && !bar.querySelector('.rdup')) {
+    const b = el('button', 'quick rdup', T('↑ demande', '↑ request')); b.type = 'button';
+    b.title = T('Revenir en haut de la demande', 'Back to the top of the request'); b.onclick = () => m.scrollTo({ top: 0, behavior: 'smooth' });
+    bar.insertBefore(b, bar.querySelector('#convstat'));
+  }
+  const h = runConvRoom(m.clientHeight, runStuck(), parseFloat(getComputedStyle(m).paddingBottom));
+  w.classList.toggle('fillv', h > 0); if (h > 0) w.style.setProperty('--convh', h + 'px');
+}
+addEventListener('resize', runConvFit);
+// En capture : avant le relais de app.js (même élément), qui ferait défiler la page une seconde fois. Le fichier du
+// run affiché (pre.lview) défile lui aussi dans la page : arrivé à un bout, la molette continue sur la page.
+$('main').addEventListener('wheel', e => {
+  if (e.ctrlKey || !e.target.closest || !$('runhead')) return;
+  const m = $('main'), d = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? m.clientHeight : 1);
+  let by = 0;
+  if (e.target.closest('#conv.fillv')) { const g = runConvGap(); by = g == null ? 0 : runConvWheel(g, d); }
+  else { const p = e.target.closest('#body pre.lview'); if (p && paneAtEdge(p.scrollTop, p.scrollHeight, p.clientHeight, d)) by = d; }
+  if (!by) return;
+  const before = m.scrollTop; m.scrollTop += by;
+  if (m.scrollTop === before) return;
+  e.preventDefault(); e.stopPropagation();
+  // Le reste du cran, une fois la boîte calée, va au fil : la molette ne marque pas d'arrêt entre la page et lui.
+  const l = by < d ? $('convlist') : null; if (l) l.scrollTop += d - (m.scrollTop - before);
+}, { capture: true, passive: false });
 // La demande elle-même (qui, quand, type, description entière), sous la chronologie : redessinée seulement quand sa
 // lecture change — dans l'en-tête, refait toutes les 2 s, sa description perdait le défilement et la sélection.
 let hdrSig = null;
