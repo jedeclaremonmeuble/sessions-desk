@@ -2548,8 +2548,10 @@ delivery, another pull request, a dead development or two weeks without follow-u
 what it is waiting for, and you can remove it at any time. Without such an order, nothing ships without your click.
 
 A request's detail starts with one sentence saying who has the ball and what to do, then the orders (the expected
-one stands out), then a single timeline, newest first: its runs, what you answered and the ticket's exchanges, with
-the time that passed between them. The request, what was developed and the run shown (files, conversation) follow.
+one stands out); both stay on screen while you scroll, unless an open order form makes them too tall. A line under
+the orders opens the field to ask the diagnosis a question. Then comes a single timeline, newest first: its runs, what you answered and the ticket's exchanges, with
+the time that passed between them. The request, what was diagnosed and developed (folded) and the run shown (files,
+conversation) follow.
 
 When the detail is wide enough, the request's runs and what you gave from the page stand in a column on the right
 that stays on screen while you scroll: phase, outcome, date, minutes and cost of each run, the long waits between

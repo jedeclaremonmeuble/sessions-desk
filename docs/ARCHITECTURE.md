@@ -482,7 +482,9 @@ it is a question asked to a finished diagnosis, which the launcher answers on a 
 without a terminal. The view lists those folders apart (`asks`, built by `askOf` from the folder's `question.json`),
 so they never count as the request's latest run, in its timeline or in its cost. The request's detail shows them
 under "Questions about the diagnosis", right below the orders (`fillAsk`, `page/launcher.js`; `askTarget`, `askRows` and `askLine` are pure),
-with the answer (`answer.md`, read through `/api/launcher/file`). Asking is `POST /api/launcher/ask`, an action that
+with the answer. The field itself is folded behind one line, "Ask the diagnosis a question"; it stays open for the
+request once opened (`askOpen`), while a question is being typed (`askDraft`) or after a send. Each question shows
+its answer (`answer.md`, read through `/api/launcher/file`). Asking is `POST /api/launcher/ask`, an action that
 only types the launcher's `question` command (`askArgs`), relayed to the launcher's machine like an order. The field
 is offered only when the launcher publishes `"abilities": ["question"]` in `versions.json`: an older launcher does
 not know the command. A question its folder still calls running, with no process, after 15 minutes reads as lost.
@@ -1304,8 +1306,28 @@ back" (`runGroup().aside`). The launcher's own status (health, errors, runs) com
 The detail of a launcher request (`renderRunDetail`) reads from the most useful to the most detailed. Its header,
 redrawn on every tick, is about the request, not the run shown: its stage, its pull request, then one sentence saying
 who has the ball and what to do (`guideOf`, pure: the words for the view's `todo` and `ball`, plus what only the page
-knows — cards, a subject taken over in a session), and the delivery band. The body, rebuilt only when the run shown
-changes, follows: the orders (the one the request waits for stands out), the **timeline**, the request itself
+knows — cards, a subject taken over in a session), and the delivery band. The state is said once: the delivery band
+is left out when the "your turn" sentence already says it (`bandEcho`, pure — an open pull request under "approve
+the PR" or a refused delivery, "no fix ready" under an awaited go-ahead, answer or scoping, "nothing to fix" or
+"manual action" under the matching order when the band names no kind the sentence does not), and "The launcher
+says" is left out when its words are already on screen (`saidEcho`, pure: every word of four letters or more, or all
+but one when at least four match). A band that says something else stays: delivery requested, under way, failed or
+done, flags, settings to set, a request carried by a session, cards left open at delivery. The header (`#head`) and
+the orders (`#orders`) stay on screen while the area scrolls. The orders are not moved into the header, which is
+redrawn on every tick and would wipe an instruction being typed: both are sticky where they are, the orders right
+under the header (`fitRunStick`, run by a `ResizeObserver` and on scroll, sets their `top`). `runStick` (pure)
+keeps the sticky block short: a header taller than 40 % of the area does not stick, and the orders stick only while
+header and orders together stay under half of it — an open order form or a list of cards makes them too tall, they
+go back to their place and the area scrolls to them. Nothing sticks in the phone layout. One function says how
+much is stuck at the top, `rdStuck`: the bottom of the sticky block (`#head`, `#orders` and `#rdtabs`, each
+counted only when its computed position is sticky), in the unit of a sticky `top`, that is from the inner edge
+of `main`, under its top padding. The runs column (`railStick`) and the conversation (`runStuck`, which adds
+the top padding since the box is measured from the edge of `main`) both read it, and `fitRunStick` places them
+again as soon as it changes; something else that sticks is added to `RD_STUCK` and nowhere else. `--rdtop` on
+`main` is the `top` at which header and orders end, for a style rule that makes a block stick right under them.
+`watchRunStick` runs at the end of the body rebuild and measures nothing there (see the trap below). The flag and tracking blocks, redrawn
+with the header, sit under it in `#headx` and scroll away. All of it is tested in `page-head.test.ts`. The body,
+rebuilt only when the run shown changes, follows: the orders (the one the request waits for stands out), the **timeline**, the request itself
 (`fillRequest`), what was developed, then the run shown — its cost, its banner, "Resume in a tab", its files and its
 conversation. "Resume in a tab" opens a session that is another item of the list than the request (its key is the
 session id, not `hd:<n>`): the page shows it by itself once the state lists it (`runOpenStep`, pure), unless the user
@@ -1339,7 +1361,7 @@ detail) keeps its own scroll: "↓ end", staying on the last message of a live r
 per tab all read the scroll of `.convlist`. Left at its default height (`--paneh`, tuned for a session's detail) at the
 bottom of a page that already scrolls, it made two scrolls to fight with. In this detail `runConvFit` (called on every
 draw and on a window resize) gives the box at most the visible height of the page — `runConvRoom`, pure: the height
-of `main`, minus what stays stuck at its top (`runStuck` measures `#head` and `#rdtabs` when they are sticky), minus
+of `main`, minus what stays stuck at its top (`runStuck`: the sticky block as `rdStuck` measures it, orders included when they stick), minus
 its bottom padding (`#conv.fillv`, `--convh`); a short conversation stays short, and under 240 px the default height
 is kept. So once the page is scrolled to its end the box fills the window. The wheel is routed by a capture listener
 on `main` (before the core's relay for panes at an edge, `PANES`): downwards over the conversation, the page scrolls
@@ -1410,8 +1432,8 @@ time) as its title. `railRows` (pure, `page-rail.test.ts`) turns the rows of `re
 the exchanges — into plain rows and folds the older ones (`RAIL_SHOWN`), never the run shown. A click on a run
 selects it as the timeline does, then `railReveal` scrolls `main` so that the "Run shown" block sits at the top
 of the visible area; it does so again for three seconds, because the run's note, read when the run opens, rebuilds
-the body, and it stops at the first wheel, click or key. The column is sticky in the scroll of `main`, under a
-sticky header if `main` has one: `railStick` measures it, `railPlace` sets the column's `top` and `max-height`,
+the body, and it stops at the first wheel, click or key. The column is sticky in the scroll of `main`, under the
+sticky block (header, and orders when they stick): `railStick` reads it from `rdStuck`, `railPlace` sets the column's `top` and `max-height`,
 nothing assumes a height. It is redrawn only when its signature changes (`renderRail`, called on every tick),
 keeps its own scroll, and is left alone while text is selected in it. The style sheet shows it only when `main`
 is at least 780 px wide inside (a container query, so the phone layout and a small window with the list open never
@@ -1426,7 +1448,7 @@ wins, and "All" stays the default when there is no exchange or no column. The ru
 direct children of `#body` (file buttons, file view, actions) are repeated for those of `#rdmain`.
 
 Under the timeline, whatever run is displayed, the detail shows what was developed
-(`fillDevRecap`): the pull-request description the last finished development run wrote (`pr.md`, else the copy a
+(`fillDevRecap`), folded like the diagnosis recap next to it and kept open for a request once unfolded (`devxOpen`): the pull-request description the last finished development run wrote (`pr.md`, else the copy a
 review run received, `pr-body.md`) and, folded, that session's last message (`result.md`). `devRecapOf` (pure) picks
 the run from the file names the state already carries; the texts are read once through `/api/launcher/file`.
 
