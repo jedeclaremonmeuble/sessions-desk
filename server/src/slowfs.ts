@@ -76,7 +76,8 @@ let deadline = 100; let logFile: string | null = null; let nextId = 1;
 const kept = new Map<string, ReadResult | null>();
 const late = new Map<string, ReadResult | null>();
 const flying = new Set<string>();
-const stale = new Map<string, ReadResult | null>();   // chemin → valeur rendue périmée, lecture en cours
+/** chemin → valeur rendue périmée, et la lecture qui la remplacera (en vol, ou à lancer : tous les fils étaient occupés). */
+const stale = new Map<string, { r: ReadResult | null; key: string; op: ReadOp; n: number }>();
 
 const keyOf = (op: ReadOp, path: string, n: number): string => `${op}|${n}|${path}`;
 function keep(key: string, r: ReadResult | null): void {
@@ -136,12 +137,26 @@ function settle(): void {
 }
 
 /** Date et taille à croire pour ce fichier tant qu'une valeur périmée en a été rendue : celles de CETTE valeur
- *  (null : fichier alors absent). undefined : rien de périmé, lire le disque. */
+ *  (null : fichier alors absent). undefined : rien de périmé, lire le disque.
+ *  Valeur rendue faute de fil libre : aucune lecture n'est en vol pour la remplacer, et un cache fondé sur la date, qui
+ *  la voit inchangée, n'en redemandera jamais. C'est donc ici qu'elle part, dès qu'un fil est libre, sans l'attendre. */
 export function staleStamp(path: string): { mtimeMs: number; size: number } | null | undefined {
   if (!stale.size) return undefined;
   settle();
-  const r = stale.get(path);
-  return r === undefined ? undefined : r;
+  const v = stale.get(path);
+  if (!v) return undefined;
+  if (!flying.has(v.key)) { const s = freeSlot(); if (s) launch(s, v.key, v.op, path, v.n, 'stale'); }
+  return v.r;
+}
+
+const freeSlot = (): Slot | undefined => slots?.find((x) => !x.job && !x.dead);
+/** Confie une lecture à un fil libre, sans l'attendre. */
+function launch(s: Slot, key: string, op: ReadOp, path: string, n: number, mode: 'stale' | 'late'): Job {
+  const job: Job = { id: nextId++, key, op, path, mode, at: Date.now() };
+  Atomics.store(s.flag, 0, 0);
+  s.port.postMessage({ id: job.id, op, path, n });
+  s.job = job; flying.add(key);
+  return job;
 }
 
 /**
@@ -154,24 +169,21 @@ export function guardedRead(op: ReadOp, path: string, n: number, mode: 'stale' |
   const key = keyOf(op, path, n);
   if (mode === 'late' && late.has(key)) { const r = late.get(key)!; late.delete(key); return r; }
   if (flying.has(key)) return mode === 'late' ? undefined : kept.get(key) ?? null;
-  const s = slots.find((x) => !x.job && !x.dead);
+  const s = freeSlot();
   const has = mode === 'stale' && kept.has(key);
   if (!s) {
     if (mode === 'late') return undefined;
-    if (has) { stale.set(path, kept.get(key)!); return kept.get(key)!; }
+    if (has) { stale.set(path, { r: kept.get(key)!, key, op, n }); return kept.get(key)!; }
     return readNow(fs, op, path, n, MAX_BYTES);
   }
-  const id = nextId++; const at = Date.now();
-  Atomics.store(s.flag, 0, 0);
-  s.port.postMessage({ id, op, path, n });
+  const { id } = launch(s, key, op, path, n, mode);
   // Sans valeur à rendre (mode stale, première lecture) : on attend le fil, comme une lecture directe aurait attendu.
   const wait = mode === 'late' || has ? deadline : BLOCK_MS;
   Atomics.wait(s.flag, 0, 0, wait);
   const m = take(s);
-  if (m && m.id === id) { if (mode === 'stale') { keep(key, m.r); stale.delete(path); } return m.r; }
-  s.job = { id, key, op, path, mode, at }; flying.add(key);
+  if (m && m.id === id) { s.job = null; flying.delete(key); if (mode === 'stale') { keep(key, m.r); stale.delete(path); } return m.r; }
   if (mode === 'late') { log(`lecture lente : ${op} ${path} : pas de réponse après ${wait} ms, remise au tour suivant`); return undefined; }
-  if (has) { stale.set(path, kept.get(key)!); log(`lecture lente : ${op} ${path} : pas de réponse après ${wait} ms, valeur précédente gardée`); return kept.get(key)!; }
+  if (has) { stale.set(path, { r: kept.get(key)!, key, op, n }); log(`lecture lente : ${op} ${path} : pas de réponse après ${wait} ms, valeur précédente gardée`); return kept.get(key)!; }
   // Fil muet et rien à rendre : il est écarté, et la lecture est faite ici.
   s.dead = true; flying.delete(key); s.job = null;
   log(`lecture lente : ${op} ${path} : fil de lecture muet après ${wait} ms, lecture directe`);

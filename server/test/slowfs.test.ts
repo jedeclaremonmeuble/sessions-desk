@@ -13,7 +13,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { ScheduleScan } from '../src/scheduled.ts';
+import type { Config } from '../src/config.ts';
 import { startReadGuard, type ReadGuard } from '../src/slowfs.ts';
+import { activeAccount } from '../src/usage.ts';
 import { addContent, fileSize, mtimeMs, readJson, readTail, readTailSoft, readText, setContentAtomic, transcriptCreatedAt } from '../src/util.ts';
 import { sleep } from './parity/harness.ts';
 
@@ -116,6 +118,18 @@ test('tous les fils occupés : un fichier jamais lu est lu directement, un fichi
   expect(readJson(f('connu.json'))).toEqual({ k: 1 });
   expect(mtimeMs(f('connu.json'))).toBe(1_700_000_000_000);
   expect(await until(() => readJson(f('connu.json')) as { k: number }, (j) => j.k === 2)).toEqual({ k: 2 });   // un fil libéré : le disque
+});
+
+test('tous les fils occupés : un cache fondé sur la date finit par relire, sans que personne d’autre ne lise le fichier', async () => {
+  const p = f('.claude.json'), cfg = { claude: f('.claude') } as Config;    // activeAccount : gardé tant que la date ne bouge pas
+  const signIn = (uuid: string, at: number): void => put(p, JSON.stringify({ oauthAccount: { accountUuid: uuid } }), at);
+  signIn('compte-1', 1_700_000_000_000);
+  expect(activeAccount(cfg)?.uuid).toBe('compte-1');
+  for (const n of ['lent-3.jsonl', 'lent-4.jsonl']) { writeFileSync(f(n), 'x\n'); expect(readTailSoft(f(n), 1 << 20)).toBeUndefined(); }
+  signIn('compte-2', 1_700_000_001_000);                                    // bascule de compte pendant que tous les fils lisent
+  expect(activeAccount(cfg)?.uuid).toBe('compte-1');
+  expect(activeAccount(cfg)?.uuid).toBe('compte-1');                        // la valeur d'avant est maintenant gardée sous SA date
+  expect(await until(() => activeAccount(cfg)?.uuid, (u) => u === 'compte-2')).toBe('compte-2');
 });
 
 test('tâches programmées : lecture incrémentale par la garde, ligne incomplète lue plus tard, fichier réécrit repris du début', async () => {
