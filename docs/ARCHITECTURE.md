@@ -1327,9 +1327,9 @@ again as soon as it changes; something else that sticks is added to `RD_STUCK` a
 `main` is the `top` at which header and orders end, for a style rule that makes a block stick right under them.
 `watchRunStick` runs at the end of the body rebuild and measures nothing there (see the trap below). The flag and tracking blocks, redrawn
 with the header, sit under it in `#headx` and scroll away. All of it is tested in `page-head.test.ts`. The body,
-rebuilt only when the run shown changes, follows: the orders (the one the request waits for stands out), the **timeline**, the request itself
-(`fillRequest`), what was developed, then the run shown — its cost, its banner, "Resume in a tab", its files and its
-conversation. "Resume in a tab" opens a session that is another item of the list than the request (its key is the
+rebuilt only when the run shown changes, follows: the orders (the one the request waits for stands out), then **four
+tabs** (below): what to read before deciding, the **timeline**, the request itself (`fillRequest`), and the run
+shown — its cost, its banner, "Resume in a tab", its files and its conversation. "Resume in a tab" opens a session that is another item of the list than the request (its key is the
 session id, not `hd:<n>`): the page shows it by itself once the state lists it (`runOpenStep`, pure), unless the user
 went elsewhere meanwhile or 90 s passed. Beside it, "Take over in a fresh session" (any finished run of a request)
 resumes nothing: it opens the new-session form prefilled by `runTakeover` (pure, `run-takeover-page.test.ts`) — the
@@ -1419,8 +1419,8 @@ the form (note to the requester, instruction of the go-ahead, first message of t
 cites (`decisionRefs`: an option's `hd`, or a ticket reference in the text, `citedIds`) are followed too: their first run since the answer
 shows under the decision (`decisionElsewhere`).
 
-The timeline (`renderTimeline`) is one vertical thread, newest first: the request's runs (a click shows that run
-below), what the user answered from the page (`given`), and the request's exchanges (`hdExchangeRows`), with the time
+The timeline (`renderTimeline`) is one vertical thread, newest first: the request's runs (a click shows that run,
+in its tab), what the user answered from the page (`given`), and the request's exchanges (`hdExchangeRows`), with the time
 that passed between two rows when it exceeds 30 minutes. `requestTimeline` (pure) merges the three; a `go` run that
 follows a go-ahead given from the page is the same action and is not repeated. Filters keep one kind; the choice is
 remembered by the browser. It is redrawn only when its content changes, so an unfolded exchange stays open.
@@ -1442,12 +1442,51 @@ is on screen without measuring anything: it runs while the body is being rebuilt
 elements, and a forced layout there would drop the scroll of `main` to zero (a click on a run file sent the user
 back to the top). The width comes from `--rdwide`, set by the container query and read after the build by
 `railPlace` (`rdWide`); for the same reason `renderRail` reads neither its scroll nor the selection while the
-column is empty. The timeline follows: with the column, no "shown below" tag, a click on one of its runs reveals
-the run too, and the filter defaults to the exchanges (`tlPick`, pure) — a filter the browser remembers always
+column is empty. The timeline follows: with the column, no "shown" tag, and the filter defaults to the exchanges (`tlPick`, pure) — a filter the browser remembers always
 wins, and "All" stays the default when there is no exchange or no column. The rules the style sheet wrote for the
-direct children of `#body` (file buttons, file view, actions) are repeated for those of `#rdmain`.
+direct children of `#body` (file buttons, file view, actions) are repeated for those of `#rdmain` and of its panes
+(`.rdpane`).
 
-Under the timeline, whatever run is displayed, the detail shows what was developed
+**The tabs of the detail.** `renderRunDetail` still builds the main column as one column; `rdPanes` then moves
+everything that follows the orders (`#orders`) into one of four panes (`.rdpane`, `data-pane`) under a tab bar
+(`#rdtabs`), all inside `#rdmain`: `RD_PANE_OF` maps a block's id to its pane, and anything it does not name
+belongs to the run shown. The orders, and what precedes them, stay visible on every tab. A pane that is not shown is
+only `hidden`: each block keeps its id and its own redraw (`fill…`, each behind a signature), so a typed question,
+an unfolded exchange and the conversation stay as they were; a note loaded in a hidden pane gets its height when its
+tab shows, and the conversation is fitted again (`rdApplyTab`). `rdPanes` runs inside the body rebuild and measures
+nothing (the trap above). The panes: "To decide" (`#rddec`, then the question to the diagnosis and the two full
+texts, `#askx`, `#diagx`, `#devx`), "Exchanges" (`#hdx`, `#tl`; the tab carries the number of exchanges), "The
+request" (`#hdr`), "Run and conversation". `rdTabOf` (pure) picks the tab when a request **opens** (`rdOpen`:
+another screen or another request was shown): "To decide" when the view's `ball` is `user` and a run wrote something
+to read, the run while one is running, otherwise the tab last chosen for that request in this window (`rdChosen`,
+kept in `sessionStorage`), and failing that "To decide" if there is something to read. While the request stays on
+screen the tab changes only by a choice (`rdShowTab`): a click, ← → on the focused tab bar, or picking a run — a row
+of the column or of the timeline, `openRunAt`, the run of a decision or of a delivery, a card's link (`rdOpenRun`) —
+which shows "Run and conversation" **before** `railReveal` scrolls to it: a hidden pane has nothing to measure, and
+`railReveal` does nothing while the run's pane is hidden. The `h` shortcut shows that tab, then brings the
+conversation under the sticky block as "Conversation ↓" does (`rdConvShow`). The address carries the request, not
+the tab. The tab bar sticks under the header and the orders (`.rdstick`, `top: var(--rdtop)`, counted by
+`rdStuck`) only while the whole sticky block stays under 45 % of the area (`rdTabsStick`, pure, applied by
+`fitRunStick`): in a low window it scrolls away with the content. A tab chosen while the bar is stuck brings the
+top of the new pane right under it.
+
+**"To decide"** (`fillDecide`) holds up to four cards, each only when its source exists: the last finished review
+(`reviewRecapOf`, pure: its verdict by `runVerdict`, and the start of `review.md`, else of its note), what the pull
+request changes (the description `devRecapOf` picks, plus the files and lines of a diff — `devDiffOf`, pure: the
+`pr.diff` a later review received, else the development run's own `diff.patch`; `diffCounts`, pure), the diagnosis
+(`diagRecapOf`, here even when its run is the one shown) and the latest exchange. The three run cards come newest
+first, so that after a rework the description precedes the review that came before it. Nothing is summarised: a card
+shows the **beginning of a file a run wrote**. `mdStart` (pure) splits the text into sections at its headings (`#`,
+a line that is bold from end to end, a rule), takes the first section with substance (120 characters: a pull-request
+title or a greeting is not one) without its heading, and caps it at 6 non-empty lines and 1,000 characters — cut
+between two lines, or at the end of a sentence when the first line alone is too long; with no section long enough it
+takes the whole text without its headings. A launcher note is HTML: `htmlMd` (pure) turns it into plain markdown
+first. Each card links to the whole text: it unfolds `#devx` or `#diagx` below and brings it under the sticky block,
+or opens the file in its run. The texts are read once through `/api/launcher/file`, in the caches `fillDevRecap` and
+`fillDiagRecap` already use (`devTexts`, `diagTexts`; `decTexts` for the review and the diff, of which only the
+three numbers are kept).
+
+In "To decide", under the cards and whatever run is displayed, the detail shows what was developed
 (`fillDevRecap`), folded like the diagnosis recap next to it and kept open for a request once unfolded (`devxOpen`): the pull-request description the last finished development run wrote (`pr.md`, else the copy a
 review run received, `pr-body.md`) and, folded, that session's last message (`result.md`). `devRecapOf` (pure) picks
 the run from the file names the state already carries; the texts are read once through `/api/launcher/file`.

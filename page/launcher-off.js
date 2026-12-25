@@ -18,6 +18,7 @@ function openRun() {}
 function openRunAt() {}
 function openRunConversation() {}
 function renderRunDetail() {}
+function rdConvShow() {}
 const takeoverForm = (p) => p;
 // Lien ticket d'une session : aucune demande du lanceur ne l'enrichit.
 const sessionRequestOf = () => null;

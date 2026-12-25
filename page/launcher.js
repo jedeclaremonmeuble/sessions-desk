@@ -733,6 +733,7 @@ function openRunAt(hd, dir) {
   openRun(hd);
   const it = byKey('hd:' + hd); if (!it || !it.runs || selected !== it.key) return;
   const head = (it.runs.find(i => i.run.running) || it.runs[0]).run.dir;
+  if (dir && it.runs.some(i => i.run.dir === dir)) rdShowTab(it.key, 'run');   // un run désigné : son onglet
   if (dir && dir !== head && it.runs.some(i => i.run.dir === dir)) { runPick.set(it.key, dir); runFile = null; renderDetail(true); }
 }
 // Session OUVERTE (onglet) qui porte une demande de cadrage : son numéro est cité dans le titre, le sujet actuel ou les
@@ -1163,6 +1164,12 @@ function runStick(headH, ordersH, viewH) {
 // sa marge haute. 0 quand rien ne colle (téléphone, en-tête trop haut). Le parcours (railStick) et la conversation
 // (runStuck) la lisent tous les deux : un bloc de plus qui colle s'ajoute ici, et nulle part ailleurs.
 const RD_STUCK = ['head', 'orders', 'rdtabs'];
+// La barre d'onglets colle-t-elle sous le bloc collant (haut de `top` px) ? PURE (testée). Seulement si l'ensemble
+// reste sous RD_TABS_MAX de la zone : dans une fenêtre basse, 36 px de plus pris à la lecture ne valent pas le raccourci.
+const RD_TABS_MAX = 0.45;
+function rdTabsStick(top, tabsH, viewH) {
+  return tabsH > 0 && top + tabsH <= viewH * RD_TABS_MAX;
+}
 function rdStuck() {
   let n = 0;
   for (const id of RD_STUCK) {
@@ -1189,6 +1196,8 @@ function fitRunStick() {
     // haut dans la page — on y défile, pour que le formulaire ne s'ouvre pas hors de l'écran.
     if (was && !s.orders) { const t = ob.getBoundingClientRect().top - main.getBoundingClientRect().top - (s.head ? hh : 0); if (t < 0) main.scrollTop += t; }
   }
+  // La barre d'onglets colle dessous tant que le bloc entier laisse plus de la moitié de la zone au contenu (RD_TABS_MAX).
+  { const tb = $('rdtabs'); if (tb) tb.classList.toggle('rdstick', !NARROW.matches && rdTabsStick(s.top, tb.offsetHeight, main.clientHeight)); }
   // Le bloc collant a changé de hauteur : le parcours et la conversation se recalent sans attendre le prochain dessin.
   const now = rdStuck(); if (now !== rdStuckWas) { rdStuckWas = now; railPlace(); runConvFit(); }
 }
@@ -1320,7 +1329,7 @@ function renderTimeline(it) {
   const sp = runSpan(runs, now);
   if (sp) {
     const line = el('div', 'rspan', dur(sp.totalMin) + (sp.running ? T(' jusqu’ici', ' so far') : T(' au total', ' in all')) + T(', dont ', ': ')
-      + dur(sp.workMin) + T(' de travail et ', ' of work and ') + dur(sp.waitMin) + T(' d’attente', ' of waiting') + (rail ? T(' — le plus récent en haut', ' — newest first') : T(' — le plus récent en haut ; cliquer sur un run pour l’afficher plus bas', ' — newest first; click a run to show it further down')));
+      + dur(sp.workMin) + T(' de travail et ', ' of work and ') + dur(sp.waitMin) + T(' d’attente', ' of waiting') + (rail ? T(' — le plus récent en haut', ' — newest first') : T(' — le plus récent en haut ; cliquer sur un run pour l’afficher', ' — newest first; click a run to show it')));
     line.title = T('Travail : la somme des durées des runs. Attente : le temps entre deux runs (feu vert, file du lanceur, déploiement).',
       'Work: the runs’ durations added up. Waiting: the time between two runs (go-ahead, launcher queue, deployment).');
     box.append(line);
@@ -1350,11 +1359,11 @@ function renderTimeline(it) {
       row.className += ' ' + (rv.look || (x && x.look) || 'idle') + (shown ? ' on' : '');
       what.append(el('b', null, rv.named ? rv.icon + ' ' + rv.text : RUN_FR[xr.phase] || xr.phase),
         ' ' + [rv.named || rv.text === '—' ? null : rv.icon + ' ' + rv.text, xr.minutes != null ? Math.round(xr.minutes) + ' min' : null, xr.costUsd != null ? money(xr.costUsd) : null].filter(Boolean).join(' · '));
-      if (shown && !rail) what.append(el('span', 'tag cl', T('affiché plus bas', 'shown below')));
+      if (shown && !rail) what.append(el('span', 'tag cl', T('affiché', 'shown')));
       for (const w of runWhy(xr, rv.look)) what.append(el('div', 'tl-sub', w));
-      row.title = (shown ? (rail ? T('Run affiché', 'Run shown') : T('Run affiché plus bas', 'Run shown below')) : T('Cliquer pour afficher ce run (fichiers, conversation)', 'Click to show this run (files, conversation)'))
+      row.title = (shown ? T('Run affiché dans « Run et conversation »', 'Run shown in "Run and conversation"') : T('Cliquer pour afficher ce run (fichiers, conversation)', 'Click to show this run (files, conversation)'))
         + (xr.running ? '' : T(' — code du lanceur : ', ' — launcher code: ') + ([xr.outcome, xr.verdict].filter(Boolean).join(' · ') || '—'));
-      row.onclick = () => { if (xr.dir === headDir) runPick.delete(it.key); else runPick.set(it.key, xr.dir); runFile = null; renderDetail(true); if (rail) railReveal(); };
+      row.onclick = () => { if (xr.dir === headDir) runPick.delete(it.key); else runPick.set(it.key, xr.dir); runFile = null; rdShowTab(it.key, 'run'); renderDetail(true); railReveal(); };
     } else if (e.kind === 'given') {
       const l = givenLine(e.given);
       what.append(el('b', null, T('Toi · ', 'You · ') + l.head)); if (l.more) what.append(' — ' + l.more);
@@ -1396,7 +1405,7 @@ let rdRailSig = null, rdRailAll = false, rdRailKey = null;   // « tout déplier
 // Du texte est-il sélectionné DANS le parcours ? (On ne le redessine pas dessous, et le clic qui finit la sélection ne choisit rien.)
 function railSel(box) { const s = getSelection(); return !!(s && String(s) && s.anchorNode && box.contains(s.anchorNode)); }
 // La colonne est-elle à l'écran ? (masquée par la feuille de style quand la zone est étroite, par renderRail quand
-// la demande n'a qu'une ligne.) La chronologie s'y règle : filtre par défaut, mention « affiché plus bas ».
+// la demande n'a qu'une ligne.) La chronologie s'y règle : filtre par défaut, mention « affiché ».
 // Rien n'est mesuré ici : railOn est appelée PENDANT la reconstruction du corps, quand main ne contient encore que
 // son début — une mesure y forcerait une mise en page, et le défilement de main retomberait à zéro (un clic sur un
 // fichier du run renvoyait en haut de la page). La largeur est lue après coup par railPlace (`rdWide`).
@@ -1416,7 +1425,7 @@ function railReveal() {
   const tok = ++rdRevealTok, evs = ['wheel', 'touchstart', 'mousedown', 'keydown'], stop = () => { if (tok === rdRevealTok) rdRevealTok++; for (const e of evs) removeEventListener(e, stop, true); };
   for (const e of evs) addEventListener(e, stop, { capture: true, passive: true });
   const go = () => {
-    const rh = $('runhead'), t = rh && (rh.previousElementSibling || rh); if (tok !== rdRevealTok || !t) return;
+    const rh = $('runhead'), t = rh && (rh.previousElementSibling || rh); if (tok !== rdRevealTok || !t || !t.offsetParent) return;   // onglet du run caché : rien à mesurer
     const by = t.getBoundingClientRect().top - main.getBoundingClientRect().top - (parseFloat(getComputedStyle(main).paddingTop) || 0) - railStick(main) - 6;
     if (Math.abs(by) >= 1) main.scrollTop += by;
   };
@@ -1476,6 +1485,7 @@ function renderRail(it) {
         x.running ? null : rv.text + T(' — code du lanceur : ', ' — launcher code: ') + ([xr.outcome, xr.verdict].filter(Boolean).join(' · ') || '—'), ...runWhy(xr, rv.look)].filter(Boolean).join('\n');
       row.onclick = () => {
         if (railSel(box)) return;
+        rdShowTab(it.key, 'run');   // le run se lit dans son onglet : on le montre avant d'y défiler
         if (!x.on) { if (x.dir === headDir) runPick.delete(it.key); else runPick.set(it.key, x.dir); runFile = null; renderDetail(true); }
         railReveal();
       };
@@ -1508,6 +1518,7 @@ function renderRunDetail(it, force) {
   const aux = runAux.get(r.dir) || {}, res = runResult(aux.report, aux.verdict, aux.steps, Date.now());
   if (res && res.pr && !it.pr) it = { ...it, pr: res.pr, prUrl: ui().prUrl ? ui().prUrl + res.pr : null };
   if (detailKey !== dk || force) {
+    rdOpen(it, detailKey);
     // Changement de run : sa note s'ouvre d'office (sauf fichier déjà choisi dans ce run).
     if (detailKey !== dk && !(runFile && runFile.startsWith(r.dir + '/'))) { const n = !r.running && runNote(r.phase, r.files); if (n) openRunFile(it, n, true); else { runFile = null; runFileText = null; } }
     detailKey = dk; main.replaceChildren();
@@ -1546,6 +1557,7 @@ function renderRunDetail(it, force) {
     }
     if (it.sessionId) { body.append(el('h2', null, T('Conversation complète', 'Full conversation')), convPane()); applyConvView(it); }
     else body.append(el('div', 'empty', it.scripted ? T('Étape scriptée du lanceur : aucune session Claude, donc pas de conversation (voir ses étapes ci-dessus quand elle en écrit, et ses fichiers).', 'Scripted launcher step: no Claude session, so no conversation (see its steps above when it writes some, and its files).') : T('Conversation introuvable : identifiant de session inconnu pour ce run.', 'Conversation not found: unknown session id for this run.')));
+    rdPanes(it);
     watchRunStick();
   }
   // L'étape de la demande change sans changement de run (ordre pris, livraison démarrée) : le corps n'est pas reconstruit,
@@ -1607,6 +1619,7 @@ function renderRunDetail(it, force) {
   fillDiagRecap(it);
   fillAsk(it);
   fillDevRecap(it);
+  fillDecide(it);
   // LE RUN AFFICHÉ (plus bas, sous la chronologie) : son état, ce qu'il a coûté, sa conversation à reprendre.
   const rh = $('runhead');
   if (rh) {
@@ -1983,6 +1996,230 @@ function fillAsk(it) {
       'Asked to the ' + (RUN_FR[target.phase] || target.phase) + ' of ' + new Date(target.at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) + ', on a copy of its conversation: neither the run nor the request’s stage changes. '
       + (rows.some(a => a.status === 'done') ? 'Follow-up questions cost little.' : 'The first question re-reads the whole conversation: it costs more than the next ones.'));
   const out = form.querySelector('.askres'); out.style.display = res ? '' : 'none'; out.className = 'orderres askres' + (askUi.ok ? '' : ' ko'); out.textContent = res || '';
+}
+// ── ONGLETS du détail d'une demande. Le corps tenait en une colonne de plusieurs écrans : l'ordre à donner en haut, ce
+// qu'il faut lire pour le donner (ce que change la PR, ce qu'a conclu la relecture) loin dessous. Sous les ordres, quatre
+// onglets : « Pour décider » (le début de ce que les runs ont écrit, puis les textes entiers), « Échanges » (validations,
+// chronologie), « La demande », « Run et conversation » (le run affiché). Les blocs gardent leur identifiant et leur
+// redessin : un onglet caché n'est que masqué (`hidden`), rien n'y est reconstruit — texte en cours, échange déplié et
+// conversation restent en l'état.
+const RD_TABS = ['decide', 'talk', 'req', 'run'];
+const RD_PANE_OF = { rddec:'decide', askx:'decide', diagx:'decide', devx:'decide', hdx:'talk', tl:'talk', hdr:'req' };
+// L'onglet à l'OUVERTURE d'une demande. PURE (testée : server/test/page-pure.test.ts). ball = à qui est la main (vue du
+// serveur), running = un run de la demande tourne, chosen = le dernier onglet choisi pour elle dans cette fenêtre,
+// evidence = un run a écrit de quoi décider. Sans rien à lire, « Pour décider » serait vide : le run.
+function rdTabOf(ball, running, chosen, evidence) {
+  if (ball === 'user' && evidence) return 'decide';
+  if (running) return 'run';
+  return ['decide', 'talk', 'req', 'run'].includes(chosen) ? chosen : evidence ? 'decide' : 'run';
+}
+const rdChosen = (() => { try { return new Map(Object.entries(JSON.parse(sessionStorage.getItem('sd-rdtab') || '{}'))); } catch { return new Map(); } })();
+let rdCur = { key: null, tab: 'run' };          // la demande affichée et son onglet
+// Un onglet CHOISI (clic, run désigné) : retenu pour la demande, dans cette fenêtre.
+function rdShowTab(key, tab) {
+  rdChosen.delete(key); rdChosen.set(key, tab);
+  while (rdChosen.size > 40) rdChosen.delete(rdChosen.keys().next().value);
+  try { sessionStorage.setItem('sd-rdtab', JSON.stringify(Object.fromEntries(rdChosen))); } catch {}
+  const was = rdCur.tab; rdCur = { key, tab }; rdApplyTab();
+  // Onglet changé alors que la page a défilé sous la barre collée : le nouveau contenu commence juste dessous.
+  const bar = $('rdtabs'), main = $('main'), p = was !== tab && bar && bar.parentNode.querySelector(':scope > .rdpane:not([hidden])');
+  if (p && main && main.scrollTop > 0) { const by = p.getBoundingClientRect().top - bar.getBoundingClientRect().bottom - 12; if (by < -1) main.scrollTop += by; }
+}
+function rdApplyTab() {
+  const bar = $('rdtabs'); if (!bar) return;
+  for (const b of bar.children) { const on = b.dataset.pane === rdCur.tab; b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1; }
+  for (const p of bar.parentNode.querySelectorAll(':scope > .rdpane')) {
+    const on = p.dataset.pane === rdCur.tab, was = !p.hidden; p.hidden = !on;
+    // Note chargée dans un onglet caché : son cadre n'a pas pu prendre sa hauteur (noteFrame la mesure au chargement).
+    if (on && !was) for (const f of p.querySelectorAll('iframe.lnote')) try { const h = f.contentDocument.documentElement.scrollHeight; if (h) f.style.height = Math.min(1200, h + 8) + 'px'; } catch {}
+    if (on && !was && p.dataset.pane === 'run') runConvFit();   // la conversation, cachée jusque-là, reprend sa hauteur
+  }
+}
+// La demande vient d'être ouverte (on arrive d'un autre écran ou d'une autre demande) : son onglet suit rdTabOf. Tant
+// qu'elle reste affichée, il ne change que par un choix — jamais sous les yeux, au passage d'un run au suivant.
+function rdOpen(it, was) {
+  if (rdCur.key === it.key && String(was || '').startsWith(it.key + '|')) return;
+  const req = (it.picked && byKey(it.key)) || it, runs = (it.runs || [it]).map(x => x.run);
+  rdCur = { key: it.key, tab: rdTabOf(viewOf(req).ball, runs.some(r => r.running), rdChosen.get(it.key), !!(reviewRecapOf(runs) || devRecapOf(runs) || diagRecapOf(runs, null))) };
+}
+// Le corps vient d'être construit, en une colonne : tout ce qui suit les ordres est rangé dans son onglet (RD_PANE_OF ;
+// le reste est le run affiché). Les ordres, et ce qui les précède, restent visibles sur tous les onglets.
+function rdPanes(it) {
+  const ob = $('orders'), host = ob && ob.parentNode; if (!host) return;
+  const bar = el('div', 'rdtabs'); bar.id = 'rdtabs'; bar.setAttribute('role', 'tablist');
+  const FR = { decide:T('Pour décider', 'To decide'), talk:T('Échanges', 'Exchanges'), req:T('La demande', 'The request'), run:T('Run et conversation', 'Run and conversation') }, panes = {};
+  for (const k of RD_TABS) {
+    const b = el('button', null, FR[k]); b.type = 'button'; b.dataset.pane = k; b.setAttribute('role', 'tab'); b.append(el('span', 'n'));
+    b.onclick = () => rdShowTab(it.key, k);
+    // ← → entre les onglets, quand l'un d'eux a le focus : aucun raccourci de la page n'est pris.
+    b.onkeydown = e => { const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (!d || e.ctrlKey || e.altKey || e.metaKey) return; e.preventDefault(); e.stopPropagation(); const n = RD_TABS[(RD_TABS.indexOf(k) + d + RD_TABS.length) % RD_TABS.length]; rdShowTab(it.key, n); const nb = bar.querySelector('[data-pane="' + n + '"]'); if (nb) nb.focus(); };
+    bar.append(b);
+    panes[k] = el('div', 'rdpane'); panes[k].dataset.pane = k; panes[k].setAttribute('role', 'tabpanel');
+  }
+  const dec = el('div'); dec.id = 'rddec'; panes.decide.append(dec);
+  for (let n = ob.nextSibling, next; n; n = next) { next = n.nextSibling; panes[RD_PANE_OF[n.id] || 'run'].append(n); }
+  ob.after(bar, ...RD_TABS.map(k => panes[k]));
+  decSig = null; rdApplyTab();
+}
+// Désigner un run (frise, lien d'une carte) montre « Run et conversation » ; name : le fichier du run à y ouvrir.
+function rdOpenRun(it, dir, name) {
+  const g = byKey(it.key) || it, runs = g.runs || [g], head = (runs.find(i => i.run.running) || runs[0]).run.dir;
+  if (dir === head) runPick.delete(it.key); else runPick.set(it.key, dir);
+  rdShowTab(it.key, 'run'); runFile = null;
+  const t = pickRun(byKey(it.key) || it);
+  if (name && t.run.dir === dir) openRunFile(t, name); else renderDetail(true);
+  railReveal();
+}
+// Raccourci « h » (aller à la conversation) sur une demande : son onglet d'abord, puis la conversation sous le bloc
+// collant (comme « Conversation ↓ »). Rend vrai quand c'est fait ; ailleurs, la page s'en charge.
+function rdConvShow() {
+  if (!rdCur.key || !$('rdtabs')) return false;
+  if (rdCur.tab !== 'run') rdShowTab(rdCur.key, 'run');
+  runConvGo(); return true;
+}
+// ── « Pour décider » : le DÉBUT de ce que les runs ont déjà écrit — jamais un résumé fabriqué. mdStart est PURE
+// (testée : server/test/page-pure.test.ts) : texte markdown → { text, cut }. Le texte est découpé en sections par ses
+// titres (« # … », ligne toute en gras, filet) ; on rend la première qui a de la matière (120 caractères : un titre de
+// PR, « Bonjour X, merci pour votre retour. » ou une ligne d'en-tête n'en sont pas), sans son titre, bornée à maxLines lignes non vides et
+// maxChars caractères — coupée entre deux lignes, ou à la fin d'une phrase quand la première ligne dépasse à elle
+// seule. Aucune section assez longue : le texte entier, sans ses titres. cut : il reste à lire au-delà.
+function mdStart(text, maxLines = 6, maxChars = 1000) {
+  const HEAD = /^\s{0,3}#{1,6}(\s|$)/, BOLD = /^\s*\*\*(?:(?!\*\*).)+\*\*\s*:?\s*$/, HR = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
+  const secs = [[]]; let fence = null;
+  for (const l of String(text == null ? '' : text).replace(/\r\n?/g, '\n').split('\n')) {
+    const f = l.match(/^\s*(`{3,}|~{3,})/);
+    if (f) { if (!fence) fence = f[1][0]; else if (f[1][0] === fence) fence = null; }
+    else if (!fence && (HEAD.test(l) || BOLD.test(l) || HR.test(l))) { secs.push([]); continue; }
+    secs[secs.length - 1].push(l);
+  }
+  const texts = secs.map(s => s.join('\n').replace(/^\s*\n/, '').trimEnd()).filter(t => t.trim());
+  if (!texts.length) return { text: '', cut: false };
+  const i = texts.findIndex(t => t.trim().length >= 120), pick = i < 0 ? texts.join('\n\n') : texts[i];
+  const out = []; let lines = 0, chars = 0, cut = i >= 0 && i < texts.length - 1, open = false;
+  for (const l of pick.split('\n')) {
+    if (!l.trim()) { out.push(l); continue; }
+    if (lines >= maxLines || chars + l.length > maxChars) {
+      cut = true;
+      if (!lines) {   // une première ligne plus longue que la borne : jusqu'à la fin d'une phrase, sinon d'un mot
+        const head = l.slice(0, maxChars), stop = Math.max(head.lastIndexOf('. '), head.lastIndexOf('! '), head.lastIndexOf('? '), head.lastIndexOf(' : '));
+        out.push(stop > maxChars / 3 ? head.slice(0, stop + 1) + ' …' : head.replace(/\s+\S*$/, '') + '…');
+      }
+      break;
+    }
+    if (/^\s*(`{3,}|~{3,})/.test(l)) open = !open;
+    out.push(l); lines++; chars += l.length;
+  }
+  while (out.length && !out[out.length - 1].trim()) out.pop();
+  if (open) out.push('```');
+  return { text: out.join('\n'), cut };
+}
+// Une note du lanceur est en HTML (note.html, devnote.html) : son texte, en markdown simple, pour en prendre le début
+// comme d'un fichier .md — paragraphes, listes, gras (un paragraphe tout en gras y tient lieu de titre). PURE (testée).
+function htmlMd(html) {
+  const ENT = { nbsp:' ', lt:'<', gt:'>', quot:'"', apos:'\'', laquo:'«', raquo:'»', hellip:'…', rsquo:'’', lsquo:'‘', ndash:'–', mdash:'—', euro:'€', deg:'°',
+    eacute:'é', egrave:'è', ecirc:'ê', euml:'ë', agrave:'à', acirc:'â', ccedil:'ç', ugrave:'ù', ucirc:'û', ocirc:'ô', icirc:'î', iuml:'ï', oelig:'œ' };
+  const code = n => { try { return String.fromCodePoint(n); } catch { return ''; } };
+  return String(html == null ? '' : html).replace(/<!--[\s\S]*?-->/g, '').replace(/<(style|script|head|title)\b[\s\S]*?<\/\1\s*>/gi, '').replace(/\s*[\r\n]+\s*/g, ' ')
+    .replace(/<h[1-6]\b[^>]*>/gi, '\n\n## ').replace(/<li\b[^>]*>/gi, '\n- ').replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/?(p|div|ul|ol|table|tr|blockquote|section|article|pre|hr|h[1-6])\b[^>]*>/gi, '\n\n').replace(/<\/(td|th)\s*>/gi, ' ')
+    .replace(/<\/?(strong|b)\b[^>]*>/gi, '**').replace(/<\/?(em|i)\b[^>]*>/gi, '*').replace(/<\/?code\b[^>]*>/gi, '`').replace(/<[^>]+>/g, '')
+    .replace(/&#x([0-9a-f]+);/gi, (m, h) => code(parseInt(h, 16))).replace(/&#(\d+);/g, (m, d) => code(+d)).replace(/&([a-z]+);/gi, (m, n) => (n.toLowerCase() in ENT ? ENT[n.toLowerCase()] : m)).replace(/&amp;/gi, '&')
+    .split('\n').map(l => l.replace(/[ \t\u00a0]+/g, ' ').trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+// Ce qu'un diff git change, en trois nombres. PURE (testée) : { files, added, removed }, ou null si ce n'en est pas un.
+// Les lignes « --- a/… » et « +++ b/… » d'en-tête ne sont pas des lignes du code : on ne compte qu'à l'intérieur des blocs.
+function diffCounts(text) {
+  let files = 0, added = 0, removed = 0, hunk = false;
+  for (const l of String(text == null ? '' : text).split('\n')) {
+    if (l.startsWith('diff --git ')) { files++; hunk = false; }
+    else if (l.startsWith('@@')) hunk = true;
+    else if (hunk && l[0] === '+') added++;
+    else if (hunk && l[0] === '-') removed++;
+  }
+  return files ? { files, added, removed } : null;
+}
+// La dernière relecture TERMINÉE de la demande et le fichier où lire ce qu'elle conclut (review.md, sinon sa note).
+// PURE (testée) : runs = les runs de la demande → { dir, phase, at, text } ou null ; text null : le verdict seul.
+function reviewRecapOf(runs) {
+  const rv = (runs || []).filter(r => r && r.dir && !r.running && r.phase === 'relecture').sort((a, b) => b.at - a.at)[0];
+  if (!rv) return null;
+  const names = (rv.files || []).map(f => f.name);
+  return { dir: rv.dir, phase: rv.phase, at: rv.at, text: ['review.md', 'devnote.html', 'note.html'].find(n => names.includes(n)) || null };
+}
+// Le diff à compter pour le développement `dev` (devRecapOf) : le pr.diff du dernier run terminé qui l'a reçu depuis
+// (relecture), sinon le diff.patch du run de développement. PURE (testée) : { dir, name } ou null. Au-delà de 2 Mo, on
+// ne le lit pas pour trois nombres.
+function devDiffOf(runs, dev) {
+  if (!dev) return null;
+  const ok = (r, n) => (r.files || []).some(f => f.name === n && !(f.size > 2e6));
+  const rs = (runs || []).filter(r => r && r.dir && !r.running && r.at >= dev.at).sort((a, b) => b.at - a.at);
+  const pr = rs.find(r => ok(r, 'pr.diff')), own = rs.find(r => r.dir === dev.dir && ok(r, 'diff.patch'));
+  return pr ? { dir: pr.dir, name: 'pr.diff' } : own ? { dir: own.dir, name: 'diff.patch' } : null;
+}
+const decTexts = new Map();                     // 'dir/nom' → texte, ou les nombres d'un diff (null : lecture en cours ; '' : illisible). Run terminé : lu une fois.
+let decSig = null;
+function fillDecide(it) {
+  { const bar = $('rdtabs'), n = bar && bar.querySelector('[data-pane="talk"] .n'), c = hdInfo[String(it.run.hd)], ex = c && c.value && Array.isArray(c.value.exchanges) ? c.value.exchanges.length : 0;
+    if (n && n.textContent !== (ex ? String(ex) : '')) n.textContent = ex ? String(ex) : ''; }
+  const box = $('rddec'); if (!box) return;
+  const hd = String(it.run.hd), runs = (it.runs || [it]).map(x => x.run), byDir = new Map(runs.map(r => [r.dir, r]));
+  const rv = reviewRecapOf(runs), dv = devRecapOf(runs), dg = diagRecapOf(runs, null), df = devDiffOf(runs, dv);
+  // Les mêmes textes que les blocs entiers (devTexts, diagTexts) : lus une fois, par qui les demande le premier.
+  const want = (map, dir, name, read) => {
+    const key = dir + '/' + name;
+    if (!map.has(key)) {
+      map.set(key, null);
+      fetch(launcherApi('/api/launcher/file?path=') + encodeURIComponent(dir + '\\' + name), { cache:'no-store' }).then(x => (x.ok ? x.text() : '')).catch(() => '')
+        .then(t => { map.set(key, read ? read(t) || '' : t); renderDetail(); });
+    }
+    return map.get(key);
+  };
+  const rvT = rv && rv.text ? want(decTexts, rv.dir, rv.text) : '', dvT = dv ? want(devTexts, dv.dir, dv.desc) : '', dgT = dg ? want(diagTexts, dg.dir, dg.note) : '', dfC = df ? want(decTexts, df.dir, df.name, diffCounts) : '';
+  const c = hdInfo[hd], exs = c && c.value && Array.isArray(c.value.exchanges) ? c.value.exchanges : [], last = exs.length ? exs[exs.length - 1] : null;
+  const len = t => (t == null ? '…' : t.length), running = runs.some(r => r.running);
+  const sig = JSON.stringify([hd, it.run.dir, rv && [rv.dir, rv.text, len(rvT), byDir.get(rv.dir).outcome, byDir.get(rv.dir).verdict], dv && [dv.dir, dv.desc, len(dvT)], df && [df.dir, df.name, dfC], dg && [dg.dir, len(dgT)], exs.length, last && last.id, running]);
+  if (sig === decSig) return;
+  decSig = sig; box.replaceChildren();
+  const when = at => new Date(at).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
+  const meta = d => { const r = byDir.get(d.dir); return (RUN_FR[d.phase] || d.phase) + T(' du ', ' of ') + when(d.at) + (r && r.minutes != null ? ' · ' + Math.round(r.minutes) + ' min' : ''); };
+  const card = (title, chip, right, raw, name, more, go) => {
+    const k = el('div', 'rdcard'), h = el('div', 'rdc-h'); h.append(el('b', null, title)); if (chip) h.append(chip); h.append(el('span', 'rdc-r', right)); k.append(h);
+    if (raw == null) k.append(loader(T('lecture…', 'loading…')));
+    else { const s = mdStart(name && name.endsWith('.html') ? htmlMd(raw) : devDescText(name, raw)); if (s.text) { k.append(mdRender({ t: s.text })); if (s.cut) k.append(el('div', 'rdc-cut', '…')); } }
+    const b = el('button', 'rdc-more', more + ' →'); b.type = 'button'; b.onclick = go; k.append(b);
+    return k;
+  };
+  // Le texte entier est sous les cartes (bloc déplié, amené à l'écran) ; à défaut, dans le fichier de son run.
+  // Amené sous le bloc collant, pas sous lui : scrollIntoView l'y cacherait.
+  const unfold = (id, d, name) => () => {
+    const det = $(id) && $(id).querySelector('details'), main = $('main'); if (!det) return rdOpenRun(it, d.dir, name);
+    det.open = true;
+    main.scrollTop += det.getBoundingClientRect().top - main.getBoundingClientRect().top - (parseFloat(getComputedStyle(main).paddingTop) || 0) - rdStuck() - 6;
+  };
+  const cards = [];
+  if (rv) {
+    const v = runVerdict(byDir.get(rv.dir)), chip = el('span', 'chip ' + (v.look || 'idle')); chip.append(el('span', 'dot'), v.icon + ' ' + v.text);
+    const k = card(T('🔎 Relecture', '🔎 Review'), chip, meta(rv), rvT, rv.text, T('Ouvrir la relecture entière', 'Open the whole review'), () => rdOpenRun(it, rv.dir, rv.text));
+    for (const w of runWhy(byDir.get(rv.dir), v.look)) k.querySelector('.rdc-h').after(el('div', 'rdc-why', w));
+    cards.push([rv.at, k]);
+  }
+  if (dv) {
+    const k = card(T('🛠 Ce que change la PR', '🛠 What the pull request changes'), null, meta(dv), dvT, dv.desc, T('Lire la description entière de la PR', 'Read the whole pull-request description'), unfold('devx', dv, dv.desc));
+    if (dfC) { const kv = el('div', 'rdc-kv'); kv.append(el('b', null, String(dfC.files)), T(dfC.files > 1 ? ' fichiers' : ' fichier', dfC.files > 1 ? ' files' : ' file'), ' · ', el('b', null, '+' + dfC.added + ' −' + dfC.removed), T(' lignes', ' lines')); kv.title = df.name; k.lastChild.before(kv); }
+    cards.push([dv.at, k]);
+  }
+  if (dg) cards.push([dg.at, card(T('🩺 Diagnostic', '🩺 Diagnosis'), null, meta(dg), dgT, dg.note, T('Lire le diagnostic entier', 'Read the whole diagnosis'), unfold('diagx', dg, dg.note))]);
+  // Du plus récent au plus ancien : après une reprise, ce que change la PR passe devant la relecture qui l'a précédée.
+  for (const [, k] of cards.sort((a, b) => b[0] - a[0])) box.append(k);
+  if (last) {
+    const m = hdExchangeRows([last])[0], k = el('div', 'rdcard'), h = el('div', 'rdc-h');
+    h.append(el('b', null, T('💬 Dernier échange', '💬 Last exchange')), el('span', 'rdc-r', m.head)); k.append(h);
+    if (m.text) k.append(el('div', 'rdc-ex', m.text.length > 400 ? m.text.slice(0, 400).replace(/\s+\S*$/, '') + '…' : m.text));
+    const b = el('button', 'rdc-more', (exs.length > 1 ? T('Voir les ' + exs.length + ' échanges', 'See the ' + exs.length + ' exchanges') : T('Voir les échanges', 'See the exchanges')) + ' →'); b.type = 'button'; b.onclick = () => rdShowTab(it.key, 'talk'); k.append(b);
+    box.append(k);
+  }
+  if (!box.children.length) box.append(el('div', 'empty', running ? T('Rien à lire pour décider pour l’instant : le run en cours n’a pas fini. Il se suit dans « Run et conversation ».', 'Nothing to read yet to decide: the run in progress is not over. Follow it in "Run and conversation".')
+    : T('Rien à lire pour décider : ni diagnostic, ni développement, ni relecture terminé sur cette demande.', 'Nothing to read to decide: no finished diagnosis, development or review on this request.')));
 }
 // Bandeau du détail d'un run : il ne parle de conversation (ni de « Reprendre ») que si le run en a une — une étape
 // scriptée (go, merge, production, doc) n'a pas de session Claude.
@@ -2534,7 +2771,7 @@ function renderDecided(box, it) {
   const seeRun = (n, run) => {
     if (!run || run.dir === it.run.dir || !it.runs) return;
     const b = el('button', 'quick', T('Voir ce run', 'See this run'));
-    b.onclick = () => { const head = (it.runs.find(i => i.run.running) || it.runs[0]).run.dir; if (run.dir === head) runPick.delete(it.key); else runPick.set(it.key, run.dir); runFile = null; renderDetail(true); };
+    b.onclick = () => { const head = (it.runs.find(i => i.run.running) || it.runs[0]).run.dir; if (run.dir === head) runPick.delete(it.key); else runPick.set(it.key, run.dir); runFile = null; rdShowTab(it.key, 'run'); renderDetail(true); };
     n.append(' ', b);
   };
   c.append(el('div', 'dh', d.title + (d.at ? ' · ' + decidedWhen(d.at) : '') + (d.by ? T(' · par ', ' · by ') + d.by : '')));
@@ -2913,7 +3150,7 @@ function renderOrders(it) {
   if (stage === 'delivering') {
     const mr = (it.runs || []).map(x => x.run).filter(x => x.phase === 'merge' && (!since || x.at >= since - 60000)).sort((a, b) => b.at - a.at)[0];
     const note = el('div', 'banner delivering', deliveringNote(stage, since, mr ? mr.at : null, Date.now()));
-    if (mr && mr.dir !== r.dir) { const b = el('button', 'quick', T('Voir le run de livraison', 'See the delivery run')); b.onclick = () => { const head = (it.runs.find(i => i.run.running) || it.runs[0]).run.dir; if (mr.dir === head) runPick.delete(it.key); else runPick.set(it.key, mr.dir); runFile = null; renderDetail(true); }; note.append(' ', b); }
+    if (mr && mr.dir !== r.dir) { const b = el('button', 'quick', T('Voir le run de livraison', 'See the delivery run')); b.onclick = () => { const head = (it.runs.find(i => i.run.running) || it.runs[0]).run.dir; if (mr.dir === head) runPick.delete(it.key); else runPick.set(it.key, mr.dir); runFile = null; rdShowTab(it.key, 'run'); renderDetail(true); }; note.append(' ', b); }
     box.append(note);
   } else if (wait && wait.dropped) {
     // Ordre déposé (relecture, recette, reprise), pas encore pris : le serveur ne propose plus ses gestes — on dit pourquoi.
