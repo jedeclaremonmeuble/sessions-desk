@@ -642,7 +642,7 @@ async function htRead(host) {
   else if (v) { htNo.delete(host); htFar[host] = { view: v, at: Date.now(), down: false, shift: htShift(htFar[host] ? htFar[host].shift : NaN, typeof v.now === 'number' ? Date.now() - skew - v.now : NaN) }; }
   else if (v === null) { htNo.add(host); delete htFar[host]; }
   else if (htFar[host]) htFar[host].down = true;
-  htAdopt();
+  whenQuiet('headless', htAdopt);
 }
 // Ce qui vient d'être lu, montré : la liste (une session absorbée la quitte), l'écran ou le détail, les compteurs.
 function htAdopt() {
