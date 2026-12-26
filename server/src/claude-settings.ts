@@ -63,6 +63,9 @@ export const CATALOG: readonly Def[] = [
   { key: 'autoContinueAtUsageLimit', kind: 'bool', def: true, group: G_LIMITS,
     label: () => T('Reprise après la limite d’usage', 'Continue after the usage limit'),
     help: () => T('Une session arrêtée par la limite d’usage reprend seule quand la limite est levée.', 'A session stopped by the usage limit continues by itself once the limit resets.') },
+  { key: 'askUserQuestionTimeout', kind: 'enum', values: ['60s', '5m', '10m', 'never'], def: 'never', group: G_LIMITS,
+    label: () => T('Question laissée sans réponse', 'Question left unanswered'),
+    help: () => T('Passé ce délai sans une touche, une question à choix se ferme : Claude apprend que tu es peut-être absent et continue à son idée. Une demande de permission ou un plan à approuver attendent toujours. Le délai ne court pas tant que la fenêtre du terminal a le focus.', 'Past this delay without a key press, a multiple-choice question closes: Claude is told you may be away and goes on as it sees fit. A permission prompt or a plan to approve still waits. The delay does not run while the terminal window has the focus.') },
   { key: 'env.BASH_DEFAULT_TIMEOUT_MS', kind: 'int', min: 1000, max: MAX_MS, unit: 'ms', def: 120000, group: G_LIMITS,
     label: () => T('Délai d’une commande', 'Command timeout'),
     help: () => T('Délai par défaut d’une commande au premier plan.', 'Default timeout of a foreground command.') },
@@ -165,6 +168,15 @@ export function claudeSettingsOf(text: string | null, file: string): ClaudeSetti
 
 const read = (file: string): string | null => { try { return readFileSync(file, 'utf8'); } catch { return null; } };
 export const readClaudeSettings = (file: string): ClaudeSettingsView => claudeSettingsOf(read(file), file);
+
+const QUESTION_TIMEOUTS: Record<string, number> = { '60s': 60_000, '5m': 300_000, '10m': 600_000 };
+/** Délai (ms) au bout duquel Claude Code ferme seul une question à choix sans réponse, lu dans le texte de settings.json ;
+ *  null : jamais (réglage absent, « never », illisible). Pure. */
+export function questionTimeoutOf(text: string | null): number | null {
+  if (text === null) return null;
+  try { const j = parse(text); return isObj(j) && typeof j.askUserQuestionTimeout === 'string' ? QUESTION_TIMEOUTS[j.askUserQuestionTimeout] ?? null : null; } catch { return null; }
+}
+export const readQuestionTimeout = (file: string): number | null => questionTimeoutOf(read(file));
 
 /** Ce qui s'écrit dans le fichier pour `value`, ou le refus (`error`). `null` et un interrupteur à « non » : retrait. */
 function toWrite(d: Def, value: unknown): { write: unknown } | { remove: true } | { error: string } {

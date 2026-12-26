@@ -69,6 +69,7 @@ describe('points d’une session (points.ts)', () => {
     expect(ACTIONS.has('/api/merge')).toBe(true); expect(REMOTE_OK.has('/api/merge')).toBe(false); expect(peerRelayed('POST', 'merge')).toBe(true);   // ferme une session : une action
     expect(REMOTE_OK.has('/api/detach-options')).toBe(true); expect(ACTIONS.has('/api/detach-options')).toBe(false);   // lecture : les fils d'une session
     expect(REMOTE_OK.has('/api/snooze')).toBe(false);
+    expect(ACTIONS.has('/api/auto-launch/hold')).toBe(true); expect(REMOTE_OK.has('/api/auto-launch/hold')).toBe(false);
   });
 });
 

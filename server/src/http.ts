@@ -61,11 +61,12 @@ import { MentionIndex, mentionRank } from './mention.ts';
 import { followupDoc, readQuestionnaires, type FollowupQuestion, type FollowupSession } from './followup.ts';
 import { reloadConfig, type Config } from './config.ts';
 import { channelEntries, checkConfig, editChannelList, editFolders, folderEntries, MAX_CHANNELS, openConfig, PROTECTED, saveConfig } from './config-edit.ts';
-import { readClaudeSettings, setClaudeSetting } from './claude-settings.ts';
+import { AutoLaunchHolds } from './auto-launch.ts';
+import { readClaudeSettings, readQuestionTimeout, setClaudeSetting } from './claude-settings.ts';
 import { gitInfo, startGitRefresh } from './gitpr.ts';
 import { answerCard, lookupCards } from './cards.ts';
 import { forgetHd, Launcher, lookupDeliveryDiff, lookupHd, runLauncherAsk, runLauncherMode, runLauncherOrder } from './launcher.ts';
-import { transcriptQuestions, type Both as Questions } from './parked.ts';
+import { transcriptQuestions, withContinue, type Both as Questions } from './parked.ts';
 import { promptDraft } from './prompt.ts';
 import { Search } from './search.ts';
 import { RemoteSearch } from './search-remote.ts';
@@ -154,7 +155,7 @@ export function peerRelayed(method: string, op: string): boolean {
   if (method === 'GET') return REMOTE_OK.has(path);
   return method === 'POST' && !REMOTE_NEVER.has(path);
 }
-export const ACTIONS = new Set(['/api/teams-call-wait', '/api/account/moves/save', '/api/environments/release', '/api/environments/refresh', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/launcher/ask', '/api/focus', '/api/reopen', '/api/copy-follow', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/relaunch', '/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/reboot-planned', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/owed-off', '/api/snooze', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/notion-seen', '/api/notion-link', '/api/notion-followup', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-validation-hold', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/automations/stop', '/api/automations/propose', '/api/automations/seen', '/api/headless/new', '/api/headless/stop', '/api/headless/seen', '/api/headless/resume', '/api/headless/answer', '/api/headless/cancel', '/api/headless/launch', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/merge', '/api/merge-note', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
+export const ACTIONS = new Set(['/api/teams-call-wait', '/api/account/moves/save', '/api/environments/release', '/api/environments/refresh', '/api/push/subscribe', '/api/push/unsubscribe', '/api/push/test', '/api/launcher/abandon-reason', '/api/launcher/ask', '/api/focus', '/api/reopen', '/api/copy-follow', '/api/ack', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/relaunch', '/api/fav', '/api/session-folder', '/api/recent', '/api/page-memory', '/api/page-doc/save', '/api/new', '/api/close', '/api/hide', '/api/reopen-many', '/api/reboot-dismiss', '/api/reboot-planned', '/api/git-refresh', '/api/quota-refresh','/api/close-many', '/api/relaunch-many', '/api/relaunch-later', '/api/owed-off', '/api/snooze', '/api/auto-launch/hold', '/api/point', '/api/send-many', '/api/draft-save', '/api/draft-delete', '/api/launch-dismiss', '/api/tags', '/api/notion-seen', '/api/notion-link', '/api/notion-followup', '/api/teams-wait', '/api/teams-validation-ticket', '/api/teams-validation-hold', '/api/teams-mandate', '/api/teams-reply-queue', '/api/teams-seen', '/api/teams-reply', '/api/teams-digest', '/api/teams-link', '/api/teams-room-icon', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/automations/order', '/api/automations/stop', '/api/automations/propose', '/api/automations/seen', '/api/headless/new', '/api/headless/stop', '/api/headless/seen', '/api/headless/resume', '/api/headless/answer', '/api/headless/cancel', '/api/headless/launch', '/api/launcher/answer', '/api/relay/restart', '/api/handoff', '/api/handoff-auto', '/api/delegation', '/api/detach', '/api/merge', '/api/merge-note', '/api/reveal', '/api/edit', '/api/worktree-remove', '/api/team/send', '/api/team/accept', '/api/team/dismiss', '/api/connections/login', '/api/account/login', '/api/account/remote-login', '/api/account/remote-code', '/api/account/remote-cancel', '/api/mcp-host/refresh', '/api/mcp-host/login']);
 const HEADLESS_REFUSED = new Set(['/api/focus', '/api/send', '/api/keys', '/api/interrupt', '/api/mode', '/api/plan-leave', '/api/model', '/api/close', '/api/relaunch', '/api/handoff', '/api/detach', '/api/merge', '/api/team/send']);
 /** Routes d'un module optionnel : sans lui, elles n'existent pas (404, comme une route inconnue). */
 const LAUNCHER_ROUTES = new Set(['/api/launcher/abandon-reason', '/api/launcher/ask', '/api/launcher', '/api/launcher/file', '/api/launcher/hd', '/api/launcher/order', '/api/launcher/mode', '/api/launcher/standing', '/api/launcher/cards', '/api/launcher/delivery-diff', '/api/launcher/answer', '/api/test-launcher-alerts']);
@@ -417,6 +418,7 @@ export class Server {
     });
     this.resumeCopies = new ResumeCopies((to) => { const path = d.meta(to).path; return path ? derivedFrom(path) : new Map<string, string>(); });
     this.snoozes = new Snoozes(d.sf('sessions-dashboard-snooze.json')); this.watch.snoozes = this.snoozes;
+    this.watch.autoHolds = new AutoLaunchHolds(d.sf('sessions-dashboard-auto-holds.json'));
     this.push = new Push(d.sf('sessions-dashboard-push.json'), (label, why) => this.watch.note('event', T(`Notification poussée vers « ${label} » en échec`, `Push notification to “${label}” failed`), why));
     this.watch.later = this.later; this.watch.relaunch = (pid) => this.actions.relaunchMany([pid]); this.watch.closeQuota = (pid) => this.actions.closeQuotaDialog(pid);
     this.reports = new Reports(d.sf('sessions-dashboard-reports.json'));
@@ -1034,7 +1036,7 @@ export class Server {
     // Points encore à traiter de sessions fermées depuis (points.ts) : l'écran « Points à traiter » les montre aussi.
     const pointsClosed = this.d.points.others(new Set(((st as { sessions?: { sessionId: string }[] }).sessions ?? []).map((s) => s.sessionId)), (id) => this.d.metaCache.get(id)?.title ?? null);
     const callWaits = this.teams.callWaits();
-    return JSON.stringify({ ...st, ...(pointsClosed.length ? { pointsClosed } : {}), closing: this.actions.closeJob, ...(this.actions.closesView(now).length ? { closes: this.actions.closeJobs } : {}), ...(this.actions.relaunchJob ? { relaunching: this.actions.relaunchJob } : {}), ...(this.actions.relaunchesView(now).length ? { relaunches: this.actions.relaunchJobs } : {}), autoClose: this.watch.closeView, relaunchLater: this.later.view(), snoozed: this.snoozes.view(), ...(this.rebootPlan.active ? { rebootPlanned: this.rebootPlan.view((st as { sessions?: Session[] }).sessions ?? []) } : {}), handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
+    return JSON.stringify({ ...st, ...(pointsClosed.length ? { pointsClosed } : {}), closing: this.actions.closeJob, ...(this.actions.closesView(now).length ? { closes: this.actions.closeJobs } : {}), ...(this.actions.relaunchJob ? { relaunching: this.actions.relaunchJob } : {}), ...(this.actions.relaunchesView(now).length ? { relaunches: this.actions.relaunchJobs } : {}), autoClose: this.watch.closeView, relaunchLater: this.later.view(), snoozed: this.snoozes.view(), autoLaunch: this.watch.autoLaunchNow((st as { sessions?: Session[] }).sessions ?? []), ...(this.rebootPlan.active ? { rebootPlanned: this.rebootPlan.view((st as { sessions?: Session[] }).sessions ?? []) } : {}), handoffs: this.handoffs.view(), server:{ boot: BOOT, page: this.#pageVersion(), ...VERSION(), relay: this.cfg.primary ? this.relayHealth() : null },
       ...(paired ? { pairedBrowser: paired } : {}), ...(launcherVersion ? { launcherVersion } : {}), ...(this.cfg.modules.launcherHost ? { launcherHost: this.cfg.modules.launcherHost } : {}),
       // Sonde d'usage présente : la page offre « Remesurer » (/api/quota-refresh) et dit qu'une mesure tourne.
       ...(this.usageProbe ? { quotaProbe: { running: this.usageProbe.running, halted: this.usageProbe.halted } } : {}),
@@ -1060,7 +1062,9 @@ export class Server {
       const id = psString((readJson(join(this.d.sessionsDir, `${pid}.json`)) as { sessionId?: unknown } | undefined)?.sessionId).trim().toLowerCase();
       if (!GUID.test(id)) return { parked: null, asked: null };
       const f = this.d.metaCache.get(id)?.path ?? this.d.findTranscript(id);
-      return f ? transcriptQuestions(f) : { parked: null, asked: null };
+      if (!f) return { parked: null, asked: null };
+      const q = transcriptQuestions(f);
+      return q.asked ? { ...q, asked: withContinue(q.asked, readQuestionTimeout(join(this.cfg.claude, 'settings.json'))) } : q;
     } catch { return { parked: null, asked: null }; }
   }
 
@@ -1796,6 +1800,16 @@ export class Server {
           // Écartée pour CE message : celui que la page avait sous les yeux, pas une question posée entre-temps.
           if (on && psString(pget(j, 'sig')) !== owedSig(s.reply)) { body = JSON.stringify({ error: T('la session a écrit un autre message depuis', 'the session has written another message since') }); break; }
           body = this.d.setMemory(OWED_OFF_KEY, owedOffMark(this.d.memory, id, s.reply, nowMs(), on)) ? '{"ok":true}' : JSON.stringify({ error: T('choix non enregistré', 'choice not saved') });
+          break;
+        }
+        case '/api/auto-launch/hold': {                   // retenir la proposition qui allait partir seule (auto-launch.ts) ; `on` faux : la laisser partir
+          const j = await payload();
+          if (!isObjBody(j)) { status = 400; body = '{}'; break; }
+          const id = psString(pget(j, 'id')), holds = this.watch.autoHolds!;
+          if (!psTruthy(pget(j, 'on'))) { body = JSON.stringify({ ok: true, dropped: holds.drop(id) }); break; }
+          const list = await this.d.openSessions(), s = list.find((x) => x.sessionId === id), e = this.watch.autoLaunchNow(list)[id];
+          if (!s || !e || !holds.set(s, e.text)) { body = JSON.stringify({ error: T("cette proposition n'allait plus partir seule", 'this suggestion was no longer about to start by itself') }); break; }
+          body = '{"ok":true}';
           break;
         }
         case '/api/snooze': {                             // remettre une session à plus tard (snooze.ts) ; sans `until` : annuler
