@@ -9,7 +9,7 @@ import { langOf, T, withLang } from './i18n.ts';
 import { UsageProbe } from './usage-probe.ts';
 import { VitalsProbe } from './vitals.ts';
 import { ClaudeCodeProbe } from './claude-code.ts';
-import { ChangelogReader } from './claude-changelog.ts';
+import { ChangelogReader, ClaudeNews } from './claude-changelog.ts';
 import { Memories } from './memories.ts';
 import { WorkflowsProbe } from './workflows.ts';
 import { EnvironmentsProbe } from './environments.ts';
@@ -295,6 +295,8 @@ export class Server {
   /** Claude Code installé sur le poste (claude-code.ts) : sa version, sa dernière mise à jour ; tâches de fond permises. */
   readonly claudeCode: ClaudeCodeProbe | null;
   readonly changelog: ChangelogReader;
+  /** Veille des nouveautés de Claude Code : une ligne quand une version installée touche à ce que lit Sessions Desk. */
+  readonly claudeNews: ClaudeNews;
   /** Fichiers de mémoire de Claude Code, par projet (memories.ts). */
   readonly memories: Memories;
   /** Exécutions GitHub Actions des dépôts suivis (module « workflows ») : tâches de fond permises et module allumé. */
@@ -451,6 +453,11 @@ export class Server {
     this.changelog = new ChangelogReader(join(this.cfg.claude, 'cache', 'changelog.md'));
     this.memories = new Memories(join(this.cfg.claude, 'projects'));
     this.claudeCode = this.cfg.noBackground ? null : new ClaudeCodeProbe({ file: join(this.cfg.claude, '.last-update-result.json'), exe: process.env.SD_CLAUDE_EXE ?? 'claude' });
+    this.watch.installed = () => this.claudeCode?.view()?.version ?? null;
+    this.watch.busy = () => !!this.actions.relaunchJob?.running || !!this.actions.closeJob?.running;
+    this.claudeNews = new ClaudeNews(this.changelog, d.sf('sessions-dashboard-claude-news.json'), (to, leads, items) => this.watch.signal('claude', null,
+      T(`Claude Code v${to} installé : ${leads.length} piste(s) pour Sessions Desk`, `Claude Code v${to} installed: ${leads.length} lead(s) for Sessions Desk`),
+      leads.slice(0, 3).map((x) => x.text.slice(0, 160)).join(' · ') + (leads.length > 3 ? ' …' : '') + T(` — ${items} nouveauté(s) en tout, en bas de la vue d’ensemble`, ` — ${items} item(s) in all, at the bottom of the overview`)));
     this.workflows = this.cfg.noBackground || !this.cfg.modules.workflows ? null : new WorkflowsProbe(this.cfg.modules.workflows.repos, undefined, this.cfg.modules.workflows.command ?? null);
     this.environments = this.cfg.noBackground || !this.cfg.modules.environments ? null : new EnvironmentsProbe(this.cfg.modules.environments, undefined, { usesDir: join(dirname(this.cfg.configFile), 'environments'), historyFile: d.sf('sessions-dashboard-environments.json'),
       notify: (title, text) => this.watch.notify('environment', { sessionId: null, pid: 0 }, title, text) });
@@ -1320,6 +1327,7 @@ export class Server {
             const dd = this.cfg.modules.datadog;
             if (dd && this.cfg.primary) void this.datadog.maybeSend(dd, /^https:\/\/([^./]+)\./.exec(this.remoteOrigin ?? '')?.[1] ?? '', () => ({ ...(st as { sessions?: unknown; quota?: unknown }), now, snoozed: this.snoozes.view(), context: this.cfg.ui.context, vitals: this.vitals?.view(), version: VERSION()?.version ?? null, claude: this.claudeCode?.view()?.version ?? null, accounts: this.cfg.ui.accounts }), now);
             void this.claudeCode?.maybeRun(now);
+            if (this.cfg.primary && !this.cfg.noBackground) void this.claudeNews.maybeRun(now, this.claudeCode?.view()?.version ?? null);
             this.workflows?.maybeRun(now);
             this.environments?.maybeRun(now);
             // Tickets que des points attendent (point-tickets.ts), et ceux dont une session ouverte parle sans que leur titre

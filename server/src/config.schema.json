@@ -936,7 +936,8 @@
                     "point",
                     "environment",
                     "reply",
-                    "headless"
+                    "headless",
+                    "claude"
                   ]
                 }
               },
@@ -1013,7 +1014,8 @@
                   "point",
                   "environment",
                   "reply",
-                  "headless"
+                  "headless",
+                  "claude"
                 ]
               }
             },
@@ -2170,6 +2172,34 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 40
+        }
+      }
+    },
+    "autoRestart": {
+      "description": "Idle sessions started on an older Claude Code version than the installed one are restarted by this machine, one at a time (/exit, then --resume). Absent: never, the page offers it.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "false turns it off without removing the key (default true).",
+          "type": "boolean"
+        },
+        "hours": {
+          "description": "Local time range in which sessions are restarted, such as 03:00-06:00; it may cross midnight. Absent: any time. Unreadable: nothing is restarted.",
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "idleMinutes": {
+          "description": "How long the session must have been idle and unread before it is restarted (default 120).",
+          "type": "number",
+          "minimum": 10,
+          "maximum": 10080
+        },
+        "everyDays": {
+          "description": "Only a session whose process started at least this many days ago (default 3): Claude Code is released almost daily, and a restart resets the idle time automatic closing counts from.",
+          "type": "number",
+          "minimum": 1,
+          "maximum": 30
         }
       }
     },
