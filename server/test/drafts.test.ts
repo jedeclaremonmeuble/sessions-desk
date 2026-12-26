@@ -63,6 +63,14 @@ describe('Drafts', () => {
     t = 2000; a.save({ ...FORM, id: ID1 });
     expect(a.list()[0]).not.toHaveProperty('plan');
   });
+  test('« par un workflow » : gardé quand la case est cochée, retiré quand elle ne l’est plus', () => {
+    expect(cleanDraft({ prompt: 'a', flow: true })).toMatchObject({ flow: true });
+    expect(cleanDraft({ prompt: 'a', flow: 1 })).not.toHaveProperty('flow');
+    const a = store(); a.save({ ...FORM, flow: true });
+    expect(store().list()[0]!.flow).toBe(true);
+    t = 2000; a.save({ ...FORM, id: ID1 });
+    expect(a.list()[0]).not.toHaveProperty('flow');
+  });
   test('mode sans terminal : le brouillon garde le mode, le type et « me prévenir » ; revenu dans un terminal, il les perd', () => {
     expect(cleanDraft({ prompt: 'une phrase', headless: true, kind: 'ticket', notify: true })).toMatchObject({ headless: true, kind: 'ticket', notify: true, prompt: 'une phrase' });
     expect(cleanDraft({ prompt: 'a', headless: true })).toMatchObject({ headless: true });

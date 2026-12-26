@@ -3447,6 +3447,25 @@ function flowEl(it, f, ind, now, live) {
   const cost = agentCost({ share: flowShare(f, ind.agents) }, ind.cost && ind.cost.usd);
   if (cost) { const c = el('span', 'agcost', ' · ' + cost); c.title = AGENT_COST_TIP; head.append(c); }
   box.append(head);
+  // Reprendre ou relancer : un message à la session, après accord (un workflow lance beaucoup d'agents).
+  const acts = canWrite && isLive(it) && !it.headless && it.pid ? flowActs(f, st) : [];
+  if (acts.length) {
+    const bar = el('div', 'flacts');
+    for (const a of acts) {
+      const b = el('button', 'quick', a === 'resume' ? T('↻ Reprendre', '↻ Resume') : T('▶ Relancer', '▶ Run again')); b.type = 'button';
+      b.title = a === 'resume' ? T('Demande à la session de reprendre ce workflow là où il s’est arrêté : les agents déjà finis ne sont pas relancés.', 'Asks the session to resume this workflow where it stopped: the agents already done are not run again.')
+        : T('Demande à la session de relancer ce workflow depuis le début, avec le même script.', 'Asks the session to run this workflow again from the start, with the same script.');
+      b.onclick = async () => {
+        const size = f.agents ? T(' La dernière exécution a lancé ' + f.agents + (f.agents > 1 ? ' agents' : ' agent'), ' The last run started ' + f.agents + (f.agents > 1 ? ' agents' : ' agent')) + (f.tokens ? T(' et consommé ', ' and used ') + flowLine(f, now, live).split(' · ').pop() : '') + '.' : '';
+        const q = a === 'resume' ? T('Reprendre le workflow « ' + (f.name || f.id) + ' » ?\n\nLa session « ' + label(it) + ' » reçoit la demande de le reprendre là où il s’est arrêté (' + (f.done || 0) + '/' + f.agents + ' agents finis).', 'Resume the workflow "' + (f.name || f.id) + '"?\n\nThe session "' + label(it) + '" is asked to resume it where it stopped (' + (f.done || 0) + '/' + f.agents + ' agents done).')
+          : T('Relancer le workflow « ' + (f.name || f.id) + ' » depuis le début ?\n\nLa session « ' + label(it) + ' » reçoit la demande de relancer le même script.' + size, 'Run the workflow "' + (f.name || f.id) + '" again from the start?\n\nThe session "' + label(it) + '" is asked to run the same script again.' + size);
+        if (!await ask(q, a === 'resume' ? T('Reprendre', 'Resume') : T('Relancer', 'Run again'))) return;
+        sendShortcut(byKey(it.key) || it, flowOrder(f, a), a === 'resume' ? T('la reprise du workflow', 'the workflow resume') : T('la relance du workflow', 'the workflow rerun'));
+      };
+      bar.append(b);
+    }
+    box.append(bar);
+  }
   const cols = flowPhases(f, ind.agents, now, live);
   if (!cols.length) return box;
   const grid = el('div', 'flcols');
@@ -10003,6 +10022,31 @@ function planLine(text) {
   if (t.startsWith('/')) return null;
   return t ? '/plan ' + t : '/plan';
 }
+// PAR UN WORKFLOW : Claude Code ne lance un workflow (un script qui fait travailler des sous-agents par phases) que si
+// le message le demande en toutes lettres. Le bouton « 🔀 » de la zone de réponse et la case « Par un workflow » du
+// formulaire Nouvelle session ajoutent cette demande à la fin du message. Null quand il n'y a pas de tâche à
+// orchestrer : message vide, ou qui est déjà une commande. PURE (testée).
+function flowAsk(text) {
+  const t = String(text || '').trim(), ask = T('Utilise un workflow pour orchestrer cette tâche.', 'Use a workflow to orchestrate this task.');
+  if (!t || t.startsWith('/')) return null;
+  return t.endsWith(ask) ? t : t + (/[.!?…:]$/.test(t) ? ' ' : '. ') + ask;
+}
+// Ce qu'un workflow montré permet de demander à sa session : le reprendre quand il s'est arrêté sans finir (les
+// agents déjà finis reviennent du cache de Claude Code), le relancer quand il est allé au bout ou a échoué. Rien tant
+// qu'il tourne, ni sans le fichier de son script. `st` : son état (flowState). PURE (testée).
+function flowActs(f, st) {
+  if (!f.script || st === 'running') return [];
+  return st === 'done' ? ['again'] : ['resume', 'again'];
+}
+// Le message envoyé à la session pour reprendre (`resume`) ou relancer (`again`) un workflow : il nomme l'outil, le
+// fichier du script et, pour une reprise, l'exécution à reprendre. PURE (testée).
+function flowOrder(f, act) {
+  const name = f.name || 'workflow';
+  if (act === 'resume') return T('Reprends le workflow « ' + name + ' » là où il s’est arrêté : outil Workflow, resumeFromRunId « ' + f.id + ' », scriptPath « ' + f.script + ' ». Les agents déjà finis reviennent du cache ; ne relance que ce qui manque.',
+    'Resume the workflow "' + name + '" where it stopped: Workflow tool, resumeFromRunId "' + f.id + '", scriptPath "' + f.script + '". The agents already done come back from the cache; only run what is missing.');
+  return T('Relance le workflow « ' + name + ' » depuis le début, avec le même script : outil Workflow, scriptPath « ' + f.script + ' ».',
+    'Run the workflow "' + name + '" again from the start, with the same script: Workflow tool, scriptPath "' + f.script + '".');
+}
 // Interruption demandée (clé → heure) : vraie tant que la session est encore lue au travail, 20 s au plus.
 const interrupting = new Map();
 const interruptingOf = it => { const at = it && interrupting.get(it.key); if (!at) return false;
@@ -11426,15 +11470,15 @@ async function shortcutBar(bar, pid, run) {
   bar.replaceChildren();
   for (const s of shortcuts) { const b = el('button', 'quick cmd', s.label); b.title = s.command; b.onclick = async () => { if (!s.confirm || await ask(s.confirm, s.label)) run(s.command); }; bar.append(b); }
 }
-async function sendShortcut(it, command) {
+async function sendShortcut(it, command, shown = command) {
   if (sending) return;
   if (link.down) return say(T('serveur injoignable', 'server unreachable'));
   if (!await slashConfirm(command, cmdKey(it), '« ' + label(it) + ' »')) return;
   let sent = false;   // rendu à l'appelant : la commande est partie (ou mise en file)
-  sending = true; say(T('envoi de ' + command + ' à « ' + label(it) + ' »…', 'sending ' + command + ' to "' + label(it) + '"…'));
+  sending = true; say(T('envoi de ' + shown + ' à « ' + label(it) + ' »…', 'sending ' + shown + ' to "' + label(it) + '"…'));
   try {
     const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ text: command, force: true }) })).json();
-    say(r.error ? T('non envoyé : ', 'not sent: ') + r.error : T(command + (it.status === 'busy' ? ' mis en file pour « ' : ' envoyé à « ') + label(it) + ' »', command + (it.status === 'busy' ? ' queued for "' : ' sent to "') + label(it) + '"'));
+    say(r.error ? T('non envoyé : ', 'not sent: ') + r.error : T(shown + (it.status === 'busy' ? ' mis en file pour « ' : ' envoyé à « ') + label(it) + ' »', shown + (it.status === 'busy' ? ' queued for "' : ' sent to "') + label(it) + '"'));
     sent = !r.error;
   } catch { say(T('échec de la demande', 'request failed')); }
   sending = false; tick();
@@ -11487,6 +11531,14 @@ async function farAttach(it, paths, text) {
   } catch { say(T('non envoyé : poste injoignable', 'not sent: machine unreachable')); }
   return null;
 }
+// 🔀 de la zone de réponse : sessions dont le prochain message partira avec la demande de workflow (flowAsk). Vaut
+// pour un message : retiré dès qu'il est parti.
+const flowWant = new Set();
+function flowSet(key, on) {
+  if (on) flowWant.add(key); else flowWant.delete(key);
+  const b = $('flowbtn'), inp = $('sendtext');
+  if (b && inp && inp.dataset.key === key) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); }
+}
 async function sendReply(force = false, plan = false) {
   const it = selected && byKey(selected), inp = $('sendtext');
   if (!isLive(it) || !inp || sending) return;
@@ -11494,6 +11546,11 @@ async function sendReply(force = false, plan = false) {
   const akey = 'reply:' + it.key;
   if (attBusy(akey)) return say(T('pièce jointe en cours d’envoi — un instant', 'attachment still uploading — one moment'));
   let text = withAttachments(akey, inp.value);
+  const flow = flowWant.has(it.key);
+  if (flow) {
+    text = flowAsk(text);
+    if (text === null) return say(T('par un workflow : écris d’abord la tâche à orchestrer (pas une commande), ou retire 🔀', 'with a workflow: first write the task to orchestrate (not a command), or turn 🔀 off'));
+  }
   if (plan) {
     text = planLine(text);
     if (text === null) return say(T('mode plan : le message est déjà une commande — envoie-la telle quelle, ou retire-la', 'plan mode: the message is already a command — send it as it is, or remove it'));
@@ -11510,13 +11567,13 @@ async function sendReply(force = false, plan = false) {
   if (it.machine) { sending = true; const far = await farAttach(it, attList(akey).filter(a => a.path).map(a => a.path), text); sending = false; if (far === null) return; text = far; }
   const queued = it.status === 'busy', cur = queued ? null : chainCur;
   // Enchaînement : la page passe à la suivante sans attendre l'envoi (chainAhead), qui se fait derrière.
-  if (!queued && chainAhead(it, cur, { post: chainPost(it, force ? { text, force: true } : { text }), draft: text, clear: () => { draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); inp.value = ''; clearAttachments(akey); } })) return;
+  if (!queued && chainAhead(it, cur, { post: chainPost(it, force ? { text, force: true } : { text }), draft: text, clear: () => { draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); inp.value = ''; clearAttachments(akey); flowSet(it.key, false); } })) return;
   let sent = '';
   sending = true; inp.disabled = $('sendbtn').disabled = true; say(T((queued ? 'mise en file pour « ' : 'envoi à « ') + label(it) + ' »…', (queued ? 'queueing for "' : 'sending to "') + label(it) + '"…'));
   try {
     const r = await (await fetch(sx(it, '/api/send?pid=' + it.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(force ? { text, force: true } : { text }) })).json();
     if (r.unknownCommand && !force && await unknownAsk(r.unknownCommand)) { sending = false; return sendReply(true, plan); }
-    if (r.error) say(T('non envoyé : ', 'not sent: ') + r.error); else { recallCache.delete(it.key); draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); inp.value = ''; growArea(inp); clearAttachments(akey); chainFails.delete(it.key); sent = T('envoyé à « ' + label(it) + ' »', 'sent to "' + label(it) + '"') + (it.machine ? '' : rebootSentNote(data.rebootPlanned, LANG === 'fr')); say(queued ? T('mis en file pour « ' + label(it) + ' » — Claude Code le prendra dès qu’il peut', 'queued for "' + label(it) + '" — Claude Code will take it as soon as it can') : sent); }
+    if (r.error) say(T('non envoyé : ', 'not sent: ') + r.error); else { recallCache.delete(it.key); draftSave(sessionStorage, it.key, ''); draftTell(it.key, ''); inp.value = ''; growArea(inp); clearAttachments(akey); flowSet(it.key, false); chainFails.delete(it.key); sent = T('envoyé à « ' + label(it) + ' »', 'sent to "' + label(it) + '"') + (it.machine ? '' : rebootSentNote(data.rebootPlanned, LANG === 'fr')); say(queued ? T('mis en file pour « ' + label(it) + ' » — Claude Code le prendra dès qu’il peut', 'queued for "' + label(it) + '" — Claude Code will take it as soon as it can') : sent); }
   } catch { say(T('échec de la demande', 'request failed')); }
   sending = false; if (sent) chainGo(it, cur, sent); tick();
 }
@@ -12208,7 +12265,7 @@ async function saveDraft() {
   if (!addNewTag()) return;
   const draft = newPrefill && newPrefill.draft;
   const body = { id: draft ? draft.id : '', cwd: cwd && !cwd.disabled ? cwd.value : draft ? draft.cwd : '', host: newHost, prompt: pr.value, model: mo.value.trim(), branch: br.value.trim(),
-    forkFrom: newFork ? newFork.sessionId : '', forkTitle: newFork ? newFork.title || '' : '', forkNote: !!(newFork && newFork.note), forkReport: !!(newFork && newFork.report), plan: !!($('nf-plan-on') && $('nf-plan-on').checked), tags: newTags,
+    forkFrom: newFork ? newFork.sessionId : '', forkTitle: newFork ? newFork.title || '' : '', forkNote: !!(newFork && newFork.note), forkReport: !!(newFork && newFork.report), plan: !!($('nf-plan-on') && $('nf-plan-on').checked), flow: !!($('nf-flow-on') && $('nf-flow-on').checked), tags: newTags,
     attachments: attList('new').filter(a => a.path).map(a => ({ name: a.name, path: a.path, img: !!a.img, size: a.size || 0, pasted: a.pasted || 0 })) };
   launching = true; say(T('enregistrement du brouillon…', 'saving the draft…'));
   try {
@@ -12872,6 +12929,11 @@ function renderNew() {
   { const c = el('input'); c.type = 'checkbox'; c.id = 'nf-plan-on'; c.checked = !!(draft && draft.plan);
     pln.append(c, el('span', null, T(' 📋 Démarrer en mode plan', ' 📋 Start in plan mode')));
     pln.title = T('Le premier message part derrière /plan : la session lit et propose un plan, elle ne modifie rien avant ton accord — tu approuves le plan dans son dialogue. Sans premier message, elle s’ouvre simplement en mode plan. Pas avec un message qui commence par une commande (/…).', 'The first message is sent behind /plan: the session reads and proposes a plan, it changes nothing before you agree — you approve the plan in its dialog. With no first message, it simply opens in plan mode. Not with a message that starts with a command (/…).'); }
+  // Par un workflow : au lancement, le premier message porte la demande de workflow (flowAsk). Gardé dans le brouillon.
+  const flw = el('label', 'hint nf-plan');
+  { const c = el('input'); c.type = 'checkbox'; c.id = 'nf-flow-on'; c.checked = !!(draft && draft.flow);
+    flw.append(c, el('span', null, T(' 🔀 Par un workflow', ' 🔀 With a workflow')));
+    flw.title = T('Le premier message demande à la session de faire ce travail par un workflow : un script qu’elle écrit, qui fait travailler plusieurs sous-agents par phases, en arrière-plan. Bon pour une tâche large (audit, revue, migration) ; un workflow lance beaucoup d’agents et consomme en conséquence. Il faut un premier message, qui ne commence pas par une commande (/…).', 'The first message asks the session to do this work with a workflow: a script it writes, which runs several subagents in phases, in the background. Good for a broad task (audit, review, migration); a workflow starts many agents and uses tokens accordingly. It needs a first message, one that does not start with a command (/…).'); }
   const acctWarn = el('div', 'hint warn'); acctWarn.id = 'nf-acct'; acctWarn.hidden = true;
   br.addEventListener('input', () => trustHint());
   if (pinned) hostHint.textContent = T('La session source tourne sur ce poste : la nouvelle session y est lancée, dans un onglet de terminal là-bas, avec son compte et son quota. Les pièces jointes y sont recopiées au lancement.', 'The source session runs on that machine: the new session starts there, in a terminal tab there, with its account and its quota. Attachments are copied there at launch.');
@@ -12879,7 +12941,7 @@ function renderNew() {
   const fhint = el('div', 'hint', T('Dossiers où une session a tourné récemment, plus ceux déclarés (★) dans newSession.folders de ~/.claude/sessions-desk/config.json. ', 'Folders where a session ran recently, plus those declared (★) in newSession.folders of ~/.claude/sessions-desk/config.json. '));
   if (canWrite) { const fl = el('button', 'linkbtn', T('Modifier les dossiers déclarés de ce poste…', 'Edit the declared folders of this machine…')); fl.type = 'button'; fl.title = T('Dans un nouvel onglet du navigateur : ce formulaire reste tel quel', 'In a new browser tab: this form stays as it is'); fl.onclick = () => { window.open(location.pathname + routeUrl({ view: 'config', tab: 'folders' }), '_blank'); }; fhint.append(fl); }
   f.append(el('label', null, T('Dossier', 'Folder')), cwd, trust, acctWarn, fhint,
-           el('label', null, T('Premier message', 'First message')), pr, startBox, optBox, hold, pln, mdt,
+           el('label', null, T('Premier message', 'First message')), pr, startBox, optBox, hold, pln, flw, mdt,
            el('div', 'hint', T('Envoyé tel quel à la session dès son démarrage. Vide : la session attend ta première demande.', 'Sent as is to the session as soon as it starts. Empty: the session waits for your first request.')),
            el('label', null, T('Pièces jointes', 'Attachments')), attachBar('new'),
            el('label', null, 'Tags'), tbox, tdl,
@@ -12998,6 +13060,9 @@ async function launchNew(quiet = false) {
   // Mode plan demandé sur un message qui est déjà une commande : dit avant de lancer, rien ne part.
   const plan = !!($('nf-plan-on') && $('nf-plan-on').checked);
   if (plan && planLine(pr.value) === null) { pr.focus(); return say(T('mode plan : le premier message commence déjà par une commande — décoche « Démarrer en mode plan », ou retire la commande', 'plan mode: the first message already starts with a command — untick "Start in plan mode", or remove the command')); }
+  // Workflow demandé sans tâche à orchestrer (message vide, ou déjà une commande) : dit avant de lancer, rien ne part.
+  const flow = !!($('nf-flow-on') && $('nf-flow-on').checked);
+  if (flow && flowAsk(pr.value) === null) { pr.focus(); return say(T('par un workflow : écris la tâche à orchestrer dans le premier message (pas une commande) — ou décoche « Par un workflow »', 'with a workflow: write the task to orchestrate in the first message (not a command) — or untick "With a workflow"')); }
   launching = true; $('nf-go').disabled = true; $('nf-bg').disabled = true;
   let read = '';
   if (newGuessFirst) {
@@ -13013,7 +13078,7 @@ async function launchNew(quiet = false) {
       if (!Array.isArray(a.files)) { say(T('non lancée : ', 'not launched: ') + (a.error || T('pièces jointes non recopiées', 'attachments not copied'))); launching = false; $('nf-go').disabled = false; $('nf-bg').disabled = false; return; }
       refs = farRefs(refs, a.files);
     }
-    const prompt = [pr.value.trim(), refs].filter(Boolean).join('\n\n');
+    const prompt = [flow ? flowAsk(pr.value) : pr.value.trim(), refs].filter(Boolean).join('\n\n');
     if (newFork && newFork.note && !prompt) { say(T('une session fille sans la conversation part de ton message : écris la tâche', 'a child session without the conversation starts from your message: write the task')); launching = false; $('nf-go').disabled = false; $('nf-bg').disabled = false; pr.focus(); return; }
     const r = await (await fetch(hx('/api/new'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(newBody(far, { cwd: cwd.value, prompt: plan ? planLine(prompt) : prompt, model: mo.value.trim(), branch: br.value.trim(), ...newSource(newFork, sessionsOn(newFork && newFork.machine, data)), tags: newTags, draftId: draft ? draft.id : '' }, !!(far && newFork && newFork.machine === far))) })).json();
     if (r.error) say(T('non lancée : ', 'not launched: ') + r.error);
@@ -13150,7 +13215,11 @@ function renderDetail(force) {
       // 📋 Plan : le message part en mode plan (« /plan <message> », planLine) ; zone vide, la session change seulement de mode.
       const pl = el('button', 'quick', '📋 Plan'); pl.id = 'planbtn'; pl.type = 'button'; pl.onclick = () => sendReply(false, true);
       pl.title = T('Envoie le message en mode plan (/plan) : la session lit et propose un plan, elle ne modifie rien avant ton accord. Zone vide : passe seulement la session en mode plan.  ( Alt+Entrée )', 'Sends the message in plan mode (/plan): the session reads and proposes a plan, it changes nothing before you agree. Empty box: only switches the session to plan mode.  ( Alt+Enter )');
-      box.append(inp, btn, pl, ed, ch); chainBtn(ch);
+      // 🔀 : le prochain message demande à la session de l'orchestrer par un workflow (flowAsk) ; vaut pour un message.
+      const fw = el('button', 'quick', '🔀 Workflow'); fw.id = 'flowbtn'; fw.type = 'button'; fw.onclick = () => { flowSet(it.key, !flowWant.has(it.key)); inp.focus(); };
+      fw.classList.toggle('on', flowWant.has(it.key)); fw.setAttribute('aria-pressed', flowWant.has(it.key) ? 'true' : 'false');
+      fw.title = T('Allumé : le prochain message demande à la session de faire ce travail par un workflow — un script qu’elle écrit, qui fait travailler plusieurs sous-agents par phases, en arrière-plan. Bon pour une tâche large (audit, revue, migration) ; un workflow lance beaucoup d’agents et consomme en conséquence. Sa progression se lit dans le détail de la session.', 'On: the next message asks the session to do this work with a workflow — a script it writes, which runs several subagents in phases, in the background. Good for a broad task (audit, review, migration); a workflow starts many agents and uses tokens accordingly. Its progress shows in the session’s detail.');
+      box.append(inp, btn, pl, fw, ed, ch); chainBtn(ch);
       for (const q of ['go', T('oui', 'yes'), T('non', 'no'), 'continue']) { const b = el('button', 'quick', q); b.title = T('Pré-remplit la réponse (n\'envoie pas)', 'Prefills the reply (does not send)'); b.onclick = () => { inp.value = q; growArea(inp); syncSendBtn(live()); inp.focus(); }; box.append(b); }
       // Commandes « / » : menu sous la zone, et boutons de raccourci (une commande toute faite, en un clic).
       const live = () => byKey(inp.dataset.key) || it;

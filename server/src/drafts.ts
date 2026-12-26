@@ -22,6 +22,8 @@ export interface Draft {
   forkReport?: true;
   /** Case « Démarrer en mode plan » cochée : la page ouvrira le premier message par `/plan` au lancement. */
   plan?: true;
+  /** Case « Par un workflow » cochée : la page ajoutera la demande de workflow au premier message au lancement. */
+  flow?: true;
   /** Formulaire en mode « Sans terminal » (module « headless ») : le brouillon est celui d'une tâche — `prompt` est sa
    *  consigne, `kind` son type, `notify` la case « Me prévenir à la fin », `lines` la case « Une tâche par ligne ».
    *  Le lancement refait les contrôles du type. L'heure d'un lancement différé n'est pas gardée : elle se choisit au lancement. */
@@ -71,7 +73,7 @@ export function cleanDraft(raw: unknown): Omit<Draft, 'id' | 'createdAt' | 'upda
   if (kind === null || (kind && !/^[a-z0-9][a-z0-9-]{0,39}$/.test(kind))) return T('type de tâche invalide', 'invalid task kind');
   if (headless && forkFrom) return T('une tâche sans terminal ne part pas d\'une session source', 'a task without a terminal does not start from a source session');
   if (!cwd && !prompt.trim() && !attachments.length && !forkFrom) return T('brouillon vide', 'empty draft');
-  return { cwd, prompt, model, branch, forkFrom, forkTitle, tags, attachments, ...(host ? { host } : {}), ...(forkFrom && o.forkNote === true ? { forkNote: true as const } : {}), ...(forkFrom && o.forkReport === true ? { forkReport: true as const } : {}), ...(o.plan === true ? { plan: true as const } : {}),
+  return { cwd, prompt, model, branch, forkFrom, forkTitle, tags, attachments, ...(host ? { host } : {}), ...(forkFrom && o.forkNote === true ? { forkNote: true as const } : {}), ...(forkFrom && o.forkReport === true ? { forkReport: true as const } : {}), ...(o.plan === true ? { plan: true as const } : {}), ...(o.flow === true ? { flow: true as const } : {}),
     ...(headless ? { headless: true as const, ...(kind ? { kind } : {}), ...(o.notify === true ? { notify: true as const } : {}), ...(o.lines === true ? { lines: true as const } : {}) } : {}) };
 }
 
@@ -121,6 +123,7 @@ export class Drafts {
     if (i >= 0) {
       const d = { ...this.#list[i]!, ...c, updatedAt: at };
       if (!c.plan) delete d.plan;                         // case décochée depuis : l'ancienne valeur ne survit pas
+      if (!c.flow) delete d.flow;
       if (!c.headless) delete d.headless;                 // mode changé depuis : idem pour le mode, le type et l'avis
       if (!c.kind) delete d.kind;
       if (!c.notify) delete d.notify;

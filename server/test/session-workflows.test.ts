@@ -52,12 +52,12 @@ describe('ce qu\'une exécution montre', () => {
   const j = readJournal(started('a1', 'x', 'Lecture') + started('b2', 'y', 'Hors plan') + result('a1'));
   test('en cours : le script et le journal', () => {
     expect(flowRun('wf_1', j, null, scriptMeta(SCRIPT), 2000, 1000)).toEqual({ id: 'wf_1', name: 'audit-des-factures', summary: 'Relire l\'export des factures : lecture, puis critique',
-      ended: false, status: null, startedAt: 1000, lastAt: 2000, durationMs: null, phases: ['Lecture', 'Critique', 'Plan', 'Hors plan'], agents: 2, done: 1, tokens: null, tools: null });
+      ended: false, status: null, startedAt: 1000, lastAt: 2000, durationMs: null, phases: ['Lecture', 'Critique', 'Plan', 'Hors plan'], agents: 2, done: 1, tokens: null, tools: null, script: null });
   });
   test('finie : le fichier de fin l\'emporte, tous ses agents sont finis', () => {
     const f = readFinal(JSON.stringify(FINAL))!;
     expect(flowRun('wf_1', j, f, null, 2000, null)).toMatchObject({ ended: true, status: 'completed', startedAt: 1_795_000_000_000, lastAt: 1_795_000_090_000, durationMs: 90_000,
-      phases: ['Lecture', 'Critique', 'Hors plan'], agents: 3, done: 3, tokens: 120_000, tools: 14 });
+      phases: ['Lecture', 'Critique', 'Hors plan'], agents: 3, done: 3, tokens: 120_000, tools: 14, script: null });
     expect(flowRun('wf_1', j, { ...f, status: 'failed' }, null, 2000, null)).toMatchObject({ ended: true, status: 'failed', agents: 3, done: 1 });
   });
   test('fichier de fin illisible : rien', () => {
@@ -93,6 +93,7 @@ describe('lecture à côté d\'un transcript', () => {
     expect(one.flows).toHaveLength(1);
     expect(one.flows![0]).toMatchObject({ id: 'wf_abc-123', name: 'audit-des-factures', ended: false, phases: ['Lecture', 'Critique', 'Plan'], agents: 2, done: 1, startedAt: Date.parse('2026-11-20T09:00:00.000Z') });
     expect(one.flows![0]!.lastAt).toBeGreaterThanOrEqual(Date.parse('2026-11-20T09:01:00.000Z'));
+    expect(one.flows![0]!.script).toBe(join(ends, 'scripts', 'audit-des-factures-wf_abc-123.js'));   // de quoi le reprendre ou le relancer
     expect(one.agents.map((a) => [a.id, a.description, a.finished, a.flow ?? null])).toEqual([['s0', null, true, null],
       ['a1', 'lire:usages', true, { run: 'wf_abc-123', phase: 'Lecture', ended: false }], ['b2', 'lire:prod', false, { run: 'wf_abc-123', phase: 'Lecture', ended: false }]]);
     // Le journal avance sans que le fichier de l'agent change : sa fin est vue quand même.

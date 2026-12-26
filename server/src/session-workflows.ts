@@ -40,6 +40,9 @@ export interface FlowRun {
   agents: number; done: number;
   /** Totaux écrits à la fin de l'exécution ; null avant. */
   tokens: number | null; tools: number | null;
+  /** Le fichier du script que Claude Code a gardé pour cette exécution ; null s'il manque. Sert à la reprendre ou à
+   *  relancer le même script depuis la page. */
+  script: string | null;
 }
 /** L'exécution d'un workflow à laquelle un sous-agent appartient (AgentRun.flow). */
 export interface AgentFlow { run: string; phase: string | null; ended: boolean }
@@ -116,7 +119,7 @@ export function flowRun(id: string, j: Journal | null, f: Final | null, s: Scrip
   const startedAt = f?.startedAt ?? scriptAt ?? null;
   return { id, name: f?.name ?? s?.name ?? null, summary: f?.summary ?? s?.summary ?? null, ended: !!f, status: f?.status ?? null, startedAt,
     lastAt: f ? (startedAt !== null && f.durationMs !== null ? startedAt + f.durationMs : journalAt) : journalAt, durationMs: f?.durationMs ?? null,
-    phases: titles([...(f?.phases.length ? f.phases : s?.phases ?? []), ...(j?.phases ?? [])]), agents, done, tokens: f?.tokens ?? null, tools: f?.tools ?? null };
+    phases: titles([...(f?.phases.length ? f.phases : s?.phases ?? []), ...(j?.phases ?? [])]), agents, done, tokens: f?.tokens ?? null, tools: f?.tools ?? null, script: null };
 }
 
 /** Une exécution lue : ce qu'elle montre, son journal (null s'il manque), et le dossier de ses agents (null s'il manque). */
@@ -155,6 +158,7 @@ export class FlowReader {
       const sn = scriptOf.get(id), s = sn ? await this.#cached(join(scripts, sn), MAX_FILE, scriptMeta) : null;
       const run = flowRun(id, j?.value ?? null, f?.value ?? null, s?.value ?? null, j?.at ?? null, s?.at ?? null);
       // Sans nom déclaré : celui du fichier du script (« <nom>-wf_<id>.js »).
+      if (sn) run.script = join(scripts, sn);
       if (!run.name && sn) run.name = sn.slice(0, -(id.length + 4)).slice(0, 120) || null;
       out.push({ run, journal: j?.value ?? null, agentsDir: withDir.has(id) ? join(live, id) : null });
     }
