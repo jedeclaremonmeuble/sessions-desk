@@ -39,7 +39,12 @@
 // s'accumulent (`turns` : question, réponse, heures, qui a répondu). Le délai du type repart de zéro à chaque tour
 // (`turnAt`), la durée affichée est celle du travail (`workedMs`), pas de l'attente. Le coût rendu par une session
 // reprise est celui de TOUTE la session (constaté : `modelUsage` et `total_cost_usd` cumulent les tours) : il remplace
-// le précédent, sans addition. Le compte rendu du tour d'avant est gardé (`report-1.md`…). Dix réponses au plus.
+// le précédent, sans addition. Le compte rendu du tour d'avant est gardé (`report-1.md`…). Trente messages au plus.
+//
+// ENCHAÎNER. Une tâche FINIE (faite, à lire, en échec, arrêtée, interrompue, hors délai, ou qui bute sans question)
+// reçoit de la même façon un nouveau message : même route, même reprise, mêmes droits, même historique — un tour dont
+// la `question` est vide et qui garde le résumé du tour d'avant (`after`). Seul le prompt change (`followPrompt`). Ce
+// qui n'a pas de conversation (jamais partie, annulée) ou qu'un terminal tient (`resumed`) ne s'enchaîne pas.
 //
 // PLUSIEURS D'UN COUP (`texts`). Une demande peut porter jusqu'à vingt consignes : une tâche par consigne, même type,
 // même dossier, même modèle. Tout est contrôlé AVANT que rien ne parte (`batchTexts`) : une consigne refusée, aucune
@@ -73,8 +78,8 @@ export const MAX_TEXT = 20000;
 export const MAX_DRAFT = 20000;
 /** Taille d'une réponse à une tâche qui bute. */
 export const MAX_ANSWER = 20000;
-/** Nombre de réponses qu'une tâche peut recevoir depuis la page ; au-delà, elle se reprend dans un terminal. */
-export const MAX_TURNS = 10;
+/** Nombre de messages (réponses et suites) qu'une tâche peut recevoir depuis la page ; au-delà, elle se reprend dans un terminal. */
+export const MAX_TURNS = 30;
 /** Nombre de tâches qu'une seule demande peut lancer (« une tâche par ligne »). */
 export const MAX_BATCH = 20;
 /** Une tâche se programme au plus sept jours à l'avance. */
@@ -111,9 +116,10 @@ const NOTIFIED = new Set<TaskEnd>(['failed', 'blocked', 'unread', 'nostart', 'ti
 export type TaskBy = 'page' | 'remote' | 'peer' | 'local';
 /** Ce qu'une tâche rend à ouvrir : une adresse http(s), ou un fichier de son dossier (`file`, un nom seul). */
 export interface TaskLink { label: string; url?: string; file?: string }
-/** Un tour de question-réponse : ce que la tâche a demandé en butant, ce qui lui a été répondu depuis la page, quand,
- *  et d'où (`by`, décidé par le serveur comme pour un lancement). */
-export interface TaskTurn { question: string; answer: string; askedAt: number; answeredAt: number; by: TaskBy }
+/** Un tour de plus : ce que la tâche a demandé en butant (`question` ; vide : elle ne demandait rien, c'est une suite),
+ *  ce qui lui a été écrit depuis la page, quand, et d'où (`by`, décidé par le serveur comme pour un lancement). `after` :
+ *  pour une suite, le résumé (ou l'erreur) sur lequel le tour d'avant avait fini à `askedAt`. */
+export interface TaskTurn { question: string; answer: string; askedAt: number; answeredAt: number; by: TaskBy; after?: string }
 export interface Task {
   v: 1; id: string; kind: { id: string; label: string; icon: string };
   text: string; cwd: string; model: string; by: TaskBy; notify: boolean;
@@ -179,6 +185,22 @@ export function answerPrompt(answer: string, dir = ''): string {
     ...taskRules(dir),
   ].join('\n');
 }
+
+/** Le prompt d'une suite : un nouveau message à une tâche finie, puis le rappel de la consigne de fin. Pure. */
+export function followPrompt(message: string, dir = ''): string {
+  return [
+    T('Nouveau message, saisi depuis Sessions Desk après la fin de ton tour. La conversation reprend SANS terminal, comme avant : personne n\'est devant.', 'New message, typed from Sessions Desk after your turn ended. The conversation resumes WITHOUT a terminal, as before: nobody is watching.'),
+    '', '---', T('Message :', 'Message:'), '', message.trim(),
+    '', '---',
+    T('Traite ce message à la suite de ce que tu as déjà fait dans cette conversation. L\'objet rendu à la fin porte sur ce tour-ci. Rappel des règles :', 'Handle this message as a continuation of what you already did in this conversation. The object returned at the end is about this turn. Reminder of the rules:'),
+    ...taskRules(dir),
+  ].join('\n');
+}
+
+/** Cette tâche attend-elle une réponse à une question ? Sinon, ce qu'on lui écrit est une suite. Pure. */
+export const asksQuestion = (t: Pick<Task, 'state' | 'question'>): boolean => t.state === 'blocked' && !!t.question;
+/** Une tâche finie qui a une conversation, et n'attend pas de réponse : elle peut recevoir une suite. Pure. */
+export const canFollow = (t: Pick<Task, 'state' | 'question'>): boolean => t.state !== null && t.state !== 'nostart' && t.state !== 'cancelled' && !asksQuestion(t);
 
 /** La consigne de fin d'une tâche, redite à chaque reprise. Pure. */
 function taskRules(dir: string): string[] {
@@ -394,7 +416,8 @@ function readTurns(v: unknown): TaskTurn[] {
   for (const x of v.slice(0, MAX_TURNS)) {
     const o = obj(x); if (!o || typeof o.question !== 'string' || typeof o.answer !== 'string') continue;
     const at = (k: unknown): number => (typeof k === 'number' && Number.isFinite(k) && k > 0 ? k : 0);
-    out.push({ question: o.question.slice(0, 2000), answer: o.answer.slice(0, MAX_ANSWER), askedAt: at(o.askedAt), answeredAt: at(o.answeredAt), by: (['page', 'remote', 'peer', 'local'] as const).find((b) => b === o.by) ?? 'local' });
+    out.push({ question: o.question.slice(0, 2000), answer: o.answer.slice(0, MAX_ANSWER), askedAt: at(o.askedAt), answeredAt: at(o.answeredAt), by: (['page', 'remote', 'peer', 'local'] as const).find((b) => b === o.by) ?? 'local',
+      ...(typeof o.after === 'string' && o.after ? { after: line(o.after, 300) } : {}) });
   }
   return out;
 }
@@ -696,17 +719,18 @@ export class Tasks {
       .catch(() => undefined);
   }
 
-  /** Pourquoi on ne peut pas répondre à `t` depuis la page, dans l'état `state` ; null : on peut. Dans l'ordre : ce
-   *  serveur ne lance pas ; un onglet tient la conversation ; elle n'attend pas de réponse ; trop de tours ; son type
-   *  n'est plus déclaré, ou refusé — ses options ne peuvent donc pas être repassées à la reprise. */
+  /** Pourquoi on ne peut pas écrire à `t` depuis la page (réponse ou suite), dans l'état `state` ; null : on peut. Dans
+   *  l'ordre : ce serveur ne lance pas ; un onglet tient la conversation ; elle n'est pas finie, ou sa fin n'est pas
+   *  encore écrite (la relancer mêlerait deux tours) ; elle n'a pas de conversation ; trop de tours ; son type n'est
+   *  plus déclaré, ou refusé — ses options ne peuvent donc pas être repassées à la reprise. */
   #answerRefusal(t: Task, state: TaskState): string | null {
     if (this.noRun !== null) return this.noRun;
-    if (state === 'resumed') return T('cette tâche a été reprise dans un terminal : réponds-lui dans cette session', 'this task was resumed in a terminal: answer it in that session');
-    if (state === 'running') return T('cette tâche tourne : elle n\'attend pas de réponse', 'this task is running: it waits for no answer');
+    if (state === 'resumed') return T('cette tâche a été reprise dans un terminal : écris-lui dans cette session', 'this task was resumed in a terminal: write to it in that session');
+    if (state === 'running') return T('cette tâche tourne : attends la fin de son tour pour lui écrire', 'this task is running: wait for the end of its turn to write to it');
     if (state === 'scheduled') return T('cette tâche est programmée : elle n\'est pas encore partie', 'this task is scheduled: it has not started yet');
-    if (state !== 'blocked') return T('cette tâche n\'attend pas de réponse', 'this task waits for no answer');
-    if (!t.question) return T('cette tâche bute sans avoir posé de question : reprends-la dans un terminal', 'this task is stuck without having asked a question: resume it in a terminal');
-    if (t.turns.length >= MAX_TURNS) return T(`${MAX_TURNS} réponses déjà données à cette tâche : reprends-la dans un terminal`, `${MAX_TURNS} answers already given to this task: resume it in a terminal`);
+    if (!t.state) return T('la fin de cette tâche n\'est pas encore écrite : réessaie dans un instant', 'the end of this task is not written yet: try again in a moment');
+    if (t.state === 'nostart' || t.state === 'cancelled') return T('cette tâche n\'est jamais partie : il n\'y a pas de conversation à poursuivre', 'this task never started: there is no conversation to carry on');
+    if (t.turns.length >= MAX_TURNS) return T(`${MAX_TURNS} messages déjà envoyés à cette tâche : reprends-la dans un terminal`, `${MAX_TURNS} messages already sent to this task: resume it in a terminal`);
     if (!this.module.kinds.some((k) => k.id === t.kind.id)) {
       const r = this.module.refused.find((x) => x.id === t.kind.id);
       return r ? T(`son type est refusé à la lecture du réglage (${r.why}) : reprends-la dans un terminal`, `its kind is refused when the setting is read (${r.why}): resume it in a terminal`)
@@ -715,24 +739,25 @@ export class Tasks {
     return null;
   }
 
-  /** « Répondre » : la réponse à la question d'une tâche qui bute relance SA session (`--resume`), sans terminal, avec
-   *  les options du type relues maintenant. `by` vient du serveur. 404 : tâche inconnue ; 409 avec la raison : elle
-   *  n'attend pas de réponse, ou ne peut pas en recevoir d'ici ; 400 : réponse vide ou trop longue. Rien n'attend la
-   *  fin du tour : la tâche est « en cours » dès le retour. */
+  /** « Répondre » à une tâche qui bute, ou « Enchaîner » sur une tâche finie : ce qui est écrit relance SA session
+   *  (`--resume`), sans terminal, avec les options du type relues maintenant. `by` vient du serveur. 404 : tâche
+   *  inconnue ; 409 avec la raison : elle ne peut rien recevoir d'ici ; 400 : message vide ou trop long. Rien n'attend
+   *  la fin du tour : la tâche est « en cours » dès le retour. */
   answer(id: string, text: string, by: TaskBy): Reply {
     const no = (error: string, status = 409): Reply => ({ status, body: { error } });
     // Une tâche inconnue l'est aussi d'un serveur qui ne lance pas (il lit les dossiers) : 404 d'abord.
     const t = this.#get(id); if (!t) return no(T('tâche inconnue', 'unknown task'), 404);
     const why = this.#answerRefusal(t, this.#stateOf(t)); if (why !== null) return no(why);
     const answer = text.replace(/\r\n?/g, '\n').trim();
-    if (!answer) return no(T('réponse vide', 'empty answer'), 400);
-    if (answer.length > MAX_ANSWER) return no(T('réponse trop longue (20 000 caractères au plus)', 'answer too long (20,000 characters at most)'), 400);
+    if (!answer) return no(T('message vide', 'empty message'), 400);
+    if (answer.length > MAX_ANSWER) return no(T('message trop long (20 000 caractères au plus)', 'message too long (20,000 characters at most)'), 400);
     const kind = this.module.kinds.find((k) => k.id === t.kind.id)!;
     const dir = this.#dir(id); const at = this.#now(); const before = { ...t, turns: [...t.turns] }; const n = t.turns.length + 1;
+    const asked = asksQuestion(t); const after = asked ? '' : line(t.summary || t.error, 300);
     // Le compte rendu et le texte à copier du tour d'avant sont gardés sous un autre nom : ceux du tour qui part les remplacent.
     const moved: [string, string][] = [];
     for (const [from, to] of [[REPORT, `report-${n}.md`], [DRAFT, `draft-${n}.txt`]] as const) try { renameSync(join(dir, from), join(dir, to)); moved.push([from, to]); } catch { /* pas de fichier de ce nom */ }
-    Object.assign(t, { turns: [...t.turns, { question: t.question, answer, askedAt: t.endedAt ?? at, answeredAt: at, by }], workedMs: t.workedMs + Math.max(0, (t.endedAt ?? at) - turnStart(t)), turnAt: at,
+    Object.assign(t, { turns: [...t.turns, { question: asked ? t.question : '', answer, askedAt: t.endedAt ?? at, answeredAt: at, by, ...(after ? { after } : {}) }], workedMs: t.workedMs + Math.max(0, (t.endedAt ?? at) - turnStart(t)), turnAt: at,
       timeoutMs: Math.round(kind.timeoutMinutes * 60000), pid: null, stopping: null, state: null, endedAt: null, summary: '', question: '', error: '', seenAt: null, files: leftFiles(dir) } satisfies Partial<Task>);
     if (!this.#save(t)) {
       Object.assign(t, before);
@@ -740,8 +765,8 @@ export class Tasks {
       return no(T('écriture impossible', 'could not write'), 500);
     }
     this.#live.add(id); this.#peak = Math.max(this.#peak, this.#live.size);
-    this.#log({ headless: 'answer', id, kind: kind.id, by, turn: n + 1, running: this.#live.size });
-    this.#launch(t, taskArgs({ args: this.argsOf(kind, t.model) }, id, t.model, true), answerPrompt(answer, dir));
+    this.#log({ headless: asked ? 'answer' : 'follow', id, kind: kind.id, by, turn: n + 1, running: this.#live.size });
+    this.#launch(t, taskArgs({ args: this.argsOf(kind, t.model) }, id, t.model, true), asked ? answerPrompt(answer, dir) : followPrompt(answer, dir));
     this.#changed();
     return { status: 200, body: { id, turn: n + 1 } };
   }
@@ -851,7 +876,7 @@ export class Tasks {
   view(hours: number, sessions: OpenSession[] = []): Record<string, unknown> {
     this.#scan();
     const now = this.#now(); const since = now - hours * HOUR;
-    const tasks = [...this.#tasks.values()].map(({ t }) => ({ t, state: this.#stateOf(t) })).filter((x) => x.state === 'running' || x.state === 'scheduled' || x.t.startedAt >= since)
+    const tasks = [...this.#tasks.values()].map(({ t }) => ({ t, state: this.#stateOf(t) })).filter((x) => x.state === 'running' || x.state === 'scheduled' || turnStart(x.t) >= since)
       .sort((a, b) => b.t.startedAt - a.t.startedAt).slice(0, 500).map(({ t, state }) => {
         const s = state === 'running' ? sessions.find((x) => ieq(x.sessionId, t.id)) : undefined;
         return {
@@ -860,9 +885,10 @@ export class Tasks {
           // `at` : l'heure prévue d'une tâche programmée (gardée une fois partie) ; elle attend tant que `state` vaut `scheduled`.
           at: t.at,
           // Tours de question-réponse ; `turnAt` et `worked` (secondes) : de quoi dire la durée d'un tour en cours ;
-          // `answer` : pour une tâche qui bute sur une question, si la page peut y répondre, sinon pourquoi pas.
+          // `answer` : pour une tâche qui bute sur une question, si la page peut y répondre, sinon pourquoi pas ; `follow` :
+          // de même pour une suite à une tâche finie. Un poste d'une version d'avant ne dit pas `follow` : rien n'y est proposé.
           turns: t.turns, turnAt: t.turnAt, worked: Math.round(t.workedMs / 1000),
-          ...(t.state === 'blocked' && t.question ? { answer: ((why) => ({ can: why === null, why: why ?? '' }))(this.#answerRefusal(t, state)) } : {}),
+          ...(asksQuestion(t) || canFollow(t) ? { [asksQuestion(t) ? 'answer' : 'follow']: ((why) => ({ can: why === null, why: why ?? '' }))(this.#answerRefusal(t, state)) } : {}),
           costUsd: t.costUsd, costFrom: t.costFrom, summary: t.summary, created: t.created, links: t.links, question: t.question, error: t.error, denials: t.denials, seenAt: t.seenAt, resumedAt: t.resumedAt, files: t.files,
           session: s ? { status: typeof s.status === 'string' ? s.status : null, reply: typeof s.reply === 'string' ? s.reply : null, apiError: typeof s.apiError === 'string' ? s.apiError : null } : null,
         };

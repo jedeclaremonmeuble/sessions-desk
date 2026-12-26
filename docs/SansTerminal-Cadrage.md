@@ -237,6 +237,15 @@ ci-dessous **remplacent** ce qu'elles citent.
     lancement (complète 11 et 20 : la réponse saisie dans la page est la seule chose qu'une tâche reçoit jamais).
     Le cadre du type n'est pas redit : il est dans la conversation.
 
+### Enchaîner sur une tâche finie (26/12/2026)
+
+- Demande de l'utilisateur : poursuivre une tâche sans terminal comme une session interactive, un nouveau message la
+  relançant sans terminal. Élargit 39 et 41 : la route `answer` accepte aussi une tâche **finie** (faite, à lire, en
+  échec, arrêtée, interrompue, hors délai, ou qui bute sans question), avec les mêmes droits et les mêmes contrôles.
+- Un tour à la fois : pas de message mis en attente pendant qu'elle tourne.
+- La borne de 41 passe de dix réponses à **trente messages**, réponses et suites confondues.
+- Le champ est dans le détail ; la ligne n'a qu'un bouton « Enchaîner », pour ne pas porter un champ par tâche finie.
+
 ### Essai du lot 4 (22/12/2026), sur un vrai `claude` 2.1.355, dans un dossier jetable
 
 - `claude -p --resume <id de session> --output-format json --json-schema <schéma> <mêmes options du type>`, la
