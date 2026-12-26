@@ -614,6 +614,22 @@ const GESTURE_MS = 60000;
 let lastGesture = 0, toastTimer = null;
 addEventListener('pointerdown', () => { lastGesture = Date.now(); }, true);
 addEventListener('keydown', () => { lastGesture = Date.now(); }, true);
+// ── Ne pas redessiner au milieu d'un mot ──
+// Une passe de fond (état relu, tâches sans terminal) redessine la page et occupe le navigateur un cinquième de seconde
+// quand beaucoup de sessions sont ouvertes : une lettre tapée à ce moment attend la fin. La passe attend donc une pause
+// dans la frappe, 5 s au plus après sa demande : l'écran ne prend jamais plus de retard que cela.
+const TYPING_PAUSE_MS = 500, TYPING_HOLD_MS = 5000;
+let typedAt = 0; const quietSince = new Map();
+addEventListener('input', e => { if (e.isTrusted) typedAt = Date.now(); }, true);
+// PURE (testée) : la passe demandée à `since` attend-elle encore, la dernière lettre datant de `typed` ?
+function typingHold(now, typed, since) { return now - typed < TYPING_PAUSE_MS && now - since < TYPING_HOLD_MS; }
+// Lance `fn` tout de suite si personne ne tape, sinon à la première pause ; une seule attente par `id`.
+function whenQuiet(id, fn) {
+  if (quietSince.has(id)) return;
+  const since = Date.now();
+  const go = () => { if (typingHold(Date.now(), typedAt, since)) { quietSince.set(id, since); setTimeout(go, 150); } else { quietSince.delete(id); fn(); } };
+  go();
+}
 // Allure d'un message : refus ou échec (ko, reste le temps de le lire), en cours (run, « … » final : la suite le
 // remplace), sinon fait (ok). PURE (testée : server/test/page-toast.test.ts).
 function toastLook(t) {
@@ -1835,7 +1851,21 @@ function usePanel() {
 // « Attend ta décision ? » : l'heuristique OU le petit modèle (askVerdict, rendu par le serveur quelques secondes après la
 // fin du tour, asks-judge.ts). L'heuristique se trompe rarement quand elle dit oui ; le modèle rattrape les formes qu'elle
 // ne connaît pas (« when you give the go », « je peux regarder… », un essai à faire).
-const asksOf = it => asks(it.reply) || !!(it.askVerdict && it.askVerdict.v);
+// Ces lectures d'un texte (expressions régulières, accents retirés) sont refaites pour chaque session à chaque passage de
+// allItems, alors que le texte ne change presque jamais : le résultat est gardé par texte. `fn` : pure, d'un seul texte.
+// Deux générations de `max` textes au plus : ceux qui servent encore passent dans la nouvelle, les autres partent. PURE (testée).
+function textMemo(fn, max) {
+  let cur = new Map(), old = new Map();
+  return t => {
+    let v = cur.get(t); if (v !== undefined || cur.has(t)) return v;
+    v = old.has(t) ? old.get(t) : fn(t);
+    if (cur.size >= max) { old = cur; cur = new Map(); }
+    cur.set(t, v); return v;
+  };
+}
+const asksText = textMemo(asks, 2000), firmText = textMemo(r => asksFirm({ reply: r }), 2000), hayText = textMemo(norm, 2000);
+const firmOf = it => it.askVerdict ? asksFirm(it) : firmText(it.reply);
+const asksOf = it => asksText(it.reply) || !!(it.askVerdict && it.askVerdict.v);
 // DEMANDE FERME : une question, un choix, un go ou un geste attendu de toi, et pas une simple offre (« je peux aussi… si tu
 // veux »). Elle tient la session dans « À traiter » même une fois vue (owesYou). Le verdict du juge fait foi ; sans lui,
 // le texte. Même règle que `asksFirm` dans server/src/asks-judge.ts.
@@ -2546,9 +2576,9 @@ function allItems() {
   const ids = new Set(data.sessions.map(s => s.sessionId));
   const runIds = new Set(rg.items.flatMap(it => it.runs || [it]).concat(ag.items).map(it => it.sessionId).filter(Boolean).concat([...hg.ids]));     // un run « ↻ repris » n'est pas aussi une fermée ; une tâche, même ancienne, non plus
   const closed = closedData.closed.filter(c => !ids.has(c.sessionId) && !runIds.has(c.sessionId)).map(c => ({ ...c, kind:'closed', key:c.sessionId, since:c.lastActivity }));
-  const seenOwed = it => owesYou(it, stateOf(it), isLive(it) && asksFirm(it), owedOffHas(off, it.key, it.reply));
+  const seenOwed = it => owesYou(it, stateOf(it), isLive(it) && firmOf(it), owedOffHas(off, it.key, it.reply));
   return folderCanon(open.concat(peerItems(data.peers, ids), closed, rg.items, ag.items, hg.items).map(it => ({ ...it, ...(seenOwed(it) ? { owed: true } : {}), state: seenOwed(it) ? 'ask' : draftOwed(stateOf(it), teamsWaitsOf(it)) ? 'draft' : teamsHeld(stateOf(it), teamsWaitsOf(it)) ? 'teams' : replyHandled(stateOf(it), teamsRepliesOf(it), teamsWaitsOf(it), lastPromptAt(it.prompts)) || stateOf(it), fav: favs.has(it.key), folder: folderOf(it), hidden: it.kind === 'closed' && hiddenSet.has(it.key),
-    hay: norm([it.title, it.name, it.pr ? '#' + it.pr + ' pr ' + it.pr : '', it.sessionId, it.cwd, it.reply, it.suggestion, it.outcome, it.run ? (it.runs || [it]).map(x => x.run.phase + ' ' + (x.run.detail || '')).join(' ') : '', it.kind === 'pass' ? it.auto.label + ' ' + (it.pass ? it.pass.summary + ' ' + (PASS_FR[it.pass.status] || '') : T('en cours', 'running')) : '', (it.prompts || []).map(p => p.text).join(' '), tagHay(it), it.machine ? it.machine + ' poste:' + it.machine + ' machine:' + it.machine : ''].join(' ')) }))
+    hay: hayText([it.title, it.name, it.pr ? '#' + it.pr + ' pr ' + it.pr : '', it.sessionId, it.cwd, it.reply, it.suggestion, it.outcome, it.run ? (it.runs || [it]).map(x => x.run.phase + ' ' + (x.run.detail || '')).join(' ') : '', it.kind === 'pass' ? it.auto.label + ' ' + (it.pass ? it.pass.summary + ' ' + (PASS_FR[it.pass.status] || '') : T('en cours', 'running')) : '', (it.prompts || []).map(p => p.text).join(' '), tagHay(it), it.machine ? it.machine + ' poste:' + it.machine + ' machine:' + it.machine : ''].join(' ')) }))
     .map(it => it.state === 'ask' && isLive(it) && it.askedAt ? { ...it, since: it.askedAt } : it)
     .map(it => owedIdle(it, isLive(it) && asksOf(it)) ? (owedOffHas(off, it.key, it.reply) ? { ...it, owedOff: true } : { ...it, owed: true }) : it)
     .map(it => laterHeld(it.state, snoozeOf(it), data.now) ? { ...it, state: 'later', owed: false } : it)
@@ -4486,6 +4516,15 @@ function qAttach() {
   });
 }
 const byKey = key => allItems().find(it => it.key === key);
+// ── La session d'une zone de saisie, sans refaire la liste ──
+// allItems() refait TOUTE la liste (sessions, fermées, autres postes) : des dizaines de millisecondes dès qu'une centaine
+// de sessions est ouverte. byKey l'appelle, et chaque touche appelait byKey plusieurs fois (bouton Envoyer, couleurs, menus
+// « / » et « @ ») : la lettre s'affichait un quart de seconde après la frappe. Ce qui s'exécute À CHAQUE TOUCHE passe
+// donc par itemSeen : la ligne de la dernière liste dessinée, tant que l'état lu du serveur n'a pas changé ; sinon byKey.
+// Un geste (envoyer, lancer, fermer) garde byKey.
+let itemsSeen = { data: null, map: new Map() };
+function itemsNote(src, items) { itemsSeen = { data: src, map: new Map(items.map(it => [it.key, it])) }; }
+function itemSeen(key) { return (data && itemsSeen.data === data && itemsSeen.map.get(key)) || byKey(key); }
 
 // ── Changements (git) d'une session ouverte : worktree (déduit de ses commandes), fichiers non commités, commits
 // non poussés, retard sur master. « Peut se fermer » : inactive, rien à commiter ni à pousser, et PR mergée — ou
@@ -6980,8 +7019,9 @@ function mosaicReplyBox(it) {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.stopPropagation(); mosaicReply(it, e.altKey); }   // Alt+Entrée : en mode plan
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); mosaicReplying.delete(it.key); mosaicNodes.delete(it.key); renderMosaic(); }
   });
-  recallAttach(ta, () => byKey(it.key) || it); atAttach(ta, () => byKey(it.key) || it);
-  loadCommands(cmdKey(it)).then(hlAttach(ta, () => ({ pid: cmdKey(byKey(it.key) || it), it: byKey(it.key) || it })));   // mêmes couleurs que dans le détail
+  const seen = () => itemSeen(it.key) || it;
+  recallAttach(ta, seen); atAttach(ta, seen);
+  loadCommands(cmdKey(it)).then(hlAttach(ta, () => ({ pid: cmdKey(seen()), it: seen() })));   // mêmes couleurs que dans le détail
   // 📋 Plan : comme dans le détail de la session — le message part en mode plan ; zone vide, la session change seulement de mode.
   const pl = el('button', null, '📋 Plan'); pl.onclick = e => { e.stopPropagation(); mosaicReply(it, true); };
   pl.title = T('Envoie le message en mode plan (/plan) : la session lit et propose un plan, elle ne modifie rien avant ton accord. Zone vide : passe seulement la session en mode plan.  ( Alt+Entrée )', 'Sends the message in plan mode (/plan): the session reads and proposes a plan, it changes nothing before you agree. Empty box: only switches the session to plan mode.  ( Alt+Enter )');
@@ -8320,7 +8360,8 @@ function renderList() {
   const simple = display.list === 'simple';
   const tokens = norm($('q').value).split(/\s+/).filter(t => t && !isBareFilter(t) && !isFindToken(t));   // « tag: » en cours de frappe : pas encore un filtre
   // Les fermées masquées ne réapparaissent que dans une recherche (étiquetées « masquée »).
-  const items = allItems().filter(it => (!favOnly || it.fav) && (!it.hidden || tokens.some(t => !isStateToken(t))) && tokens.every(t => tagMatch(it, t) ?? it.hay.includes(t)));
+  const listed = allItems(); itemsNote(data, listed);   // la frappe relit cette liste (itemSeen)
+  const items = listed.filter(it => (!favOnly || it.fav) && (!it.hidden || tokens.some(t => !isStateToken(t))) && tokens.every(t => tagMatch(it, t) ?? it.hay.includes(t)));
   $('favonly').className = favOnly ? 'on' : '';
   $('sortbtn').className = sortMode === 'created' ? 'on' : '';
   $('lb-sortbtn').textContent = sortMode === 'created' ? T('Tri : date de création', 'Sort: creation date') : T('Tri : dernière activité', 'Sort: last activity');
@@ -13249,7 +13290,7 @@ function renderDetail(force) {
     if (term) {
       compose = el('div'); compose.id = 'compose'; compose.classList.toggle('more', localStorage.getItem('cc.composemore') === '1');
       const box = el('div', 'sendbox'); const inp = promptArea('sendtext', 1);
-      inp.dataset.key = it.key; inp.value = draftLoad(sessionStorage, it.key); inp.addEventListener('input', () => { keepDraft(); draftTell(it.key, inp.value); syncSendBtn(byKey(it.key) || it); });
+      inp.dataset.key = it.key; inp.value = draftLoad(sessionStorage, it.key); inp.addEventListener('input', () => { keepDraft(); draftTell(it.key, inp.value); syncSendBtn(itemSeen(it.key) || it); });
       const btn = el('button', 'primary', T('Envoyer', 'Send')); btn.id = 'sendbtn'; btn.onclick = () => sendReply();
       // Autre poste : pas de pièce jointe (le fichier serait posé ici, pas là-bas).
       if (isLive(it)) box.append(attachBar('reply:' + it.key));   // d'un autre poste : recopiées là-bas à l'envoi (farAttach)
@@ -13268,9 +13309,9 @@ function renderDetail(force) {
       box.append(inp, btn, pl, fw, ed, ch); chainBtn(ch);
       for (const q of ['go', T('oui', 'yes'), T('non', 'no'), 'continue']) { const b = el('button', 'quick', q); b.title = T('Pré-remplit la réponse (n\'envoie pas)', 'Prefills the reply (does not send)'); b.onclick = () => { inp.value = q; growArea(inp); syncSendBtn(live()); inp.focus(); }; box.append(b); }
       // Commandes « / » : menu sous la zone, et boutons de raccourci (une commande toute faite, en un clic).
-      const live = () => byKey(inp.dataset.key) || it;
-      slashAttach(inp, () => ({ pid: cmdKey(live()), busy: live().status === 'busy', many: false, it: live(), sent: v => withAttachments('reply:' + live().key, v) }));
-      recallAttach(inp, live); atAttach(inp, live);
+      const live = () => byKey(inp.dataset.key) || it, seen = () => itemSeen(inp.dataset.key) || it;   // seen : ce qui tourne à chaque touche
+      slashAttach(inp, () => { const s = seen(); return { pid: cmdKey(s), busy: s.status === 'busy', many: false, it: s, sent: v => withAttachments('reply:' + s.key, v) }; });
+      recallAttach(inp, seen); atAttach(inp, seen);
       const tg = el('button', 'quick moretg', '⋯'); tg.type = 'button'; tg.title = T('Afficher ou masquer les commandes raccourcies et le choix du modèle', 'Show or hide the shortcut commands and the model picker');
       tg.onclick = () => { const on = compose.classList.toggle('more'); localStorage.setItem('cc.composemore', on ? '1' : '0'); };
       const extra = el('div', 'cextra'), sc = el('span', 'shortcuts'); extra.append(sc, modelPicker(live));
