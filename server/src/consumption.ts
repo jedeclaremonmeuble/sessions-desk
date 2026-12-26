@@ -212,6 +212,17 @@ export class Consumption {
         let subs: string[] = [];
         try { subs = await readdir(join(dir, p, sid, 'subagents')); } catch { /* aucun */ }
         for (const s of subs) if (s.endsWith('.jsonl')) await consider(join(dir, p, sid, 'subagents', s), sid, true);
+        // Agents des workflows de la session : un dossier par exécution (`subagents/workflows/wf_<id>/agent-<id>.jsonl`).
+        // Le journal de l'exécution, à côté, n'est pas un transcript.
+        if (!subs.includes('workflows')) continue;
+        let runs: string[] = [];
+        try { runs = await readdir(join(dir, p, sid, 'subagents', 'workflows')); } catch { /* aucun */ }
+        for (const run of runs) {
+          if (!/^wf_[A-Za-z0-9-]{4,60}$/.test(run)) continue;
+          let agents: string[] = [];
+          try { agents = await readdir(join(dir, p, sid, 'subagents', 'workflows', run)); } catch { continue; }
+          for (const a of agents) if (/^agent-[A-Za-z0-9]+\.jsonl$/.test(a)) await consider(join(dir, p, sid, 'subagents', 'workflows', run, a), sid, true);
+        }
       }
     }
     for (const path of [...this.#files.keys()]) if (!seen.has(path)) this.#drop(path);

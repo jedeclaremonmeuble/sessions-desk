@@ -158,6 +158,18 @@ describe('lecture des transcripts (Consumption)', () => {
     expect(v.find((a) => a.org === 'org-b')).toMatchObject({ weight: 35, count: 1, sessions: [{ sid: S2, weight: 35 }] });
     expect([...c.files()].some((f) => f.cells.has(`|${h}|claude-opus-4`) && f.fallback === 'org-b')).toBe(true);
   });
+  test('agents d\'un workflow de la session : comptés à leur session ; le journal de l\'exécution ne l\'est pas', async () => {
+    const run = join(proj, S2, 'subagents', 'workflows', 'wf_abc-123');
+    mkdirSync(run, { recursive: true }); mkdirSync(join(proj, S2, 'subagents', 'workflows', 'autre-chose'), { recursive: true });
+    writeFileSync(join(run, 'agent-w1.jsonl'), [reply('w1', { input_tokens: 7 }, { t: now, side: true }), ''].join('\n'));
+    writeFileSync(join(run, 'agent-w2.jsonl'), [reply('w2', { input_tokens: 11 }, { t: now, side: true }), ''].join('\n'));
+    writeFileSync(join(run, 'journal.jsonl'), [reply('j1', { input_tokens: 1000 }, { t: now, side: true }), ''].join('\n'));
+    writeFileSync(join(proj, S2, 'subagents', 'workflows', 'autre-chose', 'agent-x1.jsonl'), [reply('x1', { input_tokens: 1000 }, { t: now, side: true }), ''].join('\n'));
+    const c = new Consumption(() => root);
+    await c.scan(now);
+    expect(view(c).find((a) => a.org === 'org-b')).toMatchObject({ weight: 35 + 7 + 11, count: 1, sessions: [{ sid: S2, weight: 35 + 7 + 11 }] });
+    rmSync(join(proj, S2, 'subagents', 'workflows'), { recursive: true, force: true });
+  });
   test('réécrit plus court : relu du début ; supprimé : oublié', async () => {
     const c = new Consumption(() => root);
     await c.scan(now);
