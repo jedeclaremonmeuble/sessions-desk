@@ -28,6 +28,7 @@ import { DIAG_NEEDLE, diagnosticsView, newDiagnostics, scanDiagnostics, type Dia
 import { DENIAL_NEEDLE, denialsView, newDenials, scanDenials, type DenialScan, type DenialsView } from './session-denials.ts';
 import { RATE, foldChunk, modelRate, newUseFold, type UseFold } from './consumption.ts';
 import type { ModelCost } from './modules.ts';
+import { FlowReader, type AgentFlow, type FlowRun } from './session-workflows.ts';
 import { TOTALS_MIN, compactionsView, newTotals, scanTotals, type CompactionsView, type CostState, type TotalScan } from './session-totals.ts';
 
 export interface AgentRun {
@@ -59,6 +60,9 @@ export interface AgentRun {
   /** Sa part des tokens de la session (elle et tous ses sous-agents), pondérés comme la vue Consommation (sorte de
    *  token, coût relatif du modèle) : de 0 à 1 ; null tant que rien n'est compté. */
   share: number | null;
+  /** L'exécution d'un workflow qui l'a lancé (session-workflows.ts) : sa fin vient alors du journal de l'exécution, et
+   *  sa consigne courte est le libellé que le script lui donne. Absent pour un sous-agent lancé par la session. */
+  flow?: AgentFlow;
 }
 /** Fichiers écrits listés par sous-agent. */
 export const MAX_AGENT_FILES = 30;
@@ -109,6 +113,9 @@ export interface Indicators {
   /** Erreurs et avertissements que le serveur de langage a signalés à la session (session-diagnostics.ts) : absent
    *  sans signalement. */
   diagnostics?: DiagnosticsView;
+  /** Workflows lancés par la session (session-workflows.ts), du plus ancien au plus récent ; `flowsHidden` plus anciens
+   *  non listés. Absents quand elle n'en a lancé aucun. Leurs agents sont dans `agents`, marqués `flow`. */
+  flows?: FlowRun[]; flowsHidden?: number;
 }
 /** Résumé de la session écrit par Claude Code (ligne `away_summary`). */
 export interface Recap { text: string; at: number | null }
@@ -404,6 +411,7 @@ export class IndicatorReader {
   #turns = new Map<string, TurnCache>();
   #uses = new Map<string, UseCache>();
   #agents = new Map<string, AgentCache>();
+  readonly #flows = new FlowReader();
   #outs = new Map<string, OutCache>();
   #cited = new Map<string, CitedCache>();
   #recaps = new Map<string, RecapCache>();
@@ -447,7 +455,7 @@ export class IndicatorReader {
     const tot = await this.#totalsOf(id, transcript), compactions = compactionsView(tot);
     const denials = denialsView(await this.#denialsOf(id, transcript));
     const context = await this.#contextOf(id, transcript);
-    const { agents, hidden, outs, uses } = await this.#agentsOf(transcript.replace(/\.jsonl$/i, ''));
+    const { agents, hidden, outs, uses, flows, flowsHidden } = await this.#agentsOf(transcript.replace(/\.jsonl$/i, ''));
     // Part de chaque sous-agent : son poids sur celui de la session entière (elle, plus tous ses sous-agents).
     const models = this.models(), weights = new Map([...uses].map(([k, u]) => [k, useWeight(u, models)] as const));
     let total = useWeight(await this.#useOf(id, transcript), models);
@@ -465,7 +473,7 @@ export class IndicatorReader {
     for (const p of [...merged.files.map((x) => x.path), ...cited.map((c) => c.name)]) if (isAbsolute(p) || /^[A-Za-z]:[\\/]/.test(p)) known.add(pathKey(p));
     this.#known.delete(id); this.#known.set(id, known);
     for (const k of [...this.#known.keys()].slice(0, Math.max(0, this.#known.size - 300))) this.#known.delete(k);
-    return { workedMs: t.workedMs, turns: t.turns, longestMs: t.longestMs, agents, agentsHidden: hidden, ...merged, cited, recaps: rc.recaps.slice().reverse(), recapsHidden: rc.dropped, ...(hooks ? { hooks } : {}), ...(compactions ? { compactions } : {}), ...(tot.cost ? { cost: tot.cost } : {}), ...(denials ? { denials } : {}), ...(context ? { context } : {}), ...(diagnostics ? { diagnostics } : {}) };
+    return { workedMs: t.workedMs, turns: t.turns, longestMs: t.longestMs, agents, agentsHidden: hidden, ...merged, cited, recaps: rc.recaps.slice().reverse(), recapsHidden: rc.dropped, ...(hooks ? { hooks } : {}), ...(compactions ? { compactions } : {}), ...(tot.cost ? { cost: tot.cost } : {}), ...(denials ? { denials } : {}), ...(context ? { context } : {}), ...(diagnostics ? { diagnostics } : {}), ...(flows.length ? { flows, flowsHidden } : {}) };
   }
 
   async #turnsOf(id: string, path: string): Promise<TurnScan> {
@@ -623,11 +631,36 @@ export class IndicatorReader {
     return c.fold;
   }
 
-  async #agentsOf(dir: string): Promise<{ agents: AgentRun[]; hidden: number; outs: OutScan[]; uses: Map<string, UseFold> }> {
-    const sub = join(dir, 'subagents');
-    let names: string[];
-    try { names = await readdir(sub); } catch { return { agents: [], hidden: 0, outs: [], uses: new Map() }; }
+  /** Les sous-agents de la session : ceux qu'elle a lancés (`subagents/`), puis ceux de ses workflows (un dossier par
+   *  exécution, session-workflows.ts), marqués `flow` et tenus pour finis quand le journal de l'exécution le dit. */
+  async #agentsOf(dir: string): Promise<{ agents: AgentRun[]; hidden: number; outs: OutScan[]; uses: Map<string, UseFold>; flows: FlowRun[]; flowsHidden: number }> {
     const out: AgentRun[] = [], outs: OutScan[] = [], uses = new Map<string, UseFold>();
+    await this.#agentFiles(join(dir, 'subagents'), out, outs, uses);
+    const { flows, hidden: flowsHidden } = await this.#flows.read(dir);
+    for (const f of flows) {
+      if (!f.agentsDir) continue;
+      const mine: AgentRun[] = [];
+      await this.#agentFiles(f.agentsDir, mine, outs, uses);
+      for (const a of mine) {
+        const j = f.journal?.agents.get(a.id), finished = f.run.status === 'completed' || !!f.journal?.done.has(a.id);
+        // Une copie : le sous-agent gardé en cache ne porte pas ce que le journal dit de lui, qui change sans que son fichier change.
+        out.push({ ...a, description: a.description ?? j?.label ?? null, finished, doing: finished ? null : a.doing,
+          flow: { run: f.run.id, phase: j?.phase ?? null, ended: f.run.ended } });
+        if (a.startedAt && (!f.run.startedAt || a.startedAt < f.run.startedAt)) f.run.startedAt = a.startedAt;
+        if (!f.run.ended && a.lastAt && (!f.run.lastAt || a.lastAt > f.run.lastAt)) f.run.lastAt = a.lastAt;
+      }
+    }
+    for (const k of [...this.#agents.keys()].slice(0, Math.max(0, this.#agents.size - 3000))) this.#agents.delete(k);
+    out.sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0) || a.id.localeCompare(b.id));
+    const hidden = Math.max(0, out.length - MAX_AGENTS);
+    return { agents: hidden ? out.slice(hidden) : out, hidden, outs, uses, flows: flows.map((f) => f.run), flowsHidden };
+  }
+
+  /** Lit les sous-agents du dossier `sub` (un `agent-<id>.jsonl` chacun) dans `out`, `outs` et `uses` ; un fichier
+   *  inchangé n'est pas relu. */
+  async #agentFiles(sub: string, out: AgentRun[], outs: OutScan[], uses: Map<string, UseFold>): Promise<void> {
+    let names: string[];
+    try { names = await readdir(sub); } catch { return; }
     for (const n of names) {
       const m = /^agent-([A-Za-z0-9]+)\.jsonl$/.exec(n);
       if (!m) continue;
@@ -653,9 +686,5 @@ export class IndicatorReader {
         out.push(run); outs.push(o); uses.set(run.id, use);
       } catch { /* fichier retiré entre-temps */ }
     }
-    for (const k of [...this.#agents.keys()].slice(0, Math.max(0, this.#agents.size - 3000))) this.#agents.delete(k);
-    out.sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0) || a.id.localeCompare(b.id));
-    const hidden = Math.max(0, out.length - MAX_AGENTS);
-    return { agents: hidden ? out.slice(hidden) : out, hidden, outs, uses };
   }
 }

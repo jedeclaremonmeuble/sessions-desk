@@ -278,6 +278,20 @@ the search index. A new reader of transcripts does the same.
    to the model, without the general instruction that follows it; all are counted, the last eight kept. Refusals met
    by a subagent are in its own transcript and are not counted. Page side, `indicSummary` adds the count and
    `denialRows` (pure) the lines of the unfolded block.
+   Workflows (`session-workflows.ts`, `flows` of the answer, absent when the session started none; unrelated to the
+   `workflows` module, which follows CI runs): a workflow of Claude Code is a script that runs subagents in phases, in
+   the background. Per run `wf_<id>`, beside the transcript: `workflows/scripts/<name>-wf_<id>.js` at launch (its
+   `meta` literal is read by pattern, never executed: `scriptMeta`), `subagents/workflows/wf_<id>/journal.jsonl`
+   while it runs (a `started` line per agent with its label and phase, a `result` line per finished agent:
+   `readJournal`) with the agents' transcripts next to it, and `workflows/wf_<id>.json` only at the end (status,
+   duration, totals: `readFinal`). `flowRun` (pure) merges the three; `FlowReader` reads a file again only when it
+   changed. `IndicatorReader` reads the agents of each run like any subagent and marks them `flow` (`run`, `phase`,
+   `ended`); their `.meta.json` never says `finished`, so the end of an agent comes from the journal, on a copy of
+   the cached run. `/api/transcript?agent=` finds such an agent in the folder of its run (`flowAgentFile`). Page
+   side: `flowState`, `flowLine`, `flowPhases` (the columns) and `flowShare`, all pure; `flowEl` draws the block,
+   `indicSummary` counts workflows apart from the session's own subagents, and `agentsRunning` keeps a workflow's
+   agent between two turns. A run with no end file is running or was interrupted with its session: the page decides
+   from its last write, as for a subagent.
    Compactions and cost (`session-totals.ts`, `compactions` and `cost` of the answer, each absent when the
    transcript has none): a `compact_boundary` line is a compaction (`compactionOf`: trigger, context size before
    and, when noted, after), counted, the last six kept; a `cost-state` line is the running total Claude Code writes

@@ -62,6 +62,8 @@ interface Demo { id: string; cwd: string; title: string; status: 'idle' | 'busy'
   /** Files a message names without the session having written them with a tool (relative to its folder, or absolute). */
   names?: string[];
   agents?: { type: string; description: string; model: string; startMin: number; minutes: number; tools: number; background?: boolean; running?: boolean }[];
+  /** A workflow the session started and that still runs: its phases, and the agents started so far. */
+  flow?: { name: string; description: string; phases: string[]; agents: { label: string; phase: string; startMin: number; minutes: number; tools: number; running?: boolean }[] };
   /** Serveurs MCP tombés pendant la session (mcp.ts) : leurs outils sont retirés au début de son dernier tour. */
   mcpLost?: string[];
   /** Summaries Claude Code wrote for the session (`away_summary` lines): minutes ago, text. */
@@ -90,7 +92,12 @@ const demos: Demo[] = [
   { id: id(4), cwd: docs, title: 'Release notes for 2.3', status: 'busy', ageMin: 0, model: 'claude-haiku-5-5', ctx: 176_000,
     screen: { mode: 'empty', text: WORKING('Writing', 17) },
     talk: [['write the release notes for 2.3 from the merged PRs since 2.2', 'Reading the 23 pull requests merged since v2.2…']],
-    prompts: ['write the release notes for 2.3 from the merged PRs since 2.2'] },
+    prompts: ['write the release notes for 2.3 from the merged PRs since 2.2'],
+    flow: { name: 'release-notes-2-3', description: 'Read the pull requests merged since 2.2 by area, check each summary against the code, then write the notes',
+      phases: ['Read', 'Check', 'Write'], agents: [
+        { label: 'read:api', phase: 'Read', startMin: 12, minutes: 4, tools: 11 }, { label: 'read:shop', phase: 'Read', startMin: 12, minutes: 6, tools: 17 },
+        { label: 'read:docs', phase: 'Read', startMin: 12, minutes: 3, tools: 7 }, { label: 'check:api', phase: 'Check', startMin: 8, minutes: 5, tools: 9 },
+        { label: 'check:shop', phase: 'Check', startMin: 6, minutes: 6, tools: 8, running: true }, { label: 'check:docs', phase: 'Check', startMin: 9, minutes: 9, tools: 5, running: true }] } },
   { id: id(5), cwd: api, title: 'Upgrade to Node 22', status: 'idle', ageMin: 26, model: 'claude-sonnet-5-5', ctx: 332_000,
     // Steps: Claude's numbered list, "start with 1" typed, and a suggestion that points to the second one.
     screen: { mode: 'suggestion', suggestion: 'continue with step 2' },
@@ -155,13 +162,30 @@ for (const d of demos) {
   d.talk.slice(0, d.status === 'busy' ? -1 : undefined).forEach((_, i) => lines.push({ parentUuid: 'p', isSidechain: false, type: 'system', subtype: 'turn_duration', durationMs: 312_000 + i * 95_000 + d.ageMin * 1000, timestamp: at(d.ageMin) }));
   for (const [min, content] of d.recaps ?? []) lines.push({ parentUuid: 'p', isSidechain: false, type: 'system', subtype: 'away_summary', content, timestamp: at(min), uuid: 'r', isMeta: false });
   writeFileSync(join(proj, `${d.id}.jsonl`), jl(...lines));
-  for (const [n, a] of (d.agents ?? []).entries()) {
-    const sub = join(proj, d.id, 'subagents'); mkdirSync(sub, { recursive: true });
+  const agentFiles = (sub: string, name: string, a: { description: string; model: string; startMin: number; minutes: number; tools: number }, meta: Record<string, unknown>): void => {
+    mkdirSync(sub, { recursive: true });
     const tools = Array.from({ length: a.tools }, (_, k) => ({ parentUuid: 'p', isSidechain: true, type: 'assistant', timestamp: at(a.startMin - (a.minutes * (k + 1)) / a.tools),
-      message: { model: a.model, content: [{ type: 'tool_use', id: `toolu_demo${n}x${k}`, name: 'Grep', input: { pattern: 'checkout' } }],
+      message: { model: a.model, content: [{ type: 'tool_use', id: `toolu_${name}x${k}`, name: 'Grep', input: { pattern: 'checkout' } }],
         usage: { input_tokens: 3, cache_creation_input_tokens: 2100, cache_read_input_tokens: 21_000 + k * 6400, output_tokens: 310 } } }));
-    writeFileSync(join(sub, `agent-a${n}d${d.id.slice(0, 6)}.jsonl`), jl({ parentUuid: null, isSidechain: true, type: 'user', timestamp: at(a.startMin), message: { role: 'user', content: a.description } }, ...tools));
-    writeFileSync(join(sub, `agent-a${n}d${d.id.slice(0, 6)}.meta.json`), JSON.stringify({ agentType: a.type, description: a.description, spawnDepth: 1, requestShape: a.background ? 'background' : 'foreground', ...(a.running ? {} : { finished: true }) }));
+    writeFileSync(join(sub, `agent-${name}.jsonl`), jl({ parentUuid: null, isSidechain: true, type: 'user', timestamp: at(a.startMin), message: { role: 'user', content: a.description } }, ...tools));
+    writeFileSync(join(sub, `agent-${name}.meta.json`), JSON.stringify({ description: a.description, spawnDepth: 1, ...meta }));
+  };
+  for (const [n, a] of (d.agents ?? []).entries())
+    agentFiles(join(proj, d.id, 'subagents'), `a${n}d${d.id.slice(0, 6)}`, a, { agentType: a.type, requestShape: a.background ? 'background' : 'foreground', ...(a.running ? {} : { finished: true }) });
+  // A workflow still running (session-workflows.ts): its script, its journal, and one transcript per agent it started.
+  if (d.flow) {
+    const run = `wf_demo${d.id.slice(0, 4)}-0a1`, ends = join(proj, d.id, 'workflows', 'scripts'), sub = join(proj, d.id, 'subagents', 'workflows', run);
+    mkdirSync(ends, { recursive: true });
+    writeFileSync(join(ends, `${d.flow.name}-${run}.js`), `export const meta = {\n  name: ${JSON.stringify(d.flow.name)},\n  description: ${JSON.stringify(d.flow.description)},\n  phases: [\n`
+      + d.flow.phases.map((p) => `    { title: ${JSON.stringify(p)} },\n`).join('') + '  ],\n}\n');
+    const journal: unknown[] = [{ type: 'launched' }];
+    for (const [n, a] of d.flow.agents.entries()) {
+      const name = `w${n}d${d.id.slice(0, 6)}`;
+      agentFiles(sub, name, { ...a, description: a.label, model: d.model }, { agentType: 'workflow-subagent', requestShape: 'foreground', workflowPhase: a.phase, inWorkflowRun: true });
+      journal.push({ type: 'started', key: `v2:${name}`, agentId: name, label: a.label, phase: a.phase });
+      if (!a.running) journal.push({ type: 'result', key: `v2:${name}`, agentId: name, result: { status: 'done' } });
+    }
+    writeFileSync(join(sub, 'journal.jsonl'), jl(...journal));
   }
   d.prompts.forEach((p, i) => history.push({ display: p, timestamp: t0 - (d.prompts.length - i) * 60000 - d.ageMin * 60000, sessionId: d.id, project: d.cwd }));
 }

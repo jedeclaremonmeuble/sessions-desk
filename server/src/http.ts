@@ -71,7 +71,7 @@ import { Search } from './search.ts';
 import { RemoteSearch } from './search-remote.ts';
 import { sessionTable, tableQuery } from './session-table.ts';
 import type { Dashboard, Session } from './state.ts';
-import { readTranscript, subagentFile, subagentMeta } from './transcript.ts';
+import { flowAgentFile, readTranscript, subagentFile, subagentMeta } from './transcript.ts';
 import { IndicatorReader, resolveCited } from './indicators.ts';
 import { upload } from './upload.ts';
 import { readImage } from './image.ts';
@@ -1062,8 +1062,10 @@ export class Server {
     // `sugs` : les propositions gardées de la session, par tour (kept-suggestion.ts), à placer sous leur réponse.
     if (agent === null) { json(res, 200, Object.assign(readTranscript(f, url.searchParams.get('before'), url.searchParams.get('after')), { sugs: this.d.sugHistory.of(id, nowMs()) })); return; }
     // Un sous-agent de cette session (lecteur de sous-agent) : son fichier, à côté de celui de la session.
-    const sf = subagentFile(f, agent.trim());
-    if (!sf) { json(res, 400, { error: T('identifiant de sous-agent invalide', 'invalid subagent id') }); return; }
+    const flat = subagentFile(f, agent.trim());
+    if (!flat) { json(res, 400, { error: T('identifiant de sous-agent invalide', 'invalid subagent id') }); return; }
+    // Lancé par un workflow de la session : son fichier est dans le dossier de l'exécution.
+    const sf = exists(flat) ? flat : flowAgentFile(f, agent.trim()) ?? flat;
     if (!exists(sf)) { json(res, 404, { error: T('transcript du sous-agent introuvable', 'subagent transcript not found') }); return; }
     json(res, 200, Object.assign(readTranscript(sf, url.searchParams.get('before'), url.searchParams.get('after'), true), { agent: subagentMeta(sf) }));
   }

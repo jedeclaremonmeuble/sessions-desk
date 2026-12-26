@@ -171,6 +171,16 @@ label.nf-mandate, label.nf-plan { display:flex; align-items:center; gap:6px; cur
 .tw.navtag, .tag.navtag { color:var(--ask); font-weight:600; }
 .tw.navtag.bad, .tag.navtag.bad { color:var(--waiting); }
 .twaits.indic .tw.ag { color:var(--ink); } .twaits.indic .tw.ag.running { color:var(--busy); font-weight:600; } .twaits.indic .tw.ag.stopped { color:var(--mute); }
+/* Workflows de la session (session-workflows.ts) : une ligne, puis les phases en colonnes, une pastille par agent. */
+.twaits.indic .flow { margin:6px 0; padding:4px 8px 6px; border:1px solid var(--line); border-radius:6px; }
+.twaits.indic .flow.running { border-color:var(--busy); }
+.twaits.indic .flow .flh.failed { color:var(--waiting); font-weight:600; }
+.flcols { display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:6px; margin-top:4px; }
+.flcol { min-width:0; padding:3px 7px 4px; border:1px solid var(--line); border-radius:6px; background:var(--card); }
+.flcol.running { border-color:var(--busy); } .flcol.flnext { border-style:dashed; color:var(--mute); background:none; }
+.flph { font-weight:600; } .flph, .flag, .fldo { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.flag { color:var(--ink); cursor:pointer; } .flag.running { color:var(--busy); font-weight:600; } .flag.stopped { color:var(--mute); }
+.flag:hover, .flag:focus-visible { text-decoration:underline; } .fldo { color:var(--mute); padding-left:1.2em; font-size:.92em; }
 .twaits.indic .tw.hk { color:var(--mute); overflow-wrap:anywhere; } .twaits.indic .tw.hk.bad { color:var(--ask); }
 .twaits .tw.val.wd { text-decoration:line-through; opacity:.6; } .twaits .tx.q { font-style:italic; }
 /* Tâches programmées par la session (scheduled.ts) : bien visibles, la session ne doit pas être fermée avant. */

@@ -215,7 +215,12 @@ longer explanations.
   at work are listed under the messages, each with what it is doing right now (its last tool call). When a subagent
   or a background command ends, its line in the conversation says which of the two it was, how it ended and, for a
   subagent, what it cost; unfolded, it shows the answer of the subagent as a formatted message instead of the raw
-  notification.
+  notification. A **workflow** the session started (a script of Claude Code that runs subagents in phases, in the
+  background, and hands back one result at the end) has its own block there (🔀): its name, whether it runs, its
+  duration and how many of its agents are done, then one column per phase, in the order the script declares them,
+  with one line per agent (a phase no agent reached yet is dashed). An agent at work shows its last tool call, and a
+  click on any of them opens its whole conversation. While the workflow runs, its agents are also listed under the
+  messages with the other subagents at work. The terminal only shows this through `/workflows`.
 - **Summary** — the sentence or two Claude Code writes about a session when you come back to it (where it stands,
   what comes next), with the earlier ones folded; "Sum up", on the title line of the section, asks for one (`/recap`). A long
   summary is cut to a few lines, "read all" unfolds it. Read from the transcript, so a closed session keeps its
