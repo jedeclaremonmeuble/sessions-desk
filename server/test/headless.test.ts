@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { AT_SLACK_MS, KEEP_MS, GRACE_MS, LATE_MS, LATER_MAX_MS, MAX_ANSWER, MAX_BATCH, MAX_TEXT, MAX_TURNS, Tasks, TASK_SCHEMA, answerPrompt, atRefusal, batchTexts, canFollow, dueOf, followPrompt, kindTools, mergeLinks, turnStart, launchedBy, pidGuard, readEnd, readTask, readTaskLine, safeLinks, taskArgs, taskHead, taskPrompt, taskState, type Task, type TasksOpts } from '../src/headless.ts';
+import { AT_SLACK_MS, KEEP_MS, GRACE_MS, LATE_MS, LATER_MAX_MS, MAX_ANSWER, MAX_BATCH, MAX_TEXT, MAX_TURNS, Tasks, TASK_SCHEMA, answerPrompt, atRefusal, batchTexts, canFollow, citedPieces, dueOf, followPrompt, kindTools, mergeLinks, turnStart, launchedBy, pidGuard, readEnd, readTask, readTaskLine, safeLinks, taskArgs, taskHead, taskPrompt, taskState, type Task, type TasksOpts } from '../src/headless.ts';
 import type { RunEnd, RunSpawn } from '../src/detached-run.ts';
 import { HEADLESS_MODES, HEADLESS_READ, HEADLESS_SESSION, argValues, dropArgs, headlessArgsRefusal, headlessSessionArgs, moduleWarnings, parseHeadless, parseModules, splitArgs, withPermissionMode, type HeadlessKind, type HeadlessModule } from '../src/modules.ts';
 import { launchKind } from '../src/tagger.ts';
@@ -1011,6 +1011,53 @@ describe('copie d\'une conversation (`from`)', () => {
     expect(readTask(JSON.stringify({ ...base, from: { id: 'x' } }))!.from).toBeNull();
     expect(readTask(JSON.stringify({ ...base, from: { id: SRC, costUsd: -1 } }))!.from).toEqual({ id: SRC, title: '', costUsd: null });
     expect(taskArgs({ args: [] }, 'a', '')).not.toContain('--fork-session');
+  });
+});
+
+describe('pièces jointes citées par une consigne ou une réponse', () => {
+  const NAME = '0a1b2c3d-capture.png';
+  const deposit = (name = NAME): { up: string; file: string } => {
+    const up = join(dir, `depots-${++n}`); const day = join(up, '2026-01-02'); mkdirSync(day, { recursive: true });
+    const file = join(day, name); writeFileSync(file, 'image'); return { up, file };
+  };
+  test('seul un dépôt de la page compte : un autre chemin entre guillemets n\'est qu\'un texte', () => {
+    const { up, file } = deposit();
+    expect(citedPieces(`Regarde Capture : "${file}" et "${file}"`, up)).toEqual([file]);
+    expect(citedPieces(`"${join(up, 'secret.txt')}" "${join(up, '2026-01-02', '..', '..', 'x.txt')}" "bonjour"`, up)).toEqual([]);
+    expect(citedPieces(`"${file}"`, null)).toEqual([]);
+  });
+  test('copiée dans le dossier de la tâche, seul dossier ouvert en plus ; le prompt cite la copie, la consigne gardée le dépôt', async () => {
+    const { up, file } = deposit(); const f = fake(); const { tasks, root } = make({ spawn: f.spawn, uploadDir: () => up });
+    const text = `Décris l'image Capture : "${file}"`;
+    const id = (await tasks.start({ kind: 'ticket', text }, 'page')).body.id as string;
+    const c = f.calls[0]!; const pieces = join(root, id, 'pieces');
+    expect(argValues(c.args, '--add-dir')).toEqual([pieces]);
+    expect(c.prompt).toContain(`"${join(pieces, NAME)}"`); expect(c.prompt).not.toContain(file);
+    expect(readFileSync(join(pieces, NAME), 'utf8')).toBe('image'); expect(saved(root, id).text).toBe(text);
+    // Une réponse avec sa propre pièce : la reprise rouvre le même dossier, qui porte les deux.
+    c.done(end({ out: out({ structured_output: { state: 'done', summary: 'ok' } }) })); await wait();
+    const other = join(up, '2026-01-02', 'ffffffff-suite.txt'); writeFileSync(other, 'suite');
+    expect(tasks.answer(id, `Et ceci ? Fichier : "${other}"`, 'page').status).toBe(200);
+    expect(argValues(f.calls[1]!.args, '--add-dir')).toEqual([pieces]);
+    expect(f.calls[1]!.prompt).toContain(join(pieces, 'ffffffff-suite.txt')); expect(readdirSync(pieces).sort()).toEqual([NAME, 'ffffffff-suite.txt']);
+    f.calls[1]!.done(end({ out: out({ structured_output: { state: 'done', summary: 'ok' } }) })); await wait();
+  });
+  test('programmée : copiée à la demande, elle ne dépend plus du dépôt', async () => {
+    const { up, file } = deposit(); const f = fake(); const { tasks, root } = make({ spawn: f.spawn, uploadDir: () => up });
+    const id = (await tasks.start({ kind: 'ticket', text: `Lis "${file}"`, at: Date.now() + 3600e3 }, 'page')).body.id as string;
+    expect(f.calls).toHaveLength(0); rmSync(file);
+    expect(tasks.launchNow(id).status).toBe(200);
+    expect(f.calls[0]!.prompt).toContain(join(root, id, 'pieces', NAME)); expect(argValues(f.calls[0]!.args, '--add-dir')).toEqual([join(root, id, 'pieces')]);
+    f.calls[0]!.done(end({ out: out({ structured_output: { state: 'done', summary: 'ok' } }) })); await wait();
+  });
+  test('dépôt disparu : refusée avec la raison, rien ne part ; sans pièce, aucun dossier ouvert', async () => {
+    const { up, file } = deposit(); rmSync(file); const f = fake(); const { tasks } = make({ spawn: f.spawn, uploadDir: () => up });
+    expect((await tasks.start({ kind: 'ticket', text: `Lis "${file}"` }, 'page')).body.error).toMatch(/capture\.png.*introuvable/); expect(f.calls).toHaveLength(0);
+    const id = (await tasks.start({ kind: 'ticket', text: 'Bonjour' }, 'page')).body.id as string;
+    expect(f.calls[0]!.args).not.toContain('--add-dir');
+    f.calls[0]!.done(end({ out: out({ structured_output: { state: 'done', summary: 'ok' } }) })); await wait();
+    expect(tasks.answer(id, `Lis "${file}"`, 'page')).toMatchObject({ status: 400 });
+    expect(tasks.view(48)).toMatchObject({ attach: true });
   });
 });
 

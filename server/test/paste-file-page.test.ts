@@ -62,6 +62,24 @@ test('la pièce collée est annoncée comme texte collé dans le message', () =>
     'regarde ça Texte collé (120 lignes) : "C:\\u\\texte-colle-070509.json" Capture : "C:\\u\\x.png" Texte collé (1 ligne) : "C:\\u\\court.txt"');
 });
 
+describe('zone qui reçoit un fichier déposé ou collé', () => {
+  const src = /\nconst activeAttach = at => \{[\s\S]*?\n\};\n/.exec(js)![0];
+  type Bar = { dataset: { key: string }; closest: () => unknown };
+  const bar = (key: string, box: unknown = null): Bar => ({ dataset: { key }, closest: () => box });
+  const target = (b: Bar): unknown => ({ closest: () => ({ querySelector: () => b }) });
+  const run = (bars: Bar[], at?: unknown, focus: unknown = null): unknown =>
+    (new Function('document', `${src}; return activeAttach;`)({ querySelectorAll: () => bars, activeElement: focus }) as (at?: unknown) => unknown)(at);
+  const a = bar('ht:a', {}), b = bar('ht:b', {});
+  test('plusieurs tâches à l’écran : celle qu’on vise, sinon celle où l’on tape, sinon aucune', () => {
+    expect(run([a, b], target(b))).toBe('ht:b');
+    expect(run([a, b], undefined, target(b))).toBe('ht:b');
+    expect(run([a, b])).toBeFalsy();
+  });
+  test('une seule zone : elle ; celle d’un formulaire ou d’une réponse reste la première', () => {
+    expect(run([a])).toBe('ht:a'); expect(run([bar('new')])).toBe('new'); expect(run([])).toBeFalsy();
+  });
+});
+
 describe('zone vide, texte collé joint : il devient le message', () => {
   const lists: Record<string, unknown[]> = {
     un: [{ path: 'C:/u/a.txt', pasted: 40 }],

@@ -61,13 +61,14 @@
 // le lancement retrouve une tâche partie sans process, qu'il dit `interrupted` ; il ne la relance pas. Elle s'annule
 // tant qu'elle attend (`cancel` : `cancelled`, une fin qui ne demande rien) ou part tout de suite (`launchNow`).
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { extname, isAbsolute, join } from 'node:path';
+import { basename, extname, isAbsolute, join } from 'node:path';
 import { plainName } from './automations.ts';
 import { IN, OUT, killTree, pidAlive, readOut, spawnDetached, type RunEnd, type RunSpawn } from './detached-run.ts';
 import { T } from './i18n.ts';
 import { argValues, headlessSessionArgs, type HeadlessKind, type HeadlessModule } from './modules.ts';
+import { uploadedName } from './upload.ts';
 import { GUID, ieq, setContentAtomic } from './util.ts';
 
 const HOUR = 3600e3;
@@ -241,13 +242,22 @@ function taskRules(dir: string): string[] {
   ];
 }
 
+/** Sous-dossier d'une tâche qui reçoit la copie de ses pièces jointes. */
+export const PIECES = 'pieces';
+/** Les pièces jointes citées par une consigne ou une réponse : les chemins entre guillemets qui sont des dépôts de la
+ *  page sur ce poste (upload.ts), sans redite. Tout autre chemin n'est qu'un texte. Pure. */
+export function citedPieces(text: string, uploadDir: string | null): string[] {
+  return [...new Set([...text.matchAll(/"([^"\n]+)"/g)].map((m) => m[1]!).filter((p) => uploadedName(p, uploadDir) !== null))];
+}
+
 /** Options de `claude -p` pour une tâche : ce que le serveur pose (sortie, session, schéma de fin, modèle), puis
  *  celles du type, telles quelles. `resume` : la reprise d'une tâche qui a reçu une réponse — `--resume <id>` à la
  *  place de `--session-id <id>` (les deux ne se passent pas ensemble), et les options du type REPASSÉES : ce sont
  *  elles qui font les droits de la session reprise. `from` : la conversation à copier, au premier tour seulement —
- *  `--fork-session` admet alors un identifiant fixé d'avance. Pure. */
-export function taskArgs(kind: Pick<HeadlessKind, 'args'>, id: string, model: string, resume = false, from = ''): string[] {
-  return ['-p', '--output-format', 'json', ...(from && !resume ? ['--resume', from, '--fork-session'] : []), resume ? '--resume' : '--session-id', id, '--json-schema', JSON.stringify(TASK_SCHEMA), ...(model ? ['--model', model] : []), ...kind.args];
+ *  `--fork-session` admet alors un identifiant fixé d'avance. `pieces` : le dossier de ses pièces jointes, ouvert en
+ *  plus du sien — sans cela, lire un fichier hors du dossier de travail est refusé, personne n'étant là pour l'accorder. Pure. */
+export function taskArgs(kind: Pick<HeadlessKind, 'args'>, id: string, model: string, resume = false, from = '', pieces = ''): string[] {
+  return ['-p', '--output-format', 'json', ...(from && !resume ? ['--resume', from, '--fork-session'] : []), resume ? '--resume' : '--session-id', id, '--json-schema', JSON.stringify(TASK_SCHEMA), ...(pieces ? ['--add-dir', pieces] : []), ...(model ? ['--model', model] : []), ...kind.args];
 }
 
 /** Ce qu'un type peut toucher, lu dans ses `args` et non dans ce qu'il dit de lui : ses outils, ceux qui passent sans
@@ -513,6 +523,8 @@ export interface TasksOpts {
   /** La ligne `claudeArgs` du poste, relue à chaque lancement (elle s'applique à chaud) : les options d'une session
    *  ouverte depuis la page, que reçoit le type « Comme une session ». */
   claudeArgs?: () => string;
+  /** Le dossier des pièces jointes déposées par la page (upload.ts) ; null : désactivées. */
+  uploadDir?: () => string | null;
 }
 
 export class Tasks {
@@ -538,6 +550,7 @@ export class Tasks {
   /** Tâches que CE serveur suit : lancées ici, ou reprises au démarrage. */
   #live = new Set<string>();
   #timers = new Map<string, NodeJS.Timeout>();
+  readonly #uploadDir: () => string | null;
   #peak = 0; #sweptAt = 0;
   /** Appelé à chaque changement (la page doit se rafraîchir). */
   onEnd: (() => void) | null = null;
@@ -547,7 +560,7 @@ export class Tasks {
     this.#spawn = o.spawn ?? spawnDetached; this.#now = o.now ?? Date.now; this.#pollMs = o.pollMs ?? POLL_MS;
     this.#alive = o.alive ?? (() => false); this.#owns = o.owns ?? (() => false); this.#kill = o.kill ?? killTree;
     this.#folder = o.folder ?? (async () => null); this.#source = o.source ?? (async () => null); this.#log = o.log ?? (() => undefined); this.#notify = o.notify ?? (() => undefined);
-    this.#cost = o.cost ?? (() => null); this.#claudeArgs = o.claudeArgs ?? (() => '');
+    this.#uploadDir = o.uploadDir ?? (() => null); this.#cost = o.cost ?? (() => null); this.#claudeArgs = o.claudeArgs ?? (() => '');
   }
 
   /** Les options de `claude -p` d'un type, à l'instant : celles du type, sauf « Comme une session » (intégré), qui
@@ -558,6 +571,27 @@ export class Tasks {
     let line = ''; try { line = this.#claudeArgs(); } catch { /* aucune option */ }
     return headlessSessionArgs(typeof line === 'string' ? line : '', this.module.sessionMode ?? 'auto', model);
   }
+
+  /** Pourquoi les pièces jointes citées par `text` ne peuvent pas partir, null si elles sont toutes là. */
+  #piecesRefusal(text: string): string | null {
+    const dir = this.#uploadDir(); const gone = citedPieces(text, dir).find((p) => !existsSync(p));
+    return gone === undefined ? null : T(`pièce jointe « ${uploadedName(gone, dir)} » introuvable sur ce poste (purgée ?) : joins-la de nouveau`, `attachment "${uploadedName(gone, dir)}" not found on this machine (purged?): attach it again`);
+  }
+  /** Copie dans le dossier de la tâche les pièces jointes citées par `text` : c'est ce seul dossier que sa session
+   *  peut lire en plus du sien, pas les dépôts des autres messages. Lève si l'écriture échoue. */
+  #keepPieces(id: string, text: string): void {
+    const cited = citedPieces(text, this.#uploadDir()); if (!cited.length) return;
+    const to = join(this.#dir(id), PIECES); mkdirSync(to, { recursive: true });
+    for (const p of cited) copyFileSync(p, join(to, basename(p)));
+  }
+  /** `text` tel que la session le reçoit : chaque pièce y porte le chemin de sa copie. */
+  #withPieces(id: string, text: string): string {
+    let s = text;
+    for (const p of citedPieces(text, this.#uploadDir())) { const c = join(this.#dir(id), PIECES, basename(p)); if (existsSync(c)) s = s.split(`"${p}"`).join(`"${c}"`); }
+    return s;
+  }
+  /** Le dossier des pièces de la tâche, '' si elle n'en a jamais reçu : repassé à chaque tour. */
+  #piecesDir(id: string): string { const d = join(this.#dir(id), PIECES); return existsSync(d) ? d : ''; }
 
   /** Plus grand nombre de tâches en même temps depuis le démarrage de ce serveur. */
   get peak(): number { return this.#peak; }
@@ -613,6 +647,7 @@ export class Tasks {
       if (text.length > MAX_TEXT) return no(T('consigne trop longue (20 000 caractères au plus)', 'instruction too long (20,000 characters at most)'));
       texts = [text];
     }
+    for (const x of texts) { const why = this.#piecesRefusal(x); if (why) return no(why); }
     // Plus tard (`at`) : l'heure est contrôlée ici, à l'horloge de ce poste.
     const later = req.at !== undefined && req.at !== null;
     if (later) { const why = atRefusal(req.at, this.#now()); if (why) return no(why); }
@@ -665,13 +700,14 @@ export class Tasks {
     const t: Task = { v: 1, id, kind: { id: kind.id, label: kind.label, icon: kind.icon }, text, cwd, model, by, notify, startedAt: at, timeoutMs, pid: null, stopping: null,
       state: null, endedAt: null, summary: '', created: [], links: [], question: '', costUsd: null, costFrom: null, error: '', denials: 0, files: [], seenAt: null, resumedAt: null, turns: [], turnAt: null, workedMs: 0,
       at: when, pending: when !== null, from };
-    try { mkdirSync(dir, { recursive: true }); setContentAtomic(join(dir, TASK), JSON.stringify(t)); }
+    // Les pièces jointes sont copiées dès maintenant, programmée ou non : elles ne dépendent plus de la purge des dépôts.
+    try { mkdirSync(dir, { recursive: true }); this.#keepPieces(id, text); setContentAtomic(join(dir, TASK), JSON.stringify(t)); }
     catch (e) { return T(`dossier de la tâche impossible : ${(e as Error).message}`, `cannot create the task folder: ${(e as Error).message}`); }
     this.#scan(); this.#tasks.set(id, { t, mtime: 0 });
     if (when !== null) { this.#log({ headless: 'schedule', id, kind: kind.id, by, at: when }); return t; }
     this.#live.add(id); this.#peak = Math.max(this.#peak, this.#live.size);
     this.#log({ headless: 'start', id, kind: kind.id, by, running: this.#live.size, ...(from ? { from: from.id } : {}) });
-    this.#launch(t, taskArgs({ args: this.argsOf(kind, model) }, id, model, false, from?.id), (from ? copyPrompt : taskPrompt)(frame, text, dir));
+    this.#launch(t, taskArgs({ args: this.argsOf(kind, model) }, id, model, false, from?.id, this.#piecesDir(id)), (from ? copyPrompt : taskPrompt)(frame, this.#withPieces(id, text), dir));
     return t;
   }
 
@@ -697,7 +733,7 @@ export class Tasks {
     if (!this.#save(t)) { Object.assign(t, before, { pending: true }); return false; }
     this.#live.add(t.id); this.#peak = Math.max(this.#peak, this.#live.size);
     this.#log({ headless: 'start', id: t.id, kind: kind.id, by: t.by, running: this.#live.size, at: t.at, lateSeconds: Math.max(0, Math.round((now - (t.at ?? now)) / 1000)) });
-    this.#launch(t, taskArgs({ args: this.argsOf(kind, t.model) }, t.id, t.model), taskPrompt(frame, t.text, this.#dir(t.id)));
+    this.#launch(t, taskArgs({ args: this.argsOf(kind, t.model) }, t.id, t.model, false, '', this.#piecesDir(t.id)), taskPrompt(frame, this.#withPieces(t.id, t.text), this.#dir(t.id)));
     this.#changed();
     return true;
   }
@@ -794,6 +830,8 @@ export class Tasks {
     const answer = text.replace(/\r\n?/g, '\n').trim();
     if (!answer) return no(T('message vide', 'empty message'), 400);
     if (answer.length > MAX_ANSWER) return no(T('message trop long (20 000 caractères au plus)', 'message too long (20,000 characters at most)'), 400);
+    const gone = this.#piecesRefusal(answer); if (gone) return no(gone, 400);
+    try { this.#keepPieces(id, answer); } catch (e) { return no(T(`pièces jointes non copiées : ${(e as Error).message}`, `attachments not copied: ${(e as Error).message}`), 500); }
     const kind = this.module.kinds.find((k) => k.id === t.kind.id)!;
     const dir = this.#dir(id); const at = this.#now(); const before = { ...t, turns: [...t.turns] }; const n = t.turns.length + 1;
     const asked = asksQuestion(t); const after = asked ? '' : line(t.summary || t.error, 300);
@@ -809,7 +847,7 @@ export class Tasks {
     }
     this.#live.add(id); this.#peak = Math.max(this.#peak, this.#live.size);
     this.#log({ headless: asked ? 'answer' : 'follow', id, kind: kind.id, by, turn: n + 1, running: this.#live.size });
-    this.#launch(t, taskArgs({ args: this.argsOf(kind, t.model) }, id, t.model, true), asked ? answerPrompt(answer, dir) : followPrompt(answer, dir));
+    this.#launch(t, taskArgs({ args: this.argsOf(kind, t.model) }, id, t.model, true, '', this.#piecesDir(id)), (asked ? answerPrompt : followPrompt)(this.#withPieces(id, answer), dir));
     this.#changed();
     return { status: 200, body: { id, turn: n + 1 } };
   }
@@ -945,6 +983,8 @@ export class Tasks {
       later: { maxTasks: MAX_BATCH, maxMs: LATER_MAX_MS, lateMs: LATE_MS },
       // Il sait partir de la copie d'une conversation (`from`) : sans ce mot, un poste d'avant lancerait une tâche vierge.
       copy: true,
+      // Il donne à une tâche l'accès aux pièces jointes que son message cite : sans ce mot, un poste d'avant les lui refuserait.
+      attach: true,
       kinds: this.module.kinds.map((k) => ({ id: k.id, label: k.builtin ? builtinText(k).label : k.label, icon: k.icon, tools: kindTools(this.argsOf(k)),
         can: k.builtin ? builtinText(k).can : k.can, cwdChoice: k.cwdChoice, model: k.model, builtin: k.builtin })),
       refused: this.module.refused, tasks, ids: [...this.#tasks.keys()],

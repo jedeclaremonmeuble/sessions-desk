@@ -2836,6 +2836,10 @@ routes). `"headless": {}` is enough to turn it on with its two built-in kinds.
   previous figure, it is not added to it. An answer is 20,000 characters at most, and a task takes thirty messages
   at most (answers and follow-ups) — after that, resume it in a terminal. A task stuck again notifies again, with its new question. No answer
   is possible while a restart is planned, to a task resumed in a terminal, or from a server that starts no task.
+- **Attachments.** Files can be attached to the instruction, to an answer and to a follow-up. The machine of the task
+  copies them into the folder of the task (`pieces`), and that folder is the only one its session may read besides its
+  own (`--add-dir`): a kind confined to its folder reads them too. A file already purged is refused, nothing starts. Not
+  offered for a machine of an earlier version, whose tasks could not read them.
 - **Carrying on with a finished task.** Like an interactive session, a task that ended — done, left to read, failed,
   stopped, interrupted, timed out, or stuck without a question — takes a new message from the page: the same session
   resumes without a terminal, by the same route and under the same rules as an answer, with all it already knows. The
@@ -2912,7 +2916,8 @@ terminal** (the last one you chose is remembered). Without a terminal, the form 
 instruction, the folder when the kind lets you choose it (only folders already trusted in Claude Code), the model
 (the kind's own by default), "Notify me at the end", and a line "This kind may" that says what the kind loads
 before its description. "Like a session" comes first and is chosen until you pick another kind, which is then
-remembered. **Launch** starts the task, closes the form and gives a link to its row; a refusal stays in
+remembered. Files are attached under the instruction as in the form of a terminal session (drop, paste or pick); with
+"One task per line", every task gets them. **Launch** starts the task, closes the form and gives a link to its row; a refusal stays in
 the form. When the server cannot start tasks, the button is disabled and says why. A draft keeps the mode and the
 kind. A kind the configuration refused is named under the chips, with the reason.
 
