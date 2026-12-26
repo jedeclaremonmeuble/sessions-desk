@@ -77,7 +77,7 @@ import { upload } from './upload.ts';
 import { readImage } from './image.ts';
 import { editorReady, fileHeaders, fileNameOk, MAX_NAMES, openInEditor, parseHints, pathKey, readSessionFile, resolveFile, revealFile, scratchpads, type FileRoots } from './files.ts';
 export { pget } from './util.ts';
-import { addContent, exists, GUID, ieq, isObjBody, nowMs, pget, psArray, psIntZero, psString, psTruthy, readJson, setContentAtomic, sleep, tryParseInt, tryParseUInt } from './util.ts';
+import { addContent, exists, GUID, ieq, isDir, isObjBody, nowMs, pget, psArray, psIntZero, psString, psTruthy, readJson, setContentAtomic, sleep, tryParseInt, tryParseUInt } from './util.ts';
 import { Watch } from './watch.ts';
 import { active as handoffActive, detachSubject, Handoffs, sessionName, type Job } from './handoff.ts';
 import { acceptPrompt, fullPrompt, gitFacts, Inbox, installHistory, membersView, offerAccess, Transfers, type Transfer } from './team.ts';
@@ -392,6 +392,10 @@ export class Server {
         folder: async (want) => {
           const f = (await d.newFolders()).find((x) => ieq(x.path, want)); if (f) return { path: f.path, untrusted: f.untrusted === true };
           const wt = d.knownWorktree?.(want) ?? null; return wt && exists(wt) ? { path: wt, untrusted: d.trusted(wt) === false } : null;
+        },
+        source: async (id) => {
+          const m = d.meta(id); if (!m.path || !m.cwd || !isDir(m.cwd)) return null;
+          return { cwd: m.cwd, untrusted: d.trusted(m.cwd) === false, open: (await d.openSessions()).some((s) => ieq(s.sessionId, id)) };
         },
         log: (o) => { try { addContent(this.actions.sentLog, JSON.stringify({ at: nowMs(), ...o })); } catch { /* journal seulement */ } },
         notify: (title, text, sessionId) => this.watch.notify('headless', { sessionId, pid: 0 }, title, text),
@@ -1698,7 +1702,7 @@ export class Server {
           if (!isObjBody(j)) { status = 400; body = '{}'; break; }
           const by = launchedBy({ peer: header(req, PEER_HEADER) !== undefined, page: header(req, 'sec-fetch-site')?.trim().toLowerCase() === 'same-origin',
             remote: header(req, 'tailscale-user-login') !== undefined || header(req, 'x-forwarded-for') !== undefined || !isLoopback(req.socket.remoteAddress) });
-          const r = path === '/api/headless/answer' ? this.headless!.answer(psString(pget(j, 'id')), psString(pget(j, 'text')), by) : await this.headless!.start({ kind: psString(pget(j, 'kind')), text: psString(pget(j, 'text')), cwd: psString(pget(j, 'cwd')), model: psString(pget(j, 'model')), notify: pget(j, 'notify') === true, texts: pget(j, 'texts'), at: pget(j, 'at') }, by);
+          const r = path === '/api/headless/answer' ? this.headless!.answer(psString(pget(j, 'id')), psString(pget(j, 'text')), by) : await this.headless!.start({ kind: psString(pget(j, 'kind')), text: psString(pget(j, 'text')), cwd: psString(pget(j, 'cwd')), model: psString(pget(j, 'model')), notify: pget(j, 'notify') === true, texts: pget(j, 'texts'), at: pget(j, 'at'), from: psString(pget(j, 'from')), fromTitle: psString(pget(j, 'fromTitle')) }, by);
           status = r.status; body = JSON.stringify(r.body);
           break;
         }

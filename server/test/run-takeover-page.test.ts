@@ -146,5 +146,10 @@ describe('actionsFor : le bouton', () => {
   });
   test('à distance en lecture seule : il reste jouable — il ouvre un formulaire, que le serveur garde', () => {
     expect(fr.actionsFor(run(), { remote: true, canWrite: false }).find((a) => a.id === 'takeover')!.disabled).toBe(false);
+    // « Continuer sans terminal » : seulement où des tâches sont proposées, sur un run fini dont la conversation se rouvre.
+    expect(ids(fr.actionsFor(run(), { carry: true, canWrite: true }))).toEqual(['resume', 'carry', 'takeover', 'launcher']);
+    expect(ids(fr.actionsFor(run({ cwdGone: true }), { carry: true, canWrite: true }))).not.toContain('carry');
+    expect(ids(fr.actionsFor(run({ sessionId: null }), { carry: true, canWrite: true }))).not.toContain('carry');
+    expect(ids(fr.actionsFor(run({ running: true }), { carry: true, canWrite: true }))).not.toContain('carry');
   });
 });

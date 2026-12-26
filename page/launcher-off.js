@@ -20,6 +20,7 @@ function openRunConversation() {}
 function renderRunDetail() {}
 function rdConvShow() {}
 const takeoverForm = (p) => p;
+const launcherHost = () => '';
 // Lien ticket d'une session : aucune demande du lanceur ne l'enrichit.
 const sessionRequestOf = () => null;
 function requestStageLink() {}

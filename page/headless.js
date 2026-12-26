@@ -367,7 +367,14 @@ function htActs(t, write, live) {
 // de quoi prévenir d'abord (`made`) quand la tentative précédente a déjà créé quelque chose : relancer le créerait deux fois.
 function htAgain(t) {
   const made = ((t && t.created) || []).map(l => l && typeof l.label === 'string' ? l.label.trim() : '').filter(Boolean);
-  return { form: { host: (t && t.machine) || '', kind: (t.kind && t.kind.id) || '', text: t.text || '', cwd: t.cwd || '', model: t.model || '', notify: !!t.notify }, made };
+  return { form: { host: (t && t.machine) || '', kind: (t.kind && t.kind.id) || '', text: t.text || '', cwd: t.cwd || '', model: t.model || '', notify: !!t.notify, ...(t.from ? { from: { id: t.from.id, title: t.from.title || '' } } : {}) }, made };
+}
+// htCopyForm : « Continuer sans terminal » — le formulaire d'une tâche qui part de la copie de la conversation d'un run
+// terminé (`title` : ce qu'on en dit), sur le poste du lanceur (`host`) : c'est là qu'est la conversation. null : rien à copier.
+function htCopyForm(it, host, title) {
+  const r = it && it.kind === 'run' ? it.run : null, sid = r && (r.sessionId || it.sessionId);
+  if (!r || r.running || !sid || r.cwdGone) return null;
+  return { host: host || '', kind: 'session', text: '', cwd: '', model: '', notify: true, from: { id: sid, title: title || '' } };
 }
 // ── Les deux autres origines : passes des automatisations, runs du lanceur ───────────────────────────────────────────
 // htPassRows : les passes des automates, en lignes de l'écran. `autos` : la vue des automates telle que leur écran la
@@ -1153,6 +1160,7 @@ function renderTaskDetail(it, force) {
     if (H) fact(T('Poste', 'Machine'), htHostEl(t));
     fact(T('Ce type peut', 'This kind may'), htCanBox(K, H));
     fact(T('Dossier', 'Folder'), t.cwd || '—');
+    if (t.from) fact(T('Partie de', 'Started from'), T('une copie de la conversation « ', 'a copy of the conversation "') + (t.from.title || t.from.id) + T(' »', '"') + (typeof t.costUsd === 'number' && typeof t.from.costUsd !== 'number' ? T(' — son coût, inconnu au départ, est compté avec celui de la tâche', ' — its cost, unknown at the start, is counted with that of the task') : ''));
     if (t.model) fact(T('Modèle', 'Model'), t.model);
     fact(t.state === 'scheduled' || t.state === 'cancelled' || (t.state === 'nostart' && t.at) ? T('Demandée par', 'Asked by') : T('Lancée par', 'Started by'), htByText(t.by, !!H));
     if (t.denials) fact(T('Refus', 'Denials'), T(t.denials + (t.denials > 1 ? ' outils refusés' : ' outil refusé') + ' en route : le type, ou son mode de permission, ne les permet pas', t.denials + ' tool call(s) denied on the way: the kind, or its permission mode, does not allow them'));
@@ -1231,21 +1239,26 @@ function htNewInit(fork, prefill, cwd, host) {
   const want = htWant; htWant = null; htForm = null;
   const d = prefill && prefill.draft ? prefill.draft : null;
   const asked = want && want.form && want.form.host ? want.form.host : host || '';
-  const target = htOffered(asked) ? asked : !host || want ? htFirst() : null;
+  // Copie d'une conversation : seulement sur le poste qui la porte, même s'il ne répond plus — le formulaire le dit.
+  const copied = want && want.form && want.form.from ? want.form.from : null;
+  const target = copied || htOffered(asked) ? asked : !host || want ? htFirst() : null;
   htNew = newFormMode(d ? htFirst() !== null : target !== null, fork, prefill, cwd, want, htKept(host));
   const f = want && want.form ? want.form : d ? { kind: d.kind || '', text: d.prompt || '', cwd: d.cwd || '', model: d.model || '', notify: !!d.notify, lines: !!d.lines } : null;
   // Le dossier d'une tâche relancée ne vaut que sur son poste.
   const moved = !!(want && want.form) && (want.form.host || '') !== (target || '');
-  htForm = htNew ? { host: d ? d.host || '' : target || '', kind: f ? f.kind : htKeptKind(), text: f ? f.text : '', cwd: f && !moved ? f.cwd : '', model: f ? f.model : '', notify: f ? !!f.notify : false, lines: f ? !!f.lines : false, later: false, when: '', error: '', back: !!(want && want.back) } : null;
+  htForm = htNew ? { host: d ? d.host || '' : target || '', kind: f ? f.kind : htKeptKind(), text: f ? f.text : '', cwd: f && !moved ? f.cwd : '', model: f ? f.model : '', notify: f ? !!f.notify : false, lines: f ? !!f.lines : false, later: false, when: '', error: '', back: !!(want && want.back), from: copied } : null;
   htDirs = null;
 }
 const htNewOn = () => htNew && !!htForm;
 // « ＋ Nouvelle tâche » et « Relancer » : le formulaire, en mode sans terminal. `back` : revenir à l'écran après le lancement.
 function openTaskForm(form, back) { if (headlessOff()) return; htWant = { form: form || null, back: !!back }; openNew(); }
+// « Continuer sans terminal » d'un run : offert quand le poste du lanceur propose des tâches.
+const htCopyOn = host => !headlessOff() && htOffered(host);
+function openTaskCopy(it) { const r = it.run || {}, f = htCopyForm(it, launcherHost(data), (r.hd ? refOf(r.hd) + ' · ' : '') + (r.phase || 'run')); if (f) openTaskForm(f, false); else say(T('la conversation de ce run ne peut pas être copiée', 'the conversation of this run cannot be copied')); }
 // Le choix du mode, en tête du formulaire. Absent quand aucun poste ne propose de tâche, ou pour une session source
 // (sa conversation se copie dans un terminal). En mode sans terminal il reste toujours : c'est par lui qu'on en sort.
 function htModeBar() {
-  if (headlessOff() || newFork) return null;
+  if (headlessOff() || newFork || (htForm && htForm.from)) return null;
   const bar = el('div', 'htmode'); bar.id = 'nf-mode'; bar.setAttribute('role', 'radiogroup'); bar.setAttribute('aria-label', T('Mode de la session', 'Mode of the session'));
   bar.hidden = !htNew && htFirst() === null;
   for (const [on, lab, tip] of [[false, T('Dans un terminal', 'In a terminal'), T('Une session interactive, dans un onglet de terminal : tu la suis et tu lui réponds', 'An interactive session, in a terminal tab: you follow it and answer it')],
@@ -1312,7 +1325,7 @@ async function htLoadDirs(host) {
 function htFormSig() {
   const F = htForm; if (!F) return '';
   const v = htViewOf(F.host);
-  return JSON.stringify([htChoices(), v ? [v.canRun, v.why, (v.kinds || []).map(k => k.id), (v.refused || []).length] : null]);
+  return JSON.stringify([htChoices(), v ? [v.canRun, v.why, !!v.copy, (v.kinds || []).map(k => k.id), (v.refused || []).length] : null]);
 }
 function htRenderNew() {
   detailKey = '__new__'; const main = $('main'), F = htForm, draft = newPrefill && newPrefill.draft;
@@ -1326,8 +1339,10 @@ function htRenderNew() {
   // Poste : celui-ci, et chaque autre poste qui répond. Tout ce qui suit est ce que LE POSTE CHOISI propose.
   const choices = htChoices(), C = choices.find(c => c.host === F.host) || { host: F.host, ok: false, offered: false };
   const named = F.host ? T('le poste « ' + F.host + ' »', 'machine "' + F.host + '"') : T('ce poste', 'this machine');
+  const src = F.from || null;
   const hostWhy = !C.ok ? T('« ' + F.host + ' » ne répond pas', '"' + F.host + '" does not answer') : !C.offered ? T('les tâches sans terminal ne sont pas proposées sur ' + named, 'tasks without a terminal are not offered on ' + named) : '';
-  if (choices.length > 1) {
+  if (src) f.append(el('label', null, T('Conversation', 'Conversation')), el('div', null, src.title || src.id), el('div', 'hint', T('La tâche part d’une copie de cette conversation' + (F.host ? ', sur ' + named : '') + ' : elle en garde tout le contexte, l’originale reste intacte.', 'The task starts from a copy of this conversation' + (F.host ? ', on ' + named : '') + ': it keeps all its context, the original stays untouched.')));
+  if (choices.length > 1 && !src) {
     const hs = el('select'); hs.id = 'nf-host';
     const now = (data && data.now) || Date.now();
     for (const c of choices) {
@@ -1345,7 +1360,8 @@ function htRenderNew() {
   if (!hostWhy && !D) {            // poste qui propose des tâches, pas encore lu : ses types arrivent
     main.append(f, loader(T('types de tâche…', 'task kinds…'), true)); if (!htBusy.has(F.host)) loadHeadless(true); return;
   }
-  const kinds = D ? htKinds(F.host) : [], K = htKindPick(kinds, F.kind); if (K) F.kind = K.id;
+  // Copie : un type au dossier fixe ne peut pas la prendre, elle tourne dans celui de la conversation.
+  const kinds = D ? htKinds(F.host).filter(k => !src || k.cwdChoice) : [], K = htKindPick(kinds, F.kind); if (K) F.kind = K.id;
   // Types, en puces : icône et libellé. Les types refusés à la lecture du réglage se lisent dessous, discrètement.
   const kb = el('div', 'htkinds'); kb.id = 'nf-kinds'; kb.setAttribute('role', 'radiogroup'); kb.setAttribute('aria-label', T('Type de tâche', 'Kind of task'));
   for (const k of kinds) {
@@ -1362,7 +1378,7 @@ function htRenderNew() {
   pr.placeholder = T('Ce que la tâche doit faire, en entier : personne ne lui répondra en route', 'What the task must do, in full: nobody will answer it on the way');
   f.append(el('label', null, T('Consigne', 'Instruction')), pr);
   // Plusieurs d'un coup, et plus tard : seulement sur un poste qui dit les connaître (`later` de sa vue).
-  const L = D && D.later ? D.later : null;
+  const L = D && D.later && !src ? D.later : null;
   if (!L) { F.lines = false; F.later = false; }
   if (L) {
     const ll = el('label', 'hint htnotify htlines'), lc = el('input'); lc.type = 'checkbox'; lc.id = 'nf-lines'; lc.checked = !!F.lines;
@@ -1374,7 +1390,7 @@ function htRenderNew() {
     pr.addEventListener('input', htFormLive);
     f.append(ll);
   }
-  if (K && K.cwdChoice) {
+  if (K && K.cwdChoice && !src) {
     const cw = el('select'); cw.id = 'nf-cwd';
     if (!htDirs || htDirs.host !== F.host) htLoadDirs(F.host);
     const list = htDirs && htDirs.host === F.host ? htDirs.list : null;
@@ -1428,17 +1444,17 @@ function htRenderNew() {
   const err = el('div', 'hint warn'); err.id = 'nf-err'; err.textContent = F.error || ''; err.hidden = !F.error; f.append(err);
   const P = htFormPlan(F, L);
   const go = el('button', 'primary', htGoLabel(P.n, P.later)); go.id = 'nf-go'; go.type = 'button'; go.onclick = () => htLaunch();
-  const why = !canWrite ? T('lecture seule à distance', 'read-only remotely') : hostWhy ? hostWhy : !D.canRun ? D.why || T('ce serveur ne lance pas de tâche', 'this server starts no task') : !K ? T('aucun type de tâche proposé', 'no kind of task offered') : '';
+  const why = !canWrite ? T('lecture seule à distance', 'read-only remotely') : hostWhy ? hostWhy : !D.canRun ? D.why || T('ce serveur ne lance pas de tâche', 'this server starts no task') : src && !D.copy ? T(named + ' n’est pas encore à jour : il ne sait pas partir d’une conversation', named + ' is not up to date yet: it cannot start from a conversation') : !K ? T('aucun type de tâche proposé', 'no kind of task offered') : '';
   go.disabled = !!why; go.title = why || (P.later ? T('Programme la tâche : elle part à l’heure choisie  ( Ctrl+Entrée )', 'Schedules the task: it starts at the chosen time  ( Ctrl+Enter )') : T('Lance la tâche tout de suite  ( Ctrl+Entrée )', 'Starts the task right away  ( Ctrl+Enter )'));
   const save = el('button', null, draft ? T('💾 Mettre à jour le brouillon', '💾 Update the draft') : T('💾 Enregistrer en brouillon', '💾 Save as draft')); save.id = 'nf-save'; save.type = 'button';
   save.title = T('Garder ce formulaire sans lancer la tâche : il t’attend en tête de liste, avec son mode et son type  ( Ctrl+S )', 'Keep this form without starting the task: it waits at the top of the list, with its mode and its kind  ( Ctrl+S )');
   save.onclick = () => htSaveDraft();
   const cancel = el('button', null, draft ? T('Fermer', 'Close') : T('Annuler', 'Cancel')); cancel.type = 'button'; cancel.onclick = () => htFormClose();
-  const acts = el('div', 'actions'); acts.append(go, save, cancel);
+  const acts = el('div', 'actions'); acts.append(go, ...(src ? [] : [save]), cancel);
   if (draft) { const del = el('button', 'danger', T('Supprimer le brouillon', 'Delete the draft')); del.type = 'button'; del.onclick = () => deleteDraft(); acts.append(del); }
   f.append(acts);
   if (why) f.append(el('div', 'hint warn htwhy', T('« Lancer » est désactivé : ', '"Launch" is disabled: ') + why));
-  f.append(el('div', 'hint', T('Ctrl+Entrée lance · Ctrl+S enregistre en brouillon · Échap annule', 'Ctrl+Enter launches · Ctrl+S saves as draft · Esc cancels')));
+  f.append(el('div', 'hint', src ? T('Ctrl+Entrée lance · Échap annule', 'Ctrl+Enter launches · Esc cancels') : T('Ctrl+Entrée lance · Ctrl+S enregistre en brouillon · Échap annule', 'Ctrl+Enter launches · Ctrl+S saves as draft · Esc cancels')));
   main.append(f);
   if (L) htFormLive();
   pr.focus(); if (focus) { try { pr.setSelectionRange(focus[0], focus[1]); } catch {} }
@@ -1451,10 +1467,11 @@ async function htLaunch() {
   htFormRead();
   if (!canWrite) return htFormError(T('lecture seule à distance', 'read-only remotely'));
   if (!D.canRun) return htFormError(D.why || T('ce serveur ne lance pas de tâche', 'this server starts no task'));
-  const K = htKindPick(htKinds(F.host), F.kind); if (!K) return htFormError(T('aucun type de tâche proposé', 'no kind of task offered'));
+  if (F.from && !D.copy) return htFormError(T('ce poste n’est pas encore à jour : il ne sait pas partir d’une conversation', 'this machine is not up to date yet: it cannot start from a conversation'));
+  const K = htKindPick(htKinds(F.host).filter(k => !F.from || k.cwdChoice), F.kind); if (!K) return htFormError(T('aucun type de tâche proposé', 'no kind of task offered'));
   if (!F.text.trim()) { htFormError(T('consigne vide', 'empty instruction')); const p = $('nf-prompt'); if (p) p.focus(); return; }
   // Plusieurs d'un coup, plus tard : contrôlés ici d'abord (le serveur du poste les recontrôle, et c'est lui qui fait foi).
-  const L = D.later || null, P = htFormPlan(F, L);
+  const L = F.from ? null : D.later || null, P = htFormPlan(F, L);
   let texts = null, at = null;
   if (P.many) { const x = htLines(F.text, L.maxTasks); if (x.error) return htFormError(x.error); texts = x.lines; }
   if (P.later) { const w = htWhenRead(F.when, Date.now(), L.maxMs); if (w.error) { htFormError(w.error); const i = $('nf-when'); if (i) i.focus(); return; } at = w.at; }
@@ -1462,7 +1479,7 @@ async function htLaunch() {
   launching = true; htFormError(''); if (go) { go.disabled = true; go.classList.add('sending'); }
   let r = null, fail = '';
   try {
-    const res = await fetch(htApi(F.host, '/api/headless/new'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ kind: K.id, ...(texts ? { texts } : { text: F.text }), cwd: K.cwdChoice ? F.cwd : '', model: F.model, notify: !!F.notify, ...(at ? { at } : {}) }) });
+    const res = await fetch(htApi(F.host, '/api/headless/new'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ kind: K.id, ...(texts ? { texts } : { text: F.text }), cwd: K.cwdChoice ? F.cwd : '', model: F.model, notify: !!F.notify, ...(at ? { at } : {}), ...(F.from ? { from: F.from.id, fromTitle: F.from.title || '' } : {}) }) });
     r = await res.json().catch(() => null);
     if (!r || r.error || !r.id) fail = (r && r.error) || T('erreur ' + res.status, 'error ' + res.status);
   } catch { fail = T('échec de la demande', 'request failed'); }
@@ -1478,6 +1495,7 @@ async function htLaunch() {
 }
 async function htSaveDraft() {
   const F = htForm; if (!F || launching) return;
+  if (F.from) return say(T('une copie de conversation ne se garde pas en brouillon', 'a copy of a conversation cannot be kept as a draft'));
   htFormRead();
   const draft = newPrefill && newPrefill.draft, body = htDraft(F, draft ? draft.id : '');
   launching = true; say(T('enregistrement du brouillon…', 'saving the draft…'));

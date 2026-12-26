@@ -143,7 +143,12 @@ export interface Task {
   /** Programmée et pas encore partie : rien n'a été lancé. Retiré AVANT le lancement — c'est ce qui interdit d'en
    *  lancer deux. `startedAt` est jusque-là l'heure de la demande. */
   pending: boolean;
+  /** La conversation dont cette tâche est la COPIE (« Continuer sans terminal » sur un run) ; null : elle part de rien. */
+  from: TaskSource | null;
 }
+/** Conversation copiée au lancement : son identifiant, ce que la page en dit, et son coût relevé à cet instant — le coût
+ *  que rend la copie comprend celui de la source (essai du 26/12/2026) : il en est retranché. null : pas de relevé. */
+export interface TaskSource { id: string; title: string; costUsd: number | null }
 /** Début du tour en cours d'une tâche : c'est de là que comptent son délai et la minute de grâce de son pid. Pure. */
 export const turnStart = (t: Pick<Task, 'startedAt' | 'turnAt'>): number => t.turnAt ?? t.startedAt;
 
@@ -197,6 +202,20 @@ export function followPrompt(message: string, dir = ''): string {
   ].join('\n');
 }
 
+/** Le prompt d'une tâche qui part de la COPIE d'une conversation finie : la marque (le classement des sessions la lit),
+ *  ce que la copie change — les consignes d'avant sont closes, l'état a pu bouger —, puis la consigne saisie. Pure. */
+export function copyPrompt(frame: string, text: string, dir = ''): string {
+  return [
+    taskHead(),
+    T('Cette conversation est la COPIE d\'une conversation finie, l\'originale reste intacte. Ce qui précède te sert de contexte : son travail est clos, ne le refais pas et ne rends plus ce qu\'elle devait rendre. Du temps a pu passer : revérifie ce dont tu te sers.',
+      'This conversation is a COPY of a finished conversation, the original stays untouched. What comes before is your context: its work is over, do not redo it and no longer return what it had to return. Time may have passed: check again whatever you rely on.'),
+    ...(frame.trim() ? ['', frame.trim()] : []),
+    '', '---', T('Consigne :', 'Instruction:'), '', text.trim(),
+    '', '---',
+    ...taskRules(dir),
+  ].join('\n');
+}
+
 /** Cette tâche attend-elle une réponse à une question ? Sinon, ce qu'on lui écrit est une suite. Pure. */
 export const asksQuestion = (t: Pick<Task, 'state' | 'question'>): boolean => t.state === 'blocked' && !!t.question;
 /** Une tâche finie qui a une conversation, et n'attend pas de réponse : elle peut recevoir une suite. Pure. */
@@ -225,9 +244,10 @@ function taskRules(dir: string): string[] {
 /** Options de `claude -p` pour une tâche : ce que le serveur pose (sortie, session, schéma de fin, modèle), puis
  *  celles du type, telles quelles. `resume` : la reprise d'une tâche qui a reçu une réponse — `--resume <id>` à la
  *  place de `--session-id <id>` (les deux ne se passent pas ensemble), et les options du type REPASSÉES : ce sont
- *  elles qui font les droits de la session reprise. Pure. */
-export function taskArgs(kind: Pick<HeadlessKind, 'args'>, id: string, model: string, resume = false): string[] {
-  return ['-p', '--output-format', 'json', resume ? '--resume' : '--session-id', id, '--json-schema', JSON.stringify(TASK_SCHEMA), ...(model ? ['--model', model] : []), ...kind.args];
+ *  elles qui font les droits de la session reprise. `from` : la conversation à copier, au premier tour seulement —
+ *  `--fork-session` admet alors un identifiant fixé d'avance. Pure. */
+export function taskArgs(kind: Pick<HeadlessKind, 'args'>, id: string, model: string, resume = false, from = ''): string[] {
+  return ['-p', '--output-format', 'json', ...(from && !resume ? ['--resume', from, '--fork-session'] : []), resume ? '--resume' : '--session-id', id, '--json-schema', JSON.stringify(TASK_SCHEMA), ...(model ? ['--model', model] : []), ...kind.args];
 }
 
 /** Ce qu'un type peut toucher, lu dans ses `args` et non dans ce qu'il dit de lui : ses outils, ceux qui passent sans
@@ -407,7 +427,12 @@ export function readTask(text: string): Task | null {
     turns: readTurns(j.turns), turnAt: n(j.turnAt), workedMs: n(j.workedMs) ?? 0,
     // Programmée : seulement avec une heure, et tant qu'aucune fin n'est écrite.
     at, pending: j.pending === true && at !== null && state === null,
+    from: readSource(j.from),
   };
+}
+function readSource(v: unknown): TaskSource | null {
+  const o = obj(v); if (!o || typeof o.id !== 'string' || !GUID.test(o.id)) return null;
+  return { id: o.id, title: line(o.title, 120), costUsd: typeof o.costUsd === 'number' && Number.isFinite(o.costUsd) && o.costUsd >= 0 ? o.costUsd : null };
 }
 /** Les tours de question-réponse d'un `task.json` : ceux qui se lisent, bornés. Pure. */
 function readTurns(v: unknown): TaskTurn[] {
@@ -454,8 +479,9 @@ function leftFiles(dir: string): string[] {
 }
 
 /** `texts` : plusieurs consignes, une tâche chacune (à la place de `text`) ; `at` : l'heure de lancement, en
- *  millisecondes (absente : tout de suite). L'une et l'autre viennent de la demande telles quelles : contrôlées ici. */
-export interface StartRequest { kind: string; text: string; cwd?: string; model?: string; notify?: boolean; texts?: unknown; at?: unknown }
+ *  millisecondes (absente : tout de suite). L'une et l'autre viennent de la demande telles quelles : contrôlées ici.
+ *  `from` : la conversation à copier (`fromTitle` : ce que la page en dit) ; la tâche part alors dans SON dossier. */
+export interface StartRequest { kind: string; text: string; cwd?: string; model?: string; notify?: boolean; texts?: unknown; at?: unknown; from?: string; fromTitle?: string }
 export interface Reply { status: number; body: Record<string, unknown> }
 /** Ce que la liste des sessions ouvertes sait de la session d'une tâche en cours. */
 export interface OpenSession { sessionId: string; status?: unknown; reply?: unknown; apiError?: unknown }
@@ -475,6 +501,9 @@ export interface TasksOpts {
   kill?: (pid: number) => Promise<boolean>;
   /** Le dossier que « Nouvelle session » propose sous ce chemin, null s'il ne le propose pas. */
   folder?: (want: string) => Promise<{ path: string; untrusted?: boolean } | null>;
+  /** La conversation `id` de ce poste, pour en copier une : son dossier de lancement, s'il est approuvé dans Claude
+   *  Code, et si elle tourne encore ; null : pas de transcript, ou dossier de lancement disparu. */
+  source?: (id: string) => Promise<{ cwd: string; untrusted?: boolean; open?: boolean } | null>;
   /** Une ligne du journal du serveur. */
   log?: (o: Record<string, unknown>) => void;
   /** Prévient d'une fin (toast, page, navigateurs abonnés). */
@@ -498,6 +527,7 @@ export class Tasks {
   readonly #owns: (t: PidRef) => boolean;
   readonly #kill: (pid: number) => Promise<boolean>;
   readonly #folder: (want: string) => Promise<{ path: string; untrusted?: boolean } | null>;
+  readonly #source: NonNullable<TasksOpts['source']>;
   readonly #log: (o: Record<string, unknown>) => void;
   readonly #notify: (title: string, text: string, sessionId: string) => void;
   readonly #cost: (id: string) => number | null;
@@ -516,7 +546,7 @@ export class Tasks {
     this.module = o.module; this.root = o.root; this.noRun = o.noRun ?? null; this.#exe = o.exe;
     this.#spawn = o.spawn ?? spawnDetached; this.#now = o.now ?? Date.now; this.#pollMs = o.pollMs ?? POLL_MS;
     this.#alive = o.alive ?? (() => false); this.#owns = o.owns ?? (() => false); this.#kill = o.kill ?? killTree;
-    this.#folder = o.folder ?? (async () => null); this.#log = o.log ?? (() => undefined); this.#notify = o.notify ?? (() => undefined);
+    this.#folder = o.folder ?? (async () => null); this.#source = o.source ?? (async () => null); this.#log = o.log ?? (() => undefined); this.#notify = o.notify ?? (() => undefined);
     this.#cost = o.cost ?? (() => null); this.#claudeArgs = o.claudeArgs ?? (() => '');
   }
 
@@ -590,7 +620,20 @@ export class Tasks {
     const model = (req.model ?? '').trim() || kind.model;
     if (model && !/^[A-Za-z0-9][A-Za-z0-9.\-\[\]]{0,60}$/.test(model)) return no(T('modèle invalide', 'invalid model'));
     let cwd = kind.cwd; const want = (req.cwd ?? '').trim().replace(/[\\/]+$/, '');
-    if (kind.cwdChoice && want) {
+    // Copie d'une conversation : une seule tâche, tout de suite, dans le dossier de la source — `--resume` ne la retrouve
+    // que là. Un type au dossier fixe ne la prend donc pas : il tournerait ailleurs que là où il est déclaré.
+    const fromId = (req.from ?? '').trim(); let from: TaskSource | null = null;
+    if (fromId) {
+      if (!GUID.test(fromId)) return no(T('conversation source : identifiant invalide', 'source conversation: invalid id'));
+      if (many || later) return no(T('une copie de conversation part seule et tout de suite', 'a copy of a conversation starts alone and right away'));
+      if (!kind.cwdChoice) return no(T('ce type tourne dans son propre dossier : il ne peut pas continuer une conversation', 'this kind runs in its own folder: it cannot carry on a conversation'));
+      const src = await this.#source(fromId);
+      if (!src) return no(T('conversation introuvable sur ce poste, ou son dossier de lancement n\'existe plus', 'conversation not found on this machine, or its launch folder no longer exists'));
+      if (src.open) return no(T('cette conversation tourne encore : attends sa fin', 'this conversation is still running: wait for its end'));
+      if (src.untrusted) return no(T('dossier pas encore approuvé dans Claude Code : ouvre-y d\'abord une session dans un terminal', 'folder not trusted in Claude Code yet: open a session in a terminal there first'));
+      cwd = src.cwd; let c: number | null = null; try { c = this.#cost(fromId); } catch { /* pas de relevé */ }
+      from = { id: fromId, title: line(req.fromTitle ?? '', 120), costUsd: typeof c === 'number' && Number.isFinite(c) && c >= 0 ? c : null };
+    } else if (kind.cwdChoice && want) {
       const dir = await this.#folder(want);
       if (!dir) return no(T('dossier non proposé', 'folder not offered'));
       // `claude -p` saute le dialogue de confiance : un dossier pas encore approuvé n'est jamais pris d'ici.
@@ -607,7 +650,7 @@ export class Tasks {
     // Une milliseconde par rang, à partir du même instant : les listes gardent l'ordre des lignes.
     const ids: string[] = []; const failed: { line: number; error: string }[] = []; const base = this.#now();
     texts.forEach((text, i) => {
-      const r = this.#create(kind, text, cwd, model, frame, by, req.notify === true, when, base + i);
+      const r = this.#create(kind, text, cwd, model, frame, by, req.notify === true, when, base + i, from);
       if (typeof r === 'string') failed.push({ line: i + 1, error: r }); else ids.push(r.id);
     });
     if (!ids.length) return { status: 500, body: { error: failed[0]!.error, ...(many ? { failed } : {}) } };
@@ -617,18 +660,18 @@ export class Tasks {
 
   /** Crée UNE tâche : son dossier et son `task.json`, puis son lancement — ou, programmée (`when`), rien de plus :
    *  elle attend son heure. Rend la tâche, ou la raison pour laquelle son dossier n'a pas pu s'écrire. */
-  #create(kind: HeadlessKind, text: string, cwd: string, model: string, frame: string, by: TaskBy, notify: boolean, when: number | null, at: number): Task | string {
+  #create(kind: HeadlessKind, text: string, cwd: string, model: string, frame: string, by: TaskBy, notify: boolean, when: number | null, at: number, from: TaskSource | null = null): Task | string {
     const id = randomUUID(); const dir = this.#dir(id); const timeoutMs = Math.round(kind.timeoutMinutes * 60000);
     const t: Task = { v: 1, id, kind: { id: kind.id, label: kind.label, icon: kind.icon }, text, cwd, model, by, notify, startedAt: at, timeoutMs, pid: null, stopping: null,
       state: null, endedAt: null, summary: '', created: [], links: [], question: '', costUsd: null, costFrom: null, error: '', denials: 0, files: [], seenAt: null, resumedAt: null, turns: [], turnAt: null, workedMs: 0,
-      at: when, pending: when !== null };
+      at: when, pending: when !== null, from };
     try { mkdirSync(dir, { recursive: true }); setContentAtomic(join(dir, TASK), JSON.stringify(t)); }
     catch (e) { return T(`dossier de la tâche impossible : ${(e as Error).message}`, `cannot create the task folder: ${(e as Error).message}`); }
     this.#scan(); this.#tasks.set(id, { t, mtime: 0 });
     if (when !== null) { this.#log({ headless: 'schedule', id, kind: kind.id, by, at: when }); return t; }
     this.#live.add(id); this.#peak = Math.max(this.#peak, this.#live.size);
-    this.#log({ headless: 'start', id, kind: kind.id, by, running: this.#live.size });
-    this.#launch(t, taskArgs({ args: this.argsOf(kind, model) }, id, model), taskPrompt(frame, text, dir));
+    this.#log({ headless: 'start', id, kind: kind.id, by, running: this.#live.size, ...(from ? { from: from.id } : {}) });
+    this.#launch(t, taskArgs({ args: this.argsOf(kind, model) }, id, model, false, from?.id), (from ? copyPrompt : taskPrompt)(frame, text, dir));
     return t;
   }
 
@@ -795,6 +838,8 @@ export class Tasks {
     if (costUsd === null && state !== 'nostart') try {
       const c = this.#cost(t.id); if (typeof c === 'number' && Number.isFinite(c) && c >= 0) { costUsd = Math.round(c * 100) / 100; costFrom = 'transcript'; }
     } catch { /* coût inconnu */ }
+    // Copie d'une conversation : la source est comptée dans tout ce que rend la session, à chaque tour.
+    if (costUsd !== null && t.from?.costUsd) costUsd = Math.max(0, Math.round((costUsd - t.from.costUsd) * 100) / 100);
     // Tâche reprise : le coût rendu est celui de toute la session, tours d'avant compris (en-tête) — il remplace le
     // précédent, sans addition, et ne descend jamais dessous. Ce tour sans coût lisible : celui des tours d'avant, dit tel.
     const prev = t.turns.length ? t.costUsd : null;
@@ -883,7 +928,7 @@ export class Tasks {
           id: t.id, kind: t.kind, head: t.text.replace(/\s+/g, ' ').slice(0, 160), text: t.text, cwd: t.cwd, model: t.model, by: t.by, notify: t.notify,
           state, outcome: t.state, stopping: t.stopping, startedAt: t.startedAt, endedAt: t.endedAt, seconds: state === 'scheduled' ? 0 : Math.max(0, Math.round((t.workedMs + (t.endedAt ?? now) - turnStart(t)) / 1000)), timeoutMs: t.timeoutMs,
           // `at` : l'heure prévue d'une tâche programmée (gardée une fois partie) ; elle attend tant que `state` vaut `scheduled`.
-          at: t.at,
+          at: t.at, from: t.from,
           // Tours de question-réponse ; `turnAt` et `worked` (secondes) : de quoi dire la durée d'un tour en cours ;
           // `answer` : pour une tâche qui bute sur une question, si la page peut y répondre, sinon pourquoi pas ; `follow` :
           // de même pour une suite à une tâche finie. Un poste d'une version d'avant ne dit pas `follow` : rien n'y est proposé.
@@ -898,6 +943,8 @@ export class Tasks {
       // Ce que ce poste sait faire d'une demande : plusieurs tâches d'un coup, une heure de lancement. Un poste d'une
       // version d'avant ne le dit pas, et la page ne le propose pas chez lui.
       later: { maxTasks: MAX_BATCH, maxMs: LATER_MAX_MS, lateMs: LATE_MS },
+      // Il sait partir de la copie d'une conversation (`from`) : sans ce mot, un poste d'avant lancerait une tâche vierge.
+      copy: true,
       kinds: this.module.kinds.map((k) => ({ id: k.id, label: k.builtin ? builtinText(k).label : k.label, icon: k.icon, tools: kindTools(this.argsOf(k)),
         can: k.builtin ? builtinText(k).can : k.can, cwdChoice: k.cwdChoice, model: k.model, builtin: k.builtin })),
       refused: this.module.refused, tasks, ids: [...this.#tasks.keys()],

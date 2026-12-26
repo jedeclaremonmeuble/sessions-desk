@@ -11783,7 +11783,7 @@ async function sendPrFeedback(it) {
   } catch (e) { say(T('retours de la PR non envoyés : ', 'PR feedback not sent: ') + (e.message || T('échec de la demande', 'request failed'))); }
   finally { prFbBusy = false; }
 }
-const WRITE_ACTIONS = new Set(['prFeedback', 'seen', 'focus', 'interrupt', 'reopen', 'fav', 'folder', 'hide', 'close', 'relaunch', 'resume', 'handoff', 'handoffAuto', 'delegation', 'detach', 'merge', 'transfer', 'unread', 'later1h', 'later3h', 'laterDay', 'laterOff']);
+const WRITE_ACTIONS = new Set(['prFeedback', 'carry', 'seen', 'focus', 'interrupt', 'reopen', 'fav', 'folder', 'hide', 'close', 'relaunch', 'resume', 'handoff', 'handoffAuto', 'delegation', 'detach', 'merge', 'transfer', 'unread', 'later1h', 'later3h', 'laterDay', 'laterOff']);
 function actionsFor(it, ctx) {
   const c = ctx || {}, out = [];
   const add = (id, label, title, o) => out.push(Object.assign({ id, label, title: title || '', primary: false, disabled: false, why: null }, o || {}));
@@ -11798,6 +11798,8 @@ function actionsFor(it, ctx) {
     if (!r.running && sid && r.cwdGone) add('resume', T('↻ Reprendre dans un onglet', '↻ Resume in a tab'), '', { disabled: true, why: T('Le dossier de lancement de ce run n’existe plus (worktree supprimé) : sa conversation ne peut plus être rouverte dans un onglet. Elle reste lisible ici.', 'The launch folder of this run no longer exists (worktree removed): its conversation can no longer be reopened in a tab. It can still be read here.') });
     else if (!r.running && it.resumed) { add('session', T('Voir la session', 'View the session'), T('La conversation de ce run est rouverte dans un onglet : elle continue dans cette session, c’est là qu’on lui répond  ( Entrée )', 'The conversation of this run is reopened in a tab: it goes on in that session, that is where you reply  ( Enter )')); main = 'session'; }
     else if (!r.running && sid) { add('resume', T('↻ Reprendre dans un onglet', '↻ Resume in a tab'), 'claude --resume ' + sid + T(' — pour l’inspecter ou la questionner ; le lanceur ne la reprend pas', ' — to inspect or question it; the launcher does not resume it')); main = 'resume'; }
+    // La conversation, copiée dans une tâche sans terminal (module « headless ») : une consigne, un compte rendu à la fin.
+    if (!r.running && sid && !r.cwdGone && c.carry) add('carry', T('▶ Continuer sans terminal', '▶ Carry on without a terminal'), T('Copie la conversation de ce run dans une tâche sans terminal, avec ta consigne : une question, une suite, un suivi. L’originale reste intacte et le lanceur n’en est pas informé. Rien ne part avant « Lancer ».', 'Copies the conversation of this run into a task without a terminal, with your instruction: a question, a next step, a follow-up. The original stays untouched and the launcher is not told. Nothing starts before "Launch".'));
     // Run terminé d'une demande : reprendre le SUJET (pas la conversation) dans une session neuve, par le formulaire
     // « Nouvelle session » et ses amorces. Il n'écrit rien : jouable à distance en lecture seule, comme « freshReview ».
     if (!r.running && r.hd) add('takeover', T('🧑‍💻 Reprendre dans une session neuve', '🧑‍💻 Take over in a fresh session'), T('Ouvre le formulaire « Nouvelle session » prérempli avec la demande ' + refOf(r.hd) + ' et le dossier de ce run : une session vierge reprend le sujet, et les amorces du formulaire (cadrage, flux de travail du dépôt et ses options) s’y appliquent. Rien n’est lancé avant « Lancer » ; le lanceur n’en est pas informé.', 'Opens the "New session" form prefilled with request ' + refOf(r.hd) + ' and the folder of this run: a blank session takes the subject over, and the starters of the form (scoping, the repository’s workflow and its options) apply. Nothing is launched before "Launch"; the launcher is not told.'));
@@ -11875,7 +11877,7 @@ function actionsFor(it, ctx) {
 // Ce que fait chaque action. Le gestionnaire relit l'élément par sa clé au clic : la barre survit aux rafraîchissements,
 // l'objet qu'elle a vu à sa création peut être périmé.
 const ACTION_RUN = {
-  focus: it => primary(it), reopen: it => primary(it), resume: it => openRunConversation(it.run), session: it => select(it.resumed, true), launcher: () => openLauncher(),
+  focus: it => primary(it), reopen: it => primary(it), resume: it => openRunConversation(it.run), carry: it => openTaskCopy(it), session: it => select(it.resumed, true), launcher: () => openLauncher(),
   interrupt: it => interrupt(it), copy: it => copyCmd(it), fav: it => toggleFav(it), folder: it => folderDialog(it), unread: it => markUnread(it), seen: it => markSeen(it), later1h: it => snooze(it, '1h'), later3h: it => snooze(it, '3h'), laterDay: it => snooze(it, 'day'), laterOff: it => snooze(it, null), hide: it => setHidden([it], !it.hidden), close: it => closeSession(it), relaunch: it => relaunch(it),
   fork: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags, machine: it.machine || '' }),
   delegate: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags, note: true, report: true, machine: it.machine || '' }),
@@ -12012,11 +12014,11 @@ function actionBar(holder, it, list) {
   }
   holder.replaceChildren(box);
 }
-const ACTIONS_IN_VIEW = new Set(['seen', 'focus', 'interrupt', 'fav', 'close', 'reopen', 'resume', 'takeover']);
+const ACTIONS_IN_VIEW = new Set(['seen', 'focus', 'interrupt', 'fav', 'close', 'reopen', 'resume', 'carry', 'takeover']);
 function closeActionMenus() { for (const p of document.querySelectorAll('.ampop')) { p.hidden = true; const t = p.previousElementSibling; if (t) t.setAttribute('aria-expanded', 'false'); } }
 document.addEventListener('click', e => { if (!e.target.closest || !e.target.closest('.amenu')) closeActionMenus(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.querySelector('.ampop:not([hidden])')) { closeActionMenus(); e.stopPropagation(); } }, true);
-const actionCtx = it => ({ noTab: noTab.has(it.key), canWrite, snoozed: !!snoozeOf(it), remote: !!REMOTE, handoffAuto: handoffOf(it.sessionId, hostOf(it, data).handoffs).auto, delegation: ((data && data.delegations) || {})[String(it.sessionId || '').toLowerCase()] || null, team: teamOn(), reopening: it.kind === 'closed' && reopenPending(it.sessionId), closing: closingOf(it), interrupting: interruptingOf(it), handing: handoffAsk(it.sessionId, handoffOf(it.sessionId, hostOf(it, data).handoffs).out, Date.now()) });
+const actionCtx = it => ({ carry: it.kind === 'run' && htCopyOn(launcherHost(data)), noTab: noTab.has(it.key), canWrite, snoozed: !!snoozeOf(it), remote: !!REMOTE, handoffAuto: handoffOf(it.sessionId, hostOf(it, data).handoffs).auto, delegation: ((data && data.delegations) || {})[String(it.sessionId || '').toLowerCase()] || null, team: teamOn(), reopening: it.kind === 'closed' && reopenPending(it.sessionId), closing: closingOf(it), interrupting: interruptingOf(it), handing: handoffAsk(it.sessionId, handoffOf(it.sessionId, hostOf(it, data).handoffs).out, Date.now()) });
 
 // ── Recherche dans les conversations ──
 // Dès 3 caractères dans la recherche, le panneau de droite liste les passages des conversations (index plein

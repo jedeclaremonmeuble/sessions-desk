@@ -24,5 +24,8 @@ function htRenderNew() {}
 function htModeBar() { return null; }
 function htModeSync() {}
 async function htLaunch() {}
+// Run terminé : sa conversation ne se copie pas dans une tâche.
+const htCopyOn = () => false;
+function openTaskCopy() {}
 async function htSaveDraft() {}
 function taskSub() { return ''; }
