@@ -1147,23 +1147,42 @@ function saidEcho(said, shown) {
   const hit = mine.filter(w => seen.has(w)).length, miss = mine.length - hit;
   return miss === 0 || (miss === 1 && hit >= 4);
 }
-// ── EN-TÊTE COLLANT du détail d'une demande : la demande, la phrase d'état et les ordres restent à l'écran quand on
-// fait défiler. Les ordres ne sont PAS déplacés dans l'en-tête (il est redessiné toutes les 2 s, une consigne en cours
-// de frappe y serait effacée) : #head et #orders collent l'un sous l'autre, chacun à sa place. Le bloc collant reste
-// court : un en-tête trop haut ne colle pas, et des ordres trop hauts (formulaire ouvert, cartes) non plus.
-// runStick est PURE (testée : server/test/page-head.test.ts) : hauteurs à l'écran de l'en-tête, des ordres et de la
-// zone → { head, orders, top } — qui colle, et la hauteur du bloc collant. Les ordres ne collent que sous l'en-tête.
-const RD_HEAD_MAX = 0.4, RD_STICK_MAX = 0.5;
-function runStick(headH, ordersH, viewH) {
+// ── EN-TÊTE COLLANT du détail d'une demande : la demande et la phrase d'état restent à l'écran quand on fait défiler.
+// Les ordres ne collent pas et ne sont PAS déplacés dans l'en-tête (il est redessiné toutes les 2 s, une consigne en
+// cours de frappe y serait effacée) : une fois #orders sorti de l'écran, l'en-tête montre sur sa ligne « à toi » un
+// RACCOURCI vers l'ordre attendu (orderProxy) — il ramène aux ordres et y ouvre le formulaire. Collés sous l'en-tête,
+// les ordres prenaient 118 px de plus : il restait 317 px à la conversation dans une fenêtre de 720.
+// runStick est PURE (testée : server/test/page-head.test.ts) : hauteurs à l'écran de l'en-tête et de la zone →
+// { head, top } — s'il colle, et la hauteur du bloc collant. Un en-tête trop haut ne colle pas.
+const RD_HEAD_MAX = 0.4;
+function runStick(headH, viewH) {
   const head = headH > 0 && headH <= viewH * RD_HEAD_MAX;
-  const orders = head && ordersH > 0 && headH + ordersH <= viewH * RD_STICK_MAX;
-  return { head, orders, top: (head ? headH : 0) + (orders ? ordersH : 0) };
+  return { head, top: head ? headH : 0 };
 }
-// LA mesure de ce qui reste collé en haut du détail : le bas du bloc collant (en-tête, ordres quand ils collent, barre
-// d'onglets si elle colle un jour), dans l'unité d'un `top` collant — compté depuis le bord intérieur de la zone, sous
+// Le raccourci de l'en-tête vers les ordres. PURE (testée). Boutons de la rangée des ordres, dans l'ordre
+// ({ label, lead, open, off }) → { i, label, off, more } : le rang et le libellé de l'ordre à montrer — celui dont le
+// formulaire est ouvert, sinon l'ordre attendu ; i = -1 quand aucun ne ressort —, et combien d'autres restent. null
+// sans ordre.
+function orderProxy(btns) {
+  const list = Array.isArray(btns) ? btns : []; if (!list.length) return null;
+  let i = list.findIndex(b => b && b.open); if (i < 0) i = list.findIndex(b => b && b.lead);
+  return i < 0 ? { i: -1, label: '', off: false, more: list.length } : { i, label: String(list[i].label || ''), off: !!list[i].off, more: list.length - 1 };
+}
+// La rangée des ordres telle qu'elle est à l'écran, et le geste du raccourci : les ordres reviennent sous l'en-tête,
+// et l'ordre demandé s'y ouvre s'il ne l'est pas déjà — son formulaire reste celui de #orders, jamais une copie.
+const orderBtns = () => [...document.querySelectorAll('#orders .actions.omain > button')];
+function ordersGo(i) {
+  const main = $('main'), head = $('head'), ob = $('orders'); if (!main || !ob) return;
+  const stuck = head && getComputedStyle(head).position === 'sticky';
+  main.scrollTop += ob.getBoundingClientRect().top - main.getBoundingClientRect().top - (stuck ? head.offsetHeight : 0);
+  const b = i >= 0 ? orderBtns()[i] : null;
+  if (b && !b.disabled && !b.classList.contains('primary')) b.click();
+}
+// LA mesure de ce qui reste collé en haut du détail : le bas du bloc collant (en-tête, barre d'onglets quand elle
+// colle), dans l'unité d'un `top` collant — compté depuis le bord intérieur de la zone, sous
 // sa marge haute. 0 quand rien ne colle (téléphone, en-tête trop haut). Le parcours (railStick) et la conversation
 // (runStuck) la lisent tous les deux : un bloc de plus qui colle s'ajoute ici, et nulle part ailleurs.
-const RD_STUCK = ['head', 'orders', 'rdtabs'];
+const RD_STUCK = ['head', 'rdtabs'];
 // La barre d'onglets colle-t-elle sous le bloc collant (haut de `top` px) ? PURE (testée). Seulement si l'ensemble
 // reste sous RD_TABS_MAX de la zone : dans une fenêtre basse, 36 px de plus pris à la lecture ne valent pas le raccourci.
 const RD_TABS_MAX = 0.45;
@@ -1185,17 +1204,12 @@ function fitRunStick() {
   // Un `top` collant se compte depuis le bord intérieur de la zone (sous sa marge haute) ; l'en-tête, lui, la recouvre.
   const pad = parseFloat(getComputedStyle(main).paddingTop) || 0, hh = head.offsetHeight;
   // Téléphone : rien ne colle (app.css), donc rien à réserver sous le bloc.
-  const s = NARROW.matches ? { head: false, orders: false, top: 0 } : runStick(hh, ob ? ob.offsetHeight : 0, main.clientHeight), stuck = main.scrollTop > 0;
-  head.classList.toggle('free', !s.head); head.classList.toggle('stuck', stuck && s.head && !s.orders);
+  const s = NARROW.matches ? { head: false, top: 0 } : runStick(hh, main.clientHeight), stuck = main.scrollTop > 0;
+  head.classList.toggle('free', !s.head); head.classList.toggle('stuck', stuck && s.head);
+  // Les ordres sont passés sous l'en-tête collé : son raccourci se montre (la place lui est réservée, rien ne bouge).
+  head.classList.toggle('ordaway', s.head && !!ob && ob.offsetHeight > 0 && ob.getBoundingClientRect().bottom <= head.getBoundingClientRect().bottom + 4);
   // Pour les blocs qui collent plus bas (colonne des runs, onglets) : le `top` où finit le bloc collant.
   main.style.setProperty('--rdtop', Math.max(0, s.top - pad) + 'px');
-  if (ob) {
-    const was = ob.classList.contains('rdstick'), top = Math.max(0, hh - pad);
-    ob.style.top = top + 'px'; ob.classList.toggle('rdstick', s.orders); ob.classList.toggle('stuck', stuck && s.orders);
-    // Un formulaire ouvert depuis les ordres collés les rend trop hauts pour coller : ils retournent à leur place, plus
-    // haut dans la page — on y défile, pour que le formulaire ne s'ouvre pas hors de l'écran.
-    if (was && !s.orders) { const t = ob.getBoundingClientRect().top - main.getBoundingClientRect().top - (s.head ? hh : 0); if (t < 0) main.scrollTop += t; }
-  }
   // La barre d'onglets colle dessous tant que le bloc entier laisse plus de la moitié de la zone au contenu (RD_TABS_MAX).
   { const tb = $('rdtabs'); if (tb) tb.classList.toggle('rdstick', !NARROW.matches && rdTabsStick(s.top, tb.offsetHeight, main.clientHeight)); }
   // Le bloc collant a changé de hauteur : le parcours et la conversation se recalent sans attendre le prochain dessin.
@@ -1573,7 +1587,7 @@ function renderRunDetail(it, force) {
   renderRail(it);
   renderTimeline(it);
   // EN-TÊTE (redessiné toutes les 2 s) : la demande, où elle en est, et ce qui est attendu — rien du run affiché.
-  const head = $('head'), more = $('headx'); head.replaceChildren(); more.replaceChildren(); head.className = it.look + ' rdhead' + (head.classList.contains('free') ? ' free' : '') + (head.classList.contains('stuck') ? ' stuck' : '');
+  const head = $('head'), more = $('headx'); head.replaceChildren(); more.replaceChildren(); head.className = it.look + ' rdhead' + (head.classList.contains('free') ? ' free' : '') + (head.classList.contains('stuck') ? ' stuck' : '') + (head.classList.contains('ordaway') ? ' ordaway' : '');
   // Run plus ancien choisi dans la chronologie : le « à toi », les cartes et le run en cours restent ceux de la DEMANDE.
   const vw = viewOf(it), wait = requestWait(it), withPr = it.pr ? it : (it.runs || []).find(x => x.pr) || it, req = (it.picked && byKey(it.key)) || it;
   head.append(el('div', 'dtitle', refOf(r.hd) + (r.title ? ' — ' + r.title : '')));
@@ -1589,7 +1603,15 @@ function renderRunDetail(it, force) {
       refusal: req.todo && req.todo.kind === 'refused' && wait ? refusalHelp(wait.refusal) : null }, g = guideOf(gin);
     // Le bandeau de livraison et le mot du lanceur ne s'affichent que s'ils disent autre chose que cette phrase.
     const pend = pendingDelivery(it.runs, wait), ds = closedOf(req) === 'dropped' ? null : deliveryState(vw.band, vw.stage, withPr.pr || null, pend, vw.fixKinds, flagsNamed(vw.fixFlags, vw.flags), settingsDue(vw.flags));
-    const box = el('div', 'guide ' + g.look); box.append(el('div', 'gw', g.who), el('div', 'gt', g.text));
+    const box = el('div', 'guide ' + g.look), gh = el('div', 'ghead'); gh.append(el('div', 'gw', g.who)); box.append(gh, el('div', 'gt', g.text));
+    // Raccourci vers les ordres, visible une fois qu'ils ont défilé sous l'en-tête (classe ordaway, fitRunStick).
+    { const btns = orderBtns(), px = orderProxy(btns.map(b => ({ label: b.textContent, lead: b.classList.contains('lead'), open: b.classList.contains('primary'), off: b.disabled })));
+      if (px) {
+        const ga = el('div', 'gacts');
+        if (px.i >= 0) { const b = el('button', 'lead', px.label); b.disabled = px.off; b.onclick = () => ordersGo(px.i); ga.append(b); }
+        if (px.more) { const b = el('button', 'quick', (px.i >= 0 ? T(px.more > 1 ? px.more + ' autres ordres' : '1 autre ordre', px.more > 1 ? px.more + ' other orders' : '1 other order') : T(px.more > 1 ? px.more + ' ordres' : '1 ordre', px.more > 1 ? px.more + ' orders' : '1 order')) + ' ↑'); b.onclick = () => ordersGo(-1); ga.append(b); }
+        gh.append(ga);
+      } }
     if (g.next) box.append(el('div', 'gt gn', T('Ensuite, sans toi : ', 'Then, without you: ') + g.next + '.'));
     { const said = launcherSaid(wait, req.run); if (said && !saidEcho(said, [chip.textContent, g.who, g.text, ds && ds.text])) box.append(el('div', 'gs', T('Le lanceur dit : ', 'The launcher says: ') + said)); }
     // Les erreurs de la fin du journal du contrôle en échec : de quoi juger, sans ouvrir un journal de plusieurs Mo.
@@ -2126,6 +2148,14 @@ function htmlMd(html) {
     .replace(/&#x([0-9a-f]+);/gi, (m, h) => code(parseInt(h, 16))).replace(/&#(\d+);/g, (m, d) => code(+d)).replace(/&([a-z]+);/gi, (m, n) => (n.toLowerCase() in ENT ? ENT[n.toLowerCase()] : m)).replace(/&amp;/gi, '&')
     .split('\n').map(l => l.replace(/[ \t\u00a0]+/g, ' ').trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
+// Un texte redit-il une source déjà affichée ? PURE (testée). Vrai quand un passage de 60 signes pris dans le texte
+// (lettres et chiffres seuls, sans accents ni casse) se retrouve dans la source : la note d'un diagnostic postée dans
+// le ticket EST le dernier échange — sa carte répétait celle du diagnostic, au mot près.
+function echoOf(text, source) {
+  const norm = v => String(v == null ? '' : v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const a = norm(text), b = norm(source); if (a.length < 100 || !b) return false;
+  return [40, Math.floor(a.length / 2) - 30].some(at => b.includes(a.slice(at, at + 60)));
+}
 // Ce qu'un diff git change, en trois nombres. PURE (testée) : { files, added, removed }, ou null si ce n'en est pas un.
 // Les lignes « --- a/… » et « +++ b/… » d'en-tête ne sont pas des lignes du code : on ne compte qu'à l'intérieur des blocs.
 function diffCounts(text) {
@@ -2211,7 +2241,7 @@ function fillDecide(it) {
   if (dg) cards.push([dg.at, card(T('🩺 Diagnostic', '🩺 Diagnosis'), null, meta(dg), dgT, dg.note, T('Lire le diagnostic entier', 'Read the whole diagnosis'), unfold('diagx', dg, dg.note))]);
   // Du plus récent au plus ancien : après une reprise, ce que change la PR passe devant la relecture qui l'a précédée.
   for (const [, k] of cards.sort((a, b) => b[0] - a[0])) box.append(k);
-  if (last) {
+  if (last && !(dg && echoOf(last.text, /\.html?$/i.test(dg.note) ? htmlMd(dgT) : dgT))) {
     const m = hdExchangeRows([last])[0], k = el('div', 'rdcard'), h = el('div', 'rdc-h');
     h.append(el('b', null, T('💬 Dernier échange', '💬 Last exchange')), el('span', 'rdc-r', m.head)); k.append(h);
     if (m.text) k.append(el('div', 'rdc-ex', m.text.length > 400 ? m.text.slice(0, 400).replace(/\s+\S*$/, '') + '…' : m.text));
@@ -3232,7 +3262,7 @@ function renderOrders(it) {
   if (noToken) box.append(el('div', 'meta', T('Ce run a posé des questions : pour y répondre ici, range le jeton des cartes sur ce poste. En attendant, elles se traitent dans le ticket.', 'This run asked questions: to answer them here, store the cards token on this machine. Meanwhile, they are handled in the ticket.')));
   if (dec) renderDecision(box, it, dec);
   if (lifted) box.append(el('div', 'meta', '✅ ' + diffHeadline(orderUi.probe, kindNow)));
-  const row = el('div', 'actions');
+  const row = el('div', 'actions omain');   // omain : la rangée que lit le raccourci de l'en-tête (orderBtns)
   // Geste à faire à la main : une fois fait, la clôture est l'ordre « livré sans code », dit pour ce qu'il est
   // (« Geste fait — clore la demande »). Elle passait par l'ordre « abandon », faute d'autre clôture au lanceur.
   const byHand = view.conclusion === 'manual';

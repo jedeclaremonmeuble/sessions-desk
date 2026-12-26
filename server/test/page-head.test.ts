@@ -14,9 +14,11 @@ type Band = { look?: string; kind: string } | null;
 type Fns = {
   bandEcho: (g: Record<string, unknown> | null, band: Band, pend?: unknown, kinds?: unknown) => boolean;
   saidEcho: (said: unknown, shown: unknown[] | null) => boolean;
-  runStick: (headH: number, ordersH: number, viewH: number) => { head: boolean; orders: boolean; top: number };
+  runStick: (headH: number, viewH: number) => { head: boolean; top: number };
+  orderProxy: (btns: unknown) => { i: number; label: string; off: boolean; more: number } | null;
+  echoOf: (text: unknown, source: unknown) => boolean;
 };
-const fns = new Function('const RD_HEAD_MAX = 0.4, RD_STICK_MAX = 0.5;\n' + ['bandEcho', 'saidEcho', 'runStick'].map(grab).join('\n') + '\nreturn { bandEcho, saidEcho, runStick };')() as Fns;
+const fns = new Function('const RD_HEAD_MAX = 0.4;\n' + ['bandEcho', 'saidEcho', 'runStick', 'orderProxy', 'echoOf'].map(grab).join('\n') + '\nreturn { bandEcho, saidEcho, runStick, orderProxy, echoOf };')() as Fns;
 const todo = (kind: string): Record<string, unknown> => ({ todo: { kind, text: '🚀 à faire' } });
 
 describe('bandEcho : le bandeau de livraison que la phrase « à toi » dit déjà', () => {
@@ -77,16 +79,45 @@ describe('saidEcho : le mot du lanceur qui redit ce qui est déjà affiché', ()
 });
 
 describe('runStick : ce qui colle en haut du détail, sans manger la fenêtre', () => {
-  test('en-tête et ordres courts : les deux collent, le contenu commence dessous', () => {
-    expect(fns.runStick(200, 110, 720)).toEqual({ head: true, orders: true, top: 310 });
-  });
-  test('ordres trop hauts (formulaire ouvert, cartes) : l’en-tête colle seul', () => {
-    expect(fns.runStick(200, 450, 720)).toEqual({ head: true, orders: false, top: 200 });
-    expect(fns.runStick(200, 161, 720)).toEqual({ head: true, orders: false, top: 200 });
-    expect(fns.runStick(200, 0, 720)).toEqual({ head: true, orders: false, top: 200 });
+  test('en-tête court : il colle seul, le contenu commence dessous', () => {
+    expect(fns.runStick(200, 720)).toEqual({ head: true, top: 200 });
+    expect(fns.runStick(288, 720)).toEqual({ head: true, top: 288 });
   });
   test('en-tête trop haut : rien ne colle, la page défile comme avant', () => {
-    expect(fns.runStick(300, 40, 720)).toEqual({ head: false, orders: false, top: 0 });
-    expect(fns.runStick(0, 100, 720)).toEqual({ head: false, orders: false, top: 0 });
+    expect(fns.runStick(300, 720)).toEqual({ head: false, top: 0 });
+    expect(fns.runStick(0, 720)).toEqual({ head: false, top: 0 });
+  });
+});
+
+describe('orderProxy : le raccourci de l’en-tête vers les ordres', () => {
+  const b = (label: string, more: Record<string, boolean> = {}) => ({ label, lead: false, open: false, off: false, ...more });
+  test('l’ordre attendu ressort, les autres sont comptés', () => {
+    expect(fns.orderProxy([b('Relire la PR'), b('Livrer la PR', { lead: true }), b('Reprendre la PR')])).toEqual({ i: 1, label: 'Livrer la PR', off: false, more: 2 });
+  });
+  test('un formulaire ouvert passe devant l’ordre attendu : c’est lui qu’on est en train de remplir', () => {
+    expect(fns.orderProxy([b('Livrer la PR', { lead: true }), b('Reprendre la PR', { open: true })])).toEqual({ i: 1, label: 'Reprendre la PR', off: false, more: 1 });
+  });
+  test('ordre en cours d’envoi : le raccourci est grisé comme le bouton', () => {
+    expect(fns.orderProxy([b('Feu vert', { lead: true, off: true })])).toEqual({ i: 0, label: 'Feu vert', off: true, more: 0 });
+  });
+  test('aucun ordre ne ressort : seulement le chemin vers les ordres ; sans ordre, rien', () => {
+    expect(fns.orderProxy([b('Abandonner'), b('Clore')])).toEqual({ i: -1, label: '', off: false, more: 2 });
+    expect(fns.orderProxy([])).toBeNull();
+    expect(fns.orderProxy(null)).toBeNull();
+  });
+});
+
+describe('echoOf : le dernier échange qui redit le diagnostic', () => {
+  const note = '## TL;DR\n\n- **Cause** : l’export envoie le libellé de l’adresse, alors que le service attend un code d’une lettre.\n- **Correctif** : un seul endroit du code pose cette valeur ; le remplacer par le code suffit.\n- **Risque** : faible, les tests couvrent les trois valeurs.';
+  test('la note du diagnostic postée dans le ticket : même texte, à la mise en forme près', () => {
+    const posted = 'Bonjour,\n\nTL;DR\n\nCause : l’export envoie le LIBELLE de l’adresse, alors que le service attend un code d’une lettre.\nCorrectif : un seul endroit du code pose cette valeur ; le remplacer par le code suffit.\nRisque : faible, les tests couvrent les trois valeurs.';
+    expect(fns.echoOf(posted, note)).toBe(true);
+  });
+  test('une réponse du demandeur, un autre texte, un texte trop court : ce n’est pas un écho', () => {
+    expect(fns.echoOf('Merci, mais le dossier de ce matin est encore refusé avec le même message, je vous joins la capture et le numéro du dossier concerné pour que vous puissiez regarder.', note)).toBe(false);
+    expect(fns.echoOf('Cause : l’export envoie le libellé.', note)).toBe(false);
+    expect(fns.echoOf('', note)).toBe(false);
+    expect(fns.echoOf(note, '')).toBe(false);
+    expect(fns.echoOf(null, null)).toBe(false);
   });
 });
