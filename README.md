@@ -223,7 +223,11 @@ longer explanations.
   messages with the other subagents at work. The terminal only shows this through `/workflows`. A session whose
   workflow still runs is idle for Claude Code, yet closing or relaunching it would kill the workflow: it is held like
   a session with a background subagent (no automatic closing, no relaunch at the end of the turn, no handoff, a
-  confirmation before closing by hand), and its line says "workflow 7/9" next to its state.
+  confirmation before closing by hand), and its line says "workflow 7/9" next to its state. A workflow that stopped
+  without an end (its session was closed or relaunched meanwhile) or that failed offers **↻ Resume**, and any workflow
+  that no longer runs offers **▶ Run again**: after a confirmation, the session receives a message asking it to resume
+  that run (the agents already done come back from Claude Code's cache) or to run the same script again. Only on a
+  session of this machine you can write to, and only while Claude Code still holds the script of that run.
 - **Summary** — the sentence or two Claude Code writes about a session when you come back to it (where it stands,
   what comes next), with the earlier ones folded; "Sum up", on the title line of the section, asks for one (`/recap`). A long
   summary is cut to a few lines, "read all" unfolds it. Read from the transcript, so a closed session keeps its
@@ -285,6 +289,12 @@ longer explanations.
   of the session's folder, as in the terminal: those git knows there (tracked and new, not the ignored ones), ranked
   for what you type next. ↑ ↓ choose, Tab or Enter complete, Esc closes; a folder completes without a space, and what
   follows lists its content. Never a secrets file (`.env`, keys…).
+- **A workflow in one gesture** — **🔀 Workflow** beside "Send" is a switch for one message: when it is on, the
+  reply leaves with a sentence asking the session to do the work with a workflow, which Claude Code only starts when
+  the message asks for one in so many words. It is meant for a broad task (an audit, a review, a migration): a
+  workflow starts many subagents and uses tokens accordingly. The "New session" form has it as a box, **With a
+  workflow**, kept in a draft. It needs a message, and one that is not a command; the mosaic tiles and the form of a
+  task without a terminal do not have it.
 - **Plan mode in one gesture** — **📋 Plan** beside "Send" (Alt+Enter) sends the reply behind `/plan`: the session
   enters plan mode whatever its current mode, reads and proposes a plan, and changes nothing before you approve it
   in its dialog. With an empty box it only switches the session to plan mode. The "New session" form has the same

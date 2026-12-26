@@ -175,6 +175,7 @@ label.nf-mandate, label.nf-plan { display:flex; align-items:center; gap:6px; cur
 .twaits.indic .flow { margin:6px 0; padding:4px 8px 6px; border:1px solid var(--line); border-radius:6px; }
 .twaits.indic .flow.running { border-color:var(--busy); }
 .twaits.indic .flow .flh.failed { color:var(--waiting); font-weight:600; }
+.flacts { display:flex; flex-wrap:wrap; gap:4px; margin:3px 0 2px 22px; } .flacts .quick { font-size:calc(11px * var(--subk, 1)); padding:1px 8px; }
 .flcols { display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:6px; margin-top:4px; }
 .flcol { min-width:0; padding:3px 7px 4px; border:1px solid var(--line); border-radius:6px; background:var(--card); }
 .flcol.running { border-color:var(--busy); } .flcol.flnext { border-style:dashed; color:var(--mute); background:none; }

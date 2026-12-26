@@ -333,7 +333,7 @@ describe('lecture d\'une session', () => {
 describe('page : ce qui s\'affiche', () => {
   const js = pageSource().replace(/\r\n/g, '\n');
   const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
-  const names = ['indicDur', 'agentState', 'agentLine', 'agentCard', 'agentsRunning', 'flowState', 'flowLine', 'flowPhases', 'flowShare', 'indicSummary', 'outName', 'outParts', 'outNote', 'outRows', 'outsSummary', 'recapRows', 'recapWaiting'];
+  const names = ['indicDur', 'agentState', 'agentLine', 'agentCard', 'agentsRunning', 'flowState', 'flowLine', 'flowPhases', 'flowShare', 'flowActs', 'flowOrder', 'flowAsk', 'indicSummary', 'outName', 'outParts', 'outNote', 'outRows', 'outsSummary', 'recapRows', 'recapWaiting'];
   const page = new Function(names.map(cut).join('\n') + `\nreturn { ${names.join(', ')} };`)() as Record<string, (...a: any[]) => any>;
   const NOW = Date.UTC(2026, 10, 20, 9, 0), MIN = 60_000;
   const agent = (o: Record<string, unknown> = {}) => ({ id: 'a1', type: 'Explore', description: 'Chercher', model: 'claude-haiku-5-5', background: false, finished: true, depth: 1, startedAt: NOW - 10 * MIN, lastAt: NOW - 10 * MIN + 64_000, tools: 8, tokens: 91_000, ...o });
@@ -390,6 +390,29 @@ describe('page : ce qui s\'affiche', () => {
       expect(page.flowLine!(live(), NOW, true)).toBe('⏳ 🔀 audit · en cours · 30 min · 1/3 agents');
       expect(page.flowLine!(live({ name: null, lastAt: NOW - 40 * MIN, agents: 1, done: 0 }), NOW, true)).toBe('◌ 🔀 workflow · fin non notée · 0 s · 0/1 agent');
       expect(page.flowLine!(flow({ status: 'failed', tools: 1, tokens: 900 }), NOW, true)).toBe('✗ 🔀 audit · failed · 22 min · 3/3 agents · 1 outil · 900 tokens');
+    });
+    test('reprendre ou relancer : selon l\'état, jamais sans le script ni pendant qu\'il tourne', () => {
+      const f = { id: 'wf_abc-123', name: 'audit', script: 'C:/t/workflows/scripts/audit-wf_abc-123.js' };
+      expect(page.flowActs!(f, 'running')).toEqual([]);
+      expect(page.flowActs!(f, 'done')).toEqual(['again']);
+      expect(page.flowActs!(f, 'stopped')).toEqual(['resume', 'again']);
+      expect(page.flowActs!(f, 'failed')).toEqual(['resume', 'again']);
+      expect(page.flowActs!({ ...f, script: null }, 'stopped')).toEqual([]);
+    });
+    test('le message envoyé à la session nomme l\'outil, le script et l\'exécution à reprendre', () => {
+      const f = { id: 'wf_abc-123', name: 'audit', script: 'C:/t/workflows/scripts/audit-wf_abc-123.js' };
+      expect(page.flowOrder!(f, 'resume')).toBe('Reprends le workflow « audit » là où il s’est arrêté : outil Workflow, resumeFromRunId « wf_abc-123 », scriptPath « C:/t/workflows/scripts/audit-wf_abc-123.js ». Les agents déjà finis reviennent du cache ; ne relance que ce qui manque.');
+      expect(page.flowOrder!(f, 'again')).toBe('Relance le workflow « audit » depuis le début, avec le même script : outil Workflow, scriptPath « C:/t/workflows/scripts/audit-wf_abc-123.js ».');
+      expect(page.flowOrder!(f, 'again')).not.toContain('wf_abc-123 »,');
+      expect(page.flowOrder!({ ...f, name: null }, 'again')).toContain('« workflow »');
+    });
+    test('« par un workflow » : la demande s\'ajoute au message, une fois ; rien pour un message vide ou une commande', () => {
+      expect(page.flowAsk!('Audite l\'export des factures')).toBe('Audite l\'export des factures. Utilise un workflow pour orchestrer cette tâche.');
+      expect(page.flowAsk!('  Peux-tu relire ce module ?  ')).toBe('Peux-tu relire ce module ? Utilise un workflow pour orchestrer cette tâche.');
+      expect(page.flowAsk!(page.flowAsk!('Relis'))).toBe('Relis. Utilise un workflow pour orchestrer cette tâche.');
+      expect(page.flowAsk!('')).toBeNull();
+      expect(page.flowAsk!('   ')).toBeNull();
+      expect(page.flowAsk!('/review 12')).toBeNull();
     });
     test('phases en colonnes : l\'ordre du script, ses agents, son état', () => {
       const a = of('a', 'Lire'), b = of('b', 'Lire', { finished: false, lastAt: NOW - MIN }), c = of('c', 'Hors plan'), d = of('d', null, { finished: false, lastAt: NOW - 40 * MIN });
