@@ -13,7 +13,7 @@ function cut(name: string, sig: string): string {
 const SRC = {
   htSection: cut('htSection', 't'), htSections: cut('htSections', 'tasks'), htCounts: cut('htCounts', 'tasks, since'), htCost: cut('htCost', 't, locale'),
   htSpan: cut('htSpan', 'seconds'), htLinks: cut('htLinks', 't'), htLook: cut('htLook', 't'), htView: cut('htView', 't, now'), htActs: cut('htActs', 't, write, live'),
-  htAgain: cut('htAgain', 't'), htCell: cut('htCell', 'tasks, since'), htGroupOf: cut('htGroupOf', 'tasks, ids, open'), newFormMode: cut('newFormMode', 'offered, fork, prefill, cwd, want, kept'),
+  htCopyForm: cut('htCopyForm', 'it, host, title'), htAgain: cut('htAgain', 't'), htCell: cut('htCell', 'tasks, since'), htGroupOf: cut('htGroupOf', 'tasks, ids, open'), newFormMode: cut('newFormMode', 'offered, fork, prefill, cwd, want, kept'),
   htDraft: cut('htDraft', 'f, id'), htKindPick: cut('htKindPick', 'kinds, want'), headlessBanner: cut('headlessBanner', 'entrypoint, task'),
   htFarTasks: cut('htFarTasks', 'machine, tasks, shift, at, down'), htShift: cut('htShift', 'prev, raw'), htMerge: cut('htMerge', 'own, far'), htShown: cut('htShown', 'tasks, pick'), htLive: cut('htLive', 'tasks'),
   htSpread: cut('htSpread', 'tasks, since, hosts'), htHostChoices: cut('htHostChoices', 'here, peers, no, keep'),
@@ -38,6 +38,7 @@ const htLook = load('htLook');
 const htView = load('htView', 'htLook', 'htSpan');
 const htActs = load('htActs', 'htSection', 'htFollow');
 const htAgain = load('htAgain');
+const htCopyForm = load('htCopyForm');
 const htCell = load('htCell', 'htSection', 'htCounts');
 const htGroupOf = load('htGroupOf', 'htLook');
 const newFormMode = load('newFormMode');
@@ -219,6 +220,15 @@ describe('gestes d’une tâche', () => {
     expect(htAgain(task({ machine: 'portable' })).form.host).toBe('portable');
     expect(a.made).toEqual(['HD-111111']);
     expect(htAgain(task({})).made).toEqual([]);
+    // La copie d'une conversation se relance de la même source ; une tâche ordinaire n'en porte pas.
+    expect(htAgain(task({ from: { id: 's1', title: 'HD-111111 · dev', costUsd: 2 } })).form.from).toEqual({ id: 's1', title: 'HD-111111 · dev' });
+    expect(htAgain(task({})).form).not.toHaveProperty('from');
+  });
+  test('htCopyForm : un run terminé, sur le poste du lanceur ; rien pour un run en cours, sans conversation, ou au dossier disparu', () => {
+    const run = (o: Record<string, unknown> = {}): unknown => ({ kind: 'run', run: { hd: '111111', phase: 'dev', running: false, sessionId: 's1', ...o } });
+    expect(htCopyForm(run(), 'portable', 'HD-111111 · dev')).toMatchObject({ host: 'portable', kind: 'session', text: '', from: { id: 's1', title: 'HD-111111 · dev' } });
+    for (const o of [{ running: true }, { sessionId: null }, { cwdGone: true }]) expect(htCopyForm(run(o), '', 'x')).toBeNull();
+    expect(htCopyForm({ kind: 'open', sessionId: 's1' }, '', 'x')).toBeNull();
   });
 });
 

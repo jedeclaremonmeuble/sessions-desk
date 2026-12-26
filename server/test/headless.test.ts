@@ -969,6 +969,51 @@ describe('liste et garde', () => {
   });
 });
 
+describe('copie d\'une conversation (`from`)', () => {
+  const SRC = '0f8fad5b-d9cb-469f-a165-70867728950e';
+  const source: TasksOpts['source'] = async (id) => (id === SRC ? { cwd: dir } : null);
+  const ask = { kind: 'read', text: 'Et depuis la livraison ?', from: SRC, fromTitle: 'HD-111111 · diagnostic' };
+  test('part dans le dossier de la source, d\'une copie à l\'identifiant de la tâche ; la reprise ne recopie pas', async () => {
+    const f = fake(); const { tasks, root } = make({ spawn: f.spawn, source, cost: (id) => (id === SRC ? 2 : null) });
+    // Le dossier demandé ne compte pas : `claude --resume` ne retrouve la conversation que dans le sien.
+    const r = await tasks.start({ ...ask, cwd: 'C:\\ailleurs' }, 'page'); const id = r.body.id as string;
+    expect(r.status).toBe(200); expect(id).not.toBe(SRC);
+    const a = f.calls[0]!.args; const i = a.indexOf('--resume');
+    expect(a.slice(i, i + 5)).toEqual(['--resume', SRC, '--fork-session', '--session-id', id]);
+    expect(f.calls[0]!.cwd).toBe(dir);
+    expect(launchKind(f.calls[0]!.prompt)).toEqual(launchKind(taskPrompt('', 'x')));
+    expect(f.calls[0]!.prompt).toMatch(/COPIE/); expect(f.calls[0]!.prompt).toContain(ask.text);
+    // Le coût rendu est cumulé avec celui de la source : retranché, au premier tour comme au suivant.
+    f.calls[0]!.done(end({ out: out({ structured_output: { state: 'done', summary: 'ok' }, total_cost_usd: 2.3 }) })); await wait();
+    const saved = readTask(readFileSync(join(root, id, 'task.json'), 'utf8'))!;
+    expect(saved).toMatchObject({ state: 'done', costUsd: 0.3, from: { id: SRC, title: 'HD-111111 · diagnostic', costUsd: 2 } });
+    expect(tasks.answer(id, 'Et hier ?', 'page').status).toBe(200);
+    expect(f.calls[1]!.args).toContain('--resume'); expect(f.calls[1]!.args).not.toContain('--fork-session'); expect(f.calls[1]!.args).not.toContain(SRC);
+    f.calls[1]!.done(end({ out: out({ structured_output: { state: 'done', summary: 'ok' }, total_cost_usd: 2.5 }) })); await wait();
+    expect((tasks.view(48) as { tasks: Record<string, unknown>[]; copy: boolean })).toMatchObject({ copy: true, tasks: [{ costUsd: 0.5, from: { id: SRC } }] });
+  });
+  test('refusée, sans rien lancer : inconnue, en cours, dossier non approuvé, identifiant faux, à plusieurs, plus tard, type au dossier fixe', async () => {
+    const no = async (o: Partial<TasksOpts>, req: Record<string, unknown>, why: RegExp): Promise<void> => {
+      const f = fake(); const { tasks } = make({ spawn: f.spawn, source, ...o }); const r = await tasks.start({ ...ask, ...req }, 'page');
+      expect(r.body.error).toMatch(why); expect(f.calls).toHaveLength(0);
+    };
+    await no({}, { from: '0f8fad5b-d9cb-469f-a165-000000000000' }, /introuvable/);
+    await no({ source: async () => ({ cwd: dir, open: true }) }, {}, /tourne encore/);
+    await no({ source: async () => ({ cwd: dir, untrusted: true }) }, {}, /pas encore approuvé/);
+    await no({}, { from: 'x; rm' }, /identifiant invalide/);
+    await no({}, { texts: ['a', 'b'] }, /seule et tout de suite/);
+    await no({}, { at: Date.now() + 3600e3 }, /seule et tout de suite/);
+    await no({}, { kind: 'ticket' }, /propre dossier/);
+  });
+  test('une source illisible dans task.json : aucune ; une tâche ordinaire n\'en a pas', () => {
+    const base = { id: SRC, kind: { id: 'read' }, startedAt: 5 };
+    expect(readTask(JSON.stringify(base))!.from).toBeNull();
+    expect(readTask(JSON.stringify({ ...base, from: { id: 'x' } }))!.from).toBeNull();
+    expect(readTask(JSON.stringify({ ...base, from: { id: SRC, costUsd: -1 } }))!.from).toEqual({ id: SRC, title: '', costUsd: null });
+    expect(taskArgs({ args: [] }, 'a', '')).not.toContain('--fork-session');
+  });
+});
+
 describe('plusieurs tâches d\'un coup (`texts`)', () => {
   test('découpe et borne (pure) : des textes, vingt au plus, aucun trop long — sinon la raison, et rien', () => {
     expect(batchTexts(['  a  ', '', '   ', 'b'])).toEqual(['a', 'b']);

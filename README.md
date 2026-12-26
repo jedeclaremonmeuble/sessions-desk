@@ -2956,6 +2956,12 @@ list. The signals line gets a cell "n running, m yours" (orange when a task wait
 have not seen, absent when there is nothing to say), and a notification of kind `headless` opens the task, not a
 session. On a phone the screen is one column; the sections fold, "Yours" open.
 
+**Carrying on with a run of the launcher.** A finished run has **▶ Carry on without a terminal** in its detail, when the
+launcher's machine offers these tasks: a question on what it concluded, a next step, a follow-up. The task starts from
+a **copy** of the run's conversation, so it knows all that the run read; the original stays untouched and the launcher
+is not told. It runs on the launcher's machine, in the folder of the run, with the rights of the kind you pick — not
+offered once that folder is gone. It starts alone and right away: no "Later", no draft.
+
 **Everything that runs without a terminal.** When the `automations` or the `launcher` module is on, the same
 screen also lists the passes of the automations and the runs of the launcher, in the same sections and with the
 same row: state, automation or request, duration, cost, what the pass or the run says.

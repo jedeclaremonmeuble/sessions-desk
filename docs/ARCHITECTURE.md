@@ -978,6 +978,16 @@ signature.**
   **Carrying on with a finished task**: `htFollow` (pure) is the same for `follow: { can, why }`, with an empty
   `question`; null when the list has no `follow` (a machine of an earlier version). The detail draws it with
   `htAnswerBox`; the row only has a button, "Carry on" (`follow` in `htActs`, `htFollowOpen`), that opens the detail.
+  **Starting from a copy of a conversation** ("Carry on without a terminal" on a finished run): `from` (a session id)
+  and `fromTitle` in `/api/headless/new`. The first turn runs `--resume <from> --fork-session --session-id <task>`
+  (`taskArgs`), so the id of the task is still the id of its session and the original is untouched; later turns
+  resume the task alone. It runs in the launch folder of the source (`TasksOpts.source`: cwd, trusted, still open) —
+  the only one where `claude --resume` finds it —, so a kind with a fixed folder is refused, and so are `texts` and
+  `at`. The cost a copy returns includes its source: the source's cost, read at the start (`Task.from.costUsd`), is
+  subtracted in `#finish`. The view says `copy: true`; the page refuses a machine without it, which would ignore `from`
+  and start a blank task. Page: the action `carry` (`actionsFor`, when `htCopyOn` says the launcher's machine offers
+  tasks), `htCopyForm` (pure), and `htForm.from`, which hides the machine, the folder, "One task per line", "When" and
+  the draft button.
   **Several at once, and later** (server: `Tasks.start` with `texts` and `at`, `batchTexts`, `atRefusal`, `dueOf`,
   all pure; `#create`, `#fire`, `#drop`, `cancel`, `launchNow`, `tick`). One request may carry up to `MAX_BATCH`
   instructions: every check (kind, folder, model, frame, the list, the time) passes before any task is created;

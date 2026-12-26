@@ -246,6 +246,20 @@ ci-dessous **remplacent** ce qu'elles citent.
 - La borne de 41 passe de dix réponses à **trente messages**, réponses et suites confondues.
 - Le champ est dans le détail ; la ligne n'a qu'un bouton « Enchaîner », pour ne pas porter un champ par tâche finie.
 
+### Continuer un run du lanceur (26/12/2026)
+
+- Demande de l'utilisateur : poser une question ou demander une suite à partir de ce qu'un run terminé a déjà lu, sans
+  ouvrir de terminal. Le détail du run porte « ▶ Continuer sans terminal », qui ouvre le formulaire d'une tâche.
+- **Une copie, jamais l'originale** : `--resume <source> --fork-session --session-id <tâche>`. L'identifiant de la tâche
+  reste celui de sa session, tout ce qui en dépend (suivi, reprise, arrêt) est inchangé, et le lanceur garde son run.
+- **Dans le dossier de la source, sur le poste qui la porte** : `claude --resume` ne la retrouve que là. Un type au
+  dossier fixe est donc refusé, comme un dossier disparu ou pas encore approuvé. Les droits sont ceux du type choisi.
+- **Seule et tout de suite** : ni plusieurs tâches, ni plus tard, ni brouillon — la source pourrait avoir disparu.
+- **Le coût** rendu par une copie comprend celui de la source (constaté avec `claude` ce jour) : le relevé de la source au
+  départ en est retranché. Sans relevé, le détail le dit.
+- Un poste dit qu'il sait le faire (`copy` dans sa vue). Sans cela le formulaire refuse : une version d'avant ignorerait
+  la source et lancerait une tâche vierge.
+
 ### Essai du lot 4 (22/12/2026), sur un vrai `claude` 2.1.355, dans un dossier jetable
 
 - `claude -p --resume <id de session> --output-format json --json-schema <schéma> <mêmes options du type>`, la
