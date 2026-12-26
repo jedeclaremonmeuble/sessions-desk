@@ -12,6 +12,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AutoLaunch } from './auto-launch.ts';
 import type { AutoClose } from './auto-close.ts';
+import type { AutoRestart } from './auto-restart.ts';
 import type { AutoReopen } from './auto-reopen.ts';
 import { claudeArgsOk, loadSettings, type AccountRule, type Modules, type Settings, type TagVocab, type UiConfig } from './modules.ts';
 import type { Starter } from './commands.ts';
@@ -56,6 +57,8 @@ export interface Config {
   autoClose: AutoClose;
   /** Sessions rouvertes sans clic après un redémarrage de la machine (`autoReopen` de config.json, auto-reopen.ts). */
   autoReopen: AutoReopen;
+  /** Sessions en retard d'une version de Claude Code, relancées sans clic (`autoRestart` de config.json, auto-restart.ts). */
+  autoRestart: AutoRestart;
   /** Dossiers toujours proposés (et acceptés) par « Nouvelle session » — `newSession.folders` de config.json. */
   newFolders: string[];
   /** Compte Claude attendu par dossier — `newSession.accounts` de config.json (modules.ts, parseNewSessionAccounts). */
@@ -108,7 +111,7 @@ export function restartKeys(s: Settings): Record<string, string> {
 export function applySettings(cfg: Config, s: Settings): void {
   if (s.error) { cfg.configError = s.error; cfg.configErrorKept = true; return; }
   cfg.configError = null; cfg.configErrorKept = false; cfg.configWarnings = s.warnings;
-  cfg.ui = s.ui; cfg.editor = s.editor; cfg.tagVocab = s.tagVocab; cfg.newFolders = s.newFolders; cfg.newAccounts = s.newAccounts; cfg.newStarters = s.newStarters; cfg.autoLaunch = s.autoLaunch; cfg.autoClose = s.autoClose; cfg.autoReopen = s.autoReopen; cfg.autoAccountCopy = s.autoAccountCopy;
+  cfg.ui = s.ui; cfg.editor = s.editor; cfg.tagVocab = s.tagVocab; cfg.newFolders = s.newFolders; cfg.newAccounts = s.newAccounts; cfg.newStarters = s.newStarters; cfg.autoLaunch = s.autoLaunch; cfg.autoClose = s.autoClose; cfg.autoReopen = s.autoReopen; cfg.autoRestart = s.autoRestart; cfg.autoAccountCopy = s.autoAccountCopy;
   cfg.modules = { ...cfg.modules, logos: s.modules.logos, tickets: s.modules.tickets, team: s.modules.team, events: s.modules.events, push: s.modules.push, connections: s.modules.connections, aidlc: s.modules.aidlc, flags: s.modules.flags, tracking: s.modules.tracking, search: s.modules.search, prompts: s.modules.prompts, datadog: s.modules.datadog, presence: s.modules.presence };
   if (cfg.modules.launcher && s.modules.launcher) cfg.modules.launcher = { ...cfg.modules.launcher, abandonReasons: s.modules.launcher.abandonReasons, takeoverNote: s.modules.launcher.takeoverNote };
   if (!cfg.pinned.claudeArgs) cfg.claudeArgs = s.claudeArgs;
@@ -201,6 +204,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env, 
     autoLaunch: settings.autoLaunch,
     autoClose: settings.autoClose,
     autoReopen: settings.autoReopen,
+    autoRestart: settings.autoRestart,
     newFolders: settings.newFolders,
     newAccounts: settings.newAccounts,
     newStarters: settings.newStarters,

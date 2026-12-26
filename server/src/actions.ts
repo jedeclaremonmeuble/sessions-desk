@@ -633,9 +633,10 @@ export class Actions {
    *  fois la session sortie. Sinon dans un nouvel onglet, comme la relance d'une seule session.
    *  Trois temps, pour ne pas attendre chaque sortie l'une après l'autre : /exit à toutes, attente commune, reprises.
    *  Une session au travail, bloquée sur un dialogue ou dont l'invite porte un brouillon est sautée, jamais arrêtée.
+   *  Une session sautée APRÈS son /exit (pas sortie, ou pas revenue) porte `lost`.
    *  `onStage` est appelé au début des reprises puis du contrôle (étape de la relance de fond). */
   async relaunchMany(pids: unknown, onStage?: (stage: 'resume' | 'back') => void): Promise<Record<string, unknown>> {
-    const relaunched: { title: string | null; sameTab: boolean }[] = []; const skipped: { title: string | null; why: string }[] = [];
+    const relaunched: { title: string | null; sameTab: boolean }[] = []; const skipped: { title: string | null; why: string; lost?: true }[] = [];
     // Par lots de `batchMax` : au-delà, les sessions passaient en silence. Chaque lot fait ses trois temps en entier.
     const list = [...new Set(psArray(pids).map(psIntZero))];
     for (let i = 0; i < list.length; i += this.batchMax) await this.#relaunchBatch(list.slice(i, i + this.batchMax), relaunched, skipped, onStage);
@@ -643,7 +644,7 @@ export class Actions {
   }
   /** Taille d'un lot de la relance et de la fermeture groupées : autant de /exit et de reprises à la fois, pas plus. */
   batchMax = 60;
-  async #relaunchBatch(pids: number[], relaunched: { title: string | null; sameTab: boolean }[], skipped: { title: string | null; why: string }[],
+  async #relaunchBatch(pids: number[], relaunched: { title: string | null; sameTab: boolean }[], skipped: { title: string | null; why: string; lost?: true }[],
     onStage?: (stage: 'resume' | 'back') => void): Promise<void> {
     const all = await this.d.openSessions();
     const parents = new Map<number, number>(); const shells = new Map<number, string>();
@@ -682,7 +683,7 @@ export class Actions {
     const gone = await Promise.all(out.map((o) => waitExit(o.pid, 15000)));
     const ready: typeof out = [];
     for (const [i, o] of out.entries()) {
-      if (!gone[i]) { kill(o.pid); if (!await waitExit(o.pid, 5000)) { skipped.push({ title: o.s.title, why: T("le process n'a pas pu être arrêté", 'the process could not be stopped') }); log(o.s, o.pid, 3, 'pas sortie : relance non tapée'); continue; } }
+      if (!gone[i]) { kill(o.pid); if (!await waitExit(o.pid, 5000)) { skipped.push({ title: o.s.title, lost: true, why: T("le process n'a pas pu être arrêté", 'the process could not be stopped') }); log(o.s, o.pid, 3, 'pas sortie : relance non tapée'); continue; } }
       try { rmSync(join(this.d.sessionsDir, `${o.pid}.json`), { force: true }); } catch { /* idem */ }
       ready.push(o);
     }
@@ -696,12 +697,12 @@ export class Actions {
         let code = 2; try { code = await this.d.driver.call('sendKeys', { pid: o.shell, items: [o.line, '\u0001Enter'] }); } catch { /* idem */ }
         if (code === 0) { o.sameTab = true; typed.push(o); continue; }
       }
-      if (this.#semi(o.cwd)) { skipped.push({ title: o.s.title, why: T('fermée, non reprise : ' + SEMICOLON_REFUSED, 'closed, not resumed: ' + semicolonRefused()) }); log(o.s, o.pid, 2, 'fermée, non reprise'); continue; }
+      if (this.#semi(o.cwd)) { skipped.push({ title: o.s.title, lost: true, why: T('fermée, non reprise : ' + SEMICOLON_REFUSED, 'closed, not resumed: ' + semicolonRefused()) }); log(o.s, o.pid, 2, 'fermée, non reprise'); continue; }
       tabs.push(o);
     }
     if (tabs.length) {
       try { await this.#openResumes(tabs.map((o) => ({ id: o.s.sessionId, cwd: o.cwd }))); typed.push(...tabs); }
-      catch { for (const o of tabs) { skipped.push({ title: o.s.title, why: T('fermée, non reprise : nouvel onglet impossible (elle est dans « Fermées »)', 'closed, not resumed: could not open a new tab (it is in "Closed")') }); log(o.s, o.pid, 2, 'fermée, non reprise'); } }
+      catch { for (const o of tabs) { skipped.push({ title: o.s.title, lost: true, why: T('fermée, non reprise : nouvel onglet impossible (elle est dans « Fermées »)', 'closed, not resumed: could not open a new tab (it is in "Closed")') }); log(o.s, o.pid, 2, 'fermée, non reprise'); } }
     }
 
     // 4. Contrôle : une session relancée redevient listée. Celle qui ne revient pas est dite, pas comptée.
@@ -716,7 +717,7 @@ export class Actions {
     for (const o of typed) {
       const where = o.sameTab ? 'dans son onglet' : 'dans un nouvel onglet';
       if (back && !back.has(o.s.sessionId)) {
-        skipped.push({ title: o.s.title, why: T(`reprise demandée ${where}, mais pas réapparue : voir son onglet (sinon elle est dans « Fermées »)`, `resume requested ${o.sameTab ? 'in its tab' : 'in a new tab'}, but it did not come back: check its tab (otherwise it is in "Closed")`) });
+        skipped.push({ title: o.s.title, lost: true, why: T(`reprise demandée ${where}, mais pas réapparue : voir son onglet (sinon elle est dans « Fermées »)`, `resume requested ${o.sameTab ? 'in its tab' : 'in a new tab'}, but it did not come back: check its tab (otherwise it is in "Closed")`) });
         log(o.s, o.pid, 6, `reprise demandée ${where}, pas réapparue`);
       } else { relaunched.push({ title: o.s.title, sameTab: o.sameTab }); log(o.s, o.pid, 0, `relancée ${where}`); }
       addContent(this.sentLog, JSON.stringify({ at: nowMs(), pid: o.pid, sessionId: o.s.sessionId, title: o.s.title, text: '(relance groupée)' }));

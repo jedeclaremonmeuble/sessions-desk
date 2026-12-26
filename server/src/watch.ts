@@ -15,6 +15,7 @@ import { probableCause } from './launch-watch.ts';
 import { autoLaunchDue, autoLaunchKey, autoLaunchRepeatKey } from './auto-launch.ts';
 import { autoReopenPick } from './auto-reopen.ts';
 import { autoCloseKey, autoClosePlan, closedBecause } from './auto-close.ts';
+import { autoRestartDue, autoRestartKey } from './auto-restart.ts';
 import { owedDismissed } from './owed-off.ts';
 import { snoozePass, type Snoozes } from './snooze.ts';
 import { owedReminders } from './owed-remind.ts';
@@ -269,6 +270,48 @@ export class Watch {
     }).finally(() => { this.#relaunching = false; });
   }
 
+  /** Version de Claude Code installée sur le poste (claude-code.ts), posée par le serveur HTTP ; null : pas lue. */
+  installed: (() => string | null) | null = null;
+  /** Une relance ou une fermeture groupée est-elle en cours ? La relance automatique attend sa fin. */
+  busy: (() => boolean) | null = null;
+  /** Relances automatiques refusées (autoRestartKey → heure) : pas retentées avant le tour suivant. */
+  #restartRefused = new Map<string, number>();
+  /** Version sur laquelle une session relancée n'est pas revenue : plus rien n'est relancé tant qu'elle est installée. */
+  #restartStopped: string | null = null;
+  /** Bilan de la série en cours, dit en UNE ligne quand il n'y a plus rien à relancer. */
+  #restartTally: { version: string; done: number; refused: string[] } | null = null;
+
+  /** Sessions en retard d'une version de Claude Code (`autoRestart`, auto-restart.ts) : UNE à la fois, hors de la boucle,
+   *  par la même relance que le bouton. Une session qui ne revient pas arrête la série, avec un toast. */
+  #autoRestart(st: { now: number; sessions: Session[] }): void {
+    for (const [k, at] of this.#restartRefused) if (st.now - at > 7 * 24 * 3600e3) this.#restartRefused.delete(k);
+    const rule = this.d.cfg.autoRestart, run = this.relaunch, version = this.installed?.() ?? null;
+    if (!run || this.#relaunching) return;
+    const keep = new Set([...Object.entries(this.closeView).filter(([, v]) => v.at !== undefined).map(([id]) => id), ...(this.later?.entries() ?? []).map(([id]) => id)]);
+    const s = rule?.enabled && version !== this.#restartStopped && !this.busy?.()
+      ? autoRestartDue(st.sessions, rule, version, { held: this.d.waits?.holding() ?? new Map<string, Hold>(), refused: new Set(this.#restartRefused.keys()), seen: this.d.seen, keep }, st.now)[0] : undefined;
+    if (!s) {
+      const t = this.#restartTally; this.#restartTally = null;
+      if (t) this.#keep({ at: nowMs(), kind: 'auto', sessionId: null, title: T(`Claude Code v${t.version} : ${t.done} session(s) relancée(s) automatiquement`, `Claude Code v${t.version}: ${t.done} session(s) restarted automatically`),
+        text: t.refused.length ? T(`${t.refused.length} laissée(s) : `, `${t.refused.length} left alone: `) + t.refused.slice(0, 5).join(' ; ') + (t.refused.length > 5 ? ' …' : '') : T('elles étaient au repos sur une version plus ancienne ; les conversations sont reprises', 'they were idle on an older version; the conversations are resumed') });
+      return;
+    }
+    this.#relaunching = true;
+    const label = psString(s.title ?? s.name), tally = (this.#restartTally ??= { version: version!, done: 0, refused: [] });
+    tally.version = version!;
+    void run(Number(s.pid)).then((r) => {
+      const skip = Array.isArray(r.skipped) ? (r.skipped as { why?: unknown; lost?: unknown }[])[0] : undefined;
+      if (Array.isArray(r.relaunched) && r.relaunched.length) { tally.done++; return; }
+      const why = psString(skip?.why) || T('relance sans effet', 'restart had no effect');
+      this.#restartRefused.set(autoRestartKey(s), st.now); tally.refused.push(`${label} (${why})`);
+      if (!skip?.lost) return;
+      this.#restartStopped = version;
+      this.notify('waiting', s, T(`${label} : pas revenue après sa relance automatique`, `${label}: did not come back after its automatic restart`),
+        T(`${why} — les autres sessions ne sont plus relancées sur la v${version}`, `${why} — the other sessions are no longer restarted on v${version}`));
+    }, (e: Error) => { this.#restartRefused.set(autoRestartKey(s), st.now); tally.refused.push(`${label} (${e.message})`); })
+      .finally(() => { this.#relaunching = false; });
+  }
+
   /** Réouverture de plusieurs sessions (Actions.reopenMany), posée par le serveur HTTP ; null : rien n'est rouvert seul. */
   reopen: ((ids: string[]) => Promise<Record<string, unknown>>) | null = null;
 
@@ -377,6 +420,7 @@ export class Watch {
     try { this.#autoClose(st); } catch { /* idem */ }
     if (!held) try { this.#autoReopen(st); } catch { /* idem */ }
     if (!held) try { this.#relaunchLater(st); } catch { /* idem */ }
+    if (!held) try { this.#autoRestart(st); } catch { /* idem */ }
     if (!held) try { this.#reportBack(st); } catch { /* idem */ }
     for (const s of st.sessions) {
       if (s.headless) continue;

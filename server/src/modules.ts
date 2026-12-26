@@ -39,6 +39,8 @@
 //   travaillent dans aucun worktree (pas de PR à merger) aussi, après ce délai-là. Absent : jamais.
 // - autoReopen : { "afterSeconds": 30, "max": 15 } — après un redémarrage de la machine, les sessions qui étaient
 //   ouvertes sont rouvertes par le serveur, une fois (auto-reopen.ts). Absente : la page les propose, sans plus.
+// - autoRestart : { "hours": "03:00-06:00", "idleMinutes": 120, "everyDays": 3 } — les sessions au repos lancées sur une
+//   version de Claude Code plus ancienne que celle installée sont relancées par le serveur (auto-restart.ts). Absente : aucune.
 // - tailscaleExe : chemin de tailscale.exe ("" : pas d'accès distant). L'option --tailscale passe avant.
 // - editor : le programme qui ouvre un fichier cité depuis sa fenêtre (bouton « ✎ », sur le poste seulement) :
 //   ["<chemin absolu du programme>", "--goto", "{path}"]. Absente : pas de bouton. Voir parseEditor.
@@ -207,6 +209,7 @@ import { parseShortcuts, parseStarters, type Shortcut, type Starter } from './co
 import { describe, validate } from './schema.ts';
 import { parseAutoLaunch, type AutoLaunch } from './auto-launch.ts';
 import { parseAutoClose, type AutoClose } from './auto-close.ts';
+import { parseAutoRestart, type AutoRestart } from './auto-restart.ts';
 import { parseAutoReopen, type AutoReopen } from './auto-reopen.ts';
 import { DEFAULT_CONTEXT, parseContextLevels, type ContextLevels } from './handoff.ts';
 import { parseWorkflows, type WorkflowsModule } from './workflows.ts';
@@ -764,6 +767,8 @@ export interface Settings { modules: Modules; ui: UiConfig; claudeArgs: string; 
   /** Sessions qui peuvent se fermer, fermées sans clic (auto-close.ts). */
   autoClose: AutoClose;
   autoReopen: AutoReopen;
+  /** Sessions en retard d'une version de Claude Code, relancées sans clic (auto-restart.ts). */
+  autoRestart: AutoRestart;
   /** Dossiers déclarés du formulaire « Nouvelle session » (parseNewSessionFolders). */
   newFolders: string[];
   /** Compte Claude attendu par dossier (parseNewSessionAccounts). */
@@ -781,7 +786,7 @@ export interface Settings { modules: Modules; ui: UiConfig; claudeArgs: string; 
   /** Lu, mais pas conforme au schéma (config.schema.json) : une ligne par réglage ignoré ou refusé. */
   warnings: string[] }
 export function loadSettings(file: string, env: PathEnv): Settings {
-  const none = (error: string | null): Settings => ({ modules: { ...NO_MODULES }, ui: { ...NO_UI }, claudeArgs: '', editor: null, delays: {}, tagVocab: { domaines: [], outils: [] }, autoLaunch: parseAutoLaunch(null), autoClose: parseAutoClose(null), autoReopen: parseAutoReopen(null), newFolders: [], newAccounts: [], newStarters: null, peers: [], peerDiscovery: false, autoAccountCopy: false, error, warnings: [] });
+  const none = (error: string | null): Settings => ({ modules: { ...NO_MODULES }, ui: { ...NO_UI }, claudeArgs: '', editor: null, delays: {}, tagVocab: { domaines: [], outils: [] }, autoLaunch: parseAutoLaunch(null), autoClose: parseAutoClose(null), autoReopen: parseAutoReopen(null), autoRestart: parseAutoRestart(null), newFolders: [], newAccounts: [], newStarters: null, peers: [], peerDiscovery: false, autoAccountCopy: false, error, warnings: [] });
   let text: string;
   try { text = readFileSync(file, 'utf8'); } catch { return none(null); }   // absent : rien d'allumé, ce n'est pas une erreur
   let raw: unknown;
@@ -789,7 +794,7 @@ export function loadSettings(file: string, env: PathEnv): Settings {
   try { raw = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text); } catch (e) { return none(`${file} : ${(e as Error).message}`); }
   const ts = parseTailscale(raw, env);
   const modules = parseModules(raw, env), peers = parsePeers(raw), peerDiscovery = obj(raw)?.peerDiscovery === true;
-  return { modules, ui: parseUi(raw, env), claudeArgs: parseClaudeArgs(raw), editor: parseEditor(raw, env), delays: parseDelays(raw), tagVocab: parseTagVocab(raw), autoLaunch: parseAutoLaunch(raw), autoClose: parseAutoClose(raw), autoReopen: parseAutoReopen(raw), newFolders: parseNewSessionFolders(raw, env), newAccounts: parseNewSessionAccounts(raw, env), newStarters: parseStarters(obj(obj(raw)?.newSession)?.starters), peers, peerDiscovery, autoAccountCopy: obj(raw)?.autoAccountCopy === true, error: null, warnings: [...configWarnings(raw), ...moduleWarnings(modules, { peers, peerDiscovery })], ...(ts !== undefined ? { tailscaleExe: ts } : {}) };
+  return { modules, ui: parseUi(raw, env), claudeArgs: parseClaudeArgs(raw), editor: parseEditor(raw, env), delays: parseDelays(raw), tagVocab: parseTagVocab(raw), autoLaunch: parseAutoLaunch(raw), autoClose: parseAutoClose(raw), autoReopen: parseAutoReopen(raw), autoRestart: parseAutoRestart(raw), newFolders: parseNewSessionFolders(raw, env), newAccounts: parseNewSessionAccounts(raw, env), newStarters: parseStarters(obj(obj(raw)?.newSession)?.starters), peers, peerDiscovery, autoAccountCopy: obj(raw)?.autoAccountCopy === true, error: null, warnings: [...configWarnings(raw), ...moduleWarnings(modules, { peers, peerDiscovery })], ...(ts !== undefined ? { tailscaleExe: ts } : {}) };
 }
 /** Modules allumés qui en attendent un autre pour bien faire. `net` : les autres postes que ce poste lit. PURE. */
 export function moduleWarnings(m: Modules, net: { peers: string[]; peerDiscovery: boolean } = { peers: [], peerDiscovery: true }): string[] {

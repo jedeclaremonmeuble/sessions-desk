@@ -5,6 +5,7 @@
 // Chaque puce porte, quand elle touche à ce que Sessions Desk lit ou pilote, le thème qui la rend intéressante pour lui
 // (sdTheme) : une piste à regarder, pas une décision.
 import { readFile, stat } from 'node:fs/promises';
+import { readJson, setContentAtomic } from './util.ts';
 
 export interface ChangelogVersion { version: string; items: string[] }
 export interface ChangelogItem { text: string; theme: string | null }
@@ -77,14 +78,56 @@ export class ChangelogReader {
   #stamp = ''; #at = 0; #all: ChangelogVersion[] = [];
   readonly file: string;
   constructor(file: string) { this.file = file; }
+  /** Toutes les versions du fichier ; aucune s'il est absent ou illisible. */
+  async all(): Promise<ChangelogVersion[]> { return await this.#load() ? this.#all : []; }
   async view(from: string | null, to: string | null, n?: number): Promise<ChangelogView | null> {
+    return await this.#load() ? changelogView(this.#all, from, to, this.#at, n) : null;
+  }
+  async #load(): Promise<boolean> {
     let st;
-    try { st = await stat(this.file); } catch { return null; }
+    try { st = await stat(this.file); } catch { return false; }
     const stamp = `${st.mtimeMs}.${st.size}`;
     if (stamp !== this.#stamp) {
-      try { this.#all = parseChangelog(await readFile(this.file, 'utf8')); } catch { return null; }
+      try { this.#all = parseChangelog(await readFile(this.file, 'utf8')); } catch { return false; }
       this.#stamp = stamp; this.#at = Math.round(st.mtimeMs);
     }
-    return changelogView(this.#all, from, to, this.#at, n);
+    return true;
+  }
+}
+
+/** Ce qu'une nouvelle version installée apporte à Sessions Desk : les versions de ]from, to], leurs nouveautés et, parmi
+ *  elles, les pistes (sdTheme). null : les notes ne portent pas encore `to` (Claude Code les réécrit après s'être mis à
+ *  jour), à relire plus tard. Pure. */
+export function newsBetween(all: ChangelogVersion[], from: string, to: string): { versions: number; items: number; leads: ChangelogItem[] } | null {
+  if (!all.some((v) => v.version === to)) return null;
+  const view = changelogView(all, from, to, 0), items = view.versions.flatMap((v) => v.items);
+  return { versions: view.versions.length, items: items.length, leads: items.filter((i) => i.theme) };
+}
+
+const NEWS_CHECK_MS = 5 * 60_000;
+/** Veille des nouveautés : la version annoncée en dernier, gardée dans `file` ; une version plus récente installée est
+ *  annoncée une fois, et seulement si ses notes portent au moins une piste. */
+export class ClaudeNews {
+  readonly #reader: ChangelogReader;
+  readonly #file: string;
+  readonly #say: (to: string, leads: ChangelogItem[], items: number) => void;
+  #at = 0; #running = false;
+  constructor(reader: ChangelogReader, file: string, say: (to: string, leads: ChangelogItem[], items: number) => void) { this.#reader = reader; this.#file = file; this.#say = say; }
+
+  /** Appelée par la boucle d'état : rien entre deux cadences, ne lève jamais, n'attend rien. */
+  maybeRun(now: number, installed: string | null): Promise<void> | null {
+    if (this.#running || !installed || !VERSION.test(installed) || (this.#at && now - this.#at < NEWS_CHECK_MS)) return null;
+    this.#at = now; this.#running = true;
+    return this.#pass(installed).catch(() => { /* relu à la passe suivante */ }).finally(() => { this.#running = false; });
+  }
+  async #pass(to: string): Promise<void> {
+    const j = readJson(this.#file) as { version?: unknown } | null, from = typeof j?.version === 'string' && VERSION.test(j.version) ? j.version : null;
+    const keep = (): void => setContentAtomic(this.#file, JSON.stringify({ version: to }));
+    if (!from) { keep(); return; }                          // premier passage : point de départ, rien à annoncer
+    if (cmpVersion(to, from) <= 0) return;
+    const news = newsBetween(await this.#reader.all(), from, to);
+    if (!news) return;
+    keep();                                                 // avant l'annonce : jamais deux fois la même
+    if (news.leads.length) this.#say(to, news.leads, news.items);
   }
 }
