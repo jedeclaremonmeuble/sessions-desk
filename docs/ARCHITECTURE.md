@@ -1340,14 +1340,18 @@ the PR" or a refused delivery, "no fix ready" under an awaited go-ahead, answer 
 "manual action" under the matching order when the band names no kind the sentence does not), and "The launcher
 says" is left out when its words are already on screen (`saidEcho`, pure: every word of four letters or more, or all
 but one when at least four match). A band that says something else stays: delivery requested, under way, failed or
-done, flags, settings to set, a request carried by a session, cards left open at delivery. The header (`#head`) and
-the orders (`#orders`) stay on screen while the area scrolls. The orders are not moved into the header, which is
-redrawn on every tick and would wipe an instruction being typed: both are sticky where they are, the orders right
-under the header (`fitRunStick`, run by a `ResizeObserver` and on scroll, sets their `top`). `runStick` (pure)
-keeps the sticky block short: a header taller than 40 % of the area does not stick, and the orders stick only while
-header and orders together stay under half of it — an open order form or a list of cards makes them too tall, they
-go back to their place and the area scrolls to them. Nothing sticks in the phone layout. One function says how
-much is stuck at the top, `rdStuck`: the bottom of the sticky block (`#head`, `#orders` and `#rdtabs`, each
+done, flags, settings to set, a request carried by a session, cards left open at delivery. The header (`#head`)
+stays on screen while the area scrolls (`fitRunStick`, run by a `ResizeObserver` and on scroll; `runStick`, pure:
+a header taller than 40 % of the area does not stick). The orders (`#orders`) do not stick, and are not moved into
+the header either, which is redrawn on every tick and would wipe an instruction being typed. Stuck under the header
+they took 118 px more, which left 317 px to the conversation in a 720 px window. Instead, once they have scrolled
+under the header (`ordaway`, set by `fitRunStick`), the line of the "your turn" sentence shows a **shortcut**
+(`.gacts`): the expected order — or the one whose form is open — and a button counting the others (`orderProxy`,
+pure, fed with the buttons of the orders' main row, `.actions.omain`, read by `orderBtns`). A click (`ordersGo`)
+scrolls the orders back under the header and clicks the real button there: the form is the one of `#orders`, never a
+copy. The shortcut's room is reserved at all times (`visibility`), so showing it does not change the header's height
+and nothing jumps. Nothing sticks in the phone layout, which has no shortcut. One function says how
+much is stuck at the top, `rdStuck`: the bottom of the sticky block (`#head` and `#rdtabs`, each
 counted only when its computed position is sticky), in the unit of a sticky `top`, that is from the inner edge
 of `main`, under its top padding. The runs column (`railStick`) and the conversation (`runStuck`, which adds
 the top padding since the box is measured from the edge of `main`) both read it, and `fitRunStick` places them
@@ -1389,7 +1393,7 @@ detail) keeps its own scroll: "↓ end", staying on the last message of a live r
 per tab all read the scroll of `.convlist`. Left at its default height (`--paneh`, tuned for a session's detail) at the
 bottom of a page that already scrolls, it made two scrolls to fight with. In this detail `runConvFit` (called on every
 draw and on a window resize) gives the box at most the visible height of the page — `runConvRoom`, pure: the height
-of `main`, minus what stays stuck at its top (`runStuck`: the sticky block as `rdStuck` measures it, orders included when they stick), minus
+of `main`, minus what stays stuck at its top (`runStuck`: the sticky block as `rdStuck` measures it), minus
 its bottom padding (`#conv.fillv`, `--convh`); a short conversation stays short, and under 240 px the default height
 is kept. So once the page is scrolled to its end the box fills the window. The wheel is routed by a capture listener
 on `main` (before the core's relay for panes at an edge, `PANES`): downwards over the conversation, the page scrolls
@@ -1461,7 +1465,7 @@ the exchanges — into plain rows and folds the older ones (`RAIL_SHOWN`), never
 selects it as the timeline does, then `railReveal` scrolls `main` so that the "Run shown" block sits at the top
 of the visible area; it does so again for three seconds, because the run's note, read when the run opens, rebuilds
 the body, and it stops at the first wheel, click or key. The column is sticky in the scroll of `main`, under the
-sticky block (header, and orders when they stick): `railStick` reads it from `rdStuck`, `railPlace` sets the column's `top` and `max-height`,
+sticky block (header, and tab bar when it sticks): `railStick` reads it from `rdStuck`, `railPlace` sets the column's `top` and `max-height`,
 nothing assumes a height. It is redrawn only when its signature changes (`renderRail`, called on every tick),
 keeps its own scroll, and is left alone while text is selected in it. The style sheet shows it only when `main`
 is at least 780 px wide inside (a container query, so the phone layout and a small window with the list open never
@@ -1509,7 +1513,9 @@ a line that is bold from end to end, a rule), takes the first section with subst
 title or a greeting is not one) without its heading, and caps it at 6 non-empty lines and 1,000 characters — cut
 between two lines, or at the end of a sentence when the first line alone is too long; with no section long enough it
 takes the whole text without its headings. A launcher note is HTML: `htmlMd` (pure) turns it into plain markdown
-first. Each card links to the whole text: it unfolds `#devx` or `#diagx` below and brings it under the sticky block,
+first. The "last exchange" card is left out when it only repeats the diagnosis card (`echoOf`, pure: a 60-character
+passage of the exchange, letters and digits only, found in the note) — the note of a diagnosis posted to the ticket
+is its last exchange, and the same text showed twice. Each card links to the whole text: it unfolds `#devx` or `#diagx` below and brings it under the sticky block,
 or opens the file in its run. The texts are read once through `/api/launcher/file`, in the caches `fillDevRecap` and
 `fillDiagRecap` already use (`devTexts`, `diagTexts`; `decTexts` for the review and the diff, of which only the
 three numbers are kept).
