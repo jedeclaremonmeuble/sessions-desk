@@ -220,7 +220,10 @@ longer explanations.
   duration and how many of its agents are done, then one column per phase, in the order the script declares them,
   with one line per agent (a phase no agent reached yet is dashed). An agent at work shows its last tool call, and a
   click on any of them opens its whole conversation. While the workflow runs, its agents are also listed under the
-  messages with the other subagents at work. The terminal only shows this through `/workflows`.
+  messages with the other subagents at work. The terminal only shows this through `/workflows`. A session whose
+  workflow still runs is idle for Claude Code, yet closing or relaunching it would kill the workflow: it is held like
+  a session with a background subagent (no automatic closing, no relaunch at the end of the turn, no handoff, a
+  confirmation before closing by hand), and its line says "workflow 7/9" next to its state.
 - **Summary** — the sentence or two Claude Code writes about a session when you come back to it (where it stands,
   what comes next), with the earlier ones folded; "Sum up", on the title line of the section, asks for one (`/recap`). A long
   summary is cut to a few lines, "read all" unfolds it. Read from the transcript, so a closed session keeps its

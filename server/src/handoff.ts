@@ -268,8 +268,10 @@ export function cannotStart(s: Session | undefined, jobs: readonly Job[], detach
   if (!psString(s.cwd)) return T('dossier de la session inconnu', 'session folder unknown');
   if (detach) return null;   // la session reste ouverte : ni tâche programmée ni sous-agent n'y perdent rien
   if (jobs.some((j) => j.merge && j.to === s.sessionId && active(j))) return T('une autre session est en train de fusionner dans celle-ci', 'another session is merging into this one');
-  const held = Array.isArray(s.scheduled) ? (s.scheduled as { durable?: boolean; kind?: string }[]).filter((j) => !j.durable) : [];
-  if (held.some((j) => j.kind === 'agent')) return T('un sous-agent d’arrière-plan travaille encore dans cette session : la fermer l’interromprait', 'a background subagent is still working in this session: closing it would interrupt it');
+  const held = Array.isArray(s.scheduled) ? (s.scheduled as { durable?: boolean; kind?: string; flow?: unknown }[]).filter((j) => !j.durable) : [];
+  const working = held.filter((j) => j.kind === 'agent');
+  if (working.length && working.every((j) => j.flow)) return T('un workflow tourne encore dans cette session : la fermer l’interromprait', 'a workflow is still running in this session: closing it would interrupt it');
+  if (working.length) return T('un sous-agent d’arrière-plan travaille encore dans cette session : la fermer l’interromprait', 'a background subagent is still working in this session: closing it would interrupt it');
   if (held.length) return T('une tâche programmée attend dans cette session : la fermer l’annulerait', 'a scheduled task is waiting in this session: closing it would cancel it');
   return null;
 }

@@ -9,11 +9,16 @@
 // retient rien. Un sous-agent interrompu ne reçoit jamais `finished` ; on le tient donc pour au travail seulement si
 // son transcript a été écrit par le process actuel de la session, et depuis moins de AGENT_QUIET_MS.
 //
+// UN WORKFLOW ENCORE EN COURS retient la session de la même façon (session-workflows.ts) : son script tourne dans le
+// process de la session, qui est « idle » pendant ce temps. Ses agents ne sont ni « background » ni notés finis : c'est
+// l'exécution qui compte, une entrée 'agent' marquée `flow`, tant que son fichier de fin n'est pas écrit.
+//
 // Le relevé rejoint les tâches programmées de la session (`scheduled`, kind 'agent', non durable) : les mêmes gardes
 // le lisent (Actions.pendingJobs, closable, idleOutsideWorktree, cannotStart) et la page le montre au même endroit.
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Scheduled } from './scheduled.ts';
+import { FLOW_ID, readJournal, type Journal } from './session-workflows.ts';
 import { fileStamp, readJson } from './util.ts';
 
 /** Silence au-delà duquel un sous-agent jamais noté fini est tenu pour interrompu (un appel d'outil dure 10 min au plus). */
@@ -65,9 +70,50 @@ export class AgentScan {
       const d = typeof meta!.description === 'string' ? meta!.description.trim().slice(0, DESC_MAX) : '';
       out.push({ id: `agent-${m[1]}`, kind: 'agent', at: null, cron: null, recurring: false, durable: false, prompt: d, since: fileStamp(metaFile)?.mtimeMs ?? 0 });
     }
+    this.#flows(dir, startedAt, now, out);
     if (this.#done.size > 20_000) this.#done.clear();
     return out.sort((a, b) => a.since - b.since || a.id.localeCompare(b.id));
   }
+
+  /** Les workflows encore en cours de la session (session-workflows.ts) : un dossier `subagents/workflows/wf_<id>/` par
+   *  exécution, sans fichier de fin `workflows/wf_<id>.json`. Leurs agents sont au premier plan du script, jamais notés
+   *  finis : c'est l'exécution qui retient la session, tant qu'un de ses fichiers (journal, agent) est écrit par le
+   *  process actuel depuis moins de AGENT_QUIET_MS. */
+  #flows(dir: string, startedAt: number, now: number, out: Scheduled[]): void {
+    const live = join(dir, 'subagents', 'workflows');
+    let runs: string[];
+    try { runs = readdirSync(live); } catch { return; }
+    let scripts: string[] | null = null;
+    for (const run of runs) {
+      if (!FLOW_ID.test(run)) continue;
+      const end = join(dir, 'workflows', `${run}.json`);
+      if (this.#done.has(end)) continue;
+      if (fileStamp(end)) { this.#done.add(end); continue; }
+      let names: string[];
+      try { names = readdirSync(join(live, run)); } catch { continue; }
+      let last = 0;
+      for (const n of names) {
+        if (n !== 'journal.jsonl' && !/^agent-[A-Za-z0-9]+\.jsonl$/.test(n)) continue;
+        const at = fileStamp(join(live, run, n))?.mtimeMs ?? 0;
+        if (at > last) last = at;
+      }
+      if (!flowRunning(last, startedAt, now)) continue;
+      let j: Journal | null = null;
+      try { const f = join(live, run, 'journal.jsonl'); if ((fileStamp(f)?.size ?? Infinity) <= MAX_JOURNAL) j = readJournal(readFileSync(f, 'utf8')); } catch { /* en cours d'écriture */ }
+      try { scripts ??= readdirSync(join(dir, 'workflows', 'scripts')); } catch { scripts = []; }
+      const script = scripts.find((n) => n.endsWith(`-${run}.js`));
+      out.push({ id: run, kind: 'agent', at: null, cron: null, recurring: false, durable: false, prompt: script ? script.slice(0, -(run.length + 4)).slice(0, DESC_MAX) : '',
+        since: (script ? fileStamp(join(dir, 'workflows', 'scripts', script))?.mtimeMs : 0) || last, flow: { agents: j?.agents.size ?? 0, done: Math.min(j?.done.size ?? 0, j?.agents.size ?? 0) } });
+    }
+  }
+}
+
+/** Journal au-delà duquel les agents d'un workflow ne sont pas comptés (il retient quand même sa session). */
+const MAX_JOURNAL = 8 * 1024 * 1024;
+/** Ce workflow sans fichier de fin tourne-t-il encore ? `lastWrite` : dernière écriture de son journal ou d'un de ses
+ *  agents ; `startedAt` : démarrage du process de la session (0 : inconnu). Pure. */
+export function flowRunning(lastWrite: number, startedAt: number, now: number): boolean {
+  return lastWrite > 0 && lastWrite >= startedAt && now - lastWrite < AGENT_QUIET_MS;
 }
 
 /** Les sous-agents d'arrière-plan parmi ce qui retient une session. */

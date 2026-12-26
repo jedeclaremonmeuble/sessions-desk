@@ -389,7 +389,12 @@ export class Actions {
   static pendingJobs(s: Session): Scheduled[] { return (Array.isArray(s.scheduled) ? s.scheduled as Scheduled[] : []).filter((j) => !j.durable); }
   static jobsLost(jobs: readonly Scheduled[], relaunch = false): string {
     const fr = relaunch ? 'la relancer' : 'la fermer', en = relaunch ? 'relaunching it' : 'closing it';
-    const agents = agentsOf(jobs).length, n = jobs.length;
+    const agents = agentsOf(jobs).length, flows = agentsOf(jobs).filter((j) => j.flow).length, n = jobs.length;
+    // Rien que des workflows : nommés comme tels.
+    if (flows && flows === agents) {
+      return flows > 1 ? T(`${flows} workflows tournent encore dans cette session : ${fr} les interrompt`, `${flows} workflows are still running in this session: ${en} interrupts them`)
+        : T(`un workflow tourne encore dans cette session : ${fr} l’interrompt`, `a workflow is still running in this session: ${en} interrupts it`);
+    }
     if (agents) {
       return agents > 1 ? T(`${agents} sous-agents d’arrière-plan travaillent encore dans cette session : ${fr} les interrompt`, `${agents} background subagents are still working in this session: ${en} interrupts them`)
         : T(`un sous-agent d’arrière-plan travaille encore dans cette session : ${fr} l’interrompt`, `a background subagent is still working in this session: ${en} interrupts it`);
