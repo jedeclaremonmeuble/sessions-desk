@@ -402,7 +402,7 @@ export class Server {
         notify: (title, text, sessionId) => this.watch.notify('headless', { sessionId, pid: 0 }, title, text),
         // Tâche finie sans réponse (arrêt, délai) : son coût, s'il se lit dans son transcript.
         cost: (id) => { const f = d.metaCache.get(id)?.path ?? d.findTranscript(id); return f ? transcriptCost(f) : null; },
-        claudeArgs: () => d.cfg.claudeArgs });
+        claudeArgs: () => d.cfg.claudeArgs, uploadDir: () => this.uploadDir });
       this.headless.onEnd = () => { this.#dirty = true; this.#wake?.(); };
       this.headless.recover();
     } else this.headless = null;

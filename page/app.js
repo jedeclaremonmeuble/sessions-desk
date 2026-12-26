@@ -10798,6 +10798,8 @@ const ATT_MAX = 20 * 1024 * 1024, ATT_ACCEPT = 'image/*,.pdf,.txt,.log,.csv,.jso
 const attachSets = {};                                   // zone ('reply:<clé>', 'new', 'bc') -> pièces, survit aux re-rendus
 const attList = key => attachSets[key] || (attachSets[key] = []);
 const attBusy = key => attList(key).some(a => !a.path);
+// Les pièces d'une zone telles qu'un brouillon les garde (/api/draft-save).
+const attKept = key => attList(key).filter(a => a.path).map(a => ({ name: a.name, path: a.path, img: !!a.img, size: a.size || 0, pasted: a.pasted || 0 }));
 // Texte envoyé : le message, puis un libellé + chemin entre guillemets par pièce (une seule ligne : l'envoi la tape telle quelle).
 // Zones de saisie de prompt : textarea de 4 lignes au moins, qui grandit avec le texte (jusqu'à ~12 lignes, puis défile).
 // ── Brouillon de réponse : gardé PAR SESSION dans l'onglet (sessionStorage), et donné au serveur à chaque frappe
@@ -11126,19 +11128,27 @@ function fillAttach(bar) {
   if (display.dictation === 'on' && dictApi()) bar.append(dictButton(bar));
   if (!attList(key).length) bar.append(el('span', 'ahint', T('glisser un fichier ou coller une capture (Ctrl+V)', 'drag a file or paste a screenshot (Ctrl+V)')));
 }
-const activeAttach = () => { const bar = document.querySelector('#main .attach'); return bar && bar.dataset.key; };
+// La zone qui reçoit un fichier déposé ou collé : celle de la boîte de réponse visée (`at`) ou en cours de saisie — l'écran
+// « Sans terminal » en montre une par tâche —, sinon la zone de l'écran. Plusieurs boîtes et aucune visée : aucune.
+const activeAttach = at => {
+  const own = n => { const box = n && n.closest && n.closest('#main .htask'); return box && box.querySelector('.attach'); };
+  const all = [...document.querySelectorAll('#main .attach')];
+  const bar = own(at) || own(document.activeElement) || all.find(b => !b.closest('.htask')) || (all.length === 1 ? all[0] : null);
+  return bar && bar.dataset.key;
+};
 const dropFiles = dt => dt && [...(dt.items || [])].some(i => i.kind === 'file');
 document.addEventListener('dragover', e => {
   if (!dropFiles(e.dataTransfer)) return;
   e.preventDefault();                                    // sinon le navigateur ouvre le fichier à la place de la page
-  e.dataTransfer.dropEffect = activeAttach() ? 'copy' : 'none';
-  document.body.classList.toggle('dropping', !!activeAttach());
+  const key = activeAttach(e.target);
+  e.dataTransfer.dropEffect = key ? 'copy' : 'none';
+  document.body.classList.toggle('dropping', !!key);
 });
 document.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
 document.addEventListener('drop', e => {
   if (!dropFiles(e.dataTransfer)) return;
   e.preventDefault(); document.body.classList.remove('dropping');
-  const key = activeAttach(); if (!key) return say(T('ouvre une session (Répondre), une nouvelle session ou le message groupé pour joindre un fichier', 'open a session (Reply), a new session or the group message to attach a file'));
+  const key = activeAttach(e.target); if (!key) return say(T('ouvre une session (Répondre), une nouvelle session ou le message groupé pour joindre un fichier', 'open a session (Reply), a new session or the group message to attach a file'));
   for (const f of e.dataTransfer.files) uploadFile(key, f);
 });
 // ── Long texte collé ⇒ pièce jointe. Tapé dans la session, un texte part sur UNE ligne (les retours à la ligne
@@ -11164,7 +11174,7 @@ document.addEventListener('paste', e => {
     uploadFile(key, new File([f.text], f.name, { type: f.type }), f.lines);
     return;
   }
-  const key = activeAttach(); if (!key) return;
+  const key = activeAttach(e.target); if (!key) return;
   e.preventDefault();                                    // une capture collée devient une pièce jointe, pas du texte
   for (const f of files) uploadFile(key, f);
 });
@@ -12302,7 +12312,7 @@ async function saveDraft() {
   const draft = newPrefill && newPrefill.draft;
   const body = { id: draft ? draft.id : '', cwd: cwd && !cwd.disabled ? cwd.value : draft ? draft.cwd : '', host: newHost, prompt: pr.value, model: mo.value.trim(), branch: br.value.trim(),
     forkFrom: newFork ? newFork.sessionId : '', forkTitle: newFork ? newFork.title || '' : '', forkNote: !!(newFork && newFork.note), forkReport: !!(newFork && newFork.report), plan: !!($('nf-plan-on') && $('nf-plan-on').checked), flow: !!($('nf-flow-on') && $('nf-flow-on').checked), tags: newTags,
-    attachments: attList('new').filter(a => a.path).map(a => ({ name: a.name, path: a.path, img: !!a.img, size: a.size || 0, pasted: a.pasted || 0 })) };
+    attachments: attKept('new') };
   launching = true; say(T('enregistrement du brouillon…', 'saving the draft…'));
   try {
     const r = await (await fetch('/api/draft-save', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(body) })).json();

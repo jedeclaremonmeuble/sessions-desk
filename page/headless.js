@@ -869,6 +869,10 @@ function htRowEl(t, now) {
   return r;
 }
 // ── Répondre à une tâche qui bute ────────────────────────────────────────────────────────────────────────────────────
+// Pièces jointes d'une réponse : une zone par tâche. Un poste d'une version d'avant ne dit pas `attach` : sa tâche ne
+// pourrait pas lire le fichier, rien n'y est proposé.
+const htAttKey = id => 'ht:' + id;
+const htTakes = host => { const v = htViewOf(host); return !!(v && v.attach); };
 const htDrafts = new Map();            // réponses en cours de saisie : identifiant de la tâche → texte (survit aux redessins)
 const htSending = new Set();           // tâches dont la réponse est en route
 // « Enchaîner » depuis une ligne : le détail de la tâche s'ouvre, le curseur dans son champ.
@@ -896,7 +900,8 @@ function htAnswerBox(t, A, row) {
   const bar = el('div', 'htansbar'); bar.append(go);
   if (!row) { const rs = el('button', null, T('↻ Reprendre dans un terminal', '↻ Resume in a terminal')); rs.type = 'button'; rs.title = T('Plutôt qu’écrire ici : rouvre sa conversation dans un onglet de terminal', 'Instead of writing here: reopens its conversation in a terminal tab'); rs.onclick = () => htResume(t); bar.append(rs); }
   bar.append(el('span', 'meta', T('Ctrl+Entrée · ou « Reprendre » dans un terminal', 'Ctrl+Enter · or "Resume" in a terminal')));
-  box.append(ta, bar);
+  box.append(ta); if (!busy && htTakes(htHostOf(t))) box.append(attachBar(htAttKey(t.id)));
+  box.append(bar);
   return box;
 }
 // Tape-t-on une réponse à une tâche qui l'attend toujours ? L'écran ne se redessine alors pas de lui-même : le champ
@@ -919,12 +924,17 @@ function htFocusBack(k) {
 async function htSendAnswer(t, text, ask) {
   const answer = String(text || '').trim();
   if (!canWrite || !answer || htSending.has(t.id)) return;
+  const akey = htAttKey(t.id), host = htHostOf(t);
+  if (attBusy(akey)) return say(T('pièce jointe en cours d’envoi — un instant', 'attachment still uploading — one moment'));
   htSending.add(t.id); if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   if (htMode) renderHeadless(true); else renderDetail(true);
-  let x; try { x = await postJson(htApi(htHostOf(t), '/api/headless/answer'), { id: t.id, text: answer }); } catch { x = { error: T('échec de la demande', 'request failed') }; }
+  // Tâche d'un autre poste : ses pièces y sont d'abord recopiées, le message cite leur chemin là-bas (échec : déjà dit).
+  const full = await farAttach({ machine: host }, attKept(akey).map(a => a.path), withAttachments(akey, answer));
+  if (full === null) { htSending.delete(t.id); if (htMode) renderHeadless(true); else renderDetail(true); return; }
+  let x; try { x = await postJson(htApi(host, '/api/headless/answer'), { id: t.id, text: full }); } catch { x = { error: T('échec de la demande', 'request failed') }; }
   htSending.delete(t.id);
   if (x && x.error) say((ask ? T('réponse refusée : ', 'answer refused: ') : T('message refusé : ', 'message refused: ')) + x.error);
-  else { htDrafts.delete(t.id); say(ask ? T('réponse envoyée — la tâche reprend, sans terminal', 'answer sent — the task resumes, without a terminal') : T('message envoyé — la tâche reprend, sans terminal', 'message sent — the task resumes, without a terminal')); }
+  else { htDrafts.delete(t.id); clearAttachments(akey); say(ask ? T('réponse envoyée — la tâche reprend, sans terminal', 'answer sent — the task resumes, without a terminal') : T('message envoyé — la tâche reprend, sans terminal', 'message sent — the task resumes, without a terminal')); }
   await loadHeadless(true);
   if (htMode) renderHeadless(true); else renderDetail(true);
 }
@@ -1219,7 +1229,8 @@ function renderTaskDetail(it, force) {
 // retenu d'une fois sur l'autre (par poste, dans ce navigateur). Sans terminal : le poste (celui-ci et chaque autre qui
 // répond), puis CE QUE CE POSTE PROPOSE — ses types, ceux que son réglage a refusés, ses dossiers, et s'il lance —, la
 // consigne, le modèle, « me prévenir », et ce que le type peut faire ; rien de ce qui ne vaut que pour un terminal
-// (branche, session source, pièces jointes, tags, classe de tâche). Un poste sans le module, ou d'une version plus
+// (branche, session source, tags, classe de tâche). Les pièces jointes sont celles du formulaire d'un terminal (zone
+// « new ») : elles suivent d'un mode à l'autre. Un poste sans le module, ou d'une version plus
 // ancienne, est listé « non proposé sur ce poste » : ce n'est pas une erreur.
 let htNew = false;        // le formulaire ouvert est en mode sans terminal
 let htWant = null;        // ce que le prochain formulaire doit porter : { form, back } (« ＋ Nouvelle tâche », « Relancer »)
@@ -1325,7 +1336,7 @@ async function htLoadDirs(host) {
 function htFormSig() {
   const F = htForm; if (!F) return '';
   const v = htViewOf(F.host);
-  return JSON.stringify([htChoices(), v ? [v.canRun, v.why, !!v.copy, (v.kinds || []).map(k => k.id), (v.refused || []).length] : null]);
+  return JSON.stringify([htChoices(), v ? [v.canRun, v.why, !!v.copy, (v.kinds || []).map(k => k.id), (v.refused || []).length, !!v.attach] : null]);
 }
 function htRenderNew() {
   detailKey = '__new__'; const main = $('main'), F = htForm, draft = newPrefill && newPrefill.draft;
@@ -1377,6 +1388,7 @@ function htRenderNew() {
   const pr = el('textarea'); pr.id = 'nf-prompt'; pr.maxLength = 20000; pr.spellcheck = true; pr.value = F.text; pr.rows = 6;
   pr.placeholder = T('Ce que la tâche doit faire, en entier : personne ne lui répondra en route', 'What the task must do, in full: nobody will answer it on the way');
   f.append(el('label', null, T('Consigne', 'Instruction')), pr);
+  const att = () => { if (D && D.attach) f.append(el('label', null, T('Pièces jointes', 'Attachments')), attachBar('new')); else if (D) f.append(el('div', 'hint', T('Pas de pièce jointe : ' + named + ' n’est pas encore à jour, ses tâches ne sauraient pas les lire.', 'No attachments: ' + named + ' is not up to date yet, its tasks could not read them.'))); };
   // Plusieurs d'un coup, et plus tard : seulement sur un poste qui dit les connaître (`later` de sa vue).
   const L = D && D.later && !src ? D.later : null;
   if (!L) { F.lines = false; F.later = false; }
@@ -1390,6 +1402,7 @@ function htRenderNew() {
     pr.addEventListener('input', htFormLive);
     f.append(ll);
   }
+  att();
   if (K && K.cwdChoice && !src) {
     const cw = el('select'); cw.id = 'nf-cwd';
     if (!htDirs || htDirs.host !== F.host) htLoadDirs(F.host);
@@ -1470,6 +1483,8 @@ async function htLaunch() {
   if (F.from && !D.copy) return htFormError(T('ce poste n’est pas encore à jour : il ne sait pas partir d’une conversation', 'this machine is not up to date yet: it cannot start from a conversation'));
   const K = htKindPick(htKinds(F.host).filter(k => !F.from || k.cwdChoice), F.kind); if (!K) return htFormError(T('aucun type de tâche proposé', 'no kind of task offered'));
   if (!F.text.trim()) { htFormError(T('consigne vide', 'empty instruction')); const p = $('nf-prompt'); if (p) p.focus(); return; }
+  if (attBusy('new')) return htFormError(T('pièce jointe en cours d’envoi — un instant', 'attachment still uploading — one moment'));
+  if (attKept('new').length && !D.attach) return htFormError(T('ce poste n’est pas encore à jour : ses tâches ne lisent pas les pièces jointes', 'this machine is not up to date yet: its tasks cannot read attachments'));
   // Plusieurs d'un coup, plus tard : contrôlés ici d'abord (le serveur du poste les recontrôle, et c'est lui qui fait foi).
   const L = F.from ? null : D.later || null, P = htFormPlan(F, L);
   let texts = null, at = null;
@@ -1478,8 +1493,12 @@ async function htLaunch() {
   const draft = newPrefill && newPrefill.draft, go = $('nf-go');
   launching = true; htFormError(''); if (go) { go.disabled = true; go.classList.add('sending'); }
   let r = null, fail = '';
-  try {
-    const res = await fetch(htApi(F.host, '/api/headless/new'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ kind: K.id, ...(texts ? { texts } : { text: F.text }), cwd: K.cwdChoice ? F.cwd : '', model: F.model, notify: !!F.notify, ...(at ? { at } : {}), ...(F.from ? { from: F.from.id, fromTitle: F.from.title || '' } : {}) }) });
+  // Les pièces sont citées à la fin de la consigne — de chacune, quand chaque ligne est une tâche.
+  const refs = await farAttach({ machine: F.host }, attKept('new').map(a => a.path), withAttachments('new', ''));
+  const text = refs ? F.text.trim() + '\n\n' + refs : F.text; if (texts && refs) texts = texts.map(x => x + ' ' + refs);
+  if (refs === null) fail = T('pièces jointes non recopiées sur ' + F.host, 'attachments not copied to ' + F.host);
+  else try {
+    const res = await fetch(htApi(F.host, '/api/headless/new'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ kind: K.id, ...(texts ? { texts } : { text }), cwd: K.cwdChoice ? F.cwd : '', model: F.model, notify: !!F.notify, ...(at ? { at } : {}), ...(F.from ? { from: F.from.id, fromTitle: F.from.title || '' } : {}) }) });
     r = await res.json().catch(() => null);
     if (!r || r.error || !r.id) fail = (r && r.error) || T('erreur ' + res.status, 'error ' + res.status);
   } catch { fail = T('échec de la demande', 'request failed'); }
@@ -1488,6 +1507,7 @@ async function htLaunch() {
   try { localStorage.setItem('cc.htkind', K.id); if (K.cwdChoice && F.cwd && !F.host) localStorage.setItem('cc.newcwd', F.cwd); } catch {}
   if (draft) { try { await fetch('/api/draft-delete', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ id: draft.id }) }); } catch { /* le brouillon reste : il se supprime à la main */ } }
   // Ce qui est parti (ou programmé), combien, et ce qui n'a pas pu l'être : le lien mène à la ligne, ou à l'écran.
+  clearAttachments('new');
   const S = htStarted(r, at ? htWhen(at, Date.now(), LOCALE) : ''); newPrefill = null; htFormClose();
   if (htPick != null && htPick !== F.host) htPick = null;      // la tâche lancée se voit : le filtre d'un autre poste tombe
   await loadHeadless(true); tick();
@@ -1497,14 +1517,15 @@ async function htSaveDraft() {
   const F = htForm; if (!F || launching) return;
   if (F.from) return say(T('une copie de conversation ne se garde pas en brouillon', 'a copy of a conversation cannot be kept as a draft'));
   htFormRead();
-  const draft = newPrefill && newPrefill.draft, body = htDraft(F, draft ? draft.id : '');
+  if (attBusy('new')) return htFormError(T('pièce jointe en cours d’envoi — un instant', 'attachment still uploading — one moment'));
+  const draft = newPrefill && newPrefill.draft, body = { ...htDraft(F, draft ? draft.id : ''), attachments: attKept('new') };
   launching = true; say(T('enregistrement du brouillon…', 'saving the draft…'));
   try {
     const r = await (await fetch('/api/draft-save', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(body) })).json();
     launching = false;
     if (r.error) return htFormError(T('brouillon non enregistré : ', 'draft not saved: ') + r.error);
     say(draft ? T('brouillon mis à jour', 'draft updated') : T('brouillon enregistré — il t’attend en tête de liste', 'draft saved — it waits at the top of the list'));
-    newPrefill = null; htFormClose(); tick(); return;
+    clearAttachments('new'); newPrefill = null; htFormClose(); tick(); return;
   } catch { htFormError(T('échec de la demande', 'request failed')); }
   launching = false;
 }
