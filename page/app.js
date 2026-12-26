@@ -3189,6 +3189,7 @@ function indicDur(ms) {
 // 30 min), sinon 'stopped' (interrompu avec sa session, ou fin jamais notée). Pure (testée).
 function agentState(a, now, live) {
   if (a.finished) return 'done';
+  if (a.flow && a.flow.ended) return 'stopped';   // son workflow est fini sans que sa fin à lui soit écrite
   return live && a.lastAt && now - a.lastAt < 30 * 60000 ? 'running' : 'stopped';
 }
 // La ligne d'un sous-agent. Pure (testée).
@@ -3221,10 +3222,57 @@ function agentLineEl(cls, line) {
 }
 // Les sous-agents au travail, à montrer sous la conversation : ceux que agentState dit en cours, moins ceux lancés au
 // premier plan par la session quand son tour est fini (`turn` faux) — elle les a interrompus, leur fin n'a pas été
-// notée. Un sous-agent en arrière-plan, ou lancé par un autre sous-agent, travaille aussi entre deux tours. Pure (testée).
+// notée. Un sous-agent en arrière-plan, lancé par un autre sous-agent ou par un workflow (`flow`), travaille aussi
+// entre deux tours. Pure (testée).
 function agentsRunning(ind, now, live, turn) {
   const ag = ind && Array.isArray(ind.agents) ? ind.agents : [];
-  return ag.filter(a => agentState(a, now, live) === 'running' && (turn || a.background || a.depth > 1));
+  return ag.filter(a => agentState(a, now, live) === 'running' && (turn || a.background || a.depth > 1 || !!a.flow));
+}
+// WORKFLOWS DE LA SESSION (serveur : session-workflows.ts, `flows` des indicateurs) — un workflow lance des sous-agents
+// par phases, en arrière-plan ; ses agents sont dans `agents`, marqués `flow` ({ run, phase, ended }).
+// État d'un workflow : 'done' (fin écrite, « completed »), 'failed' (fin écrite, autre statut), 'running' (session
+// ouverte et écriture depuis moins de 30 min), sinon 'stopped' (interrompu avec sa session). Pure (testée).
+function flowState(f, now, live) {
+  if (f.ended) return f.status === 'completed' ? 'done' : 'failed';
+  return live && f.lastAt && now - f.lastAt < 30 * 60000 ? 'running' : 'stopped';
+}
+// La ligne d'un workflow : son état et son nom, puis sa durée, ses agents (finis / lancés tant qu'il tourne) et, une
+// fois fini, ses appels d'outils et ses tokens. Pure (testée).
+function flowLine(f, now, live) {
+  const st = flowState(f, now, live), ms = f.durationMs != null ? f.durationMs : f.startedAt && f.lastAt ? (st === 'running' ? Math.max(now, f.lastAt) : f.lastAt) - f.startedAt : null;
+  const tok = f.tokens ? (f.tokens >= 1e6 ? String(Math.round(f.tokens / 1e5) / 10).replace('.', T(',', '.')) + ' M' : f.tokens >= 1000 ? Math.round(f.tokens / 1000) + 'k' : f.tokens) + ' tokens' : null;
+  return [(st === 'running' ? '⏳ ' : st === 'done' ? '✓ ' : st === 'failed' ? '✗ ' : '◌ ') + '🔀 ' + (f.name || 'workflow'),
+    st === 'running' ? T('en cours', 'running') : st === 'stopped' ? T('fin non notée', 'no end recorded') : st === 'failed' ? (f.status || T('en échec', 'failed')) : null,
+    ms != null ? indicDur(ms) : null,
+    f.agents ? (st === 'done' ? f.agents : (f.done || 0) + '/' + f.agents) + (f.agents > 1 ? ' agents' : ' agent') : null,
+    f.tools ? f.tools + (f.tools > 1 ? T(' outils', ' tool uses') : T(' outil', ' tool use')) : null, tok].filter(Boolean).join(' · ');
+}
+// Les colonnes d'un workflow : une par phase, dans l'ordre que le script déclare, chacune avec ses agents (ceux de
+// `agents` marqués de cette exécution) ; un agent sans phase va dans une dernière colonne sans titre. État d'une
+// colonne : 'running' (un agent y travaille), 'done' (tous ses agents ont fini, ou aucun et le workflow est fini),
+// 'todo' (aucun agent encore), sinon 'stopped'. Pure (testée) : [{ title, state, done, agents }].
+function flowPhases(f, agents, now, live) {
+  const cols = (f.phases || []).map(t => ({ title: t, state: 'todo', done: 0, agents: [] })), by = new Map(cols.map(c => [c.title, c]));
+  for (const a of Array.isArray(agents) ? agents : []) {
+    if (!a.flow || a.flow.run !== f.id) continue;
+    const p = a.flow.phase || '';
+    if (!by.has(p)) { const c = { title: p, state: 'todo', done: 0, agents: [] }; cols.push(c); by.set(p, c); }
+    by.get(p).agents.push(a);
+  }
+  const over = flowState(f, now, live) === 'done';
+  for (const c of cols) {
+    const st = c.agents.map(a => agentState(a, now, live));
+    c.done = st.filter(s => s === 'done').length;
+    c.state = st.includes('running') ? 'running' : !st.length ? (over ? 'done' : 'todo') : c.done === st.length ? 'done' : 'stopped';
+  }
+  return cols;
+}
+// La part d'un workflow dans les tokens de la session : la somme de celles de ses agents ; null tant qu'aucune n'est
+// connue. Pure (testée).
+function flowShare(f, agents) {
+  let s = 0;
+  for (const a of Array.isArray(agents) ? agents : []) if (a.flow && a.flow.run === f.id && a.share > 0) s += a.share;
+  return s > 0 ? Math.min(1, s) : null;
 }
 // Hooks de la session (serveur : session-hooks.ts, `hooks` des indicateurs). hookRows est PURE (testée) : le relevé →
 // les lignes du bloc déplié, { text, tip, bad } — les erreurs d'abord (les plus récentes), puis les hooks du plus
@@ -3323,11 +3371,15 @@ function diagRows(d) {
 // instructions modifiées depuis leur chargement. Le reste (détail des hooks, instructions, compactions, coût) est dans
 // le bloc déplié. Pure (testée).
 function indicSummary(ind, now, live) {
-  const ag = Array.isArray(ind.agents) ? ind.agents : [], n = ag.length + (ind.agentsHidden || 0), run = ag.filter(a => agentState(a, now, live) === 'running').length;
+  const ag = (Array.isArray(ind.agents) ? ind.agents : []).filter(a => !a.flow), n = ag.length + (ind.agentsHidden || 0), run = ag.filter(a => agentState(a, now, live) === 'running').length;
+  const fl = Array.isArray(ind.flows) ? ind.flows : [], fn = fl.length + (ind.flowsHidden || 0), frun = fl.filter(f => flowState(f, now, live) === 'running');
   const parts = [];
   if (ind.turns) parts.push('⏱ ' + indicDur(ind.workedMs) + T(' de travail', ' worked') + ' · ' + ind.turns + (ind.turns > 1 ? T(' tours', ' turns') : T(' tour', ' turn'))
     + (ind.turns > 1 ? T(' (le plus long ' + indicDur(ind.longestMs) + ')', ' (longest ' + indicDur(ind.longestMs) + ')') : ''));
   if (n) parts.push('🤖 ' + n + (n > 1 ? T(' sous-agents', ' subagents') : T(' sous-agent', ' subagent')) + (run ? T(', ' + run + ' en cours', ', ' + run + ' running') : ''));
+  // Les workflows : leur nombre, et pour ceux qui tournent, où en sont leurs agents.
+  if (fn) { const d = frun.reduce((s, f) => s + (f.done || 0), 0), all = frun.reduce((s, f) => s + (f.agents || 0), 0);
+    parts.push('🔀 ' + fn + (fn > 1 ? ' workflows' : ' workflow') + (frun.length ? T(', ' + frun.length + ' en cours', ', ' + frun.length + ' running') + (all ? ' (' + d + '/' + all + ' agents)' : '') : '')); }
   const h = ind.hooks, share = h && h.n && ind.workedMs > 0 ? Math.min(100, Math.round(h.ms * 100 / ind.workedMs)) : 0;
   if (share >= 10) parts.push('🪝 hooks ' + share + ' %');
   if (h && h.errorsN) parts.push('⚠ ' + h.errorsN + T(h.errorsN > 1 ? ' hooks en erreur' : ' hook en erreur', h.errorsN > 1 ? ' hooks failed' : ' hook failed'));
@@ -3356,18 +3408,21 @@ function indicDraw(it) {
   const box = $('indic'); if (!box) return;
   const ind = indic.key === (it.machine || '') + '|' + it.sessionId ? indic.data : null, now = (data && data.now) || Date.now(), live = it.kind !== 'closed';
   const hk = ind ? hookRows(ind.hooks, ind.workedMs) : [], tot = ind ? totalRows(ind, now) : [], den = ind ? denialRows(ind.denials) : [], ctx = ind ? contextRows(ind.context) : [], dg = ind ? diagRows(ind.diagnostics) : [];
-  const more = !!ind && (!!ind.agents.length || !!hk.length || !!tot.length || !!den.length || !!ctx.length || !!dg.length);
+  const more = !!ind && (!!ind.agents.length || !!(ind.flows || []).length || !!hk.length || !!tot.length || !!den.length || !!ctx.length || !!dg.length);
   // Rien à dire sur la ligne, mais du détail à déplier : le bloc reste là.
   const sum = ind ? indicSummary(ind, now, live) || (more ? T('indicateurs de la session', 'session indicators') : '') : '';
   box.hidden = !sum; box.replaceChildren(); if (!sum) return;
   const sm = el('summary', 'vh', sum);
-  sm.title = T('Sur cette ligne : le travail, les sous-agents et ce qui demande un regard ; le reste se déplie. Temps de travail : somme des tours terminés (le tour en cours n’y est pas). Sous-agents : ceux que la session a lancés, avec leur durée, leurs appels d’outils et la taille de leur contexte. Hooks : temps cumulé des hooks exécutés par la session (hors sous-agents), et ceux qui ont échoué. Erreurs signalées : celles du serveur de langage dans les fichiers qu’elle n’a pas modifiés depuis (un fichier corrigé n’est pas re-signalé). Instructions : les fichiers CLAUDE.md et la mémoire qu’elle a chargés, signalés quand ils ont changé depuis. Refus : les outils qu’une règle, un hook, le classifieur ou un contrôle de sécurité lui ont refusés. Compactions du contexte et dernier relevé de coût écrit par Claude Code.', 'On this line: the work, the subagents and what needs a look; the rest unfolds. Time worked: sum of the finished turns (the current turn is not in it). Subagents: those the session started, with their duration, tool uses and context size. Hooks: total time of the hooks the session ran (subagents excluded), and those that failed. Errors reported: those of the language server in the files it has not changed since (a fixed file is not reported again). Instructions: the CLAUDE.md files and the memory it loaded, flagged when they changed since. Refusals: the tools a rule, a hook, the classifier or a safety check refused it. Context compactions and the last cost reading Claude Code wrote.');
+  sm.title = T('Sur cette ligne : le travail, les sous-agents et ce qui demande un regard ; le reste se déplie. Temps de travail : somme des tours terminés (le tour en cours n’y est pas). Sous-agents : ceux que la session a lancés, avec leur durée, leurs appels d’outils et la taille de leur contexte. Workflows : les scripts qu’elle a lancés en arrière-plan, leurs phases et leurs agents. Hooks : temps cumulé des hooks exécutés par la session (hors sous-agents), et ceux qui ont échoué. Erreurs signalées : celles du serveur de langage dans les fichiers qu’elle n’a pas modifiés depuis (un fichier corrigé n’est pas re-signalé). Instructions : les fichiers CLAUDE.md et la mémoire qu’elle a chargés, signalés quand ils ont changé depuis. Refus : les outils qu’une règle, un hook, le classifieur ou un contrôle de sécurité lui ont refusés. Compactions du contexte et dernier relevé de coût écrit par Claude Code.', 'On this line: the work, the subagents and what needs a look; the rest unfolds. Time worked: sum of the finished turns (the current turn is not in it). Subagents: those the session started, with their duration, tool uses and context size. Workflows: the scripts it started in the background, their phases and their agents. Hooks: total time of the hooks the session ran (subagents excluded), and those that failed. Errors reported: those of the language server in the files it has not changed since (a fixed file is not reported again). Instructions: the CLAUDE.md files and the memory it loaded, flagged when they changed since. Refusals: the tools a rule, a hook, the classifier or a safety check refused it. Context compactions and the last cost reading Claude Code wrote.');
   box.classList.toggle('none', !more);
   box.open = more && localStorage.getItem('cc.indic') === '1';
   box.ontoggle = () => { if (more) localStorage.setItem('cc.indic', box.open ? '1' : '0'); };
   box.append(sm);
   if (ind.agentsHidden) box.append(el('div', 'tx', T(ind.agentsHidden + ' plus anciens non listés', ind.agentsHidden + ' older ones not listed')));
+  for (const f of ind.flows || []) box.append(flowEl(it, f, ind, now, live));
+  if (ind.flowsHidden) box.append(el('div', 'tx', T(ind.flowsHidden + ' workflows plus anciens non listés', ind.flowsHidden + ' older workflows not listed')));
   for (const a of ind.agents) {
+    if (a.flow) continue;   // dessiné dans son workflow
     const st = agentState(a, now, live), l = agentLineEl('tw ag ' + st, agentLine(a, now, live));
     if (a.depth > 1) l.style.marginLeft = (a.depth - 1) * 14 + 'px';
     if (a.startedAt) l.title = T('Lancé le ', 'Started ') + new Date(a.startedAt).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
@@ -3382,6 +3437,35 @@ function indicDraw(it) {
   for (const r of den) { const l = el('div', 'tw hk', r.text); if (r.tip) l.title = r.tip; box.append(l); }
   for (const r of ctx) { const l = el('div', 'tw hk' + (r.bad ? ' bad' : '')); sesRefNodes(l, r.text, false); if (r.tip) l.title = r.tip; box.append(l); }
   for (const r of tot) { const l = el('div', 'tw hk', r.text); if (r.tip) l.title = r.tip; box.append(l); }
+}
+// Le bloc d'un workflow dans les indicateurs : sa ligne, puis ses phases en colonnes, une pastille par agent (son
+// libellé ; ce qu'il fait tant qu'il travaille). Un clic sur une pastille ouvre le lecteur de sous-agent.
+function flowEl(it, f, ind, now, live) {
+  const st = flowState(f, now, live), box = el('div', 'flow ' + st), head = agentLineEl('tw ag flh ' + st, flowLine(f, now, live));
+  head.title = [f.summary, f.startedAt ? T('Lancé le ', 'Started ') + new Date(f.startedAt).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '', f.id,
+    T('Un workflow : un script que la session lance en arrière-plan et qui fait travailler des sous-agents par phases ; elle ne reçoit que le résultat final.', 'A workflow: a script the session starts in the background, which runs subagents in phases; it only receives the final result.')].filter(Boolean).join('\n');
+  const cost = agentCost({ share: flowShare(f, ind.agents) }, ind.cost && ind.cost.usd);
+  if (cost) { const c = el('span', 'agcost', ' · ' + cost); c.title = AGENT_COST_TIP; head.append(c); }
+  box.append(head);
+  const cols = flowPhases(f, ind.agents, now, live);
+  if (!cols.length) return box;
+  const grid = el('div', 'flcols');
+  for (const c of cols) {
+    const col = el('div', 'flcol ' + (c.state === 'todo' ? 'flnext' : c.state));
+    const ph = agentLineEl('flph', (c.state === 'running' ? '⏳ ' : c.state === 'done' ? '✓ ' : c.state === 'stopped' ? '◌ ' : '') + (c.title || T('sans phase', 'no phase')));
+    if (c.agents.length > 1) ph.append(el('span', 'tx', ' ' + c.done + '/' + c.agents.length));
+    ph.title = c.state === 'todo' ? T('Phase déclarée par le script, aucun agent lancé encore', 'Phase declared by the script, no agent started yet') : (c.title || '');
+    col.append(ph);
+    for (const a of c.agents) {
+      const s = agentState(a, now, live), chip = agentLineEl('flag ' + s, (s === 'running' ? '⏳ ' : s === 'done' ? '✓ ' : '◌ ') + (a.description || a.id.slice(0, 8)));
+      chip.title = agentLine(a, now, live) + (a.doing ? '\n↳ ' + a.doing : '');
+      col.append(agvLink(chip, it, a));
+      if (s === 'running' && a.doing) col.append(el('div', 'fldo', '↳ ' + a.doing));
+    }
+    grid.append(col);
+  }
+  box.append(grid);
+  return box;
 }
 // La carte d'un sous-agent au travail : son titre (sa consigne, à défaut son type) et une ligne de chiffres courte —
 // la durée, les outils, les tokens, le modèle, « arr.-plan », puis le type quand le titre est la consigne. Pure (testée).

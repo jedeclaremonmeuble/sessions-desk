@@ -333,7 +333,7 @@ describe('lecture d\'une session', () => {
 describe('page : ce qui s\'affiche', () => {
   const js = pageSource().replace(/\r\n/g, '\n');
   const cut = (name: string): string => { const m = new RegExp(`\\nfunction ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
-  const names = ['indicDur', 'agentState', 'agentLine', 'agentCard', 'agentsRunning', 'indicSummary', 'outName', 'outParts', 'outNote', 'outRows', 'outsSummary', 'recapRows', 'recapWaiting'];
+  const names = ['indicDur', 'agentState', 'agentLine', 'agentCard', 'agentsRunning', 'flowState', 'flowLine', 'flowPhases', 'flowShare', 'indicSummary', 'outName', 'outParts', 'outNote', 'outRows', 'outsSummary', 'recapRows', 'recapWaiting'];
   const page = new Function(names.map(cut).join('\n') + `\nreturn { ${names.join(', ')} };`)() as Record<string, (...a: any[]) => any>;
   const NOW = Date.UTC(2026, 10, 20, 9, 0), MIN = 60_000;
   const agent = (o: Record<string, unknown> = {}) => ({ id: 'a1', type: 'Explore', description: 'Chercher', model: 'claude-haiku-5-5', background: false, finished: true, depth: 1, startedAt: NOW - 10 * MIN, lastAt: NOW - 10 * MIN + 64_000, tools: 8, tokens: 91_000, ...o });
@@ -371,6 +371,51 @@ describe('page : ce qui s\'affiche', () => {
     expect(page.indicSummary!({ workedMs: 35_000, turns: 1, longestMs: 35_000, agents: [], agentsHidden: 0 }, NOW, true)).toBe('⏱ 35 s de travail · 1 tour');
     expect(page.indicSummary!({ workedMs: 0, turns: 0, longestMs: 0, agents: [agent()], agentsHidden: 3 }, NOW, false)).toBe('🤖 4 sous-agents');
     expect(page.indicSummary!({ workedMs: 0, turns: 0, longestMs: 0, agents: [], agentsHidden: 0 }, NOW, true)).toBe('');
+  });
+  describe('workflows de la session', () => {
+    const flow = (o: Record<string, unknown> = {}) => ({ id: 'wf_1', name: 'audit', summary: 'Relire', ended: true, status: 'completed', startedAt: NOW - 30 * MIN, lastAt: NOW - 8 * MIN, durationMs: 22 * MIN,
+      phases: ['Lire', 'Vérifier', 'Plan'], agents: 3, done: 3, tokens: 2_186_626, tools: 345, ...o });
+    const live = (o: Record<string, unknown> = {}) => flow({ ended: false, status: null, durationMs: null, lastAt: NOW - MIN, done: 1, tokens: null, tools: null, ...o });
+    const of = (id: string, phase: string | null, o: Record<string, unknown> = {}) => agent({ id, description: id, flow: { run: 'wf_1', phase, ended: false }, ...o });
+
+    test('état : la fin écrite décide, sinon la dernière écriture et la session', () => {
+      expect(page.flowState!(flow(), NOW, false)).toBe('done');
+      expect(page.flowState!(flow({ status: 'failed' }), NOW, true)).toBe('failed');
+      expect(page.flowState!(live(), NOW, true)).toBe('running');
+      expect(page.flowState!(live(), NOW, false)).toBe('stopped');                       // session fermée
+      expect(page.flowState!(live({ lastAt: NOW - 31 * MIN }), NOW, true)).toBe('stopped');
+    });
+    test('ligne', () => {
+      expect(page.flowLine!(flow(), NOW, true)).toBe('✓ 🔀 audit · 22 min · 3 agents · 345 outils · 2,2 M tokens');
+      expect(page.flowLine!(live(), NOW, true)).toBe('⏳ 🔀 audit · en cours · 30 min · 1/3 agents');
+      expect(page.flowLine!(live({ name: null, lastAt: NOW - 40 * MIN, agents: 1, done: 0 }), NOW, true)).toBe('◌ 🔀 workflow · fin non notée · 0 s · 0/1 agent');
+      expect(page.flowLine!(flow({ status: 'failed', tools: 1, tokens: 900 }), NOW, true)).toBe('✗ 🔀 audit · failed · 22 min · 3/3 agents · 1 outil · 900 tokens');
+    });
+    test('phases en colonnes : l\'ordre du script, ses agents, son état', () => {
+      const a = of('a', 'Lire'), b = of('b', 'Lire', { finished: false, lastAt: NOW - MIN }), c = of('c', 'Hors plan'), d = of('d', null, { finished: false, lastAt: NOW - 40 * MIN });
+      const other = agent({ id: 'x', flow: { run: 'wf_2', phase: 'Lire', ended: false } });
+      const cols = page.flowPhases!(live(), [agent(), a, b, c, d, other], NOW, true);
+      expect(cols.map((x: { title: string; state: string; done: number; agents: { id: string }[] }) => [x.title, x.state, x.done, x.agents.map((g) => g.id).join('')]))
+        .toEqual([['Lire', 'running', 1, 'ab'], ['Vérifier', 'todo', 0, ''], ['Plan', 'todo', 0, ''], ['Hors plan', 'done', 1, 'c'], ['', 'stopped', 0, 'd']]);
+      // Workflow fini : une phase sans agent connu est finie elle aussi ; un agent sans fin écrite est dit arrêté.
+      const end = page.flowPhases!(flow(), [of('a', 'Lire', { finished: false, lastAt: NOW, flow: { run: 'wf_1', phase: 'Lire', ended: true } })], NOW, true);
+      expect(end.map((x: { state: string }) => x.state)).toEqual(['stopped', 'done', 'done']);
+      expect(page.flowPhases!(flow({ phases: [] }), null, NOW, true)).toEqual([]);
+    });
+    test('part des tokens : la somme de ses agents', () => {
+      expect(page.flowShare!(flow(), [of('a', 'Lire', { share: 0.2 }), of('b', 'Lire', { share: 0.15 }), agent({ share: 0.5 })])).toBeCloseTo(0.35);
+      expect(page.flowShare!(flow(), [agent({ share: 0.5 })])).toBeNull();
+    });
+    test('un agent de workflow travaille aussi entre deux tours ; fini avec son workflow, il n\'est plus en cours', () => {
+      const w = of('w', 'Lire', { finished: false, lastAt: NOW - MIN });
+      expect(page.agentsRunning!({ agents: [w] }, NOW, true, false).map((a: { id: string }) => a.id)).toEqual(['w']);
+      expect(page.agentState!({ ...w, flow: { run: 'wf_1', phase: 'Lire', ended: true } }, NOW, true)).toBe('stopped');
+    });
+    test('résumé : les workflows à part des sous-agents de la session', () => {
+      const ind = { workedMs: 0, turns: 0, longestMs: 0, agents: [agent(), of('a', 'Lire'), of('b', 'Lire', { finished: false, lastAt: NOW })], agentsHidden: 0 };
+      expect(page.indicSummary!({ ...ind, flows: [flow(), live({ id: 'wf_2', agents: 8, done: 6 })], flowsHidden: 0 }, NOW, true)).toBe('🤖 1 sous-agent · 🔀 2 workflows, 1 en cours (6/8 agents)');
+      expect(page.indicSummary!({ ...ind, agents: [], flows: [flow()], flowsHidden: 2 }, NOW, true)).toBe('🔀 3 workflows');
+    });
   });
   test('nom d\'un fichier écrit : relatif au dossier de la session, sinon ses deux derniers segments', () => {
     expect(page.outName!('C:\\work\\shop\\src\\app.ts', 'c:\\Work\\shop\\')).toBe('src/app.ts');

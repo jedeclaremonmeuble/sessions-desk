@@ -3,8 +3,8 @@
 // (PROMPT_READ) ; jamais la réflexion, ni les entrées techniques, ni les sous-agents — sauf avec `agent` : le transcript
 // de CE sous-agent (lecteur de sous-agent de la page).
 // Lecture à l'octet près : start/end sont des positions d'octets du fichier, comme dans la façade C#.
-import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
-import { join } from 'node:path';
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { netTrim, netTrimEnd } from './util.ts';
 import { T } from './i18n.ts';
 import { absorbedOf } from './queued.ts';
@@ -29,6 +29,21 @@ export const AGENT_ID = /^[A-Za-z0-9]{1,64}$/;
 export function subagentFile(transcript: string, agentId: string): string | null {
   if (!AGENT_ID.test(agentId) || !/\.jsonl$/i.test(transcript)) return null;
   return join(transcript.slice(0, -6), 'subagents', `agent-${agentId}.jsonl`);
+}
+/** Le transcript du sous-agent `agentId` quand un workflow de la session l'a lancé : Claude Code le range dans le dossier
+ *  de l'exécution (`subagents/workflows/wf_<id>/agent-<id>.jsonl`, session-workflows.ts). null s'il n'y est pas. */
+export function flowAgentFile(transcript: string, agentId: string): string | null {
+  const flat = subagentFile(transcript, agentId);
+  if (!flat) return null;
+  const root = join(dirname(flat), 'workflows');
+  let runs: string[];
+  try { runs = readdirSync(root); } catch { return null; }
+  for (const r of runs) {
+    if (!/^wf_[A-Za-z0-9-]{4,60}$/.test(r)) continue;
+    const f = join(root, r, basename(flat));
+    if (existsSync(f)) return f;
+  }
+  return null;
 }
 /** Ce que `agent-<id>.meta.json` dit du sous-agent : type, consigne courte, modèle, fini. {} s'il manque ou est illisible. */
 export function subagentMeta(file: string): Record<string, string | boolean> {
