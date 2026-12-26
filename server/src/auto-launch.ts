@@ -9,8 +9,11 @@
 // Et pas de nouveau la même proposition sur la même session moins de REPEAT_GAP_MS après : une session qui surveille
 // déjà répond en quelques secondes et repropose la même ligne au tour suivant, ce qui la relançait toutes les 25 s.
 // Absente, ou sans motif valable : rien n'est lancé.
+//
+// La page montre l'heure du départ (autoLaunchView) et un bouton « Retenir » (POST /api/auto-launch/hold { id, on }) : la
+// proposition retenue ne part pas à ce tour. Gardé sur disque : fusionner, c'est redéployer, et le serveur redémarre.
 import type { Session } from './state.ts';
-import { ieq } from './util.ts';
+import { GUID, ieq, readJson, setContentAtomic } from './util.ts';
 
 export interface AutoLaunch { suggestions: RegExp[]; afterSeconds: number }
 export const NO_AUTO_LAUNCH: AutoLaunch = { suggestions: [], afterSeconds: 20 };
@@ -55,4 +58,47 @@ export function autoLaunchDue(sessions: Session[], rule: AutoLaunch, done: Reado
     out.push({ session: s, text });
   }
   return out;
+}
+
+/** Ce que la page montre d'une session : la proposition, et son départ (`at`) ou le fait qu'elle est retenue. */
+export interface AutoLaunchEntry { text: string; at?: number; held?: true }
+
+/** Propositions qui partiront seules, et celles qu'on a retenues, par identifiant de session. Mêmes conditions que
+ *  `autoLaunchDue`, sans attendre le délai. Pure. */
+export function autoLaunchView(sessions: Session[], rule: AutoLaunch, done: ReadonlySet<string>, holds: ReadonlySet<string>, last: ReadonlyMap<string, number> = new Map()): Record<string, AutoLaunchEntry> {
+  const out: Record<string, AutoLaunchEntry> = {};
+  if (!rule.suggestions.length) return out;
+  for (const s of sessions) {
+    const text = typeof s.suggestion === 'string' ? s.suggestion.trim() : '';
+    if (s.headless || !s.sessionId || !ieq(s.status, 'idle') || !text || !rule.suggestions.some((re) => re.test(text))) continue;
+    const key = autoLaunchKey(s, text);
+    if (holds.has(key)) { out[s.sessionId] = { text, held: true }; continue; }
+    if (done.has(key)) continue;
+    out[s.sessionId] = { text, at: Math.max(Number(s.statusSince || 0) + rule.afterSeconds * 1000, (last.get(autoLaunchRepeatKey(s, text)) ?? -Infinity) + REPEAT_GAP_MS) };
+  }
+  return out;
+}
+
+const HOLDS_MAX = 200;
+/** Propositions retenues, une par session (identifiant → autoLaunchKey), gardées dans `file`. La clé porte le tour : au
+ *  tour suivant, elle ne retient plus rien. */
+export class AutoLaunchHolds {
+  readonly #file: string;
+  #all: Map<string, string> | null = null;
+  constructor(file: string) { this.#file = file; }
+  #load(): Map<string, string> {
+    if (this.#all) return this.#all;
+    const m = new Map<string, string>();
+    for (const [id, k] of Object.entries(obj(readJson(this.#file)) ?? {})) if (GUID.test(id) && typeof k === 'string' && k.startsWith(id + '|')) m.set(id, k);
+    return (this.#all = m);
+  }
+  #save(): void { try { setContentAtomic(this.#file, JSON.stringify(Object.fromEntries(this.#load()))); } catch { /* gardé en mémoire */ } }
+  keys(): Set<string> { return new Set(this.#load().values()); }
+  set(s: Pick<Session, 'sessionId' | 'statusSince'>, text: string): boolean {
+    if (!GUID.test(s.sessionId)) return false;
+    const m = this.#load(); m.delete(s.sessionId); m.set(s.sessionId, autoLaunchKey(s, text));
+    while (m.size > HOLDS_MAX) m.delete(m.keys().next().value!);
+    this.#save(); return true;
+  }
+  drop(id: string): boolean { const had = this.#load().delete(id); if (had) this.#save(); return had; }
 }

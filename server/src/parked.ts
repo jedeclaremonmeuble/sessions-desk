@@ -12,7 +12,9 @@ export interface Parked { id: string; replies: number; questions: ParkedQuestion
 /** QUESTION EN COURS — l'appel AskUserQuestion encore sans réponse : son dialogue est ouvert dans le terminal. L'écran
  *  n'en montre qu'une partie (lignes abrégées par « … », haut du dialogue sorti de la fenêtre) ; le transcript a le
  *  texte entier, que la page affiche à la place de ce qu'elle lit à l'écran. */
-export interface Asked { id: string; questions: ParkedQuestion[] }
+/** `at` : heure de l'appel (absente si le transcript ne la donne pas). `continuesAt` : au plus tôt, l'heure où Claude Code
+ *  fermera la question et continuera sans réponse (réglage askUserQuestionTimeout), ajoutée par le serveur HTTP. */
+export interface Asked { id: string; questions: ParkedQuestion[]; at?: number; continuesAt?: number }
 
 const TAIL = 1024 * 1024;
 const MARK = 'The user wants to clarify these questions';
@@ -58,7 +60,8 @@ function questionsFromLines(lines: Iterable<string>): Both {
     if (r.type === 'assistant') {
       for (const b of Array.isArray(content) ? content : []) {
         if (!isObj(b) || b.type !== 'tool_use' || b.name !== 'AskUserQuestion' || typeof b.id !== 'string') continue;
-        asked = { id: b.id, questions: questionsOf(b.input) }; parked = null;
+        const at = typeof r.timestamp === 'string' ? Date.parse(r.timestamp) : NaN;
+        asked = { id: b.id, questions: questionsOf(b.input), ...(Number.isFinite(at) ? { at } : {}) }; parked = null;
       }
       continue;
     }
@@ -76,6 +79,12 @@ function questionsFromLines(lines: Iterable<string>): Both {
     if (typed && parked && !injected) parked.replies++;
   }
   return { parked, asked: asked && asked.questions.length ? asked : null };
+}
+
+/** La question ouverte, avec l'heure où Claude Code pourra continuer sans réponse. AU PLUS TÔT : une touche relance le délai,
+ *  et il ne court pas tant que le terminal a le focus — deux choses que le serveur ne voit pas. Pure. */
+export function withContinue(asked: Asked | null, timeoutMs: number | null): Asked | null {
+  return asked && asked.at !== undefined && timeoutMs !== null ? { ...asked, continuesAt: asked.at + timeoutMs } : asked;
 }
 
 export interface Both { parked: Parked | null; asked: Asked | null }

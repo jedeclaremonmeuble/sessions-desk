@@ -12,7 +12,7 @@ import type { Dashboard, Session } from './state.ts';
 import { addContent, ieq, leaf, netTrim, nowMs, psString } from './util.ts';
 import { roundHalfEven } from './usage.ts';
 import { probableCause } from './launch-watch.ts';
-import { autoLaunchDue, autoLaunchKey, autoLaunchRepeatKey } from './auto-launch.ts';
+import { autoLaunchDue, autoLaunchKey, autoLaunchRepeatKey, autoLaunchView, type AutoLaunchEntry, type AutoLaunchHolds } from './auto-launch.ts';
 import { autoReopenPick } from './auto-reopen.ts';
 import { autoCloseKey, autoClosePlan, closedBecause } from './auto-close.ts';
 import { autoRestartDue, autoRestartKey } from './auto-restart.ts';
@@ -97,11 +97,18 @@ export class Watch {
   /** Propositions lancées sans clic (`autoLaunch`) : UNE par passage (l'envoi relit l'écran et attend que l'invite se
    *  vide, ~1 s ; une rangée de sessions part en quelques passages). Partie : notée dans la liste, sans toast ;
    *  refusée : toast, et jamais retentée à ce tour. */
+  /** Propositions retenues depuis la page, posées par le serveur HTTP. */
+  autoHolds: AutoLaunchHolds | null = null;
+  /** Pour la page : ce qui partira seul, à quelle heure, et ce qui est retenu. Vide là où rien n'est lancé. */
+  autoLaunchNow(sessions: Session[]): Record<string, AutoLaunchEntry> {
+    if (!this.launch || !this.d.cfg.primary || (this.held?.() ?? false)) return {};
+    return autoLaunchView(sessions, this.d.cfg.autoLaunch, new Set(this.#autoDone.keys()), this.autoHolds?.keys() ?? new Set(), this.#autoLast);
+  }
   async #autoLaunch(st: { now: number; sessions: Session[] }): Promise<void> {
     for (const [k, at] of this.#autoDone) if (st.now - at > 24 * 3600e3) this.#autoDone.delete(k);
     for (const [k, at] of this.#autoLast) if (st.now - at > 24 * 3600e3) this.#autoLast.delete(k);
     if (!this.launch) return;
-    const due = autoLaunchDue(st.sessions, this.d.cfg.autoLaunch, new Set(this.#autoDone.keys()), st.now, this.#autoLast)[0];
+    const due = autoLaunchDue(st.sessions, this.d.cfg.autoLaunch, new Set([...this.#autoDone.keys(), ...(this.autoHolds?.keys() ?? [])]), st.now, this.#autoLast)[0];
     if (!due) return;
     this.#autoDone.set(autoLaunchKey(due.session, due.text), st.now);
     this.#autoLast.set(autoLaunchRepeatKey(due.session, due.text), st.now);

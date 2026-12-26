@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { CATALOG, claudeSettingsOf, readClaudeSettings, setClaudeSetting } from '../src/claude-settings.ts';
+import { CATALOG, claudeSettingsOf, questionTimeoutOf, readClaudeSettings, setClaudeSetting } from '../src/claude-settings.ts';
 import { pageSource } from './page-source.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'sd-ccset-'));
@@ -151,5 +151,19 @@ describe('sous-agents', () => {
   });
   test('les résumés d’avancement se coupent par un interrupteur', () => {
     expect(item(env({ CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES: '1' }), 'env.CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES').value).toBe(true);
+  });
+});
+
+describe('délai des questions sans réponse', () => {
+  test('valeurs connues en millisecondes ; absent, « never », inconnu ou illisible : jamais', () => {
+    expect(questionTimeoutOf(J({ askUserQuestionTimeout: '60s' }))).toBe(60_000);
+    expect(questionTimeoutOf(J({ askUserQuestionTimeout: '10m' }))).toBe(600_000);
+    for (const t of [null, '', '{', '[]', J({}), J({ askUserQuestionTimeout: 'never' }), J({ askUserQuestionTimeout: '2h' }), J({ askUserQuestionTimeout: 5 })]) expect(questionTimeoutOf(t)).toBeNull();
+  });
+  test('s’écrit depuis la page', () => {
+    const f = fresh(J({ model: 'opus' }));
+    expect(setClaudeSetting(f, 'askUserQuestionTimeout', '10m')).toMatchObject({ saved: true, error: null });
+    expect(onDisk(f)).toEqual({ model: 'opus', askUserQuestionTimeout: '10m' });
+    expect(setClaudeSetting(f, 'askUserQuestionTimeout', '2h').saved).toBe(false);
   });
 });

@@ -3,9 +3,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { autoLaunchDue, autoLaunchKey, autoLaunchRepeatKey, parseAutoLaunch, REPEAT_GAP_MS } from '../src/auto-launch.ts';
+import { AutoLaunchHolds, autoLaunchDue, autoLaunchKey, autoLaunchRepeatKey, autoLaunchView, parseAutoLaunch, REPEAT_GAP_MS } from '../src/auto-launch.ts';
 import type { Session } from '../src/state.ts';
 import { Watch } from '../src/watch.ts';
+import { pageSource } from './page-source.ts';
 
 const NOW = 1_800_000_000_000;
 const sess = (o: Partial<Session> & Record<string, unknown> = {}): Session => ({
@@ -118,5 +119,57 @@ describe('Watch : lancement sans clic', () => {
     const w = new Watch(d as never, { enabled: false } as never, null, async () => { n++; return null; });
     await w.tick({ now: NOW, sessions: [sess()] });
     expect(n).toBe(0);
+  });
+});
+
+describe('proposition annoncée et retenue', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sd-autohold-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const SID = '11111111-1111-1111-1111-111111111111', none = new Set<string>();
+
+  test('heure du départ annoncée avant l’échéance, repoussée par l’écart minimal entre deux lancements', () => {
+    const s = sess({ statusSince: NOW - 5_000 }), text = 'purge le worktree wt-a';
+    expect(autoLaunchDue([s], rule, none, NOW)).toEqual([]);
+    expect(autoLaunchView([s], rule, none, none)).toEqual({ [SID]: { text, at: NOW + 15_000 } });
+    expect(autoLaunchView([s], rule, none, none, new Map([[autoLaunchRepeatKey(s, text), NOW]]))[SID]!.at).toBe(NOW + REPEAT_GAP_MS);
+  });
+  test('rien d’annoncé : déjà lancée, au travail, sans motif, sans terminal, réglage absent', () => {
+    expect(autoLaunchView([sess()], rule, new Set([autoLaunchKey(sess(), 'purge le worktree wt-a')]), none)).toEqual({});
+    for (const o of [{ status: 'busy' }, { suggestion: 'go merge' }, { suggestion: null }, { headless: true }]) expect(autoLaunchView([sess(o)], rule, none, none)).toEqual({});
+    expect(autoLaunchView([sess()], parseAutoLaunch(null), none, none)).toEqual({});
+  });
+  test('retenue : gardée sur disque, pour ce tour seulement', () => {
+    const f = join(dir, 'holds.json'), h = new AutoLaunchHolds(f), s = sess();
+    expect(h.set(s, 'purge le worktree wt-a')).toBe(true);
+    const again = new AutoLaunchHolds(f);
+    expect(autoLaunchView([s], rule, none, again.keys())).toEqual({ [SID]: { text: 'purge le worktree wt-a', held: true } });
+    expect(autoLaunchView([sess({ statusSince: NOW - 1_000 })], rule, none, again.keys())[SID]).not.toHaveProperty('held');
+    expect(again.drop(SID)).toBe(true); expect(new AutoLaunchHolds(f).keys().size).toBe(0);
+    expect(h.set(sess({ sessionId: 'pas-un-id' }), 'x')).toBe(false);
+  });
+  test('Watch : retenue, elle ne part pas ; relâchée, elle part ; redémarrage prévu ou instance secondaire : rien d’annoncé', async () => {
+    const sent: string[] = [];
+    const make = (primary: boolean) => new Watch({
+      cfg: { primary, autoLaunch: rule, notifyAfterSeconds: 0, notifyDoneAfterMinutes: 0, modules: {}, url: 'http://localhost:1/' },
+      notifs: [], metaCache: new Map(), gitState: {}, stops: new Map(), readPrState() { /* rien */ }, launches: { takeAlerts: () => [] }, sf: (n: string) => join(dir, n), waits: null,
+      driver: { call: async (op: string) => (op === 'idleSeconds' ? 9999 : null) }, setSeen() { /* rien */ },
+    } as never, { enabled: false } as never, null, async (_p, t) => { sent.push(t); return null; });
+    const w = make(true); w.autoHolds = new AutoLaunchHolds(join(dir, 'w.json')); w.autoHolds.set(sess(), 'purge le worktree wt-a');
+    await w.tick({ now: NOW, sessions: [sess()] });
+    expect(sent).toEqual([]); expect(w.autoLaunchNow([sess()])[SID]).toMatchObject({ held: true });
+    w.autoHolds.drop(SID); expect(w.autoLaunchNow([sess()])[SID]).toHaveProperty('at');
+    w.held = () => true; expect(w.autoLaunchNow([sess()])).toEqual({}); w.held = () => false;
+    await w.tick({ now: NOW, sessions: [sess()] });
+    expect(sent).toEqual(['purge le worktree wt-a']); expect(w.autoLaunchNow([sess()])).toEqual({});
+    expect(make(false).autoLaunchNow([sess()])).toEqual({});
+  });
+  test('la page : l’heure, l’état retenu, et rien si la proposition affichée est une autre', () => {
+    const m = /\nfunction autoLaunchLine\(e, shown, locale\) \{[\s\S]*?\n\}\n/.exec(pageSource().replace(/\r\n/g, '\n'));
+    expect(m).not.toBeNull();
+    const line = new Function('T', `${m![0]}; return autoLaunchLine;`)((fr: string) => fr) as (e: unknown, s: string | null, l: string) => { held: boolean; text: string } | null;
+    const at = new Date(2030, 0, 2, 14, 32, 20).getTime();
+    expect(line({ text: 'x', at }, 'x', 'fr-FR')).toEqual({ held: false, text: '⏳ part seule à 14:32:20' });
+    expect(line({ text: 'x', held: true }, 'x', 'fr-FR')?.held).toBe(true);
+    expect(line({ text: 'x', at }, 'y', 'fr-FR')).toBeNull(); expect(line(null, 'x', 'fr-FR')).toBeNull();
   });
 });

@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, appendFileSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { askedFromLines, parkedFromLines, parkedQuestions, transcriptQuestions } from '../src/parked.ts';
+import { askedFromLines, parkedFromLines, parkedQuestions, transcriptQuestions, withContinue } from '../src/parked.ts';
 import { PAGE_DIR } from './helpers.ts';
 import { pageSource } from './page-source.ts';
 
@@ -108,5 +108,23 @@ describe('page', () => {
     expect(m![0]).not.toContain('sendKeys');
     expect(js).toContain("querySelectorAll('button.opt:not(.pk)')");
     expect(js).toContain('renderDialog(it, r.text || \'\', r.draft, r.parked || null, r.asked || null)');
+  });
+});
+
+describe('question que Claude Code fermera seul', () => {
+  const at = '2030-01-02T14:22:00.000Z', line = JSON.stringify({ ...JSON.parse(ask('toolu_1', Q)), timestamp: at });
+  test('au plus tôt : heure de l’appel + délai ; rien sans réglage ou sans heure', () => {
+    const a = askedFromLines([line]);
+    expect(a?.at).toBe(Date.parse(at));
+    expect(withContinue(a, 600_000)?.continuesAt).toBe(Date.parse(at) + 600_000);
+    expect(withContinue(a, null)).not.toHaveProperty('continuesAt');
+    expect(withContinue(askedFromLines([ask('toolu_1', Q)]), 600_000)).not.toHaveProperty('continuesAt');
+    expect(withContinue(null, 600_000)).toBeNull();
+  });
+  test('la page dit l’heure, ou rien', () => {
+    const m = /\nfunction continueLine\(asked, locale\) \{[\s\S]*?\n\}\n/.exec(pageSource().replace(/\r\n/g, '\n'));
+    const line2 = new Function('T', `${m![0]}; return continueLine;`)((fr: string) => fr) as (a: unknown, l: string) => string;
+    expect(line2({ continuesAt: new Date(2030, 0, 2, 14, 32).getTime() }, 'fr-FR')).toContain('14:32 au plus tôt');
+    expect(line2({ id: 'x' }, 'fr-FR')).toBe(''); expect(line2(null, 'fr-FR')).toBe('');
   });
 });

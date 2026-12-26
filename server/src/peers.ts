@@ -184,6 +184,7 @@ export function peerHost(state: unknown, ids: Set<string>, now: number): Record<
   out.autoClose = own(st.autoClose, ids);
   if (obj(st.relaunchLater)) out.relaunchLater = own(st.relaunchLater, ids);   // absent d'un pair plus ancien
   if (obj(st.snoozed)) out.snoozed = own(st.snoozed, ids);                      // idem
+  if (obj(st.autoLaunch)) out.autoLaunch = own(st.autoLaunch, ids);                // idem
   if (obj(st.folders)) out.folders = own(st.folders, ids);                      // dossiers de ses sessions (folders.ts) ; idem
   // Fermetures et relances de fond demandées là-bas (actions.ts) : la page suit celles qu'elle a demandées par le relais.
   // Pas filtrées par `ids` : une session fermée n'est plus dans la liste quand son résultat arrive.

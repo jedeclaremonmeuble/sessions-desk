@@ -4241,6 +4241,37 @@ async function snooze(it, choice) {
     tick(); return true;
   } catch { say(T('échec de la demande', 'request failed')); return false; }
 }
+// PARTIRA SEULE : la proposition 💡 de cette session que le serveur va lancer sans clic (réglage autoLaunch), avec son
+// heure de départ, ou retenue depuis la page. `e` : ce que le serveur en dit ; null : rien à montrer. Pure (testée).
+function autoLaunchLine(e, shown, locale) {
+  if (!e || typeof e.text !== 'string' || !shown || shown.trim() !== e.text) return null;
+  if (e.held) return { held: true, text: T('✋ retenue : elle ne partira pas seule', '✋ held: it will not start by itself') };
+  if (typeof e.at !== 'number') return null;
+  const h = new Date(e.at).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return { held: false, text: T('⏳ part seule à ' + h, '⏳ starts by itself at ' + h) };
+}
+const autoLaunchOf = it => { const m = hostOf(it, data).autoLaunch; return m && it.sessionId ? m[it.sessionId] || null : null; };
+async function holdLaunch(it, on) {
+  try {
+    const r = await postJson(sx(it, '/api/auto-launch/hold'), { id: it.sessionId, on });
+    if (!r || r.error) say((r && r.error) || T('action refusée', 'action refused'));
+    tick();
+  } catch { say(T('échec de la demande', 'request failed')); }
+}
+function autoLaunchBox(it, line) {
+  const box = el('span', 'alaunch'), b = el('button', null, line.held ? T('Laisser partir', 'Let it start') : T('Retenir', 'Hold'));
+  b.title = line.held ? T('La proposition partira seule, comme prévu par le réglage autoLaunch', 'The suggestion will start by itself, as the autoLaunch setting says') : T('Ne pas lancer cette proposition sans clic à ce tour', 'Do not launch this suggestion without a click this turn');
+  b.onclick = e => { e.stopPropagation(); b.disabled = true; void holdLaunch(it, !line.held); };
+  box.append(el('span', null, line.text)); if (canWrite) box.append(b);
+  return box;
+}
+// QUESTION QUI N'ATTENDRA PAS TOUJOURS (réglage askUserQuestionTimeout de Claude Code) : l'heure est un AU PLUS TÔT — une
+// touche relance le délai, le focus du terminal l'arrête. Pure (testée).
+function continueLine(asked, locale) {
+  if (!asked || typeof asked.continuesAt !== 'number') return '';
+  const h = new Date(asked.continuesAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+  return T('⏳ Sans réponse, Claude continue seul à partir de ' + h + ' au plus tôt.', '⏳ Without an answer, Claude goes on by itself from ' + h + ' at the earliest.');
+}
 // Rangée dans « ⏰ Reprendront seules » : session ouverte dont le tour est fini (à relire ou inactive) et qui a une
 // suite programmée — réveil, tâche programmée — ou un sous-agent d'arrière-plan au travail (`scheduled` de l'état) :
 // elle repartira sans toi. Pas celle dont le dernier message attend encore ta réponse (`owed`) : c'est à toi d'abord.
@@ -6657,12 +6688,13 @@ async function mosaicScreen(it) {
   if (btw) return { btw, sig: 'btw:' + JSON.stringify(btw) };
   const dlg = mosaicDialog(r.text), plan = dlg ? recommendedPlan(JSON.parse(dlg.sig), r.asked) : [];
   if (plan.length > 1) dlg.rec = { id: r.asked.id, plan };
+  if (dlg && (dialogFull(JSON.parse(dlg.sig), r.asked) || plan.length)) dlg.cont = continueLine(r.asked, LOCALE);
   if (dlg) dlg.also = dialogAlso(dlg, r.text);   // l'énoncé, que le serveur retrouve à l'écran avec l'option
   return dlg;
 }
 // Ce qui fait refaire la tuile : le dialogue, et ce que « Tout recommandé » y répondrait (lu dans le transcript, il peut
 // arriver après l'écran).
-function mosaicDlgSig(dlg) { return dlg ? dlg.sig + (dlg.rec ? JSON.stringify(dlg.rec) : '') : ''; }
+function mosaicDlgSig(dlg) { return dlg ? dlg.sig + (dlg.rec ? JSON.stringify(dlg.rec) : '') + (dlg.cont || '') : ''; }
 async function mosaicScreens() {
   if (mosaicReading || mosaicSending || !mosaicMode || document.visibilityState === 'hidden' || link.down) return;
   mosaicReading = true; let changed = false;
@@ -6793,6 +6825,7 @@ function mosaicDialogBox(it, entry) {
   }
   box.append(os);
   // « Tout recommandé » : la tuile part pour toute la série ; elle revient si une question reste sans réponse.
+  if (dlg.cont) box.append(el('div', 'hint', dlg.cont));
   if (can && dlg.rec) recommendedBox(box, dlg.rec.plan, () => { const last = { dlg: dlg.sig }; void mosaicLeave(it.key, async () => { const ok = await mosaicRecommended(it, dlg.rec.id, last); const l = mosaicLeaving.get(it.key); if (l) l.dlg = last.dlg; return ok; }, dlg.sig); });
   if (can) { const row = el('div', 'row keys'), b = el('button', null, T('Échap', 'Esc')); b.title = T('Annuler le dialogue dans le terminal', 'Cancel the dialog in the terminal'); b.onclick = () => void mosaicAnswerGo(it, dlg, [{ k: 'Esc' }], null, T('Échap envoyé', 'Esc sent')); row.append(b); box.append(row); }
   else box.append(el('div', 'hint', canWrite ? T('Choix multiple (cases à cocher) : clic pour y répondre dans le détail.', 'Multiple choice (checkboxes): click to answer it in the detail.') : T('Lecture seule : réponds depuis le poste.', 'Read-only: answer from the machine.')));
@@ -6974,6 +7007,7 @@ function mosaicSuggestBox(it, sug) {
   };
   const tx = el('span', 'stext', sug.text), ref = stepRef(it, sug.text); if (ref) tx.append(' ', ref);
   box.append(lab, tx, ...(sug.kept && sug.text.endsWith('…') ? [] : [go]), ed);   // gardée et coupée : seulement à compléter
+  { const al = sug.guessed || sug.kept ? null : autoLaunchLine(autoLaunchOf(it), sug.text, LOCALE); if (al) box.append(autoLaunchBox(it, al)); }
   return box;
 }
 // Tuile de REPLI pour un élément dont la tuile n'a pas pu être construite : elle dit qu'il attend, reste cliquable, et
@@ -7046,7 +7080,7 @@ function renderMosaic(force) {
    try {
     let fu = t.kind === 'run' ? null : mosaicFull.get(t.key);
     if (fu && fu.of !== t.text) { void mosaicReadFull(t); fu = mosaicFull.get(t.key); }   // nouvelle réponse : la tuile reste dépliée, le message est relu
-    const dl = mosaicDlg.get(t.key), rp = t.kind === 'session' || t.kind === 'sug' ? (mosaicReplying.has(t.key) ? 'R' : '') + '|' + (t.it.suggestion || '') + '|' + (t.it.keptSuggestion || '') + '|' + ((t.it.askVerdict && t.it.askVerdict.reply) || '') + '|' + t.it.status + '|' + mosaicActsSig(t.it) + '|' + (fu ? 'F' + (fu.busy ? 'b' : '') + (fu.err ? 'e' : '') + (fu.text || '').length : '') : fu ? 'F' : '';
+    const dl = mosaicDlg.get(t.key), rp = t.kind === 'session' || t.kind === 'sug' ? (mosaicReplying.has(t.key) ? 'R' : '') + '|' + (t.it.suggestion || '') + '|' + (t.it.keptSuggestion || '') + '|' + JSON.stringify(autoLaunchOf(t.it)) + '|' + ((t.it.askVerdict && t.it.askVerdict.reply) || '') + '|' + t.it.status + '|' + mosaicActsSig(t.it) + '|' + (fu ? 'F' + (fu.busy ? 'b' : '') + (fu.err ? 'e' : '') + (fu.text || '').length : '') : fu ? 'F' : '';
     const sig = [t.kind, t.state, t.pill, t.text, rp, dl ? (dl.sent ? 'sent' : '') + (dl.dlg ? mosaicDlgSig(dl.dlg) : '-') : '', t.it ? label(t.it) + '|' + (t.it.waitingFor || '') + '|' + !!t.it.btw + '|' + !!t.it.done + '|' + !!t.it.fav + '|' + ((pointsPill(pointsOf(t.it), attentionOf(t.it)) || {}).text || '') + '|' + (t.kind === 'run' ? mosaicRunSig(t.it) : mandateOn(t.it)) + '|' + ((t.it.spin && t.it.spin.verb) || '') : t.row.label + '|' + t.row.lastFrom, canWrite].join('\n');
     let c = mosaicNodes.get(t.key);
     if (!c || c.sig !== sig) { c = { sig, node: mosaicTile(t) }; mosaicNodes.set(t.key, c); }
@@ -13234,6 +13268,7 @@ function renderDetail(force) {
       Promise.resolve(shortcutBar(sc, cmdKey(it), c => sendShortcut(live(), c))).catch(() => {});
       const hint = el('div', 'hint'); hint.id = 'sendhint'; box.append(hint);
       // Au travail : le même indicateur que l'en-tête, juste au-dessus de la zone (comme la ligne qui tourne au-dessus de l'invite du terminal).
+      const al = el('div', 'cauto'); al.id = 'autolaunch'; al.hidden = true; compose.append(al);   // proposition qui partira seule : au-dessus de la zone
       const bz = el('div', 'cbusy busy'); bz.id = 'cbusy'; bz.hidden = true;
       const cb = el('div', 'chainbar'); cb.id = 'chainbar'; cb.hidden = true; compose.append(cb, bz, box);
       if (inp.value) requestAnimationFrame(() => growArea(inp));   // brouillon repris : la zone reprend sa hauteur (une fois dans la page)
@@ -13536,6 +13571,8 @@ function renderDetail(force) {
     // Proposition : sur une ligne, comme dans le terminal (coupée par « … » en CSS) ; l'étape visée passe au survol.
     const sg = suggestKey === it.key && !queue && can ? suggestion : null;
     syncSendBtn(it); inp.classList.toggle('sugph', !!sg);
+    { const ab = $('autolaunch'), al = sg && !suggestGuessed && !suggestKept ? autoLaunchLine(autoLaunchOf(it), sg, LOCALE) : null, as = al ? it.key + '|' + al.text : '';
+      if (ab && (ab.dataset.sig || '') !== as) { ab.dataset.sig = as; ab.hidden = !al; ab.replaceChildren(...(al ? [autoLaunchBox(it, al)] : [])); } }
     inp.placeholder = sg ? (suggestGuessed ? '💭 ' : '💡 ') + sg + (tiny ? '' : T('   ( Entrée : ' + (suggestGuessed ? 'envoyer' : suggestKept && sg.endsWith('…') ? 'compléter' : 'lancer') + ' · Tab : modifier )', '   ( Enter: ' + (suggestGuessed ? 'send' : suggestKept && sg.endsWith('…') ? 'complete' : 'launch') + ' · Tab: edit )'))
       : tiny ? (queue ? T('Message…', 'Message…') : can ? T('Répondre…', 'Reply…') : T('Pas d’invite libre', 'No free prompt'))
       : queue ? T('La session travaille : ton message sera mis en file  ( r )  — Entrée pour l’ajouter · Maj+Entrée : à la ligne', 'The session is working: your message will be queued  ( r )  — Enter to add it · Shift+Enter: new line')
@@ -14326,7 +14363,7 @@ function renderDialog(it, text, draft, parked, asked) {
   const pk = !d && !menu && parked && parked.questions && parked.questions.length && parkedHidden() !== parked.id ? parked : null;
   const full = d ? dialogFull(d, asked) : null;
   const plan = d ? recommendedPlan(d, asked) : [];
-  const sig = d ? JSON.stringify(d) + (full || '') + (plan.length > 1 ? JSON.stringify(plan) + asked.id : '') : menu ? 'menu:' + JSON.stringify(menu) : pk ? 'parked:' + JSON.stringify(pk) : '';
+  const sig = d ? JSON.stringify(d) + (full || '') + (plan.length > 1 ? JSON.stringify(plan) + asked.id : '') + (full || plan.length ? continueLine(asked, LOCALE) : '') : menu ? 'menu:' + JSON.stringify(menu) : pk ? 'parked:' + JSON.stringify(pk) : '';
   if (sig === lastDialogSig && box.dataset.pid === String(it.pid)) return;
   // Ne pas écraser une saisie en cours dans le panneau.
   const act = document.activeElement; if (act && (act.tagName === 'INPUT' || act.tagName === 'TEXTAREA') && box.contains(act) && act.value) return;
@@ -14356,6 +14393,7 @@ function renderDialog(it, text, draft, parked, asked) {
     os.append(b);
   }
   c.append(os);
+  { const cl = full || plan.length ? continueLine(asked, LOCALE) : ''; if (cl) c.append(el('div', 'hint', cl)); }
   // Au moins deux questions à répondre par leur option recommandée : d'un clic, et la ligne dessous dit lesquelles.
   // Module « teams » : mettre ces questions de côté et les transmettre à un collègue, d'un seul geste.
   // Question avec aperçu : ses libellés, coupés au cadre, ne se comparent pas à ceux du transcript ; la ligne « Chat
