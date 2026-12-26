@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { Actions } from '../src/actions.ts';
 import { idleOutsideWorktree } from '../src/auto-close.ts';
-import { AGENT_QUIET_MS, agentRunning, AgentScan } from '../src/bg-agents.ts';
+import { AGENT_QUIET_MS, agentRunning, AgentScan, flowRunning } from '../src/bg-agents.ts';
 import { cannotStart } from '../src/handoff.ts';
 import { laterStep } from '../src/relaunch-later.ts';
 import type { Scheduled } from '../src/scheduled.ts';
@@ -81,6 +81,56 @@ describe('AgentScan', () => {
     expect(scan.running(transcript, START, NOW + 7000, 'idle|2')).toEqual([]);
     put('b1', BG, NOW + 8000);
     expect(scan.running(transcript, START, NOW + 20_000, 'idle|2')).toEqual([]);
+  });
+});
+
+describe('un workflow encore en cours', () => {
+  let n = 0;
+  const FG = { agentType: 'workflow-subagent', description: 'lire:usages', requestShape: 'foreground', inWorkflowRun: true };
+  const started = (id: string): string => JSON.stringify({ type: 'started', key: 'v2:' + id, agentId: id, label: id, phase: 'Lecture' }) + '\n';
+  const result = (id: string): string => JSON.stringify({ type: 'result', key: 'v2:' + id, agentId: id, result: {} }) + '\n';
+  const make = (run: string, at: number, journal = started('a1') + started('b2') + result('a1')): { transcript: string; base: string; live: string } => {
+    const base = join(dir, `w${n++}`), live = join(base, 'subagents', 'workflows', run);
+    mkdirSync(live, { recursive: true }); mkdirSync(join(base, 'workflows', 'scripts'), { recursive: true });
+    writeFileSync(join(base, 'workflows', 'scripts', `audit-des-factures-${run}.js`), 'export const meta = {}\n');
+    utimesSync(join(base, 'workflows', 'scripts', `audit-des-factures-${run}.js`), (at - 9 * MIN) / 1000, (at - 9 * MIN) / 1000);
+    writeFileSync(join(live, 'journal.jsonl'), journal); utimesSync(join(live, 'journal.jsonl'), (at - 5 * MIN) / 1000, (at - 5 * MIN) / 1000);
+    writeFileSync(join(live, 'agent-b2.meta.json'), JSON.stringify(FG));
+    writeFileSync(join(live, 'agent-b2.jsonl'), '{}\n'); utimesSync(join(live, 'agent-b2.jsonl'), at / 1000, at / 1000);
+    return { transcript: `${base}.jsonl`, base, live };
+  };
+
+  test('flowRunning : écrit par ce process il y a peu', () => {
+    expect(flowRunning(NOW - MIN, START, NOW)).toBe(true);
+    expect(flowRunning(START - 1, START, NOW)).toBe(false);              // d'un process précédent : interrompu
+    expect(flowRunning(NOW - AGENT_QUIET_MS, START, NOW)).toBe(false);
+    expect(flowRunning(0, 0, NOW)).toBe(false);
+  });
+  test('sans fichier de fin : il retient la session, sous son nom, avec ses agents lancés et finis', () => {
+    const { transcript } = make('wf_abc-123', NOW - MIN);
+    const out = new AgentScan().running(transcript, START, NOW, 'idle|1');
+    expect(out).toEqual([{ id: 'wf_abc-123', kind: 'agent', at: null, cron: null, recurring: false, durable: false, prompt: 'audit-des-factures', since: NOW - 10 * MIN, flow: { agents: 2, done: 1 } }]);
+    const s = sess({ scheduled: out });
+    expect(Actions.closable(s)).toBe(false);
+    expect(idleOutsideWorktree(sess({ git: { worktree: false, at: NOW }, prInfo: null, scheduled: out }))).toBe(false);
+    expect(laterStep(NOW - 20 * MIN, s, undefined, NOW)).toEqual({ kind: 'wait', why: 'workflow en cours' });
+    expect(cannotStart(s, [])).toMatch(/un workflow tourne encore/);
+    expect(Actions.jobsLost(out)).toBe('un workflow tourne encore dans cette session : la fermer l’interrompt');
+    expect(Actions.jobsLost([...out, { ...out[0]!, id: 'wf_def-456' }], true)).toBe('2 workflows tournent encore dans cette session : la relancer les interrompt');
+    expect(Actions.jobsLost([...out, AGENT])).toMatch(/^2 sous-agents d’arrière-plan/);     // mêlé à un sous-agent : dit comme lui
+  });
+  test('fini (fichier de fin écrit), muet depuis trop longtemps, ou d’un process précédent : rien', () => {
+    const scan = new AgentScan(), a = make('wf_abc-123', NOW - MIN);
+    expect(scan.running(a.transcript, START, NOW, 'idle|1')).toHaveLength(1);
+    writeFileSync(join(a.base, 'workflows', 'wf_abc-123.json'), '{"status":"completed"}');
+    expect(scan.running(a.transcript, START, NOW + 1000, 'idle|2')).toEqual([]);
+    expect(new AgentScan().running(make('wf_abc-123', NOW - AGENT_QUIET_MS).transcript, START, NOW, 'idle|1')).toEqual([]);
+    expect(new AgentScan().running(make('wf_abc-123', START - MIN).transcript, START, NOW, 'idle|1')).toEqual([]);
+  });
+  test('journal illisible ou dossier au nom étranger : le workflow retient quand même, sans compte', () => {
+    const { transcript, base } = make('wf_abc-123', NOW - MIN, 'pas du json\n');
+    mkdirSync(join(base, 'subagents', 'workflows', 'autre-chose'), { recursive: true });
+    expect(new AgentScan().running(transcript, START, NOW, 'idle|1').map((j) => [j.id, j.flow])).toEqual([['wf_abc-123', { agents: 0, done: 0 }]]);
   });
 });
 

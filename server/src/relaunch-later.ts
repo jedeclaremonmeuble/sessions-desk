@@ -64,7 +64,8 @@ export function laterStep(at: number, s: Session | undefined, refused: string | 
     return { kind: 'wait', why: quotaBlocked(s) ? T('bloquée sur le dialogue de limite d’usage', 'waiting on the usage limit dialog') : ieq(s.status, 'waiting') ? T('bloquée sur une question', 'waiting on a question') : ieq(s.status, 'shell') ? shellWhy(s, now) : T('au travail', 'working') };
   }
   // Tour fini, travail en cours : son sous-agent d'arrière-plan mourrait avec le process (bg-agents.ts).
-  if (Array.isArray(s.scheduled) && (s.scheduled as { kind?: string }[]).some((j) => j.kind === 'agent')) return { kind: 'wait', why: T('sous-agent d’arrière-plan au travail', 'background subagent working') };
+  const held = Array.isArray(s.scheduled) ? (s.scheduled as { kind?: string; flow?: unknown }[]).filter((j) => j.kind === 'agent') : [];
+  if (held.length) return { kind: 'wait', why: held.every((j) => j.flow) ? T('workflow en cours', 'workflow running') : T('sous-agent d’arrière-plan au travail', 'background subagent working') };
   return now - Number(s.statusSince || 0) >= LATER_SETTLE_MS ? { kind: 'due' } : { kind: 'wait', why: T('fin de tour', 'turn ending') };
 }
 

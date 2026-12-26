@@ -404,7 +404,7 @@ the search index. A new reader of transcripts does the same.
    (`replyHandled`, pure). The "Send the proposed reply" button of an inbound request disappears once a reply to
    that chat is pending or sent (`inboundAnswered`, pure): it would post it a second time.
    **Will resume by itself** (core, page only) — an open session at rest (done or idle) that carries `scheduled`
-   entries of the state (a wake-up, a scheduled task, a background subagent still working) is listed under "Will
+   entries of the state (a wake-up, a scheduled task, a background subagent still working, or a workflow still running: `AgentScan` gives one `agent` entry marked `flow` per run that has no end file and was written by the current process in the last 30 minutes, so every guard that holds a session for a background subagent holds it for a workflow) is listed under "Will
    resume by themselves" (`schedHeld`, pure), its state shown as `sched`. Not when its last message still awaits a
    reply (`owed`): it stays first in "Idle". A Teams wait or a draft wins over it.
    **From a dialog to a wait**: under the card of the questions set aside, `renderDialog` calls `businessAskBox`

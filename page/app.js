@@ -4843,6 +4843,7 @@ function schedWhen(j, now) {
   return day + T('à ', 'at ') + hm + (j.at > now ? T(' (dans ' + ago(j.at - now) + ')', ' (in ' + ago(j.at - now) + ')') : T(' (maintenant)', ' (now)'));
 }
 function schedLine(j, now) {
+  if (j.kind === 'agent' && j.flow) return T('⏳ workflow en cours', '⏳ workflow running') + (j.flow.agents ? ' · ' + (j.flow.done || 0) + '/' + j.flow.agents + ' agents' : '');
   if (j.kind === 'agent') return T('⏳ sous-agent d’arrière-plan au travail', '⏳ background subagent working');
   const what = j.kind === 'wakeup' ? T('réveil programmé', 'scheduled wake-up')
     : j.recurring ? T('tâche récurrente', 'recurring task') + (j.cron ? ' « ' + j.cron + ' »' : '') + T(', prochaine', ', next') : T('tâche programmée', 'scheduled task');
@@ -4865,7 +4866,7 @@ function schedPrompt(it, j) {
   requestAnimationFrame(() => { if (!box.classList.contains('open') && tx.scrollHeight <= tx.clientHeight + 2) { tg.hidden = true; tx.onclick = null; tx.title = ''; box.classList.add('short'); } });
   return box;
 }
-const SCHED_WARN = T('Lié à cette session : la fermer ou la relancer annule la tâche, interrompt le sous-agent.', 'Tied to this session: closing or relaunching it cancels the task, interrupts the subagent.');
+const SCHED_WARN = T('Lié à cette session : la fermer ou la relancer annule la tâche, interrompt le sous-agent ou le workflow.', 'Tied to this session: closing or relaunching it cancels the task, interrupts the subagent or the workflow.');
 const prMerged = it => !!(it.prInfo && it.prInfo.state === 'MERGED');
 // Le travail que la session dit lui rester (workLeft, auto-close.ts) : étape de sa liste pas terminée, point à traiter,
 // autre PR ouverte. Une PR mergée ne dit pas que le chantier est fini (lot 1 mergé, lot 2 en cours). Pure.
@@ -13240,7 +13241,8 @@ function renderDetail(force) {
     const t = el('span', 'tag sched');
     schedOf(it).forEach((j, i) => {
       if (i) t.append(', ');
-      if (j.kind === 'agent') t.append(el('span', 'agspin'), T('sous-agent', 'subagent'));
+      if (j.kind === 'agent' && j.flow) t.append(el('span', 'agspin'), 'workflow' + (j.flow.agents ? ' ' + (j.flow.done || 0) + '/' + j.flow.agents : ''));
+      else if (j.kind === 'agent') t.append(el('span', 'agspin'), T('sous-agent', 'subagent'));
       else t.append('⏰ ' + (j.at ? new Date(j.at).toLocaleTimeString(LOCALE, { hour:'2-digit', minute:'2-digit' }) : '?'));
     });
     t.title = schedList(it); chip.append(t);

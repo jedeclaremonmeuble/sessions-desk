@@ -23,6 +23,9 @@ export interface Scheduled {
   prompt: string;
   /** Programmée le (ms). */
   since: number;
+  /** Sur un 'agent' : ce n'est pas un sous-agent mais un workflow encore en cours (bg-agents.ts), avec ses agents
+   *  lancés et finis ; `prompt` porte son nom. */
+  flow?: { agents: number; done: number };
 }
 
 const TOOLS = new Set(['CronCreate', 'CronDelete', 'ScheduleWakeup']);
