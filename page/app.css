@@ -1979,6 +1979,7 @@ select.modelpick.sending { cursor:progress; color:var(--shell); }
 .htask textarea.htansin { display:block; width:100%; box-sizing:border-box; margin-top:6px; min-height:calc(2 * 1.4em + 16px); max-height:40vh; resize:vertical; line-height:1.4; padding:7px 10px; font:inherit; color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:6px; }
 .htask textarea.htansin:focus { outline:2px solid var(--shell); outline-offset:-1px; } .htask textarea.htansin:disabled { opacity:.5; }
 .htansbar { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin-top:6px; } .htansbar button { flex:none; } .htansbar .meta { margin:0; flex:1 1 160px; min-width:0; }
+.htask .attach { margin-top:6px; }
 .rcard.htaskcard { --c:var(--ask); }
 .htturns { display:flex; flex-direction:column; gap:8px; margin:6px 0; } .htturn { padding:8px 12px; background:var(--card); border:1px solid var(--line); border-left:3px solid var(--line); border-radius:8px; min-width:0; }
 .htturn .htq { font-weight:500; margin-top:2px; } .htturn .hta { margin-top:4px; padding-left:2px; }

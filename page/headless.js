@@ -1388,8 +1388,7 @@ function htRenderNew() {
   const pr = el('textarea'); pr.id = 'nf-prompt'; pr.maxLength = 20000; pr.spellcheck = true; pr.value = F.text; pr.rows = 6;
   pr.placeholder = T('Ce que la tâche doit faire, en entier : personne ne lui répondra en route', 'What the task must do, in full: nobody will answer it on the way');
   f.append(el('label', null, T('Consigne', 'Instruction')), pr);
-  if (D && D.attach) f.append(attachBar('new'));
-  else if (D) f.append(el('div', 'hint', T('Pas de pièce jointe : ' + named + ' n’est pas encore à jour, ses tâches ne sauraient pas les lire.', 'No attachments: ' + named + ' is not up to date yet, its tasks could not read them.')));
+  const att = () => { if (D && D.attach) f.append(el('label', null, T('Pièces jointes', 'Attachments')), attachBar('new')); else if (D) f.append(el('div', 'hint', T('Pas de pièce jointe : ' + named + ' n’est pas encore à jour, ses tâches ne sauraient pas les lire.', 'No attachments: ' + named + ' is not up to date yet, its tasks could not read them.'))); };
   // Plusieurs d'un coup, et plus tard : seulement sur un poste qui dit les connaître (`later` de sa vue).
   const L = D && D.later && !src ? D.later : null;
   if (!L) { F.lines = false; F.later = false; }
@@ -1403,6 +1402,7 @@ function htRenderNew() {
     pr.addEventListener('input', htFormLive);
     f.append(ll);
   }
+  att();
   if (K && K.cwdChoice && !src) {
     const cw = el('select'); cw.id = 'nf-cwd';
     if (!htDirs || htDirs.host !== F.host) htLoadDirs(F.host);
