@@ -19,7 +19,7 @@ const SRC = {
   htSpread: cut('htSpread', 'tasks, since, hosts'), htHostChoices: cut('htHostChoices', 'here, peers, no, keep'),
   htPassRows: cut('htPassRows', 'autos, open, since, locale'), htWider: cut('htWider', 'autos, wide'), htRunRows: cut('htRunRows', 'items, ref'), htOtherView: cut('htOtherView', 't, now'),
   htRecent: cut('htRecent', 'rows, from'), htByOrigin: cut('htByOrigin', 'rows, origin'), htOrigins: cut('htOrigins', 'rows, on'), htOriginSpread: cut('htOriginSpread', 'rows, since'), htHostsOf: cut('htHostsOf', 'hosts, rows'),
-  htAnswer: cut('htAnswer', 't, write'), htTurns: cut('htTurns', 't'),
+  htAnswer: cut('htAnswer', 't, write'), htFollow: cut('htFollow', 't, write'), htTurns: cut('htTurns', 't'),
   htLines: cut('htLines', 'text, max'), htWhenRead: cut('htWhenRead', 'value, now, maxMs'), htWhenValue: cut('htWhenValue', 'at'), htWhen: cut('htWhen', 'at, now, locale'),
   htGoLabel: cut('htGoLabel', 'n, later'), htStarted: cut('htStarted', 'r, when'), htFormPlan: cut('htFormPlan', 'F, L'),
   htLinkKind: cut('htLinkKind', 'l, ids'), htLeft: cut('htLeft', 't'), htPill: cut('htPill', 'rows'), htTicketAt: cut('htTicketAt', 't, runs, ids'),
@@ -36,7 +36,7 @@ const htSpan = load('htSpan');
 const htLinks = load('htLinks');
 const htLook = load('htLook');
 const htView = load('htView', 'htLook', 'htSpan');
-const htActs = load('htActs', 'htSection');
+const htActs = load('htActs', 'htSection', 'htFollow');
 const htAgain = load('htAgain');
 const htCell = load('htCell', 'htSection', 'htCounts');
 const htGroupOf = load('htGroupOf', 'htLook');
@@ -62,6 +62,7 @@ const htOriginSpread = load('htOriginSpread', 'htSection', 'htCounts');
 const htHostsOf = load('htHostsOf');
 const htLinkKind = load('htLinkKind');
 const htAnswer = load('htAnswer');
+const htFollow = load('htFollow');
 const htTurns = load('htTurns');
 const htLeft = load('htLeft');
 const htPill = load('htPill');
@@ -288,6 +289,20 @@ describe('répondre à une tâche qui bute', () => {
     expect(htAnswer(stuck(), false)).toMatchObject({ can: false, why: 'page en lecture seule' });
     expect(htAnswer(stuck({ machine: 'portable', far: { at: NOW, down: true } }), true)).toMatchObject({ can: false, why: expect.stringMatching(/« portable » ne répond plus/) });
     expect(htAnswer(stuck({ machine: 'portable', far: { at: NOW, down: false } }), true)).toMatchObject({ can: true, why: '' });
+  });
+  test('enchaîner sur une tâche finie : le champ quand son serveur le permet, un bouton sur sa ligne ; rien sur un poste d’avant', () => {
+    const done = (o: Record<string, unknown> = {}) => task({ state: 'done', follow: { can: true, why: '' }, turns: [], seenAt: NOW, ...o });
+    expect(htFollow(done(), true)).toEqual({ question: '', can: true, why: '', n: 0 });
+    expect(htActs(done(), true, false)).toEqual(['follow', 'resume', 'again']);
+    expect(htActs(done(), true, true)).toEqual(['session', 'again']);                     // ouverte dans un terminal : c'est là qu'on lui écrit
+    expect(htFollow(done({ follow: undefined }), true)).toBeNull(); expect(htActs(done({ follow: undefined }), true, false)).toEqual(['resume', 'again']);
+    expect(htFollow(stuck(), true)).toBeNull(); expect(htFollow(done({ state: 'running' }), true)).toBeNull(); expect(htFollow(done({ origin: 'auto' }), true)).toBeNull(); expect(htFollow(null, true)).toBeNull();
+    expect(htFollow(done({ follow: { can: false, why: 'type retiré' } }), true)).toMatchObject({ can: false, why: 'type retiré' }); expect(htActs(done({ follow: { can: false, why: 'x' } }), true, false)).toEqual(['resume', 'again']);
+    expect(htFollow(done(), false)).toMatchObject({ can: false, why: 'page en lecture seule' });
+    expect(htFollow(done({ machine: 'portable', far: { at: NOW, down: true } }), true)).toMatchObject({ can: false, why: expect.stringMatching(/ne répond plus/) });
+    const turns = [{ question: '', answer: 'Ajoute la capture.', after: ' Ticket créé. ', askedAt: NOW - M, answeredAt: NOW, by: 'page' }];
+    expect(htTurns(task({ turns }))).toEqual([{ ...turns[0], after: 'Ticket créé.' }]);
+    expect(htView(task({ state: 'running', endedAt: null, turnAt: NOW, turns, session: null }), NOW).text).toBe('reprend avec ton message…');
   });
   test('historique des questions et réponses : dans l’ordre, ce qui se lit seulement', () => {
     expect(htTurns(stuck())).toEqual([]); expect(htTurns(null)).toEqual([]); expect(htTurns(task({ turns: 'x' }))).toEqual([]);

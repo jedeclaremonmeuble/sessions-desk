@@ -44,6 +44,11 @@
 // réponse possible, pas de champ : la raison est dite, et « Reprendre dans un terminal » reste. Une réponse en cours de
 // saisie survit aux redessins (htDrafts) ; l'écran ne se redessine pas sous un champ où l'on tape (htTyping).
 //
+// ENCHAÎNER. Une tâche finie se poursuit comme une session interactive : son détail porte un champ, et ce qu'on y écrit
+// relance SA session sans terminal, par la même route que la réponse (htFollow, htAnswerBox). C'est son serveur qui le
+// permet (`follow`) ; un poste d'une version d'avant ne le dit pas, rien n'y est alors proposé. Sur sa ligne, un bouton
+// « Enchaîner » ouvre le détail, le champ prêt.
+//
 // PLUSIEURS D'UN COUP, ET PLUS TARD. Le formulaire porte une case « Une tâche par ligne » (chaque ligne non vide de la
 // consigne devient une tâche : htLines, vingt au plus) et un choix « Quand » (maintenant, ou une date et une heure dans
 // les sept jours : htWhenRead). Les deux se combinent, et partent en UNE demande (`texts`, `at`) : c'est le serveur du
@@ -294,7 +299,7 @@ function htView(t, now) {
   const waiting = t.state === 'scheduled';
   const text = waiting ? (typeof t.at === 'number' && now > t.at + 60000 ? T('heure passée : elle part dès que son poste lance', 'time past: it starts as soon as its machine launches') : '')
     : t.state === 'cancelled' ? T('annulée avant son heure', 'cancelled before its time')
-    : running ? (t.stopping ? T('arrêt demandé…', 'stop requested…') : s && s.reply ? last(s.reply) : (t.turns || []).length ? T('reprend avec ta réponse…', 'resumes with your answer…') : T('démarre…', 'starting…'))
+    : running ? (t.stopping ? T('arrêt demandé…', 'stop requested…') : s && s.reply ? last(s.reply) : (t.turns || []).length ? (t.turns[t.turns.length - 1].question ? T('reprend avec ta réponse…', 'resumes with your answer…') : T('reprend avec ton message…', 'resumes with your message…')) : T('démarre…', 'starting…'))
     : (t.state === 'blocked' && t.question) || t.summary || t.error || (t.state === 'timeout' && min ? T('arrêtée au bout de ' + min + ' min', 'stopped after ' + min + ' min') : '');
   const kind = t.kind || {};
   return { look: htLook(t), mark: mark[t.state] || '·', word: word[t.state] || String(t.state || ''), kind: (kind.icon ? kind.icon + ' ' : '') + (kind.label || kind.id || ''),
@@ -318,22 +323,32 @@ function htAnswer(t, write) {
     : a.can ? '' : String(a.why || T('ce poste ne peut pas relancer cette tâche', 'this machine cannot restart this task'));
   return { question: t.question.trim(), can: !why, why, n: (t.turns || []).length };
 }
+// htFollow : peut-on poursuivre une tâche finie depuis la page ? Même forme que htAnswer, `question` vide. null : rien à
+// proposer (passe ou run, tâche en cours, qui attend une réponse, ou dont le poste ne le connaît pas : pas de `follow`).
+function htFollow(t, write) {
+  if (!t || t.origin || t.state === 'running' || t.state === 'scheduled' || !t.follow || typeof t.follow !== 'object') return null;
+  const why = t.far && t.far.down ? T('le poste « ' + (t.machine || '') + ' » ne répond plus : rien ne s’y commande tant qu’il ne répond pas', 'machine "' + (t.machine || '') + '" no longer answers: nothing can be ordered there until it does')
+    : !write ? T('page en lecture seule', 'read-only page')
+    : t.follow.can ? '' : String(t.follow.why || T('ce poste ne peut pas relancer cette tâche', 'this machine cannot restart this task'));
+  return { question: '', can: !why, why, n: (t.turns || []).length };
+}
 // htTurns : l'historique des questions et réponses d'une tâche, du plus ancien au plus récent — ce qui se lit, rien
 // d'autre : une entrée sans question ni réponse tombe. `by` : d'où la réponse a été donnée (page, relais, autre poste).
+// Une suite n'a pas de question : `after` y dit, s'il est connu, sur quoi le tour d'avant avait fini.
 function htTurns(t) {
   const out = [];
   for (const x of (t && Array.isArray(t.turns) ? t.turns : [])) {
     if (!x || typeof x !== 'object') continue;
     const question = typeof x.question === 'string' ? x.question.trim() : '', answer = typeof x.answer === 'string' ? x.answer.trim() : '';
     if (!question && !answer) continue;
-    out.push({ question, answer, askedAt: typeof x.askedAt === 'number' && x.askedAt > 0 ? x.askedAt : null, answeredAt: typeof x.answeredAt === 'number' && x.answeredAt > 0 ? x.answeredAt : null, by: typeof x.by === 'string' ? x.by : '' });
+    out.push({ question, answer, askedAt: typeof x.askedAt === 'number' && x.askedAt > 0 ? x.askedAt : null, answeredAt: typeof x.answeredAt === 'number' && x.answeredAt > 0 ? x.answeredAt : null, by: typeof x.by === 'string' ? x.by : '', ...(typeof x.after === 'string' && x.after.trim() ? { after: x.after.trim() } : {}) });
   }
   return out;
 }
 // htActs : les gestes d'une tâche, dans l'ordre. `write` : la page peut agir ; `live` : une session interactive ouverte
 // porte son identifiant (tâche reprise dans un terminal) — on y va au lieu de la rouvrir. « Arrêter » tant qu'elle
 // tourne (« arrêt demandé » une fois l'ordre parti) ; « Reprendre dans un terminal » pour toute tâche finie qui a une
-// conversation ; « Vu » dans « À toi » ; « Relancer ». Programmée : « Annuler » et « Lancer maintenant », rien d'autre —
+// conversation ; « Enchaîner » quand son serveur le permet ; « Vu » dans « À toi » ; « Relancer ». Programmée : « Annuler » et « Lancer maintenant », rien d'autre —
 // annulée, elle n'a pas de conversation à reprendre.
 function htActs(t, write, live) {
   if (!t) return [];
@@ -341,7 +356,8 @@ function htActs(t, write, live) {
   if (t.origin) return t.origin === 'auto' && t.state === 'running' && t.stop ? (t.stopping ? ['stopping'] : write ? ['stop'] : []) : [];
   if (t.state === 'running') return t.stopping ? ['stopping'] : write ? ['stop'] : [];
   if (t.state === 'scheduled') return write ? ['cancel', 'now'] : [];
-  const out = [];
+  const out = [], F = htFollow(t, write);
+  if (!live && F && F.can) out.push('follow');
   if (live) out.push('session'); else if (write && t.state !== 'nostart' && t.state !== 'cancelled') out.push('resume');
   if (write && htSection(t) === 'mine') out.push('seen');
   if (write) out.push('again');
@@ -800,9 +816,10 @@ function htActEls(t, short) {
   for (const a of acts) {
     if (a === 'stopping') { out.push(el('span', 'meta htstopping', T('arrêt demandé…', 'stop requested…'))); continue; }
     if (a === 'now' && short) continue;        // « Lancer maintenant » : dans le détail seulement
+    if (a === 'follow' && !short) continue;    // « Enchaîner » : sur la ligne ; le détail porte le champ
     const b = el('button', a === 'seen' ? 'aseen' : a === 'resume' && !short ? 'primary' : null,
       a === 'cancel' ? T('✕ Annuler', '✕ Cancel') : a === 'now' ? T('▶ Lancer maintenant', '▶ Start now')
-      : a === 'stop' ? T('■ Arrêter', '■ Stop') : a === 'seen' ? T('✓ Vu', '✓ Seen') : a === 'again' ? T('↺ Relancer', '↺ Run again')
+      : a === 'stop' ? T('■ Arrêter', '■ Stop') : a === 'seen' ? T('✓ Vu', '✓ Seen') : a === 'again' ? T('↺ Relancer', '↺ Run again') : a === 'follow' ? T('↪ Enchaîner', '↪ Carry on')
       : a === 'session' ? T('→ Session ouverte', '→ Open session') : short ? T('↻ Reprendre', '↻ Resume') : T('↻ Reprendre dans un terminal', '↻ Resume in a terminal'));
     b.type = 'button';
     b.title = a === 'stop' && t.origin ? T('Arrête cette passe : son process et ce qu’il a lancé. Rien d’autre n’est arrêté ; la passe suivante partira à son heure.', 'Stops this pass: its process and what it started. Nothing else is stopped; the next pass will start at its time.')
@@ -811,9 +828,10 @@ function htActEls(t, short) {
       : a === 'now' ? T('Fait partir cette tâche tout de suite, sans attendre son heure', 'Starts this task right away, without waiting for its time')
       : a === 'seen' ? T('Ne plus ranger cette tâche dans « À toi »', 'Stop listing this task under "For you"')
       : a === 'again' ? T('Ouvre le formulaire prérempli : même type, même consigne, même dossier. Rien n’est lancé sans toi.', 'Opens the form prefilled: same kind, same instruction, same folder. Nothing starts without you.')
+      : a === 'follow' ? T('Ouvre cette tâche, le champ prêt : ton message relance sa session, sans terminal', 'Opens this task with the field ready: your message restarts its session, without a terminal')
       : a === 'session' ? T('Cette tâche a été reprise dans un terminal : ouvrir cette session', 'This task was resumed in a terminal: open that session')
       : 'claude --resume ' + t.id + T(' — rouvre sa conversation dans un onglet de terminal, pour lui répondre ou la poursuivre', ' — reopens its conversation in a terminal tab, to answer it or carry on');
-    b.onclick = e => { e.stopPropagation(); if (a === 'stop' && t.origin) htStopPass(t); else if (a === 'stop') htStop(t); else if (a === 'cancel') htCancel(t); else if (a === 'now') htStartNow(t); else if (a === 'seen') htSeen(t); else if (a === 'again') htRunAgain(t); else if (a === 'session') select(t.id, true); else htResume(t); };
+    b.onclick = e => { e.stopPropagation(); if (a === 'stop' && t.origin) htStopPass(t); else if (a === 'stop') htStop(t); else if (a === 'cancel') htCancel(t); else if (a === 'now') htStartNow(t); else if (a === 'seen') htSeen(t); else if (a === 'again') htRunAgain(t); else if (a === 'follow') htFollowOpen(t); else if (a === 'session') select(t.id, true); else htResume(t); };
     out.push(b);
   }
   return out;
@@ -846,26 +864,30 @@ function htRowEl(t, now) {
 // ── Répondre à une tâche qui bute ────────────────────────────────────────────────────────────────────────────────────
 const htDrafts = new Map();            // réponses en cours de saisie : identifiant de la tâche → texte (survit aux redessins)
 const htSending = new Set();           // tâches dont la réponse est en route
+// « Enchaîner » depuis une ligne : le détail de la tâche s'ouvre, le curseur dans son champ.
+function htFollowOpen(t) { htOpenRow(t); const n = (htDrafts.get(t.id) || '').length; htFocusBack({ id: t.id, from: n, to: n }); }
 // La question d'une tâche qui bute, en clair, et de quoi y répondre : un champ et « Répondre » (Ctrl+Entrée) — ou, sans
 // réponse possible d'ici, la raison. `row` : sur une ligne de l'écran (un clic dans la boîte n'ouvre pas le détail) ;
-// dans le détail, « Reprendre dans un terminal » est redit à côté.
+// dans le détail, « Reprendre dans un terminal » est redit à côté. Sans question (htFollow) : une suite à une tâche finie.
 function htAnswerBox(t, A, row) {
   const box = el('div', 'htask' + (row ? ' inrow' : '')); box.dataset.task = t.id;
   if (row) box.onclick = e => e.stopPropagation();
-  const q = el('div', 'htq'); q.append(el('span', 'htqm', '❓ '), A.question); box.append(q);
-  if (A.n) box.append(el('div', 'meta htqn', T(A.n > 1 ? A.n + ' réponses déjà données — voir le détail' : '1 réponse déjà donnée — voir le détail', A.n + ' answer(s) already given — see the detail')));
-  if (!A.can) { box.append(el('div', 'meta htnoans', T('Pas de réponse possible d’ici : ', 'No answer possible from here: ') + A.why)); return box; }
+  const ask = !!A.question;
+  if (ask) { const q = el('div', 'htq'); q.append(el('span', 'htqm', '❓ '), A.question); box.append(q); }
+  if (ask && A.n) box.append(el('div', 'meta htqn', T(A.n > 1 ? A.n + ' messages déjà envoyés — voir le détail' : '1 message déjà envoyé — voir le détail', A.n + ' message(s) already sent — see the detail')));
+  if (!A.can) { box.append(el('div', 'meta htnoans', (ask ? T('Pas de réponse possible d’ici : ', 'No answer possible from here: ') : T('Pas de suite possible d’ici : ', 'Cannot be carried on from here: ')) + A.why)); return box; }
   const busy = htSending.has(t.id), ta = el('textarea', 'htansin'); ta.dataset.task = t.id; ta.dataset.q = A.question; ta.rows = 2; ta.maxLength = 20000; ta.disabled = busy;
-  ta.placeholder = T('Ta réponse — sa session reprend sans terminal', 'Your answer — its session resumes without a terminal'); ta.setAttribute('aria-label', T('Réponse à la question de la tâche', 'Answer to the question of the task'));
+  ta.placeholder = ask ? T('Ta réponse — sa session reprend sans terminal', 'Your answer — its session resumes without a terminal') : T('Un nouveau message — sa session reprend sans terminal, avec tout ce qu’elle sait déjà', 'A new message — its session resumes without a terminal, with all it already knows'); ta.setAttribute('aria-label', ask ? T('Réponse à la question de la tâche', 'Answer to the question of the task') : T('Nouveau message à la tâche', 'New message to the task'));
   ta.value = htDrafts.get(t.id) || '';
-  const go = el('button', 'primary htansgo', busy ? T('envoi…', 'sending…') : T('Répondre', 'Answer')); go.type = 'button'; go.disabled = busy || !ta.value.trim();
-  go.title = T('Envoie ta réponse à cette tâche (Ctrl+Entrée) : sa session reprend sans terminal, sur son poste, avec les droits de son type. Elle repassera « à toi » si elle bute de nouveau.', 'Sends your answer to this task (Ctrl+Enter): its session resumes without a terminal, on its machine, with the rights of its kind. It comes back under "For you" if it gets stuck again.');
-  const send = () => { if (!go.disabled) htSendAnswer(t, ta.value); };
+  const go = el('button', 'primary htansgo', busy ? T('envoi…', 'sending…') : ask ? T('Répondre', 'Answer') : T('Envoyer', 'Send')); go.type = 'button'; go.disabled = busy || !ta.value.trim();
+  go.title = !ask ? T('Envoie ce message à cette tâche (Ctrl+Entrée) : sa session reprend sans terminal, sur son poste, avec les droits de son type. Son compte rendu d’avant reste dans ses fichiers.', 'Sends this message to this task (Ctrl+Enter): its session resumes without a terminal, on its machine, with the rights of its kind. Its earlier report stays among its files.')
+    : T('Envoie ta réponse à cette tâche (Ctrl+Entrée) : sa session reprend sans terminal, sur son poste, avec les droits de son type. Elle repassera « à toi » si elle bute de nouveau.', 'Sends your answer to this task (Ctrl+Enter): its session resumes without a terminal, on its machine, with the rights of its kind. It comes back under "For you" if it gets stuck again.');
+  const send = () => { if (!go.disabled) htSendAnswer(t, ta.value, ask); };
   ta.oninput = () => { if (ta.value) htDrafts.set(t.id, ta.value); else htDrafts.delete(t.id); go.disabled = htSending.has(t.id) || !ta.value.trim(); };
   ta.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } };
   go.onclick = send;
   const bar = el('div', 'htansbar'); bar.append(go);
-  if (!row) { const rs = el('button', null, T('↻ Reprendre dans un terminal', '↻ Resume in a terminal')); rs.type = 'button'; rs.title = T('Plutôt que répondre ici : rouvre sa conversation dans un onglet de terminal', 'Instead of answering here: reopens its conversation in a terminal tab'); rs.onclick = () => htResume(t); bar.append(rs); }
+  if (!row) { const rs = el('button', null, T('↻ Reprendre dans un terminal', '↻ Resume in a terminal')); rs.type = 'button'; rs.title = T('Plutôt qu’écrire ici : rouvre sa conversation dans un onglet de terminal', 'Instead of writing here: reopens its conversation in a terminal tab'); rs.onclick = () => htResume(t); bar.append(rs); }
   bar.append(el('span', 'meta', T('Ctrl+Entrée · ou « Reprendre » dans un terminal', 'Ctrl+Enter · or "Resume" in a terminal')));
   box.append(ta, bar);
   return box;
@@ -876,7 +898,8 @@ function htTyping() {
   const a = document.activeElement;
   if (!a || !a.classList || !a.classList.contains('htansin') || !$('main').contains(a)) return false;
   const t = htTasks().find(x => x.id === a.dataset.task);
-  return !!t && t.state === 'blocked' && t.question === a.dataset.q && !htSending.has(t.id);
+  const A = t && (htAnswer(t, canWrite) || htFollow(t, canWrite));
+  return !!A && A.can && A.question === a.dataset.q && !htSending.has(t.id);
 }
 // Le champ de réponse où l'on tapait, à retrouver après un redessin imposé (lecture d'un compte rendu, filtre).
 function htFocusKept() { const a = document.activeElement; return a && a.classList && a.classList.contains('htansin') ? { id: a.dataset.task, from: a.selectionStart, to: a.selectionEnd } : null; }
@@ -886,15 +909,15 @@ function htFocusBack(k) {
   if (x && !x.disabled) { x.focus(); try { x.setSelectionRange(k.from, k.to); } catch { /* champ sans sélection */ } }
 }
 // La réponse part au poste de la tâche ; au retour, la ligne est « En cours » (ou le refus est dit, la réponse gardée).
-async function htSendAnswer(t, text) {
+async function htSendAnswer(t, text, ask) {
   const answer = String(text || '').trim();
   if (!canWrite || !answer || htSending.has(t.id)) return;
   htSending.add(t.id); if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   if (htMode) renderHeadless(true); else renderDetail(true);
   let x; try { x = await postJson(htApi(htHostOf(t), '/api/headless/answer'), { id: t.id, text: answer }); } catch { x = { error: T('échec de la demande', 'request failed') }; }
   htSending.delete(t.id);
-  if (x && x.error) say(T('réponse refusée : ', 'answer refused: ') + x.error);
-  else { htDrafts.delete(t.id); say(T('réponse envoyée — la tâche reprend, sans terminal', 'answer sent — the task resumes, without a terminal')); }
+  if (x && x.error) say((ask ? T('réponse refusée : ', 'answer refused: ') : T('message refusé : ', 'message refused: ')) + x.error);
+  else { htDrafts.delete(t.id); say(ask ? T('réponse envoyée — la tâche reprend, sans terminal', 'answer sent — the task resumes, without a terminal') : T('message envoyé — la tâche reprend, sans terminal', 'message sent — the task resumes, without a terminal')); }
   await loadHeadless(true);
   if (htMode) renderHeadless(true); else renderDetail(true);
 }
@@ -1077,8 +1100,8 @@ function htCanBox(k, host) {
 function renderTaskDetail(it, force) {
   const main = $('main'), t = it.task, now = Date.now() - skew, v = htView(t, now), H = htHostOf(t), V = htViewOf(H), K = V ? (V.kinds || []).find(k => k.id === (t.kind && t.kind.id)) || null : null;
   const at = launcherOff() ? null : htTicketAt(t, htRuns(), citedIds);
-  const A = htAnswer(t, canWrite), turns = htTurns(t);
-  const sig = JSON.stringify([t.state, t.at, t.stopping, t.endedAt, t.seenAt, t.resumedAt, t.summary, t.question, t.error, t.files, t.created, t.links, t.costUsd, t.costFrom, at, it.resumed, canWrite, K, H, htDown(t), A, turns, htSending.has(t.id)]);
+  const A = htAnswer(t, canWrite), F = it.resumed ? null : htFollow(t, canWrite), turns = htTurns(t);
+  const sig = JSON.stringify([t.state, t.at, t.stopping, t.endedAt, t.seenAt, t.resumedAt, t.summary, t.question, t.error, t.files, t.created, t.links, t.costUsd, t.costFrom, at, it.resumed, canWrite, K, H, htDown(t), A, F, turns, htSending.has(t.id)]);
   if (detailKey !== it.key || force || (renderTaskDetail.sig !== sig && !htTyping())) {
     if (detailKey !== it.key) { htFile = null; htGoTo = null; }
     // La même tâche redessinée (son état a changé, son compte rendu vient d'être lu) : on reste où on lisait.
@@ -1106,17 +1129,20 @@ function renderTaskDetail(it, force) {
       body.append(card);
     }
     if (left.paste) body.append(htPasteBox(t));
+    // Finie : de quoi enchaîner, comme dans une session interactive (reprise dans un terminal : c'est déjà dit plus haut).
+    if (F && (F.can || t.state !== 'resumed')) { const c = el('div', 'rcard idle htfollow'); c.append(el('div', 'rtitle', T('Enchaîner', 'Carry on')), htAnswerBox(t, F, false)); body.append(c); }
     body.append(el('h2', null, T('Consigne', 'Instruction')), el('pre', 'lview httext', t.text || ''));
     // L'historique des questions et réponses, dans l'ordre : ce que la tâche a demandé, ce qui lui a été répondu, quand, d'où.
     if (turns.length) {
-      body.append(el('h2', null, T('Questions et réponses', 'Questions and answers')));
+      body.append(el('h2', null, T('Échanges', 'Exchanges')));
       const list = el('div', 'htturns'), when = v => (v ? new Date(v).toLocaleString(LOCALE, { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '');
       turns.forEach((x, i) => {
         const row = el('div', 'htturn'), q = el('div', 'htq'), a = el('div', 'hta');
-        q.append(el('span', 'htqm', '❓ '), x.question || T('(question non gardée)', '(question not kept)'));
+        // Une suite : elle ne demandait rien ; ce qui se lit est ce sur quoi elle avait fini.
+        if (x.question) q.append(el('span', 'htqm', '❓ '), x.question); else q.append(x.after || T('(tour fini sans résumé)', '(turn ended without a summary)'));
         a.append(el('span', 'htqm', '↳ '), x.answer);
-        row.append(el('div', 'meta', T('Tour ' + (i + 1), 'Turn ' + (i + 1)) + (when(x.askedAt) ? T(' · question posée le ', ' · question asked ') + when(x.askedAt) : '')), q, a,
-          el('div', 'meta', [when(x.answeredAt) ? T('répondu le ', 'answered ') + when(x.answeredAt) : null, x.by ? T('depuis ', 'from ') + htByText(x.by, !!H) : null].filter(Boolean).join(' · ')));
+        row.append(el('div', 'meta', T('Tour ' + (i + 1), 'Turn ' + (i + 1)) + (when(x.askedAt) ? (x.question ? T(' · question posée le ', ' · question asked ') : T(' · fini le ', ' · ended ')) + when(x.askedAt) : '')), q, a,
+          el('div', 'meta', [when(x.answeredAt) ? (x.question ? T('répondu le ', 'answered ') : T('écrit le ', 'written ')) + when(x.answeredAt) : null, x.by ? T('depuis ', 'from ') + htByText(x.by, !!H) : null].filter(Boolean).join(' · ')));
         list.append(row);
       });
       body.append(list);

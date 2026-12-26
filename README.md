@@ -2820,9 +2820,14 @@ routes). `"headless": {}` is enough to turn it on with its two built-in kinds.
   kept in `task.json` (`turns`: question, answer, times, where the answer came from); the report and the text to
   copy of the turn before are kept as `report-1.md`, `draft-1.txt`…, what an earlier turn created or linked stays
   listed. **The cost** a resumed session gives is that of the whole session, turns before included: it replaces the
-  previous figure, it is not added to it. An answer is 20,000 characters at most, and a task takes ten answers at
-  most — after that, resume it in a terminal. A task stuck again notifies again, with its new question. No answer
+  previous figure, it is not added to it. An answer is 20,000 characters at most, and a task takes thirty messages
+  at most (answers and follow-ups) — after that, resume it in a terminal. A task stuck again notifies again, with its new question. No answer
   is possible while a restart is planned, to a task resumed in a terminal, or from a server that starts no task.
+- **Carrying on with a finished task.** Like an interactive session, a task that ended — done, left to read, failed,
+  stopped, interrupted, timed out, or stuck without a question — takes a new message from the page: the same session
+  resumes without a terminal, by the same route and under the same rules as an answer, with all it already knows. The
+  turn is kept in `turns` with an empty question and `after`, what the turn before had ended on. One turn at a time:
+  a running task takes no message. Not offered for a task that never started, nor by a machine of an earlier version.
 - You are notified of a task that is stuck, failed, left to read, timed out, interrupted or could not start (kind
   `headless` for [`events`](#commands-on-events) and `push`), and of any end when the request asked for it.
 - Only the main server of a machine starts tasks; a read-only instance lists them. Each start and each end is a
@@ -2913,7 +2918,7 @@ tasks are followed — the list of sessions never shows them:
   to the machine of the task, the row moves to **Running**, and comes back under **Yours** with a new question if
   the task gets stuck again. What you type survives the refreshes of the screen. When no answer can be sent from
   here, there is no field and the row says why — the machine no longer answers, its server starts no task, the
-  kind is no longer declared, ten answers were already given, the page is read-only — and **Resume in a terminal**
+  kind is no longer declared, thirty messages were already sent, the page is read-only — and **Resume in a terminal**
   stays;
 - **what a task hands back**, on its row and in its detail. Each link is shown as what it is: 🔀 a pull request,
   with its repository and number; 🎫 a ticket (an address or a label the `tickets` module recognises); 📄 a page of
@@ -2924,12 +2929,13 @@ tasks are followed — the list of sessions never shows them:
   knows says where that ticket stands there — taken, running (with the step), waits for you, failed, done — and a
   click opens that run on the launcher screen. It is read from the runs the launcher screen already holds: module
   off, or ticket unknown to the launcher, and the row says nothing more;
-- the gestures: **Stop** (a running task), **Resume in a terminal** (not for a task that could not start), **✓
+- the gestures: **Stop** (a running task), **Carry on** (a finished task: opens it with the message field ready),
+  **Resume in a terminal** (not for a task that could not start), **✓
   Seen**, **Run again** — the same kind, instruction and folder in the form, after a warning when the previous
   attempt said it had created something.
 
 A click on a row opens the task (address `?sel=task:<id>`): state, its question with the same answer field (and
-**Resume in a terminal** next to it), the **questions and answers** already exchanged — each with its time and where
+**Resume in a terminal** next to it), a **Carry on** field when it is finished, the **exchanges** so far — each with its time and where
 the answer came from —, its error, its summary and links, the
 **text to copy** with its **Copy** button when it returned one, instruction, kind and what it may do, folder, where
 it came from, the report — whole, however long, rendered as Markdown —, its other files and the conversation, live

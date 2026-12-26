@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { AT_SLACK_MS, KEEP_MS, GRACE_MS, LATE_MS, LATER_MAX_MS, MAX_ANSWER, MAX_BATCH, MAX_TEXT, MAX_TURNS, Tasks, TASK_SCHEMA, answerPrompt, atRefusal, batchTexts, dueOf, kindTools, mergeLinks, turnStart, launchedBy, pidGuard, readEnd, readTask, readTaskLine, safeLinks, taskArgs, taskHead, taskPrompt, taskState, type Task, type TasksOpts } from '../src/headless.ts';
+import { AT_SLACK_MS, KEEP_MS, GRACE_MS, LATE_MS, LATER_MAX_MS, MAX_ANSWER, MAX_BATCH, MAX_TEXT, MAX_TURNS, Tasks, TASK_SCHEMA, answerPrompt, atRefusal, batchTexts, canFollow, dueOf, followPrompt, kindTools, mergeLinks, turnStart, launchedBy, pidGuard, readEnd, readTask, readTaskLine, safeLinks, taskArgs, taskHead, taskPrompt, taskState, type Task, type TasksOpts } from '../src/headless.ts';
 import type { RunEnd, RunSpawn } from '../src/detached-run.ts';
 import { HEADLESS_MODES, HEADLESS_READ, HEADLESS_SESSION, argValues, dropArgs, headlessArgsRefusal, headlessSessionArgs, moduleWarnings, parseHeadless, parseModules, splitArgs, withPermissionMode, type HeadlessKind, type HeadlessModule } from '../src/modules.ts';
 import { launchKind } from '../src/tagger.ts';
@@ -435,7 +435,7 @@ describe('ce qui est refusé au lancement', () => {
     expect(await err({ kind: 'absent', text: 'x' })).toMatch(/inconnu/);
     expect(await err({ kind: 'large', text: 'x' })).toMatch(/refusé.*trop large/);
     expect(await err({ kind: 'ticket', text: '   ' })).toMatch(/vide/);
-    expect(await err({ kind: 'ticket', text: 'x'.repeat(20001) })).toMatch(/trop longue/);
+    expect(await err({ kind: 'ticket', text: 'x'.repeat(20001) })).toMatch(/trop long/);
     expect((await tasks.start({ kind: 'ticket', text: 'x'.repeat(20000) }, 'page')).body.id).toBeTruthy();
     expect(await err({ kind: 'ticket', text: 'x', model: 'a b; rm' })).toMatch(/modèle/);
     expect(await err({ kind: 'cadre', text: 'x' })).toMatch(/illisible/);
@@ -638,7 +638,7 @@ describe('répondre à une tâche qui bute', () => {
     expect(logs.at(-1)).toEqual({ headless: 'end', id, kind: 'ticket', by: 'page', state: 'done', seconds: 20, costUsd: 0.14, peak: 1, turn: 2 });
     expect(notes).toHaveLength(1);                                        // finie sans rien à dire : pas d'autre avis
     expect(tasks.running).toBe(0);
-    expect(tasks.answer(id, 'trop tard', 'page')).toMatchObject({ status: 409, body: { error: expect.stringMatching(/n'attend pas de réponse/) } });
+    expect(list(tasks)[0]).not.toHaveProperty('answer'); expect(list(tasks)[0]).toMatchObject({ follow: { can: true, why: '' } });   // finie : elle se poursuit
   });
 
   test('le compte rendu et le texte à copier du tour d\'avant sont gardés sous un autre nom ; ce qu\'il a créé reste', async () => {
@@ -690,30 +690,67 @@ describe('répondre à une tâche qui bute', () => {
     expect(saved(t3.root, t3.id)).toMatchObject({ state: 'stopped', costUsd: 0.26, costFrom: 'transcript' });
   });
 
-  test('refusée, avec la raison, dans chaque état qui n\'attend pas de réponse — et rien ne part', async () => {
+  test('enchaîner : une tâche finie reçoit un nouveau message, la MÊME session repart avec les droits du type, l\'historique garde le tour d\'avant', async () => {
+    const { tasks, root, logs, f, id, clock } = await stuck({}, { code: 0, out: out({ structured_output: { state: 'done', summary: 'Ticket créé.', report: '# Tour 1' } }), timedOut: false });
+    expect(list(tasks)[0]).toMatchObject({ state: 'done', follow: { can: true, why: '' } });
+    clock.now += 48 * 3600_000;                                          // deux jours après : la tâche revient dans la fenêtre de l'écran
+    expect(list(tasks)).toEqual([]);
+    expect(tasks.answer(id, '  Ajoute la capture.  ', 'remote')).toEqual({ status: 200, body: { id, turn: 2 } });
+    const c = f.calls[1]!;
+    expect(c.args.slice(0, 5)).toEqual(['-p', '--output-format', 'json', '--resume', id]); expect(c.args.slice(7)).toEqual(['--model', 'sonnet', ...OK]);
+    expect(c.prompt).toBe(followPrompt('Ajoute la capture.', join(root, id)));
+    expect(logs.at(-1)).toEqual({ headless: 'follow', id, kind: 'ticket', by: 'remote', turn: 2, running: 1 });
+    expect(list(tasks)[0]).toMatchObject({ state: 'running' }); expect(list(tasks)[0]).not.toHaveProperty('follow');
+    expect(tasks.answer(id, 'encore', 'page').status).toBe(409);          // un tour à la fois
+    clock.now += 10_000; f.calls[1]!.done({ code: 0, out: out({ structured_output: { state: 'done', summary: 'Capture ajoutée.', report: '# Tour 2' } }), timedOut: false }); await wait();
+    expect(list(tasks)[0]).toMatchObject({ state: 'done', summary: 'Capture ajoutée.', seconds: 40, follow: { can: true } });
+    const turn = { question: '', answer: 'Ajoute la capture.', askedAt: clock.now - 10_000 - 48 * 3600_000, answeredAt: clock.now - 10_000, by: 'remote', after: 'Ticket créé.' };
+    expect(saved(root, id).turns).toEqual([turn]);                         // relu de task.json, `after` compris
+    expect(readFileSync(join(root, id, 'report-1.md'), 'utf8')).toBe('# Tour 1\n'); expect(readFileSync(join(root, id, 'report.md'), 'utf8')).toBe('# Tour 2\n');
+    // Elle bute au tour suivant : c'est alors une réponse, plus une suite.
+    tasks.answer(id, 'Et ferme-le.', 'page'); f.calls[2]!.done(blocked('Lequel ?')); await wait();
+    expect(list(tasks)[0]).toMatchObject({ state: 'blocked', answer: { can: true } }); expect(list(tasks)[0]).not.toHaveProperty('follow');
+    tasks.answer(id, 'Le premier.', 'page'); expect(f.calls[3]!.prompt).toBe(answerPrompt('Le premier.', join(root, id)));
+    expect(saved(root, id).turns.at(-1)).toMatchObject({ question: 'Lequel ?', answer: 'Le premier.' });
+  });
+
+  test('enchaîner attend que la fin soit écrite : un process disparu, sa fin pas encore constatée, ne reçoit rien', async () => {
+    const f = fake(); const { tasks } = make({ spawn: f.spawn, alive: () => false });
+    const id = (await tasks.start({ kind: 'ticket', text: 'x' }, 'page')).body.id as string;
+    const other = new Tasks({ exe: 'claude', root: tasks.root, module: mod(), alive: () => false, owns: () => false, spawn: f.spawn });
+    expect(other.answer(id, 'suite', 'page')).toMatchObject({ status: 409, body: { error: expect.stringMatching(/pas encore écrite/) } });
+    expect(f.calls).toHaveLength(1);
+  });
+
+  test('ce qui peut recevoir un message, et ce qui le refuse avec la raison', async () => {
     const UNKNOWN = 'aaaaaaaa-0000-0000-0000-000000000001';
     const f = fake(); const { tasks, root } = make({ spawn: f.spawn });
     expect(tasks.answer(UNKNOWN, 'x', 'page')).toEqual({ status: 404, body: { error: 'tâche inconnue' } });
     expect(tasks.answer('pas-un-id', 'x', 'page').status).toBe(404);
     const id = (await tasks.start({ kind: 'ticket', text: 'x' }, 'page')).body.id as string;
     expect(tasks.answer(id, 'x', 'page')).toMatchObject({ status: 409, body: { error: expect.stringMatching(/tourne/) } });       // en cours
-    const ends: [RunEnd, RegExp][] = [
-      [{ code: 0, out: out({ structured_output: { state: 'done', summary: 'fait' } }), timedOut: false }, /n'attend pas de réponse/],
-      [{ code: 0, out: out({ structured_output: { state: 'failed', summary: 'non' } }), timedOut: false }, /n'attend pas de réponse/],
-      [{ code: 0, out: out({ result: 'sans verdict' }), timedOut: false }, /n'attend pas de réponse/],
-      [{ code: -1, out: '', timedOut: true }, /n'attend pas de réponse/],
-      [{ code: null, out: '', timedOut: false, error: 'spawn claude ENOENT' }, /n'attend pas de réponse/],
-      [blocked(''), /sans avoir posé de question.*terminal/],                           // bute, sans question : rien à quoi répondre
+    f.calls[0]!.done({ code: 0, out: out({ structured_output: { state: 'done', summary: 'fait' } }), timedOut: false }); await wait(5);
+    const go: RunEnd[] = [
+      { code: 0, out: out({ structured_output: { state: 'failed', summary: 'non' } }), timedOut: false },
+      { code: 0, out: out({ result: 'sans verdict' }), timedOut: false },
+      { code: -1, out: '', timedOut: true },
+      blocked(''),                                                        // bute sans question : une suite, pas une réponse
     ];
-    f.calls[0]!.done(ends[0]![0]); await wait(5);
-    expect(tasks.answer(id, 'x', 'page')).toMatchObject({ status: 409, body: { error: expect.stringMatching(ends[0]![1]) } });
-    for (const [e, why] of ends.slice(1)) {
+    for (const e of go) {
       const i = (await tasks.start({ kind: 'ticket', text: 'x' }, 'page')).body.id as string;
       f.calls.at(-1)!.done(e); await wait(5);
-      expect(tasks.answer(i, 'x', 'page'), String(why)).toMatchObject({ status: 409, body: { error: expect.stringMatching(why) } });
-      expect(list(tasks).find((t) => t.id === i)).not.toHaveProperty('answer');
+      expect(list(tasks).find((t) => t.id === i)).toMatchObject({ follow: { can: true, why: '' } });
+      const n = f.calls.length;
+      expect(tasks.answer(i, 'suite', 'page').status).toBe(200); expect(f.calls).toHaveLength(n + 1);
+      f.calls.at(-1)!.done(go[0]!); await wait(5);
     }
-    expect(f.calls).toHaveLength(ends.length);                             // aucune reprise n'est partie
+    // Jamais partie : pas de conversation, rien à poursuivre.
+    const never = (await tasks.start({ kind: 'ticket', text: 'x' }, 'page')).body.id as string;
+    f.calls.at(-1)!.done({ code: null, out: '', timedOut: false, error: 'spawn claude ENOENT' }); await wait(5);
+    const count = f.calls.length;
+    expect(tasks.answer(never, 'x', 'page')).toMatchObject({ status: 409, body: { error: expect.stringMatching(/jamais partie/) } });
+    expect(list(tasks).find((t) => t.id === never)).not.toHaveProperty('follow');
+    expect(f.calls).toHaveLength(count);
     // Bute sur une question, puis reprise dans un terminal : un onglet tient la conversation.
     const s = await stuck();
     s.tasks.resumed(s.id);
@@ -725,8 +762,8 @@ describe('répondre à une tâche qui bute', () => {
 
   test('réponse vide ou trop longue : refusée, la tâche attend toujours', async () => {
     const { tasks, root, f, id } = await stuck();
-    expect(tasks.answer(id, '  \n ', 'page')).toEqual({ status: 400, body: { error: 'réponse vide' } });
-    expect(tasks.answer(id, 'x'.repeat(MAX_ANSWER + 1), 'page')).toMatchObject({ status: 400, body: { error: expect.stringMatching(/trop longue/) } });
+    expect(tasks.answer(id, '  \n ', 'page')).toEqual({ status: 400, body: { error: 'message vide' } });
+    expect(tasks.answer(id, 'x'.repeat(MAX_ANSWER + 1), 'page')).toMatchObject({ status: 400, body: { error: expect.stringMatching(/trop long/) } });
     expect(saved(root, id)).toMatchObject({ state: 'blocked', turns: [] }); expect(f.calls).toHaveLength(1);
     expect(tasks.answer(id, 'x'.repeat(MAX_ANSWER), 'page').status).toBe(200);
   });
@@ -749,15 +786,15 @@ describe('répondre à une tâche qui bute', () => {
     expect(f2.calls[0]).toMatchObject({ cwd: dir, timeoutMs: 3 * 60000 + 30000 }); expect(saved(root, id).timeoutMs).toBe(3 * 60000);
   });
 
-  test(`borne : ${MAX_TURNS} réponses, puis « reprends-la dans un terminal »`, async () => {
+  test(`borne : ${MAX_TURNS} messages, puis « reprends-la dans un terminal »`, async () => {
     const { tasks, root, f, id } = await stuck();
     for (let i = 1; i <= MAX_TURNS; i++) {
       expect(tasks.answer(id, 'réponse ' + i, 'page'), String(i)).toEqual({ status: 200, body: { id, turn: i + 1 } });
       f.calls[i]!.done(blocked('Question ' + (i + 1) + ' ?')); await wait(5);
     }
     expect(saved(root, id).turns).toHaveLength(MAX_TURNS);
-    expect(tasks.answer(id, 'une de trop', 'page')).toMatchObject({ status: 409, body: { error: expect.stringMatching(/10 réponses déjà.*terminal/) } });
-    expect(list(tasks)[0]).toMatchObject({ state: 'blocked', question: 'Question 11 ?', answer: { can: false, why: expect.stringMatching(/terminal/) } });
+    expect(tasks.answer(id, 'une de trop', 'page')).toMatchObject({ status: 409, body: { error: expect.stringMatching(/30 messages déjà.*terminal/) } });
+    expect(list(tasks)[0]).toMatchObject({ state: 'blocked', question: 'Question 31 ?', answer: { can: false, why: expect.stringMatching(/terminal/) } });
     expect(f.calls).toHaveLength(MAX_TURNS + 1);
     expect(tasks.resumable(id)).toEqual({ cwd: dir });
   });
@@ -781,7 +818,7 @@ describe('répondre à une tâche qui bute', () => {
     expect(killed).toEqual([5002]); expect(seen.at(-1)).toEqual({ pid: 5002, startedAt: clock.now });    // la minute de grâce compte du tour
     f.calls[1]!.done({ code: 1, out: '', timedOut: false }); await wait();
     expect(saved(root, id)).toMatchObject({ state: 'stopped', question: '', turns: [{ answer: 'Le second.' }] });
-    expect(tasks.answer(id, 'x', 'page').status).toBe(409);               // arrêtée : elle se relance, ou se reprend dans un terminal
+    expect(list(tasks)[0]).toMatchObject({ follow: { can: true } });               // arrêtée : elle se relance, ou se reprend dans un terminal
     // Délai d'un tour : le sien, à partir de la réponse.
     const t2 = await stuck({ module: mod([kind({ timeoutMinutes: 0.0005 })]), owns: () => true, kill: async (pid) => { killed.push(pid); return true; } });
     killed.length = 0; t2.tasks.answer(t2.id, 'x', 'page'); await wait(80);
@@ -816,7 +853,7 @@ describe('répondre à une tâche qui bute', () => {
     const gone = new Tasks({ exe: 'claude', root: s.root, module: mod(), alive: () => false, owns: () => false });
     await Promise.all(gone.recover());
     expect(saved(s.root, s.id)).toMatchObject({ state: 'interrupted', question: '', turns: [{ answer: 'x' }] });
-    expect(gone.answer(s.id, 'y', 'page').status).toBe(409);
+    expect(canFollow(saved(s.root, s.id))).toBe(true);   // interrompue : elle peut être poursuivie
   });
 });
 
