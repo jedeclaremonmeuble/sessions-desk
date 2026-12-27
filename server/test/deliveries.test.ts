@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { Automations, passOf } from '../src/automations.ts';
-import { DeliveriesRunner, deploymentOf, firstShipped, personOf, readKnown, SETTLE_MS, shippedAt, urlOf, type Commit, type Deployment, type GraphQL } from '../src/deliveries.ts';
+import { DeliveriesRunner, deploymentOf, firstShipped, personOf, readKnown, refGroups, refLines, SETTLE_MS, shippedAt, urlOf, type Commit, type Deployment, type GraphQL } from '../src/deliveries.ts';
 import { parseAutomations, parseDeliveries, type AutomationDef, type AutomationDeliveries } from '../src/modules.ts';
 import type { Dashboard } from '../src/state.ts';
 
@@ -13,8 +13,9 @@ const root = mkdtempSync(join(tmpdir(), 'sd-deliveries-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 const M = 60_000, H = 60 * M, DAY = 24 * H;
 const NOW = new Date(2026, 10, 18, 8, 30).getTime();      // mercredi, heure locale
-const commit = (sha: string, o: Partial<Commit> = {}): Commit => ({ sha, title: `feat: ${sha}`, at: NOW - 5 * H, parents: [], login: 'alice', email: 'alice@example.com', ...o });
+const commit = (sha: string, o: Partial<Commit> = {}): Commit => ({ sha, title: `feat: ${sha}`, prs: [], at: NOW - 5 * H, parents: [], login: 'alice', email: 'alice@example.com', ...o });
 const dep = (sha: string, at: number, state: Deployment['state'] = 'ok'): Deployment => ({ sha, createdAt: at, state, at });
+const tickets = { pattern: 'HD-(\\d{6,7})', ref: 'HD-{id}', url: 'https://tickets.example.com/{id}' };
 const people = [{ name: 'Alice', authors: ['alice'] }, { name: 'Bob', authors: ['bob', 'bob@example.com'] }];
 
 describe('configuration', () => {
@@ -60,13 +61,26 @@ describe('versions déployées', () => {
     const g = firstShipped(list, new Map([['fusion', 20], ['v1', 10]]));
     expect([g.get('base'), g.get('v1'), g.get('tard'), g.get('fusion')]).toEqual([10, 10, 20, 20]);
   });
-  test('auteur par compte ou adresse, jamais un commit de fusion ; adresse de la PR ou du commit', () => {
+  test('auteur par compte ou adresse, jamais un commit de fusion', () => {
     expect(personOf(commit('a'), people)).toBe('Alice');
     expect(personOf(commit('a', { login: '', email: 'bob@example.com' }), people)).toBe('Bob');
     expect(personOf(commit('a', { login: 'carol', email: 'c@example.com' }), people)).toBeNull();
     expect(personOf(commit('a', { parents: ['x', 'y'] }), people)).toBeNull();
-    expect(urlOf('moi/appli', { sha: 'abc', title: 'fix: x (#12)' })).toBe('https://github.com/moi/appli/pull/12');
-    expect(urlOf('moi/appli', { sha: 'abc', title: 'fix: x' })).toBe('https://github.com/moi/appli/commit/abc');
+    expect(urlOf('moi/appli', { sha: 'abc' })).toBe('https://github.com/moi/appli/commit/abc');
+  });
+  test('références : un groupe par sujet, tickets puis PR ; ce qui n\'en a pas est à part', () => {
+    const d = (sha: string, title: string, prs: { number: number; title: string }[] = []) => ({ repo: 'moi/appli', sha, person: 'Alice', title, url: '', at: 0, prs });
+    const r = refGroups([d('a', 'feat: x (HD-111111)', [{ number: 2, title: '' }]), d('b', 'fix: y'), d('c', 'feat: z (HD-222222)'), d('e', 'fix: x', [{ number: 2, title: 'suite HD-333333' }])], false, tickets);
+    expect(r.groups.map((g) => g.map((x) => x.label))).toEqual([['HD-111111', 'HD-333333', 'PR #2'], ['HD-222222']]);
+    expect(r.groups[0]![0]!.url).toBe('https://tickets.example.com/111111'); expect(r.bare.map((x) => x.sha)).toEqual(['b']);
+    // Un commit qui relie deux sujets déjà vus les réunit ; sans module `tickets`, il reste les PR.
+    expect(refGroups([d('a', 'HD-111111'), d('b', 'HD-222222'), d('c', 'HD-111111 HD-222222')], false, tickets).groups).toHaveLength(1);
+    expect(refGroups([d('a', 'HD-111111', [{ number: 2, title: '' }])], true, null).groups).toEqual([[{ label: 'PR appli#2', url: 'https://github.com/moi/appli/pull/2' }]]);
+  });
+  test('une ligne trop longue est coupée entre deux références, jamais dans une adresse', () => {
+    const refs = Array.from({ length: 9 }, (_, i) => ({ label: `PR #${i}`, url: `https://github.com/moi/appli/pull/${i}${'0'.repeat(30)}` })), l = refLines(refs, 'Alice');
+    expect(l.length).toBeGreaterThan(1); expect(l.every((x) => x.length <= 300 && x.startsWith('Alice · PR #'))).toBe(true);
+    expect(l.join(' · ').match(/https:/g)).toHaveLength(9);
   });
   test('historique : lignes abîmées ignorées, dernier relevé par dépôt', () => {
     const k = readKnown(['{"pass":{}}', '{"deliveries": cassé', JSON.stringify({ deliveries: { repos: { 'moi/a': { until: 1, head: 'x' } }, shas: ['s1'] } }), JSON.stringify({ deliveries: { repos: { 'moi/a': { until: 2, head: 'y' } }, shas: ['s2'] } })].join('\n'));
@@ -80,6 +94,10 @@ function github(repos: Record<string, { commits: Commit[]; deployments?: Deploym
   const gql: GraphQL = async (q, v) => {
     const kind = q.includes('deployments(') ? 'deployments' : 'commits', r = repos[`${v.o}/${v.n}`]!; calls.push(kind);
     if (r === 'panne') throw new Error('réseau absent');
+    if (q.includes('associatedPullRequests')) {        // seulement pour les commits retenus, une PR abandonnée en plus
+      expect(kind).toBe('commits'); calls[calls.length - 1] = 'prs';
+      return { repository: Object.fromEntries([...q.matchAll(/(c\d+):object\(oid:"([^"]+)"\)/g)].map((m) => [m[1], { associatedPullRequests: { nodes: [{ number: 99, title: 'Abandon', state: 'CLOSED' }, ...r.commits.find((c) => c.sha === m[2])!.prs.map((p) => ({ ...p, state: 'MERGED' }))] } }])) };
+    }
     const from = Number(v.c ?? 0), page = <X>(l: X[]): object => ({ pageInfo: { hasNextPage: from + size < l.length, endCursor: String(from + size) } });
     if (kind === 'deployments') {
       const l = [...(r.deployments ?? [])].sort((a, b) => b.createdAt - a.createdAt), st = { ok: 'SUCCESS', bad: 'FAILURE', pending: 'IN_PROGRESS' };
@@ -98,25 +116,26 @@ function auto(o: Partial<AutomationDeliveries> = {}): AutomationDef {
     deliveries: { people, repos: [{ repo: 'moi/appli', branch: '', environment: 'Production' }], at: [510], days: [], monthDays: [], lookbackDays: 14, ...o } };
 }
 const pass = async (def: AutomationDef, gql: GraphQL, now: number): Promise<ReturnType<typeof passOf>> => {
-  const r = new DeliveriesRunner({ gql, now: () => now, sleep: async () => {} }); const s = r.start(def); expect(s.error).toBeNull(); await s.done;
+  const r = new DeliveriesRunner({ gql, now: () => now, sleep: async () => {}, tickets: () => tickets }); const s = r.start(def); expect(s.error).toBeNull(); await s.done;
   return passOf(JSON.parse(readFileSync(def.history, 'utf8').trim().split('\n').at(-1)!));
 };
 const items = (p: ReturnType<typeof passOf>, title: string): string[] => p!.details.find((d) => d.title.startsWith(title))!.items;
 
 describe('une passe', () => {
   test('ce qui est arrivé en production depuis la veille, par personne ; le reste en attente ; puis seulement le nouveau', async () => {
-    const commits = chain(commit('a3', { title: 'feat: attend (#3)', at: NOW - H }), commit('b1', { login: '', email: 'bob@example.com', at: NOW - 4 * H }), commit('c1', { login: 'carol', email: '' }), commit('a2', { title: 'feat: [export] prêt (#2)' }), commit('a1', { at: NOW - 3 * DAY }));
+    const commits = chain(commit('a3', { title: 'feat: attend HD-333333 (#3)', at: NOW - H }), commit('b1', { login: '', email: 'bob@example.com', at: NOW - 4 * H }), commit('c1', { login: 'carol', email: '' }), commit('a2', { title: 'feat: export (HD-222222)', prs: [{ number: 2, title: 'Export' }] }), commit('a1', { at: NOW - 3 * DAY }));
     const deployments = [dep('b1', NOW - 3 * H), dep('a1', NOW - 2 * DAY)];
     const def = auto(), p1 = await pass(def, github({ 'moi/appli': { commits, deployments } }).gql, NOW);
     expect(p1).toMatchObject({ status: 'ok', level: 'ok', quiet: false, files: ['report.md'] });
-    expect(p1!.summary).toMatch(/^Alice : 1 · Bob : 1 en production depuis le 17\/11 08:30 · 1 en attente$/);
-    expect(items(p1, 'Alice')).toEqual(['18/11 05:30 · feat: [export] prêt (#2) https://github.com/moi/appli/pull/2']);
-    expect(items(p1, 'Bob')[0]).toContain('/commit/b1');
-    expect(items(p1, 'Intégrés')).toEqual(['18/11 07:30 · Alice · feat: attend (#3) https://github.com/moi/appli/pull/3']);
-    expect(readFileSync(join(p1!.runDir!, 'report.md'), 'utf8')).toContain('[feat: \\[export\\] prêt (#2)](https://github.com/moi/appli/pull/2)');
+    expect(p1!.summary).toBe('Alice : HD-222222, PR #2 · Bob : 1 commit sans PR ni ticket');
+    expect(items(p1, 'Alice')).toEqual(['HD-222222 https://tickets.example.com/222222 · PR #2 https://github.com/moi/appli/pull/2']);
+    expect(items(p1, 'Bob')).toEqual(['1 commit sans PR ni ticket']);
+    expect(items(p1, 'Sans PR')).toEqual(['Bob · feat: b1 https://github.com/moi/appli/commit/b1']);
+    expect(items(p1, 'Intégrés')).toEqual(['Alice · HD-333333 https://tickets.example.com/333333 · PR #3 https://github.com/moi/appli/pull/3']);
+    expect(readFileSync(join(p1!.runDir!, 'report.md'), 'utf8')).toContain('- [HD-222222](https://tickets.example.com/222222) · [PR #2](https://github.com/moi/appli/pull/2)\n');
 
     const p2 = await pass(def, github({ 'moi/appli': { commits, deployments: [dep('a3', NOW + H), ...deployments] } }).gql, NOW + DAY);
-    expect(items(p2, 'Alice')).toHaveLength(1); expect(items(p2, 'Alice')[0]).toContain('feat: attend'); expect(items(p2, 'Bob')).toEqual([]);
+    expect(items(p2, 'Alice')).toHaveLength(1); expect(items(p2, 'Alice')[0]).toContain('PR #3'); expect(items(p2, 'Bob')).toEqual([]);
     // La même version redéployée ne redit rien ; une journée sans livraison est une passe silencieuse.
     const p3 = await pass(def, github({ 'moi/appli': { commits, deployments: [dep('a3', NOW + 25 * H), dep('a3', NOW + H), ...deployments] } }).gql, NOW + 2 * DAY);
     expect(p3).toMatchObject({ status: 'nothing', quiet: true });
@@ -133,7 +152,7 @@ describe('une passe', () => {
     // Page de 3 : la première s'arrête au milieu de v0, dont l'échec n'est lu qu'à la deuxième.
     const deployments = [dep('a1', NOW - 2 * H), dep('a1', NOW - 2 * H), dep('v0', NOW - 2 * DAY), dep('v0', NOW - 2 * DAY - M, 'pending'), dep('vieux', NOW - 3 * DAY), dep('vieux', NOW - 3 * DAY), dep('x', NOW - 4 * DAY), dep('y', NOW - 5 * DAY), dep('z', NOW - 6 * DAY), dep('w', NOW - 7 * DAY)];
     const gh = github({ 'moi/appli': { commits, deployments } }, 3), p = await pass(auto(), gh.gql, NOW);
-    expect(items(p, 'Alice').map((i) => i.split(' · ')[1]!.split(' https')[0])).toEqual(['feat: a1', 'feat: v0']);
+    expect(items(p, 'Sans PR').map((i) => i.split(' https')[0])).toEqual(['Alice · feat: a1', 'Alice · feat: v0']);
     expect(gh.calls.filter((c) => c === 'deployments')).toHaveLength(3);
   });
   test('sans environnement, la branche fait foi : tête de la passe précédente contre tête du jour', async () => {
@@ -153,7 +172,7 @@ describe('une passe', () => {
     const gh = github({ 'moi/appli': 'panne', 'moi/site': 'panne' }), p3 = await pass(def, gh.gql, NOW + H);
     expect(p3).toMatchObject({ status: 'failed', level: 'error', summary: 'Relevé impossible : réseau absent' }); expect(gh.calls).toHaveLength(6);
     const p4 = await pass(def, github({ 'moi/appli': appli, 'moi/site': site }).gql, NOW + DAY);
-    expect(items(p4, 'Alice')).toHaveLength(1); expect(items(p4, 'Alice')[0]).toContain('· site https://');
+    expect(items(p4, 'Alice')).toHaveLength(1); expect(items(p4, 'Sans PR')[0]).toContain('/moi/site/commit/s1');
   });
   test('un environnement sans aucun déploiement est une erreur, pas « rien de nouveau »', async () => {
     const p = await pass(auto(), github({ 'moi/appli': { commits: [commit('a1')], deployments: [] } }).gql, NOW);
