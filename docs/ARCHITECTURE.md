@@ -910,6 +910,16 @@ signature.**
 - `environments.js` — the page part of the `environments` module: the 🧪 screen of the slots (`renderEnvs`, drawn
   from the state alone, no route read), its cell of the signals line and the "Release" button. The block of a
   session's sheet (`envBlock`) stays in the core. Stand-in: `environments-off.js`.
+- **Team deliveries** (`deliveries` in the setting of an automation, `parseDeliveries` in `modules.ts`; `deliveries.ts`):
+  what the people named there put in production. The main server plays the pass itself, in its own process:
+  `Automations.deliveries` (`DeliveriesRunner`) is set under the same conditions as `runner`, started by the same
+  `runTick` and the same order `run`, never awaited. Two GraphQL reads per repository through `gh`: the commits of the
+  branch with their parents, and the deployments to `environment`, newest first, until a version fully deployed before
+  the previous pass. Pure: `shippedAt` (a version counts when none of its deployments is pending or failed without a
+  successful re-run, and nothing moved for `SETTLE_MS`), `firstShipped` (ancestry, not dates), `sortCommits`,
+  `deliveryPass` (history line and `report.md`). The history line holds a key `deliveries` beside `pass`: per
+  repository `until` and `head`, and the commits announced (`readKnown`) — it is the only memory, so a pass lost to a
+  restart writes nothing and is played again. Tests: `deliveries.test.ts`, with a fake GitHub.
 - **An automation that is a prompt** (`run` in its setting, `parseRun` in `modules.ts`; `automation-run.ts`): no
   script and no scheduled task, the main server plays a prompt file with `claude -p`. `Automations.runTick` — called
   by the main loop after `watch.tick`, at most every 30 s, only when `Automations.runner` is set (main server, write

@@ -504,6 +504,11 @@ function passSectionTitle(s) {
   const n = s && Array.isArray(s.items) ? s.items.length : 0;
   return (s && s.title || '') + (n > 1 ? ' · ' + n : n === 0 ? T(' · aucun', ' · none') : '');
 }
+// Une ligne du compte rendu qui finit par une adresse : son texte et l'adresse à part. PURE (server/test/automations-page.test.ts).
+function passItemParts(x) {
+  const m = /^(.*\S)\s+(https:\/\/[^\s<>"]+)$/.exec(String(x));
+  return m ? { text: m[1], url: m[2] } : { text: String(x), url: '' };
+}
 function passDetailsBox(it) {
   const box = el('div', 'pdetails');
   const st = passDetails && passDetails.key === it.key ? passDetails.sections : null;
@@ -514,7 +519,7 @@ function passDetailsBox(it) {
     d.open = passOpen.has(k) ? !s.open : s.open;
     d.ontoggle = () => { if (d.open !== s.open) passOpen.add(k); else passOpen.delete(k); };
     d.append(el('summary', null, passSectionTitle(s)));
-    if (s.items.length) { const ul = el('ul'); for (const x of s.items) ul.append(el('li', null, x)); d.append(ul); }
+    if (s.items.length) { const ul = el('ul'); for (const x of s.items) { const p = passItemParts(x), li = el('li', null, p.text); if (p.url) { const a = el('a', null, '↗'); a.href = p.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = p.url; li.append(' ', a); } ul.append(li); } d.append(ul); }
     box.append(d);
   }
   return box;

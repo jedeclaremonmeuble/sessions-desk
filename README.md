@@ -1180,7 +1180,7 @@ machine itself, never remotely.
 | `notion` | Tasks that come from Notion pages: the rows of the databases you name that are assigned to you and still to do, on a screen of their own (📄); a page handed over to a session, new or open, which shows on that session's line, header and sheet. Read with the token of an internal Notion integration; nothing is written to Notion. See [Tasks from Notion pages](#tasks-from-notion-pages) | `enabled` · `me` · `bases` (`id`, `label`, `person`, `people`, `status`, `todo`, `tag`, `tags`, `cwd`, `model`) · `everyMinutes` · `logo` |
 | `tickets` | The ticket a session is about, on its card, as a link to your ticket tool; its "current subject" when the prompts move on to another ticket. Nothing in sessions-desk knows a ticket tool: this module says how a reference looks, where a ticket lives and how to read one, and the launcher and the tagger go through it. A message another session sent (the `sd` command: it starts with "📨 Session") cites the tickets of the sender: no ticket is drawn from it, neither by the tagger from a first message nor by the page from the last ones | `pattern`: a regular expression for a reference as you write it, whose first group is the ticket id (`"ABC-(\\d{4,10})"`) · `ref`: how a reference is written from its id (`"ABC-{id}"`; default: the literal start of `pattern`) · `url`: the address of a ticket (`"https://tickets.example.com/t/{id}"`) · `label`: the tool name shown in the page · `lookup`: a read-only command that prints one ticket as JSON (`["python", "C:/tools/tickets.py", "ticket", "{id}"]`; `{id}` is appended when absent), in the shape described under [Reading a ticket](#reading-a-ticket); protected · `done`: the status labels that mean a ticket is finished in your tool (`["Resolved", "Closed"]`, compared without case): a point a session left open while waiting for a ticket is announced when that ticket gets there; without it the status is shown and nothing is announced · `fromTools`: tools whose result names a ticket the session takes on, such as the one that creates a ticket (`[{ "tool": "mcp__tickets__create_ticket", "field": "reference" }]`): the session then carries that ticket like one cited in its first message. `field` is a key of the JSON object the tool returns as text, holding a reference or an id; a result without it (a dry run), an error or a call made by a subagent counts for nothing |
 | `quota` | An account usage banner: 5-hour window, week (all models) and week per model, with a projection to the weekly reset | `source`: `"usage-probe"` (built in, see below) · or `file`: a usage file written by a collector of your own |
-| `automations` | Your scheduled scripts (cleanups, reports…), and prompts the server plays itself at set times (`run`, see "An automation that is a prompt"): one group per script in the list, a row in the overview (state, the last 7 days as a strip of one cell per day, last and next pass, its orders in a ▶ menu; the automations to look at come first — a failure in the last 7 days, a warning of the last pass, a watched state in warning or error — until you mark them "✓ Seen", which holds until a newer pass says it again; a click unfolds the figures and leads to the automation's sheet: key figures, orders with what each does, and the pass history filtered by kind — failures, warnings, acted, no effect), the detail of a pass (summary, files, live conversation of its `claude -p` session, with a « ＋ » on each entry of a list it wrote that opens the new-session form prefilled with that entry), failure notifications and « run now » buttons | A list: `id`, `label`, `icon`, `history` (its JSONL history) · `runs` (folder of its passes) · `everyMinutes` · `cli` + `python` + `orders` (`id`, `label`, `args`, `confirm`; or, instead of `args`, `session`: `cwd` + `prompt`, which opens an interactive Claude session in that folder — one the new-session form offers — to follow a job live, such as a guided run of what the script leaves to a human) · `health` (what the script watches, see below) |
+| `automations` | Your scheduled scripts (cleanups, reports…), and prompts the server plays itself at set times (`run`, see "An automation that is a prompt"): one group per script in the list, a row in the overview (state, the last 7 days as a strip of one cell per day, last and next pass, its orders in a ▶ menu; the automations to look at come first — a failure in the last 7 days, a warning of the last pass, a watched state in warning or error — until you mark them "✓ Seen", which holds until a newer pass says it again; a click unfolds the figures and leads to the automation's sheet: key figures, orders with what each does, and the pass history filtered by kind — failures, warnings, acted, no effect), the detail of a pass (summary, files, live conversation of its `claude -p` session, with a « ＋ » on each entry of a list it wrote that opens the new-session form prefilled with that entry), failure notifications and « run now » buttons | A list: `id`, `label`, `icon`, `history` (its JSONL history) · `runs` (folder of its passes) · `everyMinutes` · `cli` + `python` + `orders` (`id`, `label`, `args`, `confirm`; or, instead of `args`, `session`: `cwd` + `prompt`, which opens an interactive Claude session in that folder — one the new-session form offers — to follow a job live, such as a guided run of what the script leaves to a human) · `health` (what the script watches, see below) · `deliveries`: no script, the server lists what the people you name put in production (see "What your team put in production") |
 | `headless` | Tasks without a terminal, started on request (see "Tasks without a terminal, on request"): an instruction run with `claude -p` under a kind that says what it may do, its report, what it created, its state; stopped or resumed in a terminal from the page | `kinds`: `[{ "id", "label", "icon", "promptFile", "cwd", "cwdChoice", "model", "args", "timeoutMinutes", "can" }]`, 20 at most · `sessionPermissionMode`: permission mode of a task that sets none (`auto`) · `root`: folder of the tasks |
 | `deployments` | A deployment view (🚀) of one application: what each component runs in production, the commits of the main branch not deployed yet, the latest arrivals; a « in production » / « awaiting deployment » tag on the sessions whose pull request is merged, a "Deployment" section in the session's sheet (pull request not merged yet, awaiting deployment and by which components, rolling out, in production and since when), and a notification when it reaches production (for the open session that carries the pull request, otherwise for the last closed one that did: the click opens it in the page) | `file`: the JSON reading a collector of yours keeps up to date (format below) |
 | `gestures` | On a session's card, the engaging gestures it made in the last 24 hours (merge, deploy, send a message…) that you did not ask for, and those a tool of yours refused — see [Gestures journal](#gestures-journal) | `file`: the journal a tool of yours writes, one JSON line per gesture |
@@ -2616,7 +2616,7 @@ row, only a count in the group header; `files` are the only files of `runDir` th
 under `runs`. A running `claude -p` whose command line cites a folder under `runs` is shown as the running pass.
 `details` is the report of a pass that has no conversation to show: up to 12 sections, each a title and up to 200
 lines, open at first when `open` is true, folded otherwise. The detail of the pass shows it under the summary; a
-section without lines reads "none".
+section without lines reads "none", and a line that ends with an `https://` address gets a link to it.
 
 **A pass can propose actions.** Whatever the automation — a script of yours or a prompt — a pass may add
 `"proposals"` to its `pass` key: what it found that someone should now do, each with the request for the session
@@ -2670,6 +2670,38 @@ scheduled task, a background command, a queued message, an open pull request, an
 To change the two limits, add the options to the arguments of the scheduled task (and of the orders): a deployment
 leaves an existing task as it is. The report of each pass lists what it closed and, for the rest, why it stayed.
 A closed session can be reopened from "Closed", and its points stay in "Points to handle".
+
+#### What your team put in production
+
+Declare an automation with `deliveries` and the server lists, at the times you give, what the people you name put in
+production since the previous pass, and what they merged that is not there yet. No script, no scheduled task, no
+model: it reads GitHub with `gh` and the account it is signed in with, and writes nothing there.
+
+```json
+{ "id": "team-deliveries", "label": "Team deliveries", "icon": "🚢",
+  "history": "%LOCALAPPDATA%\\team-deliveries\\history.jsonl", "runs": "%LOCALAPPDATA%\\team-deliveries\\runs",
+  "deliveries": { "people": [{ "name": "Alice", "authors": ["alice"] }, { "name": "Bob", "authors": ["bob", "bob@example.com"] }],
+                  "repos": [{ "repo": "me/app", "branch": "main", "environment": "Production" }],
+                  "at": ["08:30"], "days": [1, 2, 3, 4, 5] } }
+```
+
+- `authors` are the GitHub logins of a person, or the email addresses written in their commits when no account is tied
+  to them. The author of the commit counts, not a pull request: work pushed straight to the branch is listed too.
+  Merge commits are not, the commits they bring are.
+- `environment` is a GitHub environment of the repository (its "Deployments" page names them). A commit is in
+  production once a version that contains it is deployed there: every deployment of that version succeeded, or was
+  run again with success, and nothing has moved for 15 minutes. Without `environment`, a commit counts as soon as it
+  is on `branch` (the default branch when absent).
+- GitHub does not say which component a deployment carries. A commit that touches nothing deployable, such as
+  documentation, is therefore listed with the version that contains it.
+- Each pass starts where the previous one stopped and never repeats a commit: after a weekend, a missed pass or a
+  repository that could not be read, the next one covers the whole gap. The first covers the last 24 hours. A commit
+  is followed for `lookbackDays` (14) while it waits for its deployment.
+- `at`, `days` and `monthDays` work as for a prompt, below, with the same six-hour catch-up; **Run now** starts a pass
+  on request, and the next one then says only what is newer.
+- The detail of a pass has one section per person, with a link to each pull request or commit, and `report.md` holds
+  the same list. A day with nothing new is a `quiet` pass. When a repository cannot be read, the pass says so; when
+  none can, it fails and you are notified.
 
 #### An automation that is a prompt
 
