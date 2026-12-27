@@ -96,6 +96,11 @@ describe('sessionModel', () => {
     expect(await actions().sessionModel(PID, 'sonnet')).toMatch(/non reconnu/);
     expect(typed).toEqual(['/model']);
   });
+  test('commande en arrière-plan (statut shell) : le tour est fini, le modèle se change', async () => {
+    status = 'shell'; screens = [menu(4), menu(3), SWITCH, PROMPT];
+    expect(await actions().sessionModel(PID, 'sonnet')).toBeNull();
+    expect(typed).toEqual(['/model', '#Up', 's', '#Enter']);
+  });
   test('session au travail ou nom farfelu : rien n\'est tapé', async () => {
     expect(await actions().sessionModel(PID, 'opus; rm')).toBe('modèle invalide');
     status = 'busy'; expect(await actions().sessionModel(PID, 'opus')).toMatch(/pas inactive/);
