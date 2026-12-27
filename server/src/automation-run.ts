@@ -30,7 +30,7 @@
 // `modules.automations` protège (config-edit.ts) : sans eux, `claude -p` refuse tout outil qui demande un accord.
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
-import type { AutomationDef, AutomationHealth, AutomationRun } from './modules.ts';
+import type { AutomationDef, AutomationHealth, AutomationRun, AutomationSlots } from './modules.ts';
 import { T } from './i18n.ts';
 import { detailsOf, proposalsOf } from './automations.ts';
 import { IN, OUT, killClaude, pidAlive, readClaudeOut, readOut, spawnDetached, type RunEnd, type RunSpawn } from './detached-run.ts';
@@ -57,21 +57,21 @@ const weekday = (d: Date): number => d.getDay() || 7;
 /** Créneaux (ms) du jour local de `day` : ses heures `at`, si ce jour est permis — par `days` (jour de la semaine) ET
  *  par `monthDays` (jour du mois) quand les deux sont donnés : 1..7 et [1], le premier lundi du mois. Un jour absent du
  *  mois (31 en avril) ne donne rien ce mois-là. */
-function slotsOf(run: AutomationRun, day: Date): number[] {
+function slotsOf(run: AutomationSlots, day: Date): number[] {
   if (run.days.length && !run.days.includes(weekday(day))) return [];
   if (run.monthDays.length && !run.monthDays.includes(day.getDate())) return [];
   return run.at.map((m) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(m / 60), m % 60).getTime());
 }
 /** Le dernier créneau à jouer : passé, postérieur à `lastAt` (dernière passe connue) et vieux de moins de
  *  CATCHUP_MS ; sinon null. Pure (heure locale du poste). */
-export function dueSlot(run: AutomationRun, lastAt: number, now: number): number | null {
+export function dueSlot(run: AutomationSlots, lastAt: number, now: number): number | null {
   let best: number | null = null;
   for (const back of [1, 0]) for (const s of slotsOf(run, new Date(now - back * DAY))) if (s <= now && (best === null || s > best)) best = s;
   return best !== null && best > lastAt && now - best <= CATCHUP_MS ? best : null;
 }
 /** Le prochain créneau après `now` : cherché sur 8 jours, sur trois ans avec `monthDays` (un 31 qui tombe un lundi
  *  peut se faire attendre plus d'un an) ; null sans heure déclarée ou sans créneau dans ce délai. Pure. */
-export function nextSlot(run: AutomationRun, now: number): number | null {
+export function nextSlot(run: AutomationSlots, now: number): number | null {
   const horizon = run.monthDays.length ? 3 * 366 : 8;
   for (let i = 0; i <= horizon; i++) {
     const s = slotsOf(run, new Date(now + i * DAY)).filter((x) => x > now);

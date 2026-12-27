@@ -320,6 +320,47 @@
         }
       },
       {
+        "id": "team-deliveries",
+        "label": "Team deliveries",
+        "icon": "🚢",
+        "history": "%LOCALAPPDATA%\\team-deliveries\\history.jsonl",
+        "runs": "%LOCALAPPDATA%\\team-deliveries\\runs",
+        "deliveries": {
+          "people": [
+            {
+              "name": "Alice",
+              "authors": [
+                "alice"
+              ]
+            },
+            {
+              "name": "Bob",
+              "authors": [
+                "bob",
+                "bob@example.com"
+              ]
+            }
+          ],
+          "repos": [
+            {
+              "repo": "me/app",
+              "branch": "main",
+              "environment": "Production"
+            }
+          ],
+          "at": [
+            "08:30"
+          ],
+          "days": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      },
+      {
         "id": "cost-review",
         "label": "Cost review",
         "icon": "💶",

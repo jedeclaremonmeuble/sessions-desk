@@ -1593,6 +1593,116 @@
                   }
                 }
               },
+              "deliveries": {
+                "description": "The automation is the list of what the people you name put in production since the previous pass, read on GitHub by the server itself with `gh`: no script, no scheduled task. Needs `runs`; ignored with `run`.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "people",
+                  "repos"
+                ],
+                "properties": {
+                  "people": {
+                    "type": "array",
+                    "maxItems": 10,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "name",
+                        "authors"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 40,
+                          "description": "Name shown in the report."
+                        },
+                        "authors": {
+                          "type": "array",
+                          "description": "What names this person as the author of a commit: a GitHub login, or the email address written in the commit.",
+                          "maxItems": 5,
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 120,
+                            "pattern": "^[^\\s\"]+$"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "repos": {
+                    "type": "array",
+                    "maxItems": 10,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "repo"
+                      ],
+                      "properties": {
+                        "repo": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 140,
+                          "description": "GitHub repository, `owner/name`.",
+                          "pattern": "^[\\w.-]+/[\\w.-]+$"
+                        },
+                        "branch": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 120,
+                          "description": "Branch read. Default: the default branch of the repository.",
+                          "pattern": "^[\\w./-]+$"
+                        },
+                        "environment": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 120,
+                          "description": "GitHub environment that means \"deployed\", as the repository's deployments name it. Without it, being on the branch is enough."
+                        }
+                      }
+                    }
+                  },
+                  "at": {
+                    "type": "array",
+                    "description": "Local times of the passes, \"HH:MM\". None: only on request, from the page.",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^([01]?\\d|2[0-3]):[0-5]\\d$"
+                    },
+                    "maxItems": 12
+                  },
+                  "days": {
+                    "type": "array",
+                    "description": "Days of the week, 1 (Monday) to 7 (Sunday). None: every day.",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 7
+                    },
+                    "maxItems": 7
+                  },
+                  "monthDays": {
+                    "type": "array",
+                    "description": "Days of the month, 1 to 31. None: every day. With `days`, a pass must match both.",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 31
+                    },
+                    "maxItems": 31
+                  },
+                  "lookbackDays": {
+                    "type": "number",
+                    "description": "How old a commit may be and still be followed until it is deployed (14 days by default).",
+                    "minimum": 1,
+                    "maximum": 60
+                  }
+                }
+              },
               "health": {
                 "description": "What the script watches, told by each pass: `field` names a key of the history line (outside `pass`), the lists sort its values. Shown as a cell of the signals line.",
                 "type": "object",

@@ -17,12 +17,18 @@ const automationRow = extract('automationRow', 'a, now');
 const automationFiche = extract('automationFiche', 'a, now');
 const passHistoryChips = extract('passHistoryChips', 'counts, total, kind');
 const automationRows = new Function(`${/\nfunction automationRow\(a, now\) \{[\s\S]*?\n\}\n/.exec(js)![0]}${/\nfunction automationRows\(autos, now\) \{[\s\S]*?\n\}\n/.exec(js)![0]}; return automationRows;`)() as (...a: unknown[]) => any;
+const passItemParts = extract('passItemParts', 'x');
 const farAutomations = extract('farAutomations', 'machine, list, at, down');
 
 const NOW = Date.UTC(2026, 10, 20, 14, 0); const M = 60000;
 const pass = (o: Record<string, unknown>) => ({ run: 'r', at: NOW - 60 * M, status: 'ok', level: 'ok', summary: 's', minutes: 2, costUsd: null, sessionId: null, files: [], quiet: false, dryRun: false, hasDir: true, ...o });
 const auto = (o: Record<string, unknown>) => ({ id: 'menage', label: 'Ménage', icon: '🧹', present: true, files: true, everyMinutes: 60, orders: [], running: null, passes: [], quietToday: 0, last: null, next: null,
   week: { count: 0, failures: 0, warnings: 0, costUsd: null, costAvg: null, lastFailure: null }, ...o });
+
+test('compte rendu : une ligne qui finit par une adresse https la donne à part', () => {
+  expect(passItemParts('18/11 · feat: x (#2) https://github.com/moi/appli/pull/2')).toEqual({ text: '18/11 · feat: x (#2)', url: 'https://github.com/moi/appli/pull/2' });
+  for (const x of ['C:\\dossier\\build', 'voir https://exemple.com puis agir', 'http://exemple.com', 'x javascript:alert(1)']) expect(passItemParts(x)).toEqual({ text: x, url: '' });
+});
 
 describe('automationGroups', () => {
   test('un groupe par automate ; passe en cours en tête, absorbe sa session ; couleurs selon la santé de la passe', () => {

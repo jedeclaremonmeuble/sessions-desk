@@ -290,14 +290,25 @@ export interface AutomationDef {
   orders: AutomationOrder[];
   health: AutomationHealth | null;
   run: AutomationRun | null;    // prompt lancé par le serveur (automation-run.ts) ; null : un script du poste écrit l'historique
+  deliveries?: AutomationDeliveries;   // livraisons de l'équipe, relevées par le serveur (deliveries.ts) ; jamais avec `run`
   sessionCwd: string;           // dossier de la session d'un geste proposé par une passe ('' : celui du prompt, sinon le dépôt du script — proposalCwd)
 }
-/** Un automate qui est un prompt : son fichier, où et quand `claude -p` le joue, avec quelles options. */
-export interface AutomationRun {
-  promptFile: string; cwd: string;
-  at: number[];                 // minutes du jour (heure locale), triées ; vide : seulement à la demande
+/** Quand un automate que le serveur joue lui-même doit passer (heure locale du poste). */
+export interface AutomationSlots {
+  at: number[];                 // minutes du jour, triées ; vide : seulement à la demande
   days: number[];               // 1 = lundi … 7 = dimanche ; vide : tous les jours
   monthDays: number[];          // jours du mois, 1 à 31, triés ; vide : tous ; avec `days`, les deux à la fois
+}
+/** Une personne suivie : le nom affiché, et ce qui la désigne comme auteur d'un commit (compte GitHub ou adresse). */
+export interface DeliveryPerson { name: string; authors: string[] }
+/** Un dépôt GitHub suivi : sa branche ('' : celle par défaut) et l'environnement GitHub qui dit « déployé » ('' : être
+ *  sur la branche suffit). */
+export interface DeliveryRepo { repo: string; branch: string; environment: string }
+/** Un automate « livraisons de l'équipe » (deliveries.ts). `lookbackDays` : âge au plus d'un commit pas encore déployé. */
+export interface AutomationDeliveries extends AutomationSlots { people: DeliveryPerson[]; repos: DeliveryRepo[]; lookbackDays: number }
+/** Un automate qui est un prompt : son fichier, où et quand `claude -p` le joue, avec quelles options. */
+export interface AutomationRun extends AutomationSlots {
+  promptFile: string; cwd: string;
   model: string;                // '' : celui du poste
   args: string[];               // options de `claude -p`, telles quelles
   timeoutMinutes: number;
@@ -391,12 +402,9 @@ function orderSession(v: unknown, env: PathEnv): { cwd: string; prompt: string }
   const cwd = absPath(o.cwd, env); const prompt = typeof o.prompt === 'string' ? o.prompt.trim() : '';
   return cwd && prompt && prompt.length <= 4000 ? { cwd, prompt } : null;
 }
-/** `run` d'un automate : un fichier de prompt et un dossier en chemins absolus, sinon null (l'automate reste lu, sans
- *  être lancé). Une heure mal écrite, un jour hors 1-7 ou un jour du mois hors 1-31 sont ignorés ; 12 heures par jour, 40 options au plus. */
-export function parseRun(v: unknown, env: PathEnv): AutomationRun | null {
-  const r = obj(v); if (!r) return null;
-  const promptFile = absPath(r.promptFile, env); const cwd = absPath(r.cwd, env);
-  if (!promptFile || !cwd) return null;
+/** Les heures et les jours d'un automate joué par le serveur. Une heure mal écrite, un jour hors 1-7 ou un jour du mois
+ *  hors 1-31 sont ignorés ; 12 heures par jour au plus. */
+function parseSlots(r: Record<string, unknown>): AutomationSlots {
   const at = new Set<number>();
   if (Array.isArray(r.at)) for (const x of r.at.slice(0, 12)) {
     const m = typeof x === 'string' ? /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(x.trim()) : null;
@@ -406,10 +414,38 @@ export function parseRun(v: unknown, env: PathEnv): AutomationRun | null {
   if (Array.isArray(r.days)) for (const x of r.days) if (typeof x === 'number' && Number.isInteger(x) && x >= 1 && x <= 7) days.add(x);
   const monthDays = new Set<number>();
   if (Array.isArray(r.monthDays)) for (const x of r.monthDays) if (typeof x === 'number' && Number.isInteger(x) && x >= 1 && x <= 31) monthDays.add(x);
+  const sorted = (s: Set<number>): number[] => [...s].sort((a, b) => a - b);
+  return { at: sorted(at), days: sorted(days), monthDays: sorted(monthDays) };
+}
+/** `deliveries` d'un automate : au moins une personne et un dépôt bien décrits, sinon null. 10 personnes, 10 dépôts,
+ *  5 comptes ou adresses par personne au plus ; un nom ou un dépôt déjà vu est ignoré. */
+export function parseDeliveries(v: unknown): AutomationDeliveries | null {
+  const d = obj(v); if (!d) return null;
+  const people: DeliveryPerson[] = []; const repos: DeliveryRepo[] = [];
+  if (Array.isArray(d.people)) for (const x of d.people.slice(0, 10)) {
+    const p = obj(x); const name = text(p?.name, 40);
+    const authors = Array.isArray(p?.authors) ? p.authors.slice(0, 5).map((a) => text(a, 120).toLowerCase()).filter((a) => /^[^\s"]+$/.test(a)) : [];
+    if (name && authors.length && !people.some((y) => y.name === name)) people.push({ name, authors });
+  }
+  if (Array.isArray(d.repos)) for (const x of d.repos.slice(0, 10)) {
+    const r = obj(x); const repo = text(r?.repo, 140);
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || repos.some((y) => y.repo.toLowerCase() === repo.toLowerCase())) continue;
+    const branch = text(r?.branch, 120);
+    repos.push({ repo, branch: /^[\w./-]*$/.test(branch) ? branch : '', environment: text(r?.environment, 120) });
+  }
+  if (!people.length || !repos.length) return null;
+  const n = typeof d.lookbackDays === 'number' && Number.isFinite(d.lookbackDays) ? Math.min(Math.max(Math.round(d.lookbackDays), 1), 60) : 14;
+  return { people, repos, ...parseSlots(d), lookbackDays: n };
+}
+/** `run` d'un automate : un fichier de prompt et un dossier en chemins absolus, sinon null (l'automate reste lu, sans
+ *  être lancé). Une heure mal écrite, un jour hors 1-7 ou un jour du mois hors 1-31 sont ignorés ; 12 heures par jour, 40 options au plus. */
+export function parseRun(v: unknown, env: PathEnv): AutomationRun | null {
+  const r = obj(v); if (!r) return null;
+  const promptFile = absPath(r.promptFile, env); const cwd = absPath(r.cwd, env);
+  if (!promptFile || !cwd) return null;
   const args = Array.isArray(r.args) && r.args.length <= 40 && r.args.every((a) => typeof a === 'string' && a.length > 0 && a.length <= 400 && !/[\r\n\0]/.test(a)) ? r.args as string[] : [];
   const t = typeof r.timeoutMinutes === 'number' && Number.isFinite(r.timeoutMinutes) ? Math.min(Math.max(Math.round(r.timeoutMinutes), 1), 240) : 30;
-  return { promptFile, cwd, at: [...at].sort((a, b) => a - b), days: [...days].sort((a, b) => a - b),
-    monthDays: [...monthDays].sort((a, b) => a - b),
+  return { promptFile, cwd, ...parseSlots(r),
     model: typeof r.model === 'string' && /^[\w.[\]-]{1,60}$/.test(r.model.trim()) ? r.model.trim() : '', args, timeoutMinutes: t };
 }
 /** `health` d'un automate : une clé simple et au moins une valeur rangée (10 par liste, 40 caractères) ; sinon null. */
@@ -430,17 +466,18 @@ export function parseAutomations(v: unknown, env: PathEnv): AutomationDef[] {
     seen.add(id);
     const cli = absPath(a.cli, env);
     const runs = absPath(a.runs, env); const run = runs ? parseRun(a.run, env) : null;
+    const deliveries = runs && !run ? parseDeliveries(a.deliveries) : null;
     const orders: AutomationOrder[] = []; const oseen = new Set<string>();
     if (Array.isArray(a.orders)) {
       for (const y of a.orders.slice(0, 6)) {
         const o = obj(y); const oid = typeof o?.id === 'string' ? o.id : ''; const ol = text(o?.label, 40);
         const session = orderSession(o?.session, env); const args = session ? [] : cli ? orderArgs(o?.args) : null;
-        if (!o || !ID.test(oid) || oseen.has(oid) || !ol || !args || (run && oid === 'run')) continue;   // « run » : l'ordre du prompt lui-même
+        if (!o || !ID.test(oid) || oseen.has(oid) || !ol || !args || ((run || deliveries) && oid === 'run')) continue;   // « run » : l'ordre que le serveur ajoute lui-même
         oseen.add(oid); orders.push({ id: oid, label: ol, args, session, confirm: typeof o.confirm === 'string' ? o.confirm.trim().slice(0, 400) : '' });   // texte de confirm() : sauts de ligne gardés
       }
     }
     const every = typeof a.everyMinutes === 'number' && Number.isFinite(a.everyMinutes) && a.everyMinutes >= 1 && a.everyMinutes <= 7 * 24 * 60 ? a.everyMinutes : null;
-    out.push({ id, label, icon: text(a.icon, 8), history, runs, cli, run, sessionCwd: absPath(a.sessionCwd, env),
+    out.push({ id, label, icon: text(a.icon, 8), history, runs, cli, run, ...(deliveries ? { deliveries } : {}), sessionCwd: absPath(a.sessionCwd, env),
       python: typeof a.python === 'string' && a.python.trim() ? a.python.trim() : 'python', everyMinutes: every, orders, health: parseHealth(a.health) });
   }
   return out;

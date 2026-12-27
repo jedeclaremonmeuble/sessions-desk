@@ -48,6 +48,7 @@ import { defaultShortcuts, defaultStarters } from './commands.ts';
 import { BranchCommands } from './branch-commands.ts';
 import { Automations } from './automations.ts';
 import { PromptRunner } from './automation-run.ts';
+import { DeliveriesRunner } from './deliveries.ts';
 import { Tasks, launchedBy, pidGuard } from './headless.ts';
 import { transcriptCost } from './session-totals.ts';
 import { Deployments } from './deployments.ts';
@@ -380,7 +381,9 @@ export class Server {
     d.moduleState.notion = () => this.notion.summary();
     d.waits = joinWaits(teamsWaits, [this.notion]);   // une session qui attend une réponse en commentaire Notion est retenue elle aussi
     this.launcher = new Launcher(d); this.automations = new Automations(d); this.automations.openSession = (cwd, prompt, name) => this.actions.newSession(cwd, prompt, '', '', '', undefined, '', name);
-    if (d.cfg.primary && d.cfg.allowWrite && !d.cfg.noBackground && d.cfg.modules.automations.some((a) => a.run)) { this.automations.runner = new PromptRunner(process.env.SD_CLAUDE_EXE ?? 'claude'); this.automations.runner.recover(d.cfg.modules.automations); } this.deployments = new Deployments(d); this.gestures = new Gestures(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); d.repoSlug = (p) => this.worktrees.slugOf(p); d.prodOf = (url) => this.deployments.stageOf(url); d.linkedWorktree = (p) => this.worktrees.linkedContaining(p); d.linkedGen = () => this.worktrees.generation; d.prWorktree = (u) => this.worktrees.prPlace(u); d.aidlcOf = (sid) => (this.cfg.modules.aidlc ? this.aidlc.of(sid) : null); d.flagsOf = (sid) => (this.cfg.modules.flags ? this.flags.of(sid) : null); this.launcher.flagsOf = (hd) => (this.cfg.modules.flags ? this.flags.ofTicket(hd) : null); d.trackingOf = (sid) => (this.cfg.modules.tracking ? this.tracking.of(sid) : null); this.launcher.trackingOf = (hd) => (this.cfg.modules.tracking ? this.tracking.ofTicket(hd) : null); this.search = new Search(d); this.remoteSearch = new RemoteSearch(this.search); this.consumption = new Consumption(() => d.projectsDir); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
+    if (d.cfg.primary && d.cfg.allowWrite && !d.cfg.noBackground && d.cfg.modules.automations.some((a) => a.run)) { this.automations.runner = new PromptRunner(process.env.SD_CLAUDE_EXE ?? 'claude'); this.automations.runner.recover(d.cfg.modules.automations); }
+    if (d.cfg.primary && d.cfg.allowWrite && !d.cfg.noBackground && d.cfg.modules.automations.some((a) => a.deliveries)) this.automations.deliveries = new DeliveriesRunner();
+    this.deployments = new Deployments(d); this.gestures = new Gestures(d); this.worktrees = new Worktrees(d); d.knownWorktree = (p) => this.worktrees.known(p); d.repoSlug = (p) => this.worktrees.slugOf(p); d.prodOf = (url) => this.deployments.stageOf(url); d.linkedWorktree = (p) => this.worktrees.linkedContaining(p); d.linkedGen = () => this.worktrees.generation; d.prWorktree = (u) => this.worktrees.prPlace(u); d.aidlcOf = (sid) => (this.cfg.modules.aidlc ? this.aidlc.of(sid) : null); d.flagsOf = (sid) => (this.cfg.modules.flags ? this.flags.of(sid) : null); this.launcher.flagsOf = (hd) => (this.cfg.modules.flags ? this.flags.ofTicket(hd) : null); d.trackingOf = (sid) => (this.cfg.modules.tracking ? this.tracking.of(sid) : null); this.launcher.trackingOf = (hd) => (this.cfg.modules.tracking ? this.tracking.ofTicket(hd) : null); this.search = new Search(d); this.remoteSearch = new RemoteSearch(this.search); this.consumption = new Consumption(() => d.projectsDir); this.actions = new Actions(d); this.watch = new Watch(d, this.launcher, this.automations, (pid, text) => this.actions.send(pid, text, true, false, true), this.deployments);
     this.watch.close = (pid) => this.actions.close(pid, false);
     // Tâches sans terminal (headless.ts) : un seul serveur les lance et écrit leurs dossiers, comme pour les passes des
     // automates ; les autres lisent. Un pid gardé n'est le sien que si son fichier de session nomme la tâche.
@@ -1314,7 +1317,7 @@ export class Server {
             try { await this.watch.tick(st as never); } catch { /* idem */ }
             // Automates « prompt » (automation-run.ts) : le créneau dû est lancé ici, la passe tourne détachée de la boucle.
             // Redémarrage prévu : aucune passe ne démarre (reboot-planned.ts) ; le créneau manqué suit la règle de l'automate.
-            if (this.automations.runner && !this.rebootPlan.active) try { await this.automations.runTick(now); } catch { /* idem */ }
+            if ((this.automations.runner || this.automations.deliveries) && !this.rebootPlan.active) try { await this.automations.runTick(now); } catch { /* idem */ }
             // Garde des dossiers de tâches, une fois par jour ; tâches programmées dont l'heure est venue — aucune ne part
             // pendant un redémarrage prévu (reboot-planned.ts) : elles attendent, et le rattrapage dit ce qu'il en advient.
             this.headless?.tick(now, this.rebootPlan.active);

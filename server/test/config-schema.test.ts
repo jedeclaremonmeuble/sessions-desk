@@ -63,6 +63,13 @@ group('validate', () => {
     expect(lines(auto([32]))).toEqual(['modules.automations[0].run.monthDays[0] : 31 au plus (32)']);
     expect(lines(auto([1.5]))).toHaveLength(1);
   });
+  it('automate « livraisons de l’équipe » : personnes et dépôts', () => {
+    const auto = (repo: string, authors: string[]) => ({ modules: { automations: [{ id: 'equipe', label: 'Équipe', history: 'C:\\m\\h.jsonl', runs: 'C:\\m\\runs',
+      deliveries: { people: [{ name: 'Alice', authors }], repos: [{ repo, environment: 'Production' }], at: ['08:30'] } }] } });
+    expect(lines(auto('moi/appli', ['alice', 'alice@example.com']))).toEqual([]);
+    expect(lines(auto('appli', ['alice']))[0]).toMatch(/^modules\.automations\[0\]\.deliveries\.repos\[0\]\.repo : forme refusée/);
+    expect(lines({ modules: { automations: [{ id: 'e', label: 'E', history: 'C:\\h.jsonl', deliveries: { people: [] } }] } })).toEqual(['modules.automations[0].deliveries : clé « repos » obligatoire']);
+  });
   it('suit les références ($defs)', () => {
     expect(lines({ tagger: { tools: [{ v: 'x' }] } })).toEqual(['tagger.tools[0] : clé « re » obligatoire']);
     expect(lines({ newSession: { folders: [3] } })).toEqual(['newSession.folders[0] : attendu : un texte, trouvé : un entier']);

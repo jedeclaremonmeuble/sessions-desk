@@ -41,6 +41,10 @@
 // prompt en `claude -p` aux heures dites et écrit lui-même la ligne d'historique (automation-run.ts). `runTick` le
 // lance, l'ordre « run » aussi ; `healthAlerts` notifie ce que ses passes disent de ce qu'il surveille.
 //
+// LIVRAISONS DE L'ÉQUIPE. Déclaré avec `deliveries`, l'automate n'a ni script ni prompt : le serveur principal relève
+// lui-même, aux heures dites, ce que les personnes nommées ont mis en production (deliveries.ts). Mêmes créneaux
+// (`runTick`) et même ordre « run » que ci-dessus.
+//
 // ARRÊTER UNE PASSE. POST /api/automations/stop {id} arrête la passe en cours d'un automate « prompt » (l'écran « Sans
 // terminal » de la page le propose). Rien n'est arrêté à l'aveugle : le process visé est celui d'une session sans
 // terminal dont la ligne de commande, RELUE À L'INSTANT, cite le dossier d'une passe de cet automate, et ce dossier
@@ -53,6 +57,7 @@ import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node
 import type { AutomationDef, AutomationHealth } from './modules.ts';
 import type { Dashboard } from './state.ts';
 import { dueSlot, nextSlot, type PromptRunner } from './automation-run.ts';
+import type { DeliveriesRunner } from './deliveries.ts';
 import { killTree } from './detached-run.ts';
 import { nowMs, setContentAtomic } from './util.ts';
 import { T } from './i18n.ts';
@@ -408,13 +413,13 @@ export function automationView(d: AutomationDef, passes: Pass[], present: boolea
     id: d.id, label: d.label, icon: d.icon, everyMinutes: d.everyMinutes, present, files: !!d.runs, seenAt,
     // Automate « prompt » : sa passe est un `claude -p` que ce serveur lance, et peut arrêter (`stop`).
     prompt: !!d.run,
-    orders: [...(d.run ? [{ id: 'run', label: T('Lancer maintenant', 'Run now'), confirm: '', session: false }] : []),
+    orders: [...(d.run || d.deliveries ? [{ id: 'run', label: T('Lancer maintenant', 'Run now'), confirm: '', session: false }] : []),
       ...d.orders.map((o) => ({ id: o.id, label: o.label, confirm: o.confirm, session: !!o.session }))],
     running: running ? { run: running.run, sessionId: running.sessionId, pid: running.pid, at: running.at, ...(stopping ? { stopping: true } : {}) } : null,
     passes: loud.slice(-MAX_PASSES).reverse().map(passView),
     quietToday: today.length - loud.length,
     last: last ? passView(last) : null,
-    next: d.run ? nextSlot(d.run, now) : nextPass(week, d.everyMinutes, now),
+    next: d.run || d.deliveries ? nextSlot((d.run ?? d.deliveries)!, now) : nextPass(week, d.everyMinutes, now),
     // Aucune passe depuis une fois et demie la période (+ 2 min) : la tâche planifiée ne tourne plus ?
     late: !!(d.everyMinutes && !running && (!last || now - last.at > d.everyMinutes * 90000 + 120000)) && present,
     // Frise de la page : le pire état de chacun des 7 derniers jours.
@@ -440,6 +445,8 @@ export class Automations {
   openSession: ((cwd: string, prompt: string, name: string) => Promise<string | null>) | null = null;
   /** Lance les automates « prompt » (automation-run.ts). Posé par le serveur principal, en écriture, hors --no-background. */
   runner: PromptRunner | null = null;
+  /** Relève les livraisons de l'équipe (deliveries.ts). Posé par le même serveur que `runner`. */
+  deliveries: DeliveriesRunner | null = null;
   /** Arrête l'arbre du process `pid` : appelé seulement après les contrôles de `stop`. */
   kill: (pid: number) => Promise<boolean> = killTree;
   #runTickAt = 0;
@@ -566,16 +573,19 @@ export class Automations {
     return { status: 200, body: { id, run: r.run, stopping: true } };
   }
 
-  /** Créneaux des automates « prompt » : au plus toutes les 30 s, une passe lancée par appel. Ne lève rien. */
+  /** Créneaux des automates que le serveur joue (« prompt », livraisons) : au plus toutes les 30 s, une passe lancée
+   *  par appel. Ne lève rien, n'attend pas la fin de la passe. */
   async runTick(now = nowMs()): Promise<void> {
-    if (!this.runner || this.runner.busy || now - this.#runTickAt < 30000) return;
+    const free = (r: { busy: unknown } | null): boolean => !!r && !r.busy;
+    if ((!free(this.runner) && !free(this.deliveries)) || now - this.#runTickAt < 30000) return;
     this.#runTickAt = now;
     for (const a of this.defs) {
-      if (!a.run || !a.run.at.length) continue;
+      const slots = a.run ?? a.deliveries, by = a.run ? this.runner : this.deliveries;
+      if (!slots?.at.length || !by || by.busy) continue;
       const passes = this.#tail(a.id).passes;
-      const lastAt = Math.max(passes.length ? passes[passes.length - 1]!.at : 0, this.runner.lastStart(a.id));
-      if (dueSlot(a.run, lastAt, now) === null) continue;
-      try { await this.#runNow(a); } catch { /* au prochain passage */ }
+      const lastAt = Math.max(passes.length ? passes[passes.length - 1]!.at : 0, by.lastStart(a.id));
+      if (dueSlot(slots, lastAt, now) === null) continue;
+      try { if (a.run) await this.#runNow(a); else this.deliveries!.start(a); } catch { /* au prochain passage */ }
       return;
     }
   }
@@ -585,6 +595,10 @@ export class Automations {
   async order(id: string, orderId: string): Promise<{ status: number; body: Record<string, unknown> }> {
     const a = this.defs.find((x) => x.id === id); const o = a?.orders.find((x) => x.id === orderId);
     if (a?.run && orderId === 'run') { const err = await this.#runNow(a); return err ? { status: 409, body: { error: err } } : { status: 200, body: { started: true } }; }
+    if (a?.deliveries && orderId === 'run') {
+      const err = this.deliveries ? this.deliveries.start(a).error : T('lancement indisponible sur ce serveur', 'cannot run on this server');
+      return err ? { status: 409, body: { error: err } } : { status: 200, body: { started: true } };
+    }
     if (!a || !o) return { status: 400, body: { error: T('ordre inconnu', 'unknown order') } };
     if (o.session) {
       if (!this.openSession) return { status: 500, body: { error: T('ouverture de session indisponible', 'cannot open a session') } };
