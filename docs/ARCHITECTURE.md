@@ -913,10 +913,12 @@ signature.**
 - **Team deliveries** (`deliveries` in the setting of an automation, `parseDeliveries` in `modules.ts`; `deliveries.ts`):
   what the people named there put in production. The main server plays the pass itself, in its own process:
   `Automations.deliveries` (`DeliveriesRunner`) is set under the same conditions as `runner`, started by the same
-  `runTick` and the same order `run`, never awaited. Two GraphQL reads per repository through `gh`: the commits of the
+  `runTick` and the same order `run`, never awaited. Three GraphQL reads per repository through `gh`: the commits of the
   branch with their parents, and the deployments to `environment`, newest first, until a version fully deployed before
-  the previous pass. Pure: `shippedAt` (a version counts when none of its deployments is pending or failed without a
+  the previous pass; then the pull requests of the commits kept only (asked on the whole branch, they make each page
+  four times slower). Pure: `shippedAt` (a version counts when none of its deployments is pending or failed without a
   successful re-run, and nothing moved for `SETTLE_MS`), `firstShipped` (ancestry, not dates), `sortCommits`,
+  `refGroups` (the tickets, read with `modules.tickets`, and the pull requests of the commits, one group per subject),
   `deliveryPass` (history line and `report.md`). The history line holds a key `deliveries` beside `pass`: per
   repository `until` and `head`, and the commits announced (`readKnown`) — it is the only memory, so a pass lost to a
   restart writes nothing and is played again. Tests: `deliveries.test.ts`, with a fake GitHub.

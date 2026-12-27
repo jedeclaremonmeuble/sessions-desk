@@ -1,11 +1,16 @@
 // LIVRAISONS DE L'ÉQUIPE — un automate du module « automations » déclaré avec `deliveries` (modules.ts,
 // AutomationDeliveries) : aux heures dites, le serveur principal liste ce que les personnes nommées ont mis en
 // production depuis la passe précédente, et ce qu'elles ont intégré qui n'y est pas encore. Ni script, ni tâche
-// planifiée, ni modèle : deux lectures de GitHub par dépôt, avec `gh` et le compte qu'il porte. Rien n'est écrit sur
+// planifiée, ni modèle : trois lectures de GitHub par dépôt, avec `gh` et le compte qu'il porte. Rien n'est écrit sur
 // GitHub. Le code ne connaît ni personne ni dépôt : tout vient de la configuration du poste.
 //
 // QUI. L'AUTEUR du commit (son compte GitHub, ou l'adresse écrite dans le commit), pas la pull request : un commit
 // poussé sans pull request compte aussi. Un commit de fusion (deux parents) n'est pas listé, ceux qu'il apporte le sont.
+//
+// QUOI. Des références, pas un récit : par personne, les tickets et les pull requests de ces commits (`refGroups`). Un
+// ticket se lit dans le titre du commit ou de sa pull request, avec le motif de `modules.tickets` ; le corps du commit
+// n'est pas lu, il cite souvent d'autres tickets. La pull request est celle que GitHub rattache au commit, ou le
+// « (#12) » en fin de titre.
 //
 // DÉPLOYÉ. GitHub garde un « deployment » par job qui déploie vers un environnement. Un commit est en production quand
 // une version déployée le contient (`firstShipped` : l'ascendance, pas les dates). Une version compte quand AUCUN de
@@ -23,6 +28,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path';
 import { runName } from './automation-run.ts';
 import { T } from './i18n.ts';
+import { ticketIdsIn, ticketRef, ticketUrlOf, type TicketsModule } from './tickets.ts';
 import type { AutomationDef, AutomationDeliveries, DeliveryPerson, DeliveryRepo } from './modules.ts';
 
 /** Une version n'est tenue pour déployée que si plus rien n'y bouge depuis ce délai. */
@@ -34,9 +40,12 @@ const TRIES = 3;
 const RETRY_MS = 20_000;
 const REPORT = 'report.md';
 
-export interface Commit { sha: string; title: string; at: number; parents: string[]; login: string; email: string }
+/** Ce qu'il faut du module `tickets` pour lire et relier une référence ; null : module éteint, aucun ticket. */
+export type Tickets = Pick<TicketsModule, 'pattern' | 'ref' | 'url'> | null;
+export interface Pr { number: number; title: string }
+export interface Commit { sha: string; title: string; prs: Pr[]; at: number; parents: string[]; login: string; email: string }
 export interface Deployment { sha: string; createdAt: number; state: 'ok' | 'bad' | 'pending'; at: number }
-export interface Delivered { repo: string; sha: string; person: string; title: string; url: string; at: number }
+export interface Delivered { repo: string; sha: string; person: string; title: string; url: string; at: number; prs: Pr[] }
 /** Ce que les passes précédentes ont retenu. */
 export interface Known { repos: Record<string, { until: number; head: string }>; shas: Set<string> }
 export interface RepoResult { delivered: Delivered[]; pending: Delivered[]; until: number; head: string; partial: boolean }
@@ -61,8 +70,8 @@ export function readKnown(text: string): Known {
 
 /** Un nœud `Commit` de GitHub → commit. PURE. */
 export function commitOf(n: Obj): Commit {
-  const a = obj(n.author);
-  return { sha: str(n.oid), title: str(n.message).split('\n')[0]!.trim(), at: time(n.committedDate), parents: list(obj(n.parents).nodes).map((p) => str(p.oid)),
+  const a = obj(n.author), title = str(n.message).split('\n')[0]!.trim(), pr = /\(#(\d{1,9})\)$/.exec(title);
+  return { sha: str(n.oid), title, prs: pr ? [{ number: Number(pr[1]), title: '' }] : [], at: time(n.committedDate), parents: list(obj(n.parents).nodes).map((p) => str(p.oid)),
     login: str(obj(a.user).login).toLowerCase(), email: str(a.email).toLowerCase() };
 }
 /** Un nœud `Deployment` → son issue. Un déploiement réussi que GitHub a ensuite rendu inactif (remplacé par le suivant)
@@ -111,18 +120,15 @@ export function firstShipped(commits: Commit[], shipped: Map<string, number>): M
 export const personOf = (c: Commit, people: DeliveryPerson[]): string | null =>
   (c.parents.length > 1 ? null : people.find((p) => p.authors.some((a) => a === c.login || a === c.email))?.name ?? null);
 
-/** L'adresse d'un commit : sa pull request quand le titre finit par « (#12) », sinon lui-même. PURE. */
-export function urlOf(repo: string, c: Pick<Commit, 'sha' | 'title'>): string {
-  const pr = /\(#(\d{1,9})\)$/.exec(c.title);
-  return `https://github.com/${repo}/${pr ? `pull/${pr[1]}` : `commit/${c.sha}`}`;
-}
+/** L'adresse d'un commit. PURE. */
+export const urlOf = (repo: string, c: Pick<Commit, 'sha'>): string => `https://github.com/${repo}/commit/${c.sha}`;
 
 /** Ce qui est arrivé en production après `floor` et n'a pas été annoncé, et ce qui n'y est pas encore. PURE. */
 export function sortCommits(repo: string, commits: Commit[], first: Map<string, number>, people: DeliveryPerson[], floor: number, known: Set<string>): { delivered: Delivered[]; pending: Delivered[] } {
   const delivered: Delivered[] = [], pending: Delivered[] = [];
   for (const c of commits) {
     const person = personOf(c, people); if (!person) continue;
-    const at = first.get(c.sha), d = { repo, sha: c.sha, person, title: c.title, url: urlOf(repo, c) };
+    const at = first.get(c.sha), d = { repo, sha: c.sha, person, title: c.title, url: urlOf(repo, c), prs: c.prs };
     if (at === undefined) pending.push({ ...d, at: c.at });
     else if (at > floor && !known.has(c.sha)) delivered.push({ ...d, at });
   }
@@ -135,32 +141,74 @@ const stamp = (at: number): string => {
   return T(`${p(d.getDate())}/${p(d.getMonth() + 1)} ${h}`, `${p(d.getMonth() + 1)}-${p(d.getDate())} ${h}`);
 };
 
-/** La ligne d'historique (contrat : automations.ts) et le compte rendu à écrire. `failed` : les dépôts illisibles. PURE. */
-export function deliveryPass(def: AutomationDeliveries, results: Map<string, RepoResult>, failed: Map<string, string>, before: Known, startedAt: number, endedAt: number, runDir: string): { line: Obj; report: string } {
+export interface Ref { label: string; url: string }
+/** Les références de ces commits, un groupe par sujet : deux commits qui partagent une pull request ou un ticket sont
+ *  du même. Les tickets d'abord, puis les pull requests. `bare` : les commits qui n'ont ni l'un ni l'autre. PURE. */
+export function refGroups(list: Delivered[], several: boolean, tickets: Tickets): { groups: Ref[][]; bare: Delivered[] } {
+  const bare: Delivered[] = []; let groups: Map<string, Ref & { pr: boolean }>[] = [];
+  for (const d of list) {
+    const g = new Map<string, Ref & { pr: boolean }>();
+    if (tickets) for (const id of ticketIdsIn([d.title, ...d.prs.map((p) => p.title)].join('\n'), tickets)) { const label = ticketRef(id, tickets); g.set(label, { label, url: ticketUrlOf(id, tickets), pr: false }); }
+    for (const p of d.prs) { const label = `PR ${several ? d.repo.split('/')[1] : ''}#${p.number}`; g.set(`${d.repo}#${p.number}`, { label, url: `https://github.com/${d.repo}/pull/${p.number}`, pr: true }); }
+    if (!g.size) { bare.push(d); continue; }
+    const same = groups.filter((x) => [...g.keys()].some((k) => x.has(k)));
+    if (!same.length) { groups.push(g); continue; }
+    for (const x of [...same.slice(1), g]) for (const [k, v] of x) same[0]!.set(k, v);
+    groups = groups.filter((x) => !same.slice(1).includes(x));
+  }
+  return { groups: groups.map((g) => [...g.values()].sort((a, b) => Number(a.pr) - Number(b.pr)).map(({ label, url }) => ({ label, url }))), bare };
+}
+/** Un groupe → ses lignes du compte rendu : « HD-111111 https://… · PR #12 https://… », coupées entre deux références
+ *  avant la limite d'une ligne (`detailsOf`, automations.ts). PURE. */
+export function refLines(refs: Ref[], who = ''): string[] {
+  const out: string[] = []; let line = who;
+  for (const r of refs) {
+    const part = r.url ? `${r.label} ${r.url}` : r.label;
+    if (line && line !== who && line.length + part.length > 290) { out.push(line); line = who; }
+    line += (line ? ' · ' : '') + part;
+  }
+  return line === who ? out : [...out, line];
+}
+const bareText = (n: number): string => T(`${n} commit${n > 1 ? 's' : ''} sans PR ni ticket`, `${n} commit${n > 1 ? 's' : ''} without a PR or a ticket`);
+/** Références nommées par personne dans la phrase de la passe ; les autres sont comptées. */
+const MAX_SUMMARY = 6;
+
+/** La ligne d'historique (contrat : automations.ts) et le compte rendu à écrire : par personne, les tickets et les pull
+ *  requests, rien d'autre. Un commit qui n'a ni l'un ni l'autre est compté, et son titre donné dans une section à part :
+ *  il ne disparaît pas. `failed` : les dépôts illisibles. PURE. */
+export function deliveryPass(def: AutomationDeliveries, results: Map<string, RepoResult>, failed: Map<string, string>, before: Known, startedAt: number, endedAt: number, runDir: string, tickets: Tickets = null): { line: Obj; report: string } {
   const all = [...results.values()], several = def.repos.length > 1;
   const delivered = all.flatMap((r) => r.delivered).sort((a, b) => b.at - a.at), pending = all.flatMap((r) => r.pending).sort((a, b) => b.at - a.at);
-  const of = (name: string): Delivered[] => delivered.filter((d) => d.person === name);
+  const by = (list: Delivered[]): ({ name: string } & ReturnType<typeof refGroups>)[] => def.people.map((p) => ({ name: p.name, ...refGroups(list.filter((d) => d.person === p.name), several, tickets) }));
   const dead = !results.size, partial = [...results].filter(([, r]) => r.partial).map(([repo]) => repo);
   const floors = [...results.keys()].map((r) => before.repos[r]?.until ?? startedAt - DAY);
   const since = floors.length ? Math.min(...floors) : startedAt - DAY;
-  const item = (d: Delivered, who = false): string => `${stamp(d.at)} · ${who ? `${d.person} · ` : ''}${d.title.slice(0, 160)}${several ? ` · ${d.repo.split('/')[1]}` : ''} ${d.url}`;
   const troubles = [...[...failed].map(([repo, why]) => T(`${repo} : lecture impossible, reprise à la prochaine passe — ${why}`, `${repo}: could not be read, picked up by the next pass — ${why}`)),
     ...partial.map((repo) => T(`${repo} : trop de déploiements à lire, des livraisons plus anciennes peuvent apparaître ici`, `${repo}: too many deployments to read, older deliveries may show up here`))];
-  const people = def.people.map((p) => ({ name: p.name, items: of(p.name) }));
+  const people = by(delivered), later = by(pending);
+  const said = (p: typeof people[number]): string => {
+    const refs = p.groups.flat().map((r) => r.label), more = refs.length - MAX_SUMMARY;
+    return `${p.name} : ${[...refs.slice(0, MAX_SUMMARY), ...(more > 0 ? [`+${more}`] : []), ...(p.bare.length ? [bareText(p.bare.length)] : [])].join(', ')}`;
+  };
   const summary = dead ? T(`Relevé impossible : ${[...failed.values()][0] ?? '?'}`, `Could not read: ${[...failed.values()][0] ?? '?'}`)
-    : (delivered.length ? people.map((p) => `${p.name} : ${p.items.length}`).join(' · ') + T(` en production depuis le ${stamp(since)}`, ` in production since ${stamp(since)}`)
+    : (delivered.length ? people.filter((p) => p.groups.length || p.bare.length).map(said).join(' · ')
       : T(`Rien de nouveau en production depuis le ${stamp(since)}`, `Nothing new in production since ${stamp(since)}`))
-      + (pending.length ? T(` · ${pending.length} en attente`, ` · ${pending.length} waiting`) : '') + (failed.size ? T(` · ${failed.size} dépôt(s) illisible(s)`, ` · ${failed.size} repository(ies) unreadable`) : '');
-  const waiting = T('Intégrés, pas encore en production', 'Merged, not in production yet'), trouble = T('Relevé incomplet', 'Incomplete reading');
+      + (failed.size ? T(` · ${failed.size} dépôt(s) illisible(s)`, ` · ${failed.size} repository(ies) unreadable`) : '');
+  const waiting = T('Intégrés, pas encore en production', 'Merged, not in production yet'), trouble = T('Relevé incomplet', 'Incomplete reading'), alone = T('Sans PR ni ticket', 'Without a PR or a ticket');
+  const lines = (p: typeof people[number], who = ''): string[] => [...p.groups.flatMap((g) => refLines(g, who)), ...(p.bare.length ? [(who ? `${who} · ` : '') + bareText(p.bare.length)] : [])];
+  const bare = people.flatMap((p) => p.bare);
   const details = [...(troubles.length ? [{ title: trouble, items: troubles, open: true }] : []),
-    ...(dead ? [] : [...people.map((p) => ({ title: T(`${p.name} — en production`, `${p.name} — in production`), items: p.items.map((d) => item(d)), open: true })),
-      { title: waiting, items: pending.map((d) => item(d, true)), open: false }])];
-  const md = (d: Delivered, who = false): string => `- ${stamp(d.at)} — ${who ? `${d.person} — ` : ''}[${d.title.replace(/([\\[\]])/g, '\\$1')}](${d.url})${several ? ` · ${d.repo}` : ''}`;
-  const none = T('Rien.', 'Nothing.');
-  const report = [`# ${T('Livraisons de l’équipe', 'Team deliveries')} — ${stamp(startedAt)}`, '', summary, '',
+    ...(dead ? [] : [...people.map((p) => ({ title: T(`${p.name} — en production`, `${p.name} — in production`), items: lines(p), open: true })),
+      { title: waiting, items: later.flatMap((p) => lines(p, p.name)), open: false },
+      ...(bare.length ? [{ title: alone, items: bare.map((d) => `${d.person} · ${d.title.slice(0, 160)} ${d.url}`), open: false }] : [])])];
+  const esc = (t: string): string => t.replace(/([\\[\]])/g, '\\$1');
+  const md = (p: typeof people[number], who = ''): string[] => [...p.groups.map((g) => `- ${who}${g.map((r) => (r.url ? `[${esc(r.label)}](${r.url})` : esc(r.label))).join(' · ')}`), ...(p.bare.length ? [`- ${who}${bareText(p.bare.length)}`] : [])];
+  const or = (l: string[]): string[] => (l.length ? l : [T('Rien.', 'Nothing.')]);
+  const report = [`# ${T('Livraisons de l’équipe', 'Team deliveries')} — ${stamp(startedAt)}`, '', ...(dead ? [summary] : [T(`En production depuis le ${stamp(since)}.`, `In production since ${stamp(since)}.`)]), '',
     ...(troubles.length ? [`## ${trouble}`, '', ...troubles.map((t) => `- ${t}`), ''] : []),
-    ...(dead ? [] : [...people.flatMap((p) => [`## ${p.name} (${p.items.length})`, '', ...(p.items.length ? p.items.map((d) => md(d)) : [none]), '']),
-      `## ${waiting} (${pending.length})`, '', ...(pending.length ? pending.map((d) => md(d, true)) : [none]), ''])].join('\n');
+    ...(dead ? [] : [...people.flatMap((p) => [`## ${p.name}`, '', ...or(md(p)), '']),
+      `## ${waiting}`, '', ...or(later.flatMap((p) => md(p, `${p.name} — `))), '',
+      ...(bare.length ? [`## ${alone}`, '', ...bare.map((d) => `- ${d.person} — [${esc(d.title)}](${d.url})`), ''] : [])])].join('\n');
   const quiet = !dead && !failed.size && !delivered.length;
   return { report, line: {
     ...(dead ? {} : { deliveries: { repos: Object.fromEntries([...results].map(([repo, r]) => [repo, { until: r.until, head: r.head }])), shas: delivered.map((d) => d.sha) } }),
@@ -185,9 +233,31 @@ history(first:100,since:$since,after:$c){pageInfo{hasNextPage endCursor}nodes{oi
 const Q_DEPLOYMENTS = `query($o:String!,$n:String!,$env:String!,$c:String){repository(owner:$o,name:$n){deployments(first:100,after:$c,environments:[$env],orderBy:{field:CREATED_AT,direction:DESC}){
 pageInfo{hasNextPage endCursor}nodes{commitOid createdAt state statuses(first:10){nodes{state createdAt}}}}}}`;
 
-/** Relève un dépôt. Les déploiements se lisent du plus récent au plus ancien, jusqu'à une version entièrement déployée
- *  avant `floor` : ce qu'elle contient était déjà en production. */
+/** Ajoute à ces commits les pull requests fusionnées que GitHub leur rattache. Demandé pour les seuls commits retenus :
+ *  sur toute la branche, cette recherche multiplie par quatre la durée de chaque page. */
+async function addPrs(repo: string, kept: Delivered[], gql: GraphQL): Promise<void> {
+  const [o, n] = repo.split('/') as [string, string];
+  for (let i = 0; i < kept.length; i += 50) {
+    const part = kept.slice(i, i + 50).filter((d) => /^[0-9a-z]+$/i.test(d.sha));
+    const q = `query($o:String!,$n:String!){repository(owner:$o,name:$n){${part.map((d, k) => `c${k}:object(oid:"${d.sha}"){... on Commit{associatedPullRequests(first:3){nodes{number title state}}}}`).join('\n')}}}`;
+    const r = obj((await gql(q, { o, n })).repository);
+    part.forEach((d, k) => {
+      const prs = list(obj(obj(r[`c${k}`]).associatedPullRequests).nodes).filter((p) => p.state === 'MERGED' && typeof p.number === 'number').map((p) => ({ number: p.number as number, title: str(p.title) }));
+      d.prs = [...prs, ...d.prs.filter((p) => !prs.some((x) => x.number === p.number))];
+    });
+  }
+}
+
+/** Relève un dépôt : ses commits, ses déploiements, puis les pull requests de ce qui est retenu. */
 export async function readRepo(r: DeliveryRepo, def: AutomationDeliveries, known: Known, now: number, gql: GraphQL): Promise<RepoResult> {
+  const out = await readCommits(r, def, known, now, gql);
+  await addPrs(r.repo, [...out.delivered, ...out.pending], gql);
+  return out;
+}
+
+/** Les déploiements se lisent du plus récent au plus ancien, jusqu'à une version entièrement déployée
+ *  avant `floor` : ce qu'elle contient était déjà en production. */
+async function readCommits(r: DeliveryRepo, def: AutomationDeliveries, known: Known, now: number, gql: GraphQL): Promise<RepoResult> {
   const [o, n] = r.repo.split('/') as [string, string], prev = known.repos[r.repo];
   const settled = now - SETTLE_MS, floor = prev?.until ?? now - DAY;
   const since = new Date(Math.min(floor, now) - def.lookbackDays * DAY).toISOString();
@@ -227,19 +297,20 @@ export async function readRepo(r: DeliveryRepo, def: AutomationDeliveries, known
   return { ...sortCommits(r.repo, commits, firstShipped(commits, shipped), def.people, floor, known.shas), until: settled, head, partial };
 }
 
-export interface DeliveriesOpts { gql?: GraphQL; now?: () => number; sleep?: (ms: number) => Promise<void> }
+export interface DeliveriesOpts { gql?: GraphQL; now?: () => number; sleep?: (ms: number) => Promise<void>; tickets?: () => Tickets }
 
 export class DeliveriesRunner {
   readonly #gql: GraphQL;
   readonly #now: () => number;
   readonly #sleep: (ms: number) => Promise<void>;
+  readonly #tickets: () => Tickets;
   /** Automate dont la passe tourne, et depuis quand ; une seule à la fois. */
   #busy: { id: string; at: number } | null = null;
   /** Dernier lancement par automate : un créneau ne se rejoue pas, même si l'historique n'a pas pu s'écrire. */
   #started = new Map<string, number>();
 
   constructor(opts: DeliveriesOpts = {}) {
-    this.#gql = opts.gql ?? ghGraphQL; this.#now = opts.now ?? Date.now;
+    this.#gql = opts.gql ?? ghGraphQL; this.#now = opts.now ?? Date.now; this.#tickets = opts.tickets ?? (() => null);
     this.#sleep = opts.sleep ?? ((ms) => new Promise((ok) => { setTimeout(ok, ms).unref(); }));
   }
   get busy(): { id: string; at: number } | null { return this.#busy; }
@@ -261,7 +332,7 @@ export class DeliveriesRunner {
       try { results.set(r.repo, await readRepo(r, d, known, this.#now(), this.#gql)); break; }
       catch (e) { if (n >= TRIES) { failed.set(r.repo, (e as Error).message); break; } await this.#sleep(RETRY_MS); }
     }
-    const runDir = join(def.runs, runName(at)), { line, report } = deliveryPass(d, results, failed, known, at, this.#now(), runDir);
+    const runDir = join(def.runs, runName(at)), { line, report } = deliveryPass(d, results, failed, known, at, this.#now(), runDir, this.#tickets());
     mkdirSync(runDir, { recursive: true }); mkdirSync(dirname(def.history), { recursive: true });
     writeFileSync(join(runDir, REPORT), report, 'utf8');
     appendFileSync(def.history, JSON.stringify(line) + '\n', 'utf8');

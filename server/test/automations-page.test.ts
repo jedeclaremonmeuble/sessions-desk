@@ -25,9 +25,9 @@ const pass = (o: Record<string, unknown>) => ({ run: 'r', at: NOW - 60 * M, stat
 const auto = (o: Record<string, unknown>) => ({ id: 'menage', label: 'Ménage', icon: '🧹', present: true, files: true, everyMinutes: 60, orders: [], running: null, passes: [], quietToday: 0, last: null, next: null,
   week: { count: 0, failures: 0, warnings: 0, costUsd: null, costAvg: null, lastFailure: null }, ...o });
 
-test('compte rendu : une ligne qui finit par une adresse https la donne à part', () => {
-  expect(passItemParts('18/11 · feat: x (#2) https://github.com/moi/appli/pull/2')).toEqual({ text: '18/11 · feat: x (#2)', url: 'https://github.com/moi/appli/pull/2' });
-  for (const x of ['C:\\dossier\\build', 'voir https://exemple.com puis agir', 'http://exemple.com', 'x javascript:alert(1)']) expect(passItemParts(x)).toEqual({ text: x, url: '' });
+test('compte rendu : chaque morceau d’une ligne qui finit par une adresse https la donne à part', () => {
+  expect(passItemParts('Alice · HD-111111 https://t.example.com/1 · PR #2 https://github.com/moi/appli/pull/2')).toEqual([{ text: 'Alice', url: '' }, { text: 'HD-111111', url: 'https://t.example.com/1' }, { text: 'PR #2', url: 'https://github.com/moi/appli/pull/2' }]);
+  for (const x of ['C:\\dossier\\build', 'voir https://exemple.com puis agir', 'http://exemple.com', 'x javascript:alert(1)']) expect(passItemParts(x)).toEqual([{ text: x, url: '' }]);
 });
 
 describe('automationGroups', () => {

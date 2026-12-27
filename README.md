@@ -2616,7 +2616,7 @@ row, only a count in the group header; `files` are the only files of `runDir` th
 under `runs`. A running `claude -p` whose command line cites a folder under `runs` is shown as the running pass.
 `details` is the report of a pass that has no conversation to show: up to 12 sections, each a title and up to 200
 lines, open at first when `open` is true, folded otherwise. The detail of the pass shows it under the summary; a
-section without lines reads "none", and a line that ends with an `https://` address gets a link to it.
+section without lines reads "none", and an `https://` address at the end of a line, or before a ` · ` in it, becomes a link.
 
 **A pass can propose actions.** Whatever the automation — a script of yours or a prompt — a pass may add
 `"proposals"` to its `pass` key: what it found that someone should now do, each with the request for the session
@@ -2699,8 +2699,10 @@ model: it reads GitHub with `gh` and the account it is signed in with, and write
   is followed for `lookbackDays` (14) while it waits for its deployment.
 - `at`, `days` and `monthDays` work as for a prompt, below, with the same six-hour catch-up; **Run now** starts a pass
   on request, and the next one then says only what is newer.
-- The detail of a pass has one section per person, with a link to each pull request or commit, and `report.md` holds
-  the same list. A day with nothing new is a `quiet` pass. When a repository cannot be read, the pass says so; when
+- A pass gives references, not a story: per person, the tickets and the pull requests, each with its link, one line
+  per subject; its summary names them too. Tickets are read in the title of the commit or of its pull request, with
+  the `pattern` of [`modules.tickets`](#optional-modules) (no ticket without that module). Commits with neither are counted,
+  and their titles listed in a folded section of their own. `report.md` holds the same list. A day with nothing new is a `quiet` pass. When a repository cannot be read, the pass says so; when
   none can, it fails and you are notified.
 
 #### An automation that is a prompt
