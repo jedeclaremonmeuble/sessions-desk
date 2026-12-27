@@ -11574,7 +11574,7 @@ async function sendShortcut(it, command, shown = command) {
 // pas (/api/model ; session d'un autre poste : relayé, le menu est rejoué LÀ-BAS).
 // Proposés : les modèles de ui.models marqués `offer`, comme dans « Nouvelle session ».
 const offeredModels = () => (ui().models || []).filter(e => e.offer !== false);
-const MODEL_HINT = () => T('Change le modèle de CETTE session seulement : le réglage par défaut des prochaines sessions ne bouge pas. Session inactive requise ; la conversation est relue par le nouveau modèle (réponse suivante plus lente).', 'Changes the model of THIS session only: the default for future sessions is untouched. The session must be idle; the conversation is re-read by the new model (slower next answer).');
+const MODEL_HINT = () => T('Change le modèle de CETTE session seulement : le réglage par défaut des prochaines sessions ne bouge pas. Tour fini requis (une commande en arrière-plan ne gêne pas) ; la conversation est relue par le nouveau modèle (réponse suivante plus lente).', 'Changes the model of THIS session only: the default for future sessions is untouched. The turn must be over (a background command is fine); the conversation is re-read by the new model (slower next answer).');
 async function setSessionModel(it, match, name) {
   if (!isLive(it) || sending) return;
   if (link.down) return say(T('serveur injoignable', 'server unreachable'));

@@ -341,13 +341,14 @@ export class Actions {
    *  en relisant l'écran à chaque pas : menu ouvert et offrant bien « s » (sinon la version de Claude Code ne sait pas
    *  le faire : Échap, refus), modèle trouvé parmi les lignes numérotées, curseur arrivé dessus, puis la question
    *  « Switch model? » (posée quand une conversation est en cache) validée. Au moindre écart : Échap et refus —
-   *  jamais Entrée dans ce menu, qui enregistrerait le choix comme réglage par défaut. */
+   *  jamais Entrée dans ce menu, qui enregistrerait le choix comme réglage par défaut.
+   *  Une commande en arrière-plan (statut shell) n'empêche rien : le tour est fini, l'invite est libre, comme pour un envoi. */
   async sessionModel(pid: number, wantRaw: string): Promise<string | null> {
     const want = wantRaw.trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9 .\-]{0,40}$/.test(want)) return T('modèle invalide', 'invalid model');
     const sess = await this.session(pid);
     if (!sess) return T('session introuvable', 'session not found');
-    if (!ieq(sess.status, 'idle')) return T(`la session n'est pas inactive (statut ${psString(sess.status)})`, `the session is not idle (status ${psString(sess.status)})`);
+    if (!ieq(sess.status, 'idle') && !ieq(sess.status, 'shell')) return T(`la session n'est pas inactive (statut ${psString(sess.status)})`, `the session is not idle (status ${psString(sess.status)})`);
     const call = async (op: string, args: Record<string, unknown>): Promise<unknown> => { try { return await this.d.driver.call(op, args); } catch { return null; } };
     const read = async (): Promise<string> => { const s = await call('read', { pid }); return typeof s === 'string' ? s : ''; };
     const keys = async (...items: string[]): Promise<boolean> => { const ok = (await call('sendKeys', { pid, items })) === 0; await sleep(this.modelStepMs); return ok; };
