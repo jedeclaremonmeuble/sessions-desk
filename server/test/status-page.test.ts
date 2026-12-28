@@ -66,3 +66,38 @@ describe('alertes repliées', () => {
     expect(of('ask')).toEqual([['1', 'alerte', ''], ['1', 'orange', 'ask']]);
   });
 });
+
+describe('clic sur la ligne des alertes', () => {
+  // renderAlerts jouée sur un DOM minuscule : seulement ce qu'elle touche.
+  class Node {
+    kids: Node[] = []; dataset: Record<string, string> = {}; hidden = false; onclick: ((e: unknown) => void) | null = null;
+    tag: string; cls: string;
+    constructor(tag = '', cls = '') { this.tag = tag; this.cls = cls; }
+    append(...n: unknown[]): void { for (const x of n) if (x instanceof Node) this.kids.push(x); }
+    replaceChildren(...n: Node[]): void { this.kids = n; }
+    setAttribute(): void {}
+    focus(): void {}
+    querySelector(): Node | null { return this.kids[0] ?? null; }
+  }
+  /** Clic sur un enfant de la ligne : son geste, puis celui de la ligne sauf arrêt, comme dans le navigateur. */
+  const click = (line: Node, n: Node): void => { let stop = false; const e = { stopPropagation: () => { stop = true; } }; n.onclick?.(e); if (!stop) line.onclick?.(e); };
+  const start = (folded: boolean) => {
+    const cut = (name: string): string => { const r = new RegExp(`\\nfunction ${name}\\([\\s\\S]*?\\n\\}\\n`).exec(js); if (!r) throw new Error(name + ' introuvable'); return r[0]; };
+    const line = new Node(), status = new Node();
+    const api = new Function('line', 'status', 'el', 'folded', `let statusOpen = false, alertsFolded = folded; const T = (fr) => fr, LANG = 'fr', canWrite = true, ALERTS_KEY = 'k', foldSet = () => {}, renderSignals = () => {};
+      const $ = id => id === 'alertline' ? line : status; const list = [{ b: 'warn', text: 'Build', level: 'ask', tip: '' }];
+      ${cut('alertSummary')}${cut('renderAlerts')}
+      const renderStatus = () => renderAlerts(list); status.click = () => { statusOpen = !statusOpen; renderStatus(); }; renderStatus();
+      return () => ({ statusOpen, alertsFolded });`)(line, status, (t: string, c: string) => new Node(t, c), folded) as () => { statusOpen: boolean; alertsFolded: boolean };
+    return { line, api };
+  };
+  test('sur une alerte : le détail s’ouvre, la section ne se replie pas', () => {
+    const { line, api } = start(false); click(line, line.kids[1]!);
+    expect(api()).toEqual({ statusOpen: true, alertsFolded: false }); expect(line.hidden).toBe(true);
+  });
+  test('sur la flèche : la section se replie, puis se déplie, sans ouvrir le détail', () => {
+    const { line, api } = start(false); click(line, line.kids[0]!);
+    expect(api()).toEqual({ statusOpen: false, alertsFolded: true });
+    click(line, line.kids[0]!); expect(api()).toEqual({ statusOpen: false, alertsFolded: false });
+  });
+});

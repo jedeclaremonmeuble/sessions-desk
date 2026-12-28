@@ -1350,23 +1350,27 @@ function renderStatus() {
   }
 }
 // La ligne des alertes, sous le quota ; absente quand le détail est déplié (il les montre déjà toutes).
+// Un clic sur une alerte ouvre ce détail ; seule la flèche replie (repliée, toute la ligne déplie).
 function renderAlerts(alerts) {
   const line = $('alertline'); if (!line) return;
   const sig = [statusOpen, alertsFolded, canWrite, LANG].join() + '\u0002' + alerts.map(c => [c.b, c.text, c.level, c.tip, c.menu || ''].join('\u0001')).join('\u0002');
   if (line.dataset.sig === sig) return; line.dataset.sig = sig;
-  line.hidden = statusOpen || !alerts.length; line.setAttribute('aria-expanded', String(!alertsFolded));
-  line.title = alertsFolded ? T('Déplier les alertes', 'Unfold the alerts') : T('Replier les alertes', 'Fold the alerts');
-  line.replaceChildren(el('span', 'car', alertsFolded ? '▸' : '▾'));
+  line.hidden = statusOpen || !alerts.length;
+  const fold = el('button', 'alfold'); fold.type = 'button'; fold.setAttribute('aria-expanded', String(!alertsFolded));
+  fold.title = alertsFolded ? T('Déplier les alertes', 'Unfold the alerts') : T('Replier les alertes', 'Fold the alerts');
+  if (!alertsFolded) fold.setAttribute('aria-label', fold.title);
+  fold.append(el('span', 'car', alertsFolded ? '▸' : '▾')); line.replaceChildren(fold);
+  const toggle = e => { e.stopPropagation(); alertsFolded = !alertsFolded; foldSet(ALERTS_KEY, alertsFolded); renderStatus(); const b = line.querySelector('.alfold'); if (b) b.focus({ preventScroll: true }); };
+  const details = () => { if (!statusOpen) $('statusline').click(); $('statusline').focus({ preventScroll: true }); };
+  fold.onclick = toggle; line.onclick = alertsFolded ? toggle : details;
   for (const c of alertsFolded ? alertSummary(alerts) : alerts) {
-    const s = el('span', 'stc' + (c.level ? ' ' + c.level : '')); if (c.b) s.append(el('b', null, c.b), ' '); s.append(c.text); if (c.tip) s.title = c.tip; line.append(s);
+    const s = el(alertsFolded ? 'span' : 'button', 'stc' + (c.level ? ' ' + c.level : '')); if (!alertsFolded) s.type = 'button'; if (c.b) s.append(el('b', null, c.b), ' '); s.append(c.text); if (c.tip) s.title = c.tip; (alertsFolded ? fold : line).append(s);
     // Un dépôt en échec : le clic déplie le détail et ouvre le menu de sa case (voir l'exécution, enquêter).
-    if (c.menu && canWrite) s.onclick = e => { e.stopPropagation(); if (!statusOpen) $('statusline').click(); renderSignals(); setTimeout(() => { const b = [...document.querySelectorAll('#signals .scell')].find(x => x.dataset.key === c.menu); if (b) b.click(); }, 0); };
+    if (c.menu && canWrite) s.onclick = e => { e.stopPropagation(); details(); renderSignals(); setTimeout(() => { const b = [...document.querySelectorAll('#signals .scell')].find(x => x.dataset.key === c.menu); if (b) b.click(); }, 0); };
   }
 }
 { const line = document.getElementById('statusline');
-  if (line) line.onclick = () => { statusOpen = !statusOpen; try { if (statusOpen) localStorage.setItem(STATUS_KEY, 'open'); else localStorage.removeItem(STATUS_KEY); } catch {} renderStatus(); };
-  const al = document.getElementById('alertline');
-  if (al) al.onclick = () => { alertsFolded = !alertsFolded; foldSet(ALERTS_KEY, alertsFolded); renderStatus(); }; }
+  if (line) line.onclick = () => { statusOpen = !statusOpen; try { if (statusOpen) localStorage.setItem(STATUS_KEY, 'open'); else localStorage.removeItem(STATUS_KEY); } catch {} renderStatus(); }; }
 // « Remesurer » : la sonde d'usage du poste tout de suite (/api/quota-refresh), sans attendre ses 15 min — après une
 // remise du quota faite à la main, par exemple. Offert quand le serveur a une sonde (data.quotaProbe) et qu'on peut écrire.
 const quotaProbeOk = () => !!(canWrite && data && data.quotaProbe && !data.quotaProbe.halted);

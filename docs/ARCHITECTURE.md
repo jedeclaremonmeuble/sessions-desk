@@ -1121,7 +1121,7 @@ The quota banner, the vitals and the signals line are folded into one **status l
 the quota of the signed-in account; a click unfolds the three (kept in the browser, `sd.status`). Under it, the
 **alerts line** (`#alertline`, `renderAlerts`) names in colour whatever crossed a threshold; it folds on its own into a
 count per colour (`alertSummary`, pure; `sd.alerts`) and hides while the details are unfolded, which show it all.
-`statusChips` (pure, `status-page.test.ts`) decides what both lines say. The contacts strip folds the same way
+Only its arrow folds it: a click on an alert unfolds the details. `statusChips` (pure, `status-page.test.ts`) decides what both lines say. The contacts strip folds the same way
 (`presenceCount`, pure; `sd.presence`). The toolbar
 keeps the daily buttons; the other screens and settings, the language, the relay when it is up and the version are
 rows of its `⋯` menu (`#more`), where each row carries its name.

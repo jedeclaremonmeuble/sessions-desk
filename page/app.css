@@ -91,6 +91,9 @@ span.prsav { cursor:default; } .prsav:focus-visible { outline:2px solid var(--sh
 .prsnote { margin-top:4px; color:var(--mute); font-size:calc(11px * var(--subk, 1)); word-break:break-word; }
 .statusline[hidden] { display:none; } .statusline:hover { color:var(--ink); } .statusline:focus-visible { outline:1px solid var(--mute); outline-offset:3px; border-radius:3px; }
 .statusline .car { flex:none; width:8px; } .statusline .stc { white-space:nowrap; } .statusline .stc b { color:var(--ink); font-weight:600; font-variant-numeric:tabular-nums; }
+#alertline button { all:unset; box-sizing:border-box; cursor:pointer; } #alertline .alfold { display:flex; flex-wrap:wrap; align-items:center; gap:2px 10px; }
+#alertline .alfold[aria-label] { padding:5px 9px; margin:-5px -9px; } #alertline .alfold:hover { color:var(--ink); } #alertline button.stc:hover { text-decoration:underline; }
+#alertline button:focus-visible { outline:1px solid var(--mute); outline-offset:2px; border-radius:3px; }
 .statusline .stc.ask, .statusline .stc.ask b { color:var(--ask); } .statusline .stc.waiting, .statusline .stc.waiting b { color:var(--waiting); }
 #statusmore[hidden] { display:none; }
 .notif { display:grid; grid-template-columns:14px 150px minmax(0, 1fr); gap:2px 8px; padding:8px 12px; background:var(--card); border:1px solid var(--line); border-radius:6px; cursor:pointer; }
