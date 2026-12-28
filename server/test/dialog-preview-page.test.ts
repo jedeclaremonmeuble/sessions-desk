@@ -118,10 +118,27 @@ describe('parseDialog — ligne à compte à rebours', () => {
     expect((parseDialog(at('45s'))! as unknown as { tick: string }).tick).toContain('in 45s');
     expect((parseDialog(PLAIN)! as unknown as { tick: string }).tick).toBe('');
   });
+  test('la phrase suffit, quel que soit le format de la durée ; une heure dans une question n’en est pas une', () => {
+    for (const left of ['1m 14s', '74 seconds', '0:05', '2 min 3 s']) expect((parseDialog(at(left))! as unknown as { tick: string }).tick).toContain('in ' + left);
+    const hour = parseDialog([' Réunion à 17:00, on livre avant ?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel'].join('\n'))! as unknown as { q: string; tick: string };
+    expect(hour.tick).toBe(''); expect(hour.q).toBe('Réunion à 17:00, on livre avant ?');
+  });
   test('une seconde plus tard : mêmes lignes à retrouver à l’écran, toutes encore là', () => {
     const also = dialogAlso(parseDialog(at('1:14'))!, at('1:14'));
     expect(also).toEqual(['Bash command', 'rm -f -- *', 'Dangerous rm operation on working directory', 'Do you want to proceed?']);
     for (const l of also) expect(at('1:13')).toContain(l);
+  });
+});
+
+// ── Clic en cours dans le panneau : il n'est pas refait dessous.
+const prm = /\nfunction pressHolds\(at, now\) \{[\s\S]*?\n\}\n/.exec(js);
+if (!prm) throw new Error('pressHolds introuvable dans la page');
+const pressHolds = new Function(`${prm[0]}; return pressHolds;`)() as (at: number, now: number) => boolean;
+
+describe('pressHolds — le panneau attend la fin du clic', () => {
+  test('appui en cours : oui ; aucun appui, appui de plus de 3 s ou horloge reculée : non', () => {
+    expect(pressHolds(1000, 1000)).toBe(true); expect(pressHolds(1000, 3999)).toBe(true);
+    expect(pressHolds(0, 1000)).toBe(false); expect(pressHolds(1000, 4000)).toBe(false); expect(pressHolds(1000, 900)).toBe(false);
   });
 });
 

@@ -26,6 +26,20 @@ const PERMS = [...BEFORE, TOP, '  Permissions  Recently blocked   Allow   Ask   
   '  ↓ to navigate · ←/→ to switch · / to search · Esc to close'].join('\n');
 const PROMPT = [...BEFORE, '', BAR, '❯ ', BAR, '  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt'].join('\n');
 
+const ms = /\nfunction menuSig\(m\) \{[\s\S]*?\n\}\n/.exec(js);
+if (!ms) throw new Error('menuSig introuvable dans la page');
+const menuSig = new Function(`${ms[0]}; return menuSig;`)() as (m: { body: string; foot: string; blind?: boolean }) => string;
+
+describe('menuSig — un menu dont seul le contenu change reste le même panneau', () => {
+  test('corps différent : même signature ; pied, forme ou corps vide : une autre', () => {
+    const foot = 'Enter to confirm · Esc to cancel';
+    expect(menuSig({ body: 'bloqué dans 1:14', foot })).toBe(menuSig({ body: 'bloqué dans 1:13', foot }));
+    expect(menuSig({ body: 'a', foot })).not.toBe(menuSig({ body: 'a', foot: 'Esc to close' }));
+    expect(menuSig({ body: 'a', foot: '' })).not.toBe(menuSig({ body: 'a', foot: '', blind: true }));
+    expect(menuSig({ body: '', foot })).not.toBe(menuSig({ body: 'a', foot }));
+  });
+});
+
 describe('parseKeyMenu', () => {
   test('/mcp : le menu depuis son trait d\'ouverture, le pied comme repère', () => {
     const r = parseKeyMenu(MCP)!;

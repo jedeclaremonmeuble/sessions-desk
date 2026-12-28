@@ -14052,7 +14052,8 @@ function parseDialog(text) {
   // LIGNE À COMPTE À REBOURS (« ⚠ Claude Code will automatically block this request in 1:14 ») : elle change à chaque
   // seconde. Laissée dans la question, le panneau se refaisait sous le clic et le serveur, qui relit l'énoncé à l'écran
   // avant de taper, ne le retrouvait jamais : aucune réponse ne partait. Elle se lit à part (`tick`), hors signature.
-  const TICK = /\bin (?:\d{1,2}:\d{2}|\d{1,3} ?s(?:ec(?:ond)?s?)?)\b/, tick = q.filter(x => TICK.test(x.t)).map(x => x.t).join('\n');
+  // La phrase de Claude Code d'abord (sa durée peut s'écrire autrement : « 1m 14s ») ; sinon une durée après « in ».
+  const TICK = /will automatically \w+ this request in |\bin (?:\d{1,2}:\d{2}|(?:\d{1,3} ?m(?:in)? ?)?\d{1,3} ?s(?:ec(?:ond)?s?)?)\b/, tick = q.filter(x => TICK.test(x.t)).map(x => x.t).join('\n');
   q = q.filter(x => !TICK.test(x.t));
   q = q.filter((x, k) => x.t || (k && q[k - 1].t)).map(x => x.t);
   while (q.length && !q[q.length - 1]) q.pop();
@@ -14086,6 +14087,12 @@ function parseBlindMenu(text) {
 const MENU_KEYS = () => [['Up', '↑', T('Monter', 'Up')], ['Down', '↓', T('Descendre', 'Down')], ['Left', '←', T('Onglet ou choix précédent', 'Previous tab or choice')], ['Right', '→', T('Onglet ou choix suivant', 'Next tab or choice')],
   ['Enter', T('Entrée', 'Enter'), T('Valider la ligne', 'Confirm the line')], ['Tab', 'Tab', T('Champ suivant', 'Next field')], ['Space', T('Espace', 'Space'), T('Cocher / décocher', 'Check / uncheck')],
   ['Backspace', '⌫', T('Effacer un caractère', 'Erase one character')], ['Esc', T('Échap', 'Esc'), T('Revenir en arrière, ou fermer le menu', 'Go back, or close the menu')]];
+// Signature d'un menu : son pied (ce que le serveur revérifie) et sa forme, pas ce qu'il affiche. Le corps change sans
+// que le menu en soit un autre — curseur, liste qui défile, ligne à compte à rebours : il est mis à jour sur place, et
+// le champ de saisie garde le curseur. PURE (testée : keymenu-page.test.ts).
+function menuSig(m) {
+  return 'menu:' + JSON.stringify([m.foot, !!m.blind, !!m.body]);
+}
 function renderKeyMenu(it, box, m) {
   box.append(el('h2', null, m.blind ? T('Dialogue ouvert dans le terminal — son pied n’est pas à l’écran', 'Dialog open in the terminal — its footer is not on screen') : T('Menu ouvert dans le terminal — pilote-le ici', 'Menu open in the terminal — drive it here')));
   const c = el('div', 'dlg');
@@ -14290,6 +14297,16 @@ async function answerRecommended(it, id, send, here) {
   }
 }
 let keying = false, lastDialogSig = null, keyQueue = [], settleRun = 0;
+// CLIC EN COURS DANS LE PANNEAU : un bouton remplacé entre l'appui et le relâchement ne reçoit jamais son clic. Or le
+// panneau se refait dès que l'écran change (relu toutes les 500 ms) — curseur du menu, ligne qui défile, compteur. Tant
+// qu'un appui y est en cours, il reste tel quel ; la lecture suivante le rattrape. Un appui jamais relâché (souris sortie
+// de la fenêtre) ne le fige pas : au-delà de 3 s il ne compte plus. PURE (testée : dialog-preview-page.test.ts).
+function pressHolds(at, now) {
+  return !!at && now - at >= 0 && now - at < 3000;
+}
+let dialogPress = 0;
+document.addEventListener('pointerdown', e => { const b = $('dialog'); dialogPress = b && e.target instanceof Node && b.contains(e.target) ? Date.now() : 0; }, true);
+for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, () => { dialogPress = 0; }, true);
 // TOUCHE DE DÉPLACEMENT : une seule touche du pavé, qui ne valide ni ne ferme rien. Cliquée pendant un envoi, elle est
 // mise en attente au lieu d'être perdue. Entrée et Échap n'en sont pas : tapées d'avance, elles répondraient au dialogue
 // SUIVANT (une demande de permission, par exemple) sans qu'on l'ait vu.
@@ -14434,6 +14451,7 @@ function renderBtw(it, box, b) {
 }
 function renderDialog(it, text, draft, parked, asked) {
   const box = $('dialog'); if (!box) return;
+  if (pressHolds(dialogPress, Date.now()) && box.dataset.pid === String(it.pid)) return;   // clic en cours : rien ne bouge dessous
   const bt = parseBtw(text);
   if (bt) {
     const sig = btwSig(bt, it);
@@ -14454,10 +14472,12 @@ function renderDialog(it, text, draft, parked, asked) {
   const pk = !d && !menu && parked && parked.questions && parked.questions.length && parkedHidden() !== parked.id ? parked : null;
   const full = d ? dialogFull(d, asked) : null;
   const plan = d ? recommendedPlan(d, asked) : [];
-  const sig = d ? JSON.stringify(d, (k, v) => k === 'tick' ? undefined : v) + (full || '') + (plan.length > 1 ? JSON.stringify(plan) + asked.id : '') + (full || plan.length ? continueLine(asked, LOCALE) : '') : menu ? 'menu:' + JSON.stringify(menu) : pk ? 'parked:' + JSON.stringify(pk) : '';
+  const sig = d ? JSON.stringify(d, (k, v) => k === 'tick' ? undefined : v) + (full || '') + (plan.length > 1 ? JSON.stringify(plan) + asked.id : '') + (full || plan.length ? continueLine(asked, LOCALE) : '') : menu ? menuSig(menu) : pk ? 'parked:' + JSON.stringify(pk) : '';
   if (sig === lastDialogSig && box.dataset.pid === String(it.pid)) {
     const tk = d ? box.querySelector('.dlg .tick') : null;   // même dialogue : le compte à rebours seulement
     if (tk && tk.textContent !== d.tick) tk.textContent = d.tick;
+    const mb = menu ? box.querySelector('.dlg pre.menu') : null;   // même menu : ce qu'il affiche, sans refaire le pavé ni le champ
+    if (mb && mb.textContent !== menu.body) mb.textContent = menu.body;
     return;
   }
   // Ne pas écraser une saisie en cours dans le panneau.
