@@ -67,7 +67,11 @@ h1 { font-size:16px; margin:0; } h2 { font-size:13px; margin:22px 0 8px; color:v
 .statusline { all:unset; box-sizing:border-box; display:flex; flex-wrap:wrap; align-items:center; gap:2px 10px; width:100%; margin-top:8px; font-size:calc(12px * var(--subk, 1)); color:var(--mute); cursor:pointer; }
 /* Module « presence » : le bandeau des interlocuteurs (page/presence.js). La carte d'une personne s'ouvre sous le bandeau, sur toute sa largeur : elle ne déborde jamais de la colonne. */
 .presence { position:relative; margin-top:8px; } .presence[hidden] { display:none; }
-.prsrow { display:flex; flex-wrap:wrap; gap:6px; }
+.prswrap { display:flex; align-items:flex-start; gap:10px; }
+.prsrow { flex:1 1 auto; min-width:0; display:flex; flex-wrap:wrap; gap:6px; }
+.prsfold { all:unset; box-sizing:border-box; flex:none; display:flex; align-items:center; gap:10px; min-height:28px; color:var(--mute); font-size:calc(12px * var(--subk, 1)); cursor:pointer; }
+.prswrap.folded .prsfold { flex:1 1 auto; min-height:0; } .prsfold .car { flex:none; width:8px; } .prsfold .stale { opacity:.45; }
+.prsfold:hover { color:var(--ink); } .prsfold:focus-visible { outline:1px solid var(--mute); outline-offset:3px; border-radius:3px; }
 .prsav { position:relative; display:block; width:28px; height:28px; border-radius:50%; text-decoration:none; cursor:pointer; outline-offset:2px; }
 span.prsav { cursor:default; } .prsav:focus-visible { outline:2px solid var(--shell); }
 .prsav img, .prsini { display:block; width:28px; height:28px; border-radius:50%; object-fit:cover; }

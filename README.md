@@ -23,7 +23,7 @@ longer explanations.
 | | |
 |---|---|
 | **One list** | Every open session with its status (working, waiting for an answer, done and unread), title, folder, branch, pull request, model and its relative cost, context size |
-| **Status line** | The usage of the signed-in account, the machine's vitals and the signals (deployments, CI runs, sign-in of command-line tools, the installed Claude Code version with the sessions still running an older one) folded into one line that turns to colour past a threshold |
+| **Status line** | The usage of the signed-in account, the machine's vitals and the signals (deployments, CI runs, sign-in of command-line tools, the installed Claude Code version with the sessions still running an older one) folded into one line that turns to colour past a threshold. What crossed a threshold has a line of its own, which folds into a count per colour |
 | **Mosaic** (`g`) | Everything that waits for you as tiles, made for a second screen; a dialog is answered and a reply typed from the tile |
 | **Queue** (`u`) | The same tasks in one column, most urgent first: the top one unfolded, the others on one line |
 | **Board** (`t`) | One card per pull request (or ticket, or session), in the most advanced column: to scope → in progress → in review → to merge → shipped |
@@ -2428,6 +2428,8 @@ hollow (unknown). Someone without a photo shows their initials.
   machine that reads keeps an answer 30 seconds, so several pages cost one reading. A reading more than five minutes
   old is shown dimmed. Names and photos are kept seven days in the watcher's state folder (`_presence.json`), the
   availability never.
+- **Fold it.** The arrow before the photos folds the strip into one line: how many people are available, busy, away…
+  The browser remembers it.
 - `people` takes 24 entries at most, in the order shown. `modules.presence` applies without a restart;
   `modules.teams.presence` is a protected setting, as it widens what the sign-in asks.
 

@@ -1295,9 +1295,9 @@ function renderSignals() {
     box.append(b);
   }
 }
-// ── Ligne d'état de la colonne : quota, poste et signaux résumés en UNE ligne ; le détail (les trois bandeaux) se déplie
-// au clic (gardé dans ce navigateur). Repliée, la ligne dit le quota du compte connecté et, en couleur, tout ce qui a
-// franchi un seuil : rien d'anormal ne reste caché. statusChips est PURE (testée : server/test/status-page.test.ts) :
+// ── Ligne d'état de la colonne : le quota du compte connecté en UNE ligne ; le détail (quota, poste et signaux) se déplie
+// au clic (gardé dans ce navigateur). Dessous, la ligne des alertes (#alertline) : en couleur, tout ce qui a franchi un
+// seuil ; elle se replie à part, en un compte par couleur — rien d'anormal ne reste caché. statusChips est PURE (testée : server/test/status-page.test.ts) :
 // (quotas mesurés, mode dégradé des propositions, signes vitaux, signaux) → pastilles { b, text, level, tip }.
 function statusChips(qs, sm, vit, sig) {
   const out = [], alert = l => l === 'ask' || l === 'waiting' ? l : '';
@@ -1313,15 +1313,32 @@ function statusChips(qs, sm, vit, sig) {
   if (!out.length && ((vit && vit.cells.length) || (sig && sig.cells.length))) out.push({ b: '', text: T('poste et signaux : rien à signaler', 'machine and signals: all clear'), level: '', tip: '' });
   return out;
 }
+// Les alertes repliées : leur nombre et leur couleur la plus grave d'abord. PURE (testée) : (pastilles) → pastilles.
+function alertSummary(chips) {
+  const n = l => chips.filter(c => c.level === l).length, red = n('waiting'), orange = n('ask');
+  const out = [{ b: String(red + orange), text: red + orange > 1 ? T('alertes', 'alerts') : T('alerte', 'alert'), level: '' }];
+  if (red) out.push({ b: String(red), text: red > 1 ? T('rouges', 'red') : T('rouge', 'red'), level: 'waiting' });
+  if (orange) out.push({ b: String(orange), text: T('orange', 'orange'), level: 'ask' });
+  return out;
+}
+// Une partie de l'en-tête de la colonne repliée ou non : gardé dans ce navigateur, dépliée par défaut.
+const foldGet = key => { try { return localStorage.getItem(key) === 'folded'; } catch { return false; } };
+const foldSet = (key, on) => { try { if (on) localStorage.setItem(key, 'folded'); else localStorage.removeItem(key); } catch {} };
+const ALERTS_KEY = 'sd.alerts';
+let alertsFolded = foldGet(ALERTS_KEY);
 const STATUS_KEY = 'sd.status';
 let statusOpen = (() => { try { return localStorage.getItem(STATUS_KEY) === 'open'; } catch { return false; } })();
 function renderStatus() {
   const line = $('statusline'), more = $('statusmore'); if (!line || !more) return;
   const now = Date.now(), qs = quotas().filter(v => v.ok).map(v => ({ ...v, resetIn: v.reset && !v.expired ? leftFr(v.reset - now) : '' }));
-  const chips = statusChips(qs, suggestionMode(data && data.quota, data && data.promptSuggestion, now), vitalsView(data && data.vitals, ui().vitals, now), signalsNow());
+  const chips = statusChips(qs, suggestionMode(data && data.quota, data && data.promptSuggestion, now), null, null);
+  const found = statusChips([], null, vitalsView(data && data.vitals, ui().vitals, now), signalsNow()), alerts = found.filter(c => c.level);
   { const h = switchHintNow(); if (h) chips.splice(statusChips(qs, null, null, null).length, 0, { b: '', text: switchText(h), level: 'ask', tip: switchTip(h), sw: h.to, color: acctLook(h.to).color }); }   // bascule suggérée : à côté du quota
   { const p = quotaPlanNow(); if (p) chips.splice(statusChips(qs, null, null, null).length, 0, planChip(p, now)); }   // tous comptes : juste après le quota du compte connecté
-  const sig = statusOpen + '\u0002' + chips.map(c => [c.b, c.text, c.level, c.tip, c.menu || '', c.sw || '', c.color || '', canWrite ? 1 : 0].join('\u0001')).join('\u0002');
+  // Sans quota mesuré, la ligne reste là pour déplier le détail du poste et des signaux.
+  if (!chips.length && found.length) chips.push(alerts.length ? { b: '', text: T('poste et signaux', 'machine and signals'), level: '', tip: '' } : found[0]);
+  renderAlerts(alerts);
+  const sig = statusOpen + '\u0002' + chips.map(c => [c.b, c.text, c.level, c.tip, c.sw || '', c.color || '', canWrite ? 1 : 0].join('\u0001')).join('\u0002');
   if (line.dataset.sig === sig) return; line.dataset.sig = sig;
   line.hidden = !chips.length; more.hidden = !chips.length || !statusOpen; line.setAttribute('aria-expanded', String(statusOpen));
   line.title = statusOpen ? T('Replier le quota, l’état du poste et les signaux', 'Fold the quota, the machine state and the signals') : T('Déplier le détail : quota, état du poste, signaux', 'Unfold the details: quota, machine state, signals');
@@ -1329,13 +1346,27 @@ function renderStatus() {
   if (statusOpen) { line.append(el('span', 'stc', T('Quota, poste et signaux', 'Quota, machine and signals'))); return; }
   for (const c of chips) {
     const s = el('span', 'stc' + (c.level ? ' ' + c.level : '')); if (c.color) s.append(acctDot(c.color)); if (c.b) s.append(el('b', null, c.b), ' '); s.append(c.text); if (c.tip) s.title = c.tip; line.append(s);
-    // Un dépôt en échec : le clic déplie le détail et ouvre le menu de sa case (voir l'exécution, enquêter).
     if (c.sw && canWrite && !REMOTE) s.onclick = e => { e.stopPropagation(); void accountLogin(c.sw); };
-    if (c.menu && canWrite) s.onclick = e => { e.stopPropagation(); if (!statusOpen) line.click(); renderSignals(); setTimeout(() => { const b = [...document.querySelectorAll('#signals .scell')].find(x => x.dataset.key === c.menu); if (b) b.click(); }, 0); };
+  }
+}
+// La ligne des alertes, sous le quota ; absente quand le détail est déplié (il les montre déjà toutes).
+function renderAlerts(alerts) {
+  const line = $('alertline'); if (!line) return;
+  const sig = [statusOpen, alertsFolded, canWrite, LANG].join() + '\u0002' + alerts.map(c => [c.b, c.text, c.level, c.tip, c.menu || ''].join('\u0001')).join('\u0002');
+  if (line.dataset.sig === sig) return; line.dataset.sig = sig;
+  line.hidden = statusOpen || !alerts.length; line.setAttribute('aria-expanded', String(!alertsFolded));
+  line.title = alertsFolded ? T('Déplier les alertes', 'Unfold the alerts') : T('Replier les alertes', 'Fold the alerts');
+  line.replaceChildren(el('span', 'car', alertsFolded ? '▸' : '▾'));
+  for (const c of alertsFolded ? alertSummary(alerts) : alerts) {
+    const s = el('span', 'stc' + (c.level ? ' ' + c.level : '')); if (c.b) s.append(el('b', null, c.b), ' '); s.append(c.text); if (c.tip) s.title = c.tip; line.append(s);
+    // Un dépôt en échec : le clic déplie le détail et ouvre le menu de sa case (voir l'exécution, enquêter).
+    if (c.menu && canWrite) s.onclick = e => { e.stopPropagation(); if (!statusOpen) $('statusline').click(); renderSignals(); setTimeout(() => { const b = [...document.querySelectorAll('#signals .scell')].find(x => x.dataset.key === c.menu); if (b) b.click(); }, 0); };
   }
 }
 { const line = document.getElementById('statusline');
-  if (line) line.onclick = () => { statusOpen = !statusOpen; try { if (statusOpen) localStorage.setItem(STATUS_KEY, 'open'); else localStorage.removeItem(STATUS_KEY); } catch {} renderStatus(); }; }
+  if (line) line.onclick = () => { statusOpen = !statusOpen; try { if (statusOpen) localStorage.setItem(STATUS_KEY, 'open'); else localStorage.removeItem(STATUS_KEY); } catch {} renderStatus(); };
+  const al = document.getElementById('alertline');
+  if (al) al.onclick = () => { alertsFolded = !alertsFolded; foldSet(ALERTS_KEY, alertsFolded); renderStatus(); }; }
 // « Remesurer » : la sonde d'usage du poste tout de suite (/api/quota-refresh), sans attendre ses 15 min — après une
 // remise du quota faite à la main, par exemple. Offert quand le serveur a une sonde (data.quotaProbe) et qu'on peut écrire.
 const quotaProbeOk = () => !!(canWrite && data && data.quotaProbe && !data.quotaProbe.halted);
