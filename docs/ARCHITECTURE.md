@@ -1567,7 +1567,9 @@ to show their dialog in the tile. A click on an option reads the screen once mor
 dialog is still the one shown (`mosaicSameDialog`); the server then checks the option's text again (`expect`).
 An option's text alone does not name a dialog ("1. A", "1. Yes" read the same on the next question): every answer
 sent from the page, detail or tile, also carries the lines of the question it showed (`also`, `dialogAlso`), and
-`/api/keys` types nothing unless each of them is still on the screen.
+`/api/keys` types nothing unless each of them is still on the screen. A line holding a countdown (a permission
+request that Claude Code will block by itself "in 1:14") changes every second: `parseDialog` reads it apart (`tick`),
+out of the question, of `also` and of the dialog's signature, and the panel updates it in place.
 
 **Side question (`/btw`).** Claude Code writes neither the question nor its answer into the transcript: they live
 in a frame at the bottom of the terminal until Esc (layout in `server/src/btw.ts`). `parseBtw` (pure, page) reads the

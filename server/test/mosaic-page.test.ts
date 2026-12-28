@@ -330,6 +330,10 @@ describe('mosaicSameDialog : la garde avant d’envoyer une touche', () => {
     expect(mosaicSameDialog(shown, mosaicDialog(PERMISSION.replace(' ❯ 1. Yes', '   1. Yes').replace('   3. No', ' ❯ 3. No')))).toBe(false);
     expect(mosaicSameDialog(shown, null)).toBe(false);
     expect(mosaicSameDialog('', mosaicDialog(PERMISSION))).toBe(false);
+    // Compte à rebours d'une demande de permission : la seconde qui passe n'en fait pas un autre dialogue.
+    const tick = (left: string): string => PERMISSION.replace(' Do you want', ` ⚠ Claude Code will automatically block this request in ${left}\n Do you want`);
+    expect(mosaicSameDialog(mosaicDialog(tick('1:14')).sig, mosaicDialog(tick('1:13')))).toBe(true);
+    expect(mosaicDialog(tick('1:14')).tick).toContain('in 1:14');
   });
 });
 

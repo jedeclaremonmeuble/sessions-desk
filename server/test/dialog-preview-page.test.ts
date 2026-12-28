@@ -106,6 +106,25 @@ describe('dialogAlso — les lignes de la question, revérifiées avec l’optio
   });
 });
 
+// ── Demande de permission à compte à rebours : la ligne qui change à chaque seconde ne compte ni dans l'énoncé
+// revérifié par le serveur, ni dans ce qui dit que le dialogue a changé.
+describe('parseDialog — ligne à compte à rebours', () => {
+  const at = (left: string): string => [' Bash command', '   rm -f -- *', ' Dangerous rm operation on working directory',
+    ` ⚠ Claude Code will automatically block this request in ${left}, to avoid holding up an unattended session`, '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel'].join('\n');
+  test('lue à part, hors de la question', () => {
+    const d = parseDialog(at('1:14'))! as unknown as { q: string; tick: string };
+    expect(d.tick).toBe('⚠ Claude Code will automatically block this request in 1:14, to avoid holding up an unattended session');
+    expect(d.q.split('\n')).toEqual(['Bash command', 'rm -f -- *', 'Dangerous rm operation on working directory', 'Do you want to proceed?']);
+    expect((parseDialog(at('45s'))! as unknown as { tick: string }).tick).toContain('in 45s');
+    expect((parseDialog(PLAIN)! as unknown as { tick: string }).tick).toBe('');
+  });
+  test('une seconde plus tard : mêmes lignes à retrouver à l’écran, toutes encore là', () => {
+    const also = dialogAlso(parseDialog(at('1:14'))!, at('1:14'));
+    expect(also).toEqual(['Bash command', 'rm -f -- *', 'Dangerous rm operation on working directory', 'Do you want to proceed?']);
+    for (const l of also) expect(at('1:13')).toContain(l);
+  });
+});
+
 // ── Mettre le dialogue de côté : les touches qui choisissent « Chat about this ».
 const am = /\nfunction asideKeys\(d, text\) \{[\s\S]*?\n\}\n/.exec(js);
 if (!am) throw new Error('asideKeys introuvable dans la page');
