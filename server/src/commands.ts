@@ -28,7 +28,7 @@ export interface SlashCommand {
 }
 interface Builtin { n: string; fr: string; en: string; a?: string; d?: 'bare' | 'always'; r?: true; p?: true; i?: true; f?: string[]; al?: string[]; c?: string[]; cx?: true }
 
-// Relevé sur Claude Code 2.1.353, d'après la page « Commands » de sa documentation : toutes les commandes du terminal,
+// Relevé sur Claude Code 2.1.358, d'après la page « Commands » de sa documentation : toutes les commandes du terminal,
 // leurs autres noms (`al` : « /quit » pour /exit) et les skills livrés avec Claude Code (/ship, /simplify, /loop… :
 // aucun fichier sur le disque). N'y sont pas : les commandes retirées et celles de l'application de bureau seule.
 // `c` : les premiers arguments écrits tels quels dans `a` (pas les mots qui en décrivent un : « modèle », « nom ») ;
@@ -49,6 +49,7 @@ const BUILTINS: readonly Builtin[] = [
   { n: '/autofix-pr', fr: 'Session cloud qui corrige la pull request de la branche', en: 'Cloud session that fixes the branch pull request', a: '[consigne]' },
   { n: '/background', fr: 'Détacher la session du terminal : elle continue en arrière-plan', en: 'Detach the session from the terminal: it goes on in the background', a: '[consigne]', r: true, al: ['/bg'] },
   { n: '/batch', fr: 'Grand changement découpé en lots menés en parallèle', en: 'Large change split into units run in parallel', a: '<consigne>' },
+  { n: '/big-bets', fr: 'Session cloud qui cherche où gagner ou économiser le plus', en: 'Cloud session that looks for the biggest wins in money saved or made', a: '[domaine ou idée]' },
   { n: '/branch', fr: 'Bifurquer la conversation à ce point', en: 'Branch the conversation at this point', a: '[nom]' },
   { n: '/btw', fr: 'Question en aparté, sans interrompre le tour', en: 'Side question, without interrupting the turn', a: '[question]', i: true },
   { n: '/buddy', fr: 'Compagnon virtuel à côté de la zone de saisie', en: 'Virtual pet beside the message box' },
@@ -106,7 +107,7 @@ const BUILTINS: readonly Builtin[] = [
   { n: '/output-style', fr: 'Style des réponses', en: 'Output style', a: '[style]', d: 'bare' },
   { n: '/passes', fr: 'Offrir une semaine de Claude Code', en: 'Share a free week of Claude Code' },
   { n: '/permissions', fr: 'Règles d’autorisation des outils', en: 'Tool permission rules', d: 'always', al: ['/allowed-tools'] },
-  { n: '/plan', fr: 'Passer en mode plan', en: 'Enter plan mode', a: '[description]' },
+  { n: '/plan', fr: 'Passer en mode plan', en: 'Enter plan mode', a: '[open|description]' },
   { n: '/plugin', fr: 'Plugins', en: 'Plugins', a: '[list|install|enable|disable]', d: 'bare', c: ['list', 'install', 'enable', 'disable'] },
   { n: '/plugin-authoring', fr: 'Référence pour écrire un mod', en: 'Reference for writing a mod' },
   { n: '/powerup', fr: 'Découvrir Claude Code par de courtes leçons', en: 'Discover Claude Code through short lessons', d: 'always' },
