@@ -55,3 +55,14 @@ describe('ligne d’état', () => {
     expect(brief(statusChips([], null, null, { cells: [signal()] }))).toEqual([['', 'poste et signaux : rien à signaler', '']]);
   });
 });
+
+describe('alertes repliées', () => {
+  const s = /\nfunction alertSummary\(chips\) \{[\s\S]*?\n\}\n/.exec(js);
+  if (!s) throw new Error('alertSummary introuvable dans la page');
+  const alertSummary = new Function(`const T = (fr, en) => fr;${s[0]}; return alertSummary;`)() as (chips: unknown) => Chip[];
+  test('le nombre total, puis un compte par couleur, le rouge d’abord ; une couleur absente est tue', () => {
+    const of = (...levels: string[]) => brief(alertSummary(levels.map((level) => ({ b: '', text: 'x', level, tip: '' }))));
+    expect(of('ask', 'waiting', 'waiting')).toEqual([['3', 'alertes', ''], ['2', 'rouges', 'waiting'], ['1', 'orange', 'ask']]);
+    expect(of('ask')).toEqual([['1', 'alerte', ''], ['1', 'orange', 'ask']]);
+  });
+});

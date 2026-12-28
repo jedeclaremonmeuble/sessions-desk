@@ -902,7 +902,7 @@ signature.**
 - `presence.js` — the page part of the `presence` module: the contacts strip in `#presence` (side header). The core
   calls nothing in it: it runs on its own timer (`presenceTick`, every 5 s; a reading when `presenceDue` says so, never
   with the tab hidden) and redraws only when what it shows changed, so the card open under the pointer does not
-  jump. Pure helpers: `presenceLabel`, `presenceInitials`, `presenceLink`, `presenceDue`, `presenceNote`. Stand-in:
+  jump. Pure helpers: `presenceLabel`, `presenceInitials`, `presenceLink`, `presenceDue`, `presenceNote`, `presenceCount`. Stand-in:
   `presence-off.js`, which defines nothing.
 - `datadog.js` — the page part of the `datadog` module: the dashboard in place of the list in the Machines view
   (`renderDatadog`, called by `renderHosts` when the browser chose it) and the List / Dashboard row (`datadogBar`). The
@@ -1118,8 +1118,11 @@ dialogs, menus and parked questions · full conversation and its Markdown · lin
 restarts, reload after a hot page swap) · copy on select.
 
 The quota banner, the vitals and the signals line are folded into one **status line** (`#statusline`, `renderStatus`):
-the quota of the signed-in account and, in colour, whatever crossed a threshold; a click unfolds the three (kept in
-the browser, `sd.status`). `statusChips` (pure, `status-page.test.ts`) decides what the folded line says. The toolbar
+the quota of the signed-in account; a click unfolds the three (kept in the browser, `sd.status`). Under it, the
+**alerts line** (`#alertline`, `renderAlerts`) names in colour whatever crossed a threshold; it folds on its own into a
+count per colour (`alertSummary`, pure; `sd.alerts`) and hides while the details are unfolded, which show it all.
+`statusChips` (pure, `status-page.test.ts`) decides what both lines say. The contacts strip folds the same way
+(`presenceCount`, pure; `sd.presence`). The toolbar
 keeps the daily buttons; the other screens and settings, the language, the relay when it is up and the version are
 rows of its `⋯` menu (`#more`), where each row carries its name.
 

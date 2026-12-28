@@ -8,13 +8,14 @@ function cut(sig: string): string {
   if (at < 0) throw new Error(sig + ' introuvable dans la page');
   return src.slice(at, src.indexOf('\n}\n', at) + 3);
 }
-const code = ['presenceWords(word)', 'presenceLabel(availability, activity)', 'presenceInitials(name)', 'presenceLink(kind, upn)', 'presenceDue(conf, asked, now, hidden, busy)', 'presenceNote(got)'].map(cut).join('\n');
-const page = new Function(`const T = (fr, en) => fr;${code}; return { presenceLabel, presenceInitials, presenceLink, presenceDue, presenceNote };`)() as {
+const code = ['presenceWords(word)', 'presenceLabel(availability, activity)', 'presenceInitials(name)', 'presenceLink(kind, upn)', 'presenceDue(conf, asked, now, hidden, busy)', 'presenceNote(got)', 'presenceCount(people)'].map(cut).join('\n');
+const page = new Function(`const T = (fr, en) => fr;${code}; return { presenceLabel, presenceInitials, presenceLink, presenceDue, presenceNote, presenceCount };`)() as {
   presenceLabel: (availability: unknown, activity: unknown) => { dot: string; text: string };
   presenceInitials: (name: unknown) => string;
   presenceLink: (kind: string, upn: unknown) => string;
   presenceDue: (conf: unknown, asked: number, now: number, hidden: boolean, busy: boolean) => boolean;
   presenceNote: (got: unknown) => string;
+  presenceCount: (people: unknown) => { dot: string; n: number }[];
 };
 const NOW = 1_800_000_000_000;
 
@@ -46,6 +47,16 @@ describe('presenceInitials, presenceLink', () => {
     expect(page.presenceLink('chat', 'a+b@example.com')).toBe('msteams:/l/chat/0/0?users=a%2Bb%40example.com');
     expect(page.presenceLink('autre', 'a&x=1@example.com')).toBe('msteams:/l/call/0/0?users=a%26x%3D1%40example.com');
     for (const v of ['', null, undefined, 'sans arobase', 'a b@example.com', '22222222-2222-2222-2222-000000000001']) expect(page.presenceLink('call', v), String(v)).toBe('');
+  });
+});
+
+describe('presenceCount', () => {
+  test('bandeau replié : un compte par couleur, les disponibles d’abord, « ne pas déranger » avec les occupés, une personne non lue à part', () => {
+    const p = (availability: string, o = {}) => ({ availability, activity: availability, ...o });
+    expect(page.presenceCount([p('Offline'), p('Busy'), p('DoNotDisturb'), p('Available'), p('Available'), p('Available', { error: 'inconnue' })]))
+      .toEqual([{ dot: 'ok', n: 2 }, { dot: 'busy', n: 2 }, { dot: 'off', n: 1 }, { dot: 'unk', n: 1 }]);
+    expect(page.presenceCount([])).toEqual([]);
+    expect(page.presenceCount(undefined)).toEqual([]);
   });
 });
 

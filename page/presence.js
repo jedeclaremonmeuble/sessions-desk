@@ -49,7 +49,16 @@ function presenceNote(got) {
   if (got.off) return T('Présence Teams éteinte sur le poste qui lit Teams : « "presence": true » dans modules.teams, puis « login ».', 'Teams presence is off on the machine that reads Teams: "presence": true in modules.teams, then "login".');
   return got.error ? T('Présence Teams non lue : ', 'Teams presence not read: ') + got.error : '';
 }
+// presenceCount est PURE (testée) : (personnes lues) → [{ dot, n }], le compte par couleur, les disponibles d'abord ; « ne
+// pas déranger », rouge aussi, compte avec les occupés.
+function presenceCount(people) {
+  const by = {};
+  for (const p of people || []) { const s = p.error ? 'unk' : presenceLabel(p.availability, p.activity).dot, d = s === 'dnd' ? 'busy' : s; by[d] = (by[d] || 0) + 1; }
+  return ['ok', 'busy', 'away', 'off', 'unk'].filter(d => by[d]).map(dot => ({ dot, n: by[dot] }));
+}
 
+const PRS_KEY = 'sd.presence';
+let prsFolded = foldGet(PRS_KEY);   // bandeau replié en une ligne : un compte par pastille
 let prsGot = null, prsAsked = 0, prsBusy = false, prsSig = '';
 async function presenceLoad() {
   prsBusy = true; prsAsked = Date.now();
@@ -86,11 +95,23 @@ function presenceDraw() {
   const on = !!(data && data.presence && Array.isArray(data.presence.people) && data.presence.people.length);
   const people = on && prsGot ? prsGot.people || [] : [], note = on ? presenceNote(prsGot) : '';
   const stale = !!(prsGot && prsGot.at && Date.now() - prsGot.at > PRS_STALE_MS);
-  const sig = JSON.stringify([on, LANG, stale, note, people.map(p => [p.key, p.name, p.upn, p.availability, p.activity, p.error, (p.photo || '').length])]);
+  const sig = JSON.stringify([on, prsFolded, LANG, stale, note, people.map(p => [p.key, p.name, p.upn, p.availability, p.activity, p.error, (p.photo || '').length])]);
   if (sig === prsSig) return;
   prsSig = sig; box.hidden = !on || (!people.length && !note); box.replaceChildren();
   if (box.hidden) return;
-  if (people.length) { const row = el('div', 'prsrow'); row.setAttribute('role', 'group'); row.setAttribute('aria-label', T('Interlocuteurs : disponibilité Teams', 'Contacts: Teams availability')); for (const p of people) row.append(presenceChip(p, stale)); box.append(row); }
+  if (people.length) {
+    const wrap = el('div', 'prswrap' + (prsFolded ? ' folded' : '')), fold = el('button', 'prsfold'); fold.type = 'button';
+    fold.append(el('span', 'car', prsFolded ? '▸' : '▾')); fold.setAttribute('aria-expanded', String(!prsFolded));
+    fold.title = prsFolded ? T('Déplier les interlocuteurs Teams', 'Unfold the Teams contacts') : T('Replier les interlocuteurs Teams', 'Fold the Teams contacts');
+    fold.setAttribute('aria-label', fold.title);
+    fold.onclick = () => { prsFolded = !prsFolded; foldSet(PRS_KEY, prsFolded); presenceDraw(); const b = box.querySelector('.prsfold'); if (b) b.focus({ preventScroll: true }); };
+    wrap.append(fold); box.append(wrap);
+    if (prsFolded) {
+      fold.removeAttribute('aria-label'); fold.append(el('span', null, 'Teams'));
+      const words = { ok: T('disponibles', 'available'), busy: T('occupés ou à ne pas déranger', 'busy or do not disturb'), away: T('absents', 'away'), off: T('hors ligne', 'offline'), unk: T('statut inconnu', 'status unknown') };
+      for (const c of presenceCount(people)) { const s = el('span', 'prsst ' + c.dot + (stale ? ' stale' : ''), String(c.n)); s.title = c.n + ' ' + words[c.dot]; fold.append(s); }
+    } else { const row = el('div', 'prsrow'); row.setAttribute('role', 'group'); row.setAttribute('aria-label', T('Interlocuteurs : disponibilité Teams', 'Contacts: Teams availability')); for (const p of people) row.append(presenceChip(p, stale)); wrap.append(row); }
+  }
   if (note) box.append(el('div', 'prsnote', note));
 }
 function presenceTick() {
