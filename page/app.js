@@ -15390,6 +15390,16 @@ function relayMsg(t) {
         ...by.map(b => ({ at: b.at, from: b.name, text: b.r + T(' a réagi, sans rien écrire', ' reacted, without writing anything'), files: '', mark: false }))],
       rest: (x[5] || '').trim() };
   }
+  // Réponse donnée dans l'outil de tickets, par ses boutons (teams-watcher, toolAnswerText) : qui a répondu et sur quel
+  // ticket en titre, ta question en contexte, la décision (option choisie, réserve) en message, la consigne à part.
+  x = /^🗳 Réponse de (.+?) dans l'outil de tickets \((\S+ \S+)\), sur (.+?), à ta question (\S+) « ([\s\S]*?) » : (validé sous réserve|validé|refusé|à préciser)(?: — option choisie : « ([\s\S]*?) »)?(?: — sa (réserve|demande) : « ([\s\S]*?) »)?\. (Elle est DÉJÀ enregistrée [\s\S]*)$/u.exec(t);
+  if (x) {
+    const mark = { 'validé': '✅ ', 'validé sous réserve': '✅ ', 'refusé': '❌ ', 'à préciser': '❓ ' }[x[6]];
+    const said = [mark + x[6][0].toUpperCase() + x[6].slice(1), x[7] ? T('Option choisie : ', 'Chosen option: ') + x[7] : '', x[9] ? (x[8] === 'demande' ? T('Sa demande : ', 'Their request: ') : T('Sa réserve : ', 'Their reservation: ')) + x[9] : ''];
+    return { title: '🗳 ' + T('Réponse · ', 'Answer · ') + x[1] + ' — ' + x[3] + ' ' + x[4],
+      ctx: T('en réponse à ta question ', 'replying to your question ') + x[4] + ' : « ' + x[5] + ' »',
+      msgs: [{ at: x[2], from: x[1], text: said.filter(Boolean).join('\n'), files: '', mark: false }], rest: x[10] };
+  }
   if (!/^(💬|📧|🔔|📥|🔗|🎫) /u.test(t)) return null;
   const first = t.search(/(?:➤ )?\[\d\d\/\d\d \d\d:\d\d\] /);
   let head = first < 0 ? t : t.slice(0, first), body = '', rest = '';
