@@ -6737,7 +6737,7 @@ function mosaicPopup() {
 function mosaicDialog(text) {
   const d = parseDialog(String(text || ''));
   if (!d) return null;
-  return { sig: JSON.stringify(d), q: d.q, preview: d.preview, at: d.opts.findIndex(o => o.sel), simple: !d.multi, tabs: d.tabs || '',
+  return { sig: JSON.stringify(d, (k, v) => k === 'tick' ? undefined : v), q: d.q, tick: d.tick, preview: d.preview, at: d.opts.findIndex(o => o.sel), simple: !d.multi, tabs: d.tabs || '',
     opts: d.opts.map(o => ({ num: o.num, label: o.label, desc: o.desc.join(' '), sel: o.sel, expect: o.expect, free: /^(type something|other|autre)/i.test(o.label) })) };
 }
 // Le dialogue relu au moment du clic est-il celui que la tuile affichait ? (libellés, curseur, question : tout compte)
@@ -14049,9 +14049,14 @@ function parseDialog(text) {
     q.unshift({ i, t });
   }
   if (!bound) q = q.filter(x => x.t && first - x.i <= 14).slice(-8);
+  // LIGNE À COMPTE À REBOURS (« ⚠ Claude Code will automatically block this request in 1:14 ») : elle change à chaque
+  // seconde. Laissée dans la question, le panneau se refaisait sous le clic et le serveur, qui relit l'énoncé à l'écran
+  // avant de taper, ne le retrouvait jamais : aucune réponse ne partait. Elle se lit à part (`tick`), hors signature.
+  const TICK = /\bin (?:\d{1,2}:\d{2}|\d{1,3} ?s(?:ec(?:ond)?s?)?)\b/, tick = q.filter(x => TICK.test(x.t)).map(x => x.t).join('\n');
+  q = q.filter(x => !TICK.test(x.t));
   q = q.filter((x, k) => x.t || (k && q[k - 1].t)).map(x => x.t);
   while (q.length && !q[q.length - 1]) q.pop();
-  return { opts, q: q.join('\n'), tabs, submit, preview, multi: opts.some(o => /^\[[ ✔xX]\]/.test(o.label)), foot: end < L.length ? L[end].trim() : '' };
+  return { opts, q: q.join('\n'), tick, tabs, submit, preview, multi: opts.some(o => /^\[[ ✔xX]\]/.test(o.label)), foot: end < L.length ? L[end].trim() : '' };
 }
 // MENU SANS OPTIONS NUMÉROTÉES (/mcp, /permissions, /config…) : rien à cliquer par son chiffre, mais le pied du dialogue
 // (« ↑/↓ to navigate · Enter to view · Esc to close ») dit qu'il attend des touches. On rend ce que le terminal affiche
@@ -14449,8 +14454,12 @@ function renderDialog(it, text, draft, parked, asked) {
   const pk = !d && !menu && parked && parked.questions && parked.questions.length && parkedHidden() !== parked.id ? parked : null;
   const full = d ? dialogFull(d, asked) : null;
   const plan = d ? recommendedPlan(d, asked) : [];
-  const sig = d ? JSON.stringify(d) + (full || '') + (plan.length > 1 ? JSON.stringify(plan) + asked.id : '') + (full || plan.length ? continueLine(asked, LOCALE) : '') : menu ? 'menu:' + JSON.stringify(menu) : pk ? 'parked:' + JSON.stringify(pk) : '';
-  if (sig === lastDialogSig && box.dataset.pid === String(it.pid)) return;
+  const sig = d ? JSON.stringify(d, (k, v) => k === 'tick' ? undefined : v) + (full || '') + (plan.length > 1 ? JSON.stringify(plan) + asked.id : '') + (full || plan.length ? continueLine(asked, LOCALE) : '') : menu ? 'menu:' + JSON.stringify(menu) : pk ? 'parked:' + JSON.stringify(pk) : '';
+  if (sig === lastDialogSig && box.dataset.pid === String(it.pid)) {
+    const tk = d ? box.querySelector('.dlg .tick') : null;   // même dialogue : le compte à rebours seulement
+    if (tk && tk.textContent !== d.tick) tk.textContent = d.tick;
+    return;
+  }
   // Ne pas écraser une saisie en cours dans le panneau.
   const act = document.activeElement; if (act && (act.tagName === 'INPUT' || act.tagName === 'TEXTAREA') && box.contains(act) && act.value) return;
   lastDialogSig = sig; box.dataset.pid = it.pid; box.replaceChildren();
@@ -14461,6 +14470,7 @@ function renderDialog(it, text, draft, parked, asked) {
   const c = el('div', 'dlg');
   if (d.tabs) c.append(el('div', 'tabs', d.tabs));
   if (full || d.q) c.append(el('div', 'q', full || d.q));
+  if (d.tick) c.append(el('div', 'q tick', d.tick));
   const os = el('div', 'opts'); let other = null;
   // Touches qui AMÈNENT sur une option : son chiffre, ou — question avec aperçu, sourde aux chiffres — les flèches
   // depuis le curseur. Le chiffre valide tout seul ; après les flèches il faut Entrée.
