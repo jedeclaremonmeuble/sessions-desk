@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 import { transcriptLine, type Item } from '../src/transcript.ts';
-import { attHint, reactionText, type Wait } from '../src/teams-watcher.ts';
+import { attHint, reactionText, toolAnswerText, type Wait } from '../src/teams-watcher.ts';
 import { detachedLine, detachPrompt, detachResumePrompt, handoffPrompt, mergeFarLine, mergeFarPrompt, mergeFarTold, mergeLine, mergePrompt, resumePrompt } from '../src/handoff.ts';
 import { acceptPrompt, fullPrompt, transferPrompt } from '../src/team.ts';
 import { withLang } from '../src/i18n.ts';
@@ -314,6 +314,28 @@ describe('page : message remis par la veille de messagerie', () => {
     expect(o.relay!.ctx).toBe('relance demandée sur ta question du 30/11 13:37');
     expect(o.relay!.msgs).toEqual([{ at: '30/11 13:37', from: 'Ta question', text: 'Tu valides Q1 ?', files: '', mark: false, own: true }]);
     expect(o.relay!.rest).toBe('Si la réponse t’est encore utile, ajoute une note de relance. Sinon ferme l’attente : node watcher.ts dismiss');
+  });
+  test('réponse donnée dans l’outil de tickets : qui et quel ticket en titre, la question en contexte, la décision en message', () => {
+    // Le texte tel que la veille le remet (toolAnswerText), pour ne pas dériver de son format.
+    const at = Date.UTC(2026, 11, 3, 16, 59), i = { q: 'Q5', question: 'Les tuiles comptent « acceptés » deux fois : on corrige ?', hd: 'HD-111111' };
+    const a = { decision: 'valide-reserve' as const, reserve: 'Déjà corrigé, détail dans ma note.', option: 'Corriger maintenant', validator: 'Paul Test', answeredAt: at };
+    const o = convOrigin({ r: 'user', t: toolAnswerText(i, a, 'node tw.ts') }, null);
+    expect(o.cls).toBe('relay');
+    expect(o.who).toBe('🗳 Réponse · Paul Test — HD-111111 Q5');
+    expect(o.relay!.ctx).toBe('en réponse à ta question Q5 : « Les tuiles comptent « acceptés » deux fois : on corrige ? »');
+    expect(o.relay!.msgs).toEqual([{ at: '03/12 17:59', from: 'Paul Test', text: '✅ Validé sous réserve\nOption choisie : Corriger maintenant\nSa réserve : Déjà corrigé, détail dans ma note.', files: '', mark: false }]);
+    expect(o.relay!.rest).toBe('Elle est DÉJÀ enregistrée dans les validations de ta session : ne lance pas « validation record » pour elle. Reprends là où tu en étais. Une validation métier n\'est pas un go.');
+    // Oui simple, refus, demande de précision (sa consigne propre), mandat, question sans ticket.
+    const plain = convOrigin({ r: 'user', t: toolAnswerText(i, { ...a, decision: 'valide', reserve: null, option: null }, 'node tw.ts', '⚖ Mandat de Alex.') }, null);
+    expect(plain.relay!.msgs[0]!.text).toBe('✅ Validé');
+    expect(plain.relay!.rest).toMatch(/Reprends là où tu en étais\. ⚖ Mandat de Alex\.$/);
+    expect(convOrigin({ r: 'user', t: toolAnswerText(i, { ...a, decision: 'refuse', option: null }, 'node tw.ts') }, null).relay!.msgs[0]!.text).toBe('❌ Refusé\nSa réserve : Déjà corrigé, détail dans ma note.');
+    const ask = convOrigin({ r: 'user', t: toolAnswerText({ ...i, hd: null }, { ...a, decision: 'a-preciser', reserve: 'Quelle période ?', option: null }, 'node tw.ts') }, null);
+    expect(ask.who).toBe('🗳 Réponse · Paul Test — le ticket Q5');
+    expect(ask.relay!.msgs[0]!.text).toBe('❓ À préciser\nSa demande : Quelle période ?');
+    expect(ask.relay!.rest).toMatch(/^Elle est DÉJÀ enregistrée [\s\S]*Paul Test attend une précision[\s\S]*validation expect --desk --q Q5/);
+    // Tapé par la personne au milieu d'une phrase : pas une carte.
+    expect(convOrigin({ r: 'user', t: 'regarde 🗳 Réponse de Paul Test dans l\'outil de tickets' }, null).cls).toBe('');
   });
   test('ce que la personne tape et la consigne d’un lancement ne sont pas des messages relayés', () => {
     expect(convOrigin({ r: 'user', t: 'regarde 💬 Réponse Teams de X' }, null).cls).toBe('');
