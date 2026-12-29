@@ -71,7 +71,10 @@ export const PEER_HEADER = 'x-sd-peer';
 const FOUND_POLL_MS = 60_000;   // poste découvert jamais lu (peut-être sans ce serveur) : réessayé une fois par minute
 const POLL_MS = 2000;          // rythme de lecture d'un pair, tant qu'une page regarde
 const DEMAND_MS = 20_000;      // sans lecture d'état par une page depuis ce délai : plus aucun appel aux pairs
-const FRESH_MS = 10_000;       // dernier état plus vieux : le pair est dit injoignable
+const FRESH_MS = 10_000;       // dernier état plus vieux, ou dernière lecture en échec : le relevé n'est plus frais
+// Un relevé qui n'est plus frais est GARDÉ ce délai (`stale`) : une lecture manquée, un tour de boucle lent ou une page
+// restée en fond ne retirent pas les sessions d'un poste de la liste. Au-delà, le poste est dit injoignable.
+const HOLD_MS = 60_000;
 const POLL_TIMEOUT_MS = 4000;
 const READ_TIMEOUT_MS = 10_000;
 const WRITE_TIMEOUT_MS = 30_000;
@@ -242,8 +245,11 @@ const SAVE_MS = 10 * 60_000;   // tant qu'un poste répond, son dernier relevé 
 
 export interface PeerView {
   name: string;
-  /** Lu il y a moins de 10 s. */
+  /** Lu il y a moins de 10 s, ou dernier relevé gardé (`stale`). */
   ok: boolean;
+  /** Relevé gardé : la dernière lecture a échoué ou date de plus de 10 s, la dernière réussie de moins d'une minute.
+   *  Les sessions et le poste sont ceux de ce relevé ; `error` et `since` disent l'échec en cours. Absent sinon. */
+  stale?: true;
   /** Dernière lecture réussie (ms, horloge de ce poste) ; 0 : jamais depuis le démarrage. */
   at: number;
   error: string | null;
@@ -322,7 +328,8 @@ export class Peers {
   async #poll(name: string, s: Slot): Promise<void> {
     const origin = peerOrigin(name, this.#self());
     // Premier échec après une lecture réussie : le dernier relevé est écrit tout de suite, c'est lui qui sera montré.
-    const down = (error: string): void => { const first = !s.downAt && s.error === null && s.at > 0; s.error = error; s.sessions = []; if (!s.downAt) s.downAt = Date.now(); if (first) this.#save(Date.now()); };
+    // Les sessions lues restent dans la case : `view` les sert encore HOLD_MS, puis plus du tout.
+    const down = (error: string): void => { const first = !s.downAt && s.error === null && s.at > 0; s.error = error; if (!s.downAt) s.downAt = Date.now(); if (first) this.#save(Date.now()); };
     if (!origin) { down(this.#self() === null ? T('identité Tailscale de ce poste inconnue', 'Tailscale identity of this machine unknown') : T('nom de poste refusé', 'machine name refused')); return; }
     try {
       const r = await this.#fetch(`${origin}/api/state`, { headers: { [PEER_HEADER]: '1' }, signal: AbortSignal.timeout(POLL_TIMEOUT_MS), redirect: 'error' });
@@ -340,9 +347,10 @@ export class Peers {
   view(now: number): PeerView[] {
     // Découvert et jamais lu : pas montré — rien ne dit qu'il fait tourner ce serveur.
     return this.names.filter((name) => { const s = this.#slots.get(name)!; return !s.found || s.at > 0 || s.last !== null; }).map((name) => {
-      const s = this.#slots.get(name)!; const ok = s.at > 0 && now - s.at <= FRESH_MS && s.error === null;
-      const error = !ok && now - s.tried <= FRESH_MS ? s.error : null;
-      return { name, ok, at: s.at, error, since: error === null ? 0 : s.downAt, sessions: ok ? s.sessions : [], host: ok ? s.host : null, last: ok ? null : s.last };
+      const s = this.#slots.get(name)!; const fresh = s.at > 0 && now - s.at <= FRESH_MS && s.error === null;
+      const held = !fresh && s.at > 0 && now - s.at <= HOLD_MS, ok = fresh || held;   // jamais lu : rien à garder
+      const error = !fresh && now - s.tried <= FRESH_MS ? s.error : null;
+      return { name, ok, ...(held ? { stale: true as const } : {}), at: s.at, error, since: error === null ? 0 : s.downAt, sessions: ok ? s.sessions : [], host: ok ? s.host : null, last: ok ? null : s.last };
     });
   }
 
