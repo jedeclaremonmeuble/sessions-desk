@@ -25,7 +25,10 @@ param(
     # Attente maximale, après l'arrêt d'un serveur figé, que le process ait disparu ET rendu le port. Un process
     # figé peut mettre longtemps à mourir et garder ses sockets pendant ce temps. La tâche est limitée à 1 min :
     # cette attente doit y tenir avec le délai de grâce et les pings.
-    [int]$StopWaitSeconds = 20
+    [int]$StopWaitSeconds = 20,
+    # Un serveur muet mais VIVANT (son fil de vitalité écrit encore, il attend le disque ou l'antivirus) est épargné
+    # jusqu'à ce délai, compté depuis la première fois qu'il l'a été. Au-delà, il est arrêté comme un serveur figé.
+    [int]$SlowGraceMinutes = 15
 )
 
 if ($Port -eq 8765 -and -not $Primary) { throw 'Port 8765 = production : -Primary requis (posé par Switch-SessionsDesk.ps1 -To node).' }
@@ -36,6 +39,8 @@ $log = Join-Path $StateDir 'sessions-desk-node-watchdog.log'
 $outLog = Join-Path $StateDir "sessions-desk-node-$Port.out.log"
 $errLog = Join-Path $StateDir "sessions-desk-node-$Port.err.log"
 $pidFile = Join-Path $StateDir "sessions-desk-node-$Port.pid"
+$aliveFile = Join-Path $StateDir "sessions-desk-node-$Port.alive.json"   # écrit par le fil de vitalité du serveur (stall.ts)
+$sparedFile = Join-Path $StateDir "sessions-desk-node-$Port.spared"      # « pid début » du serveur lent épargné
 $ping = "http://localhost:$Port/api/ping"
 
 function Write-Log([string]$m) { Add-Content $log "$(Get-Date -Format s) [$Port] $m" }
@@ -50,7 +55,31 @@ function Test-OurServer($p) {
     return $Port -eq 8767
 }
 
-if (Test-Up) { return }
+# Serveur muet mais vivant ? Raison de l'épargner, ou $null pour l'arrêter. Vivant = son fil de vitalité (un fil à
+# part, qui écrit même quand la boucle est figée) a écrit il y a moins de 30 s, pour CE pid, et la boucle n'est pas
+# en train de calculer sans fin. Sans ce contrôle, un disque saturé faisait arrêter un serveur qui démarrait, le
+# suivant recommençait son démarrage sur le même disque, et ainsi de suite (vu sur un poste : quatorze serveurs
+# arrêtés en une heure et demie, chacun en plein démarrage ou pendant un gel où il attendait le disque).
+# $listening : le port est ouvert. Port ouvert et boucle qui bat, le serveur a répondu 503 (son état n'est plus
+# calculé) : ce fichier ne montre alors aucune attente, et il est arrêté comme avant.
+function Get-SpareReason([int]$id, [bool]$listening) {
+    $v = try { Get-Content $aliveFile -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $null }
+    if (-not $v -or [int]$v.pid -ne $id) { return $null }
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    if ($now - [double]$v.at -gt 30000) { return $null }                                  # le fil s'est tu : vraiment figé
+    if ($v.computing -and [double]$v.frozenMs -gt 300000) { return $null }                # calcule depuis plus de 5 min
+    $frozen = [math]::Round([double]$v.frozenMs / 1000)
+    if ($listening -and $frozen -le 0) { return $null }                                   # boucle vivante, port ouvert : 503
+    $since = $now
+    $s = "$(try { Get-Content $sparedFile -Raw -ErrorAction Stop } catch { '' })".Trim() -split ' '
+    if ($s.Count -eq 2 -and [int]$s[0] -eq $id) { $since = [double]$s[1] } else { Set-Content $sparedFile "$id $now" }
+    $slowMin = [math]::Round(($now - $since) / 60000, 1)
+    if ($slowMin -ge $SlowGraceMinutes) { return $null }
+    $what = if ($frozen -gt 0) { "boucle figée depuis $frozen s$(if ($v.phase) { " (phase $($v.phase))" })" } else { 'démarrage en cours, port pas encore ouvert' }
+    return "$what, épargné depuis $slowMin min sur $SlowGraceMinutes"
+}
+
+if (Test-Up) { Remove-Item $sparedFile -Force -ErrorAction SilentlyContinue; return }
 # Lancé par un déploiement (marqueur posé par Install-NodeWatchdog.ps1, récent) : le serveur vient d'être arrêté
 # exprès, inutile d'attendre — et ce n'est pas une panne.
 $marker = Join-Path $StateDir "sessions-desk-node-$Port.deploying"
@@ -87,6 +116,10 @@ if (Test-Listening) { $cands += @(Get-NetTCPConnection -State Listen -LocalPort 
 foreach ($id in ($cands | Sort-Object -Unique)) {
     $p = Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction SilentlyContinue
     if (Test-OurServer $p) {
+        # Pas pendant un déploiement : le serveur d'avant vient d'être arrêté exprès, celui qui resterait est à remplacer.
+        $spare = if (-not $deploy) { Get-SpareReason $id (Test-Listening) }
+        if ($spare) { Write-Log "serveur lent mais vivant (pid $id) : $spare => pas d'arrêt"; return }
+        Remove-Item $sparedFile -Force -ErrorAction SilentlyContinue
         Write-Log "serveur figé ou muet (pid $id) => arrêt"
         # Le résultat de l'arrêt est tracé : un échec silencieux laissait croire à « un autre process » ensuite.
         $stopErr = $null

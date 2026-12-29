@@ -3766,6 +3766,12 @@ antivirus, overloaded machine), not running our code. A stall also names the syn
 it began (a file being read, a program being started), or says that none was; a synchronous call that takes more
 than 500 ms has its own line (`appel lent`), even when it stays under the stall threshold.
 
+The same worker thread rewrites `%TEMP%\sessions-desk-node-<port>.alive.json` every 5 s, frozen loop or not. The
+watchdog reads it before it stops a server that no longer answers: a server that is waiting for the disk, or still
+starting with its port not open yet, is left alone for up to 15 minutes (`-SlowGraceMinutes`) and the watchdog's log
+says so (`serveur lent mais vivant`). Stopping it would only start another one on the same slow disk. A server whose
+worker went silent, or that has been computing for more than 5 minutes, is stopped and started again as before.
+
 The server also measures itself. On the machine vitals line of the page, the `server` cell shows the memory it
 reserves (resident memory outside Windows), orange from 2 GB and red from 4 GB, and turns into `server stalled` when
 its event loop ran 2 s late or more in the last 5 minutes. Its tooltip gives the uptime, the growth over the last
