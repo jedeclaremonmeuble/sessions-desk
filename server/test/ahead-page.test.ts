@@ -10,7 +10,7 @@ function grab(name: string): string {
   return m[0];
 }
 type Mark = { apply: (d: any) => boolean; at: number; done: boolean };
-const NAMES = ['aheadStep', 'aheadHost', 'aheadSession', 'aheadSeen', 'aheadSnooze', 'aheadHold', 'aheadPoint', 'aheadWait', 'aheadTag', 'aheadEntry'];
+const NAMES = ['aheadStep', 'aheadHost', 'aheadSession', 'aheadSeen', 'aheadSnooze', 'aheadHold', 'aheadPoint', 'aheadWait', 'aheadTag', 'aheadEntry', 'aheadChat', 'aheadAutoSeen', 'aheadNotionSeen', 'aheadTaskSeen'];
 const P = new Function(NAMES.map(grab).join('\n') + '\nreturn { ' + NAMES.join(', ') + ' };')() as {
   aheadStep: (marks: Map<string, Mark>, state: any, now: number) => void;
   aheadSeen: (d: any, machine: string, id: string, since: number, on: boolean) => boolean;
@@ -20,6 +20,10 @@ const P = new Function(NAMES.map(grab).join('\n') + '\nreturn { ' + NAMES.join('
   aheadWait: (d: any, machine: string, id: string, messageId: string) => boolean;
   aheadTag: (d: any, machine: string, id: string, axis: string, v: string, on: boolean) => boolean;
   aheadEntry: (d: any, machine: string, map: string, id: string, value: unknown) => boolean;
+  aheadChat: (d: any, chatId: string, action: string, at: number) => boolean;
+  aheadAutoSeen: (d: any, id: string, now: number) => boolean;
+  aheadNotionSeen: (d: any, pageId: string, action: string) => boolean;
+  aheadTaskSeen: (d: any, id: string, now: number) => boolean;
 };
 const state = (): any => ({
   sessions: [{ sessionId: 'a', status: 'idle', statusSince: 10, done: true }, { sessionId: 'b', status: 'shell', statusSince: 20 }, { sessionId: 'c', status: 'busy', statusSince: 30 }],
@@ -124,6 +128,69 @@ describe('les autres gestes', () => {
     expect(P.aheadEntry(d, '', 'delegations', 'a', null)).toBe(true);
     expect(P.aheadEntry(d, '', 'delegations', 'a', null)).toBe(false);
     expect(P.aheadEntry(d, 'inconnu', 'delegations', 'a', {})).toBe(false);
+  });
+});
+
+describe('les « Vu » des écrans de module', () => {
+  const CH = 'canal:equipe:salon';
+  const chats = (): any => ({ rows: [
+    { chatId: 'c1', type: 'oneOnOne', unseen: true, ball: null, lastAt: 100 },
+    { chatId: 'c2', type: 'group', unseen: true, ball: 'reply', lastAt: 100 },
+    { chatId: CH + ':1', type: 'channel', unseen: true, ball: null, lastAt: 100 },
+    { chatId: CH + ':2', type: 'channel', unseen: true, ball: null, lastAt: 500 },
+  ] });
+  test('conversation : vue, « rien à répondre », remise à voir', () => {
+    const d = chats();
+    expect(P.aheadChat(d, 'c1', 'seen', 100)).toBe(true);
+    expect(d.rows[0].unseen).toBe(false);
+    expect(P.aheadChat(d, 'c1', 'seen', 100)).toBe(false);
+    expect(P.aheadChat(d, 'c2', 'seen', 100)).toBe(true);
+    expect(d.rows[1]).toMatchObject({ unseen: false, ball: null });
+    expect(P.aheadChat(d, 'c1', 'unseen', 100)).toBe(true);
+    expect(d.rows[0].unseen).toBe(true);
+  });
+  test('un message arrivé après ce qui était affiché reste à voir', () => {
+    const d = chats();
+    expect(P.aheadChat(d, CH + ':2', 'seen', 100)).toBe(false);
+    expect(d.rows[3].unseen).toBe(true);
+  });
+  test('pointage en nombre : un canal, tous les canaux, tout — sans toucher à qui doit répondre', () => {
+    let d = chats();
+    expect(P.aheadChat(d, CH, 'seen', 1000)).toBe(true);
+    expect(d.rows.map((r: any) => r.unseen)).toEqual([true, true, false, false]);
+    d = chats();
+    expect(P.aheadChat(d, 'canal:*', 'seen', 200)).toBe(true);
+    expect(d.rows.map((r: any) => r.unseen)).toEqual([true, true, false, true]);
+    d = chats();
+    expect(P.aheadChat(d, '*', 'seen', 1000)).toBe(true);
+    expect(d.rows.map((r: any) => r.unseen)).toEqual([false, false, false, false]);
+    expect(d.rows[1].ball).toBe('reply');
+  });
+  test('automate : vu à l’heure du clic, échecs non vus remis à zéro, jamais celui d’un autre poste', () => {
+    const d: any = { automations: [{ id: 'a', seenAt: 10, week: { failuresUnseen: 2 } }, { id: 'b', far: { name: 'autre' } }] };
+    expect(P.aheadAutoSeen(d, 'a', 50)).toBe(true);
+    expect(d.automations[0]).toMatchObject({ seenAt: 50, week: { failuresUnseen: 0 } });
+    expect(P.aheadAutoSeen(d, 'a', 50)).toBe(false);
+    d.automations[0].seenAt = 60;
+    expect(P.aheadAutoSeen(d, 'a', 50)).toBe(false);
+    expect(P.aheadAutoSeen(d, 'b', 50)).toBe(false);
+  });
+  test('tâche Notion : vue, non vue, toutes celles à traiter', () => {
+    const d: any = { rows: [{ pageId: 'p1', rank: 'todo' }, { pageId: 'p2', rank: 'reply' }, { pageId: 'p3', rank: 'held' }, { pageId: 'p4', rank: 'seen' }] };
+    expect(P.aheadNotionSeen(d, 'p1', 'seen')).toBe(true);
+    expect(P.aheadNotionSeen(d, 'p1', 'seen')).toBe(false);
+    expect(P.aheadNotionSeen(d, 'p4', 'unseen')).toBe(true);
+    expect(P.aheadNotionSeen(d, '*', 'seen')).toBe(true);
+    expect(d.rows.map((r: any) => r.rank)).toEqual(['seen', 'seen', 'held', 'seen']);
+    expect(P.aheadNotionSeen(d, 'p3', 'seen')).toBe(false);
+  });
+  test('tâche sans terminal : vue une fois', () => {
+    const d: any = { tasks: [{ id: 't1', state: 'unread' }, { id: 't2', state: 'failed', seenAt: 5 }] };
+    expect(P.aheadTaskSeen(d, 't1', 40)).toBe(true);
+    expect(d.tasks[0].seenAt).toBe(40);
+    expect(P.aheadTaskSeen(d, 't1', 40)).toBe(false);
+    expect(P.aheadTaskSeen(d, 't2', 40)).toBe(false);
+    expect(P.aheadTaskSeen(d, 'absente', 40)).toBe(false);
   });
 });
 

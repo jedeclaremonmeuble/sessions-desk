@@ -1591,6 +1591,14 @@ Not covered, on purpose: what types into a terminal or opens something (send, ke
 whose outcome only the server knows. A new gesture of that kind goes through `ahead` with its own applier, never
 through `await post(...)` followed by `tick()`.
 
+A module screen has a read of its own, so it gives `ahead` its feed as last argument: `{ marks, state(), draw(),
+load() }`, and calls `aheadStep` itself on each read it receives. Four of them do, for their "Seen": the Teams
+conversations (`chatsAhead`, `aheadChat` in `page/teams.js`: one conversation, a channel, every channel or
+everything, as the server's `channelSeenTargets`; a message newer than what was shown stays to look at), the
+automations (`autoAhead`, `aheadAutoSeen`), the Notion tasks (`notionAhead`, `aheadNotionSeen`) and the tasks
+without a terminal (`htAhead`, `aheadTaskSeen`: stepped on each machine's read in `htRead`, a mark waiting for the
+read that carries its task).
+
 A session tile carries actions of the detail (`mosaicActButtons`): the list is `actionsFor`'s, so the rules, the
 greyed-out reasons and the gestures (`ACTION_RUN`, with their confirmations) are the detail's. `mosaicActions` (pure)
 picks which ones and where: `✕` (close) in view, the others in a `⋯` menu, "Later" first. Those that open a form of

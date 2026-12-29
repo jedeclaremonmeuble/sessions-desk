@@ -10159,20 +10159,25 @@ async function aheadSend(path, body) {
   return !r.ok && !(j && j.error) ? { ...(j || {}), error: T('action refusée', 'action refused') } : j;
 }
 function aheadDraw() { chainNote(); renderList(); renderDetail(true); }
+// Ce sur quoi un geste s'applique : l'état du poste, par défaut. L'écran d'un module a sa propre lecture (conversations,
+// automates, tâches…) et donne la sienne (`feed`) : ses marques, ce qu'il tient, comment le redessiner et le relire.
+// C'est lui qui appelle aheadStep sur chaque lecture reçue.
+const AHEAD_STATE = { marks: aheadMarks, state: () => data, draw: aheadDraw, load: () => tick() };
 // Rend une promesse : vrai si le serveur a pris le geste. `send()` fait la demande ; `refused` : le début du message d'un refus.
-function ahead(key, apply, send, refused) {
+function ahead(key, apply, send, refused, feed) {
+  const F = feed || AHEAD_STATE;
   if (!canWrite) { say(T('lecture seule à distance', 'read-only remotely')); return Promise.resolve(false); }
   if (link.down) { say(T('serveur injoignable — reconnexion en cours', 'server unreachable — reconnecting')); return Promise.resolve(false); }
   const m = { apply, at: Date.now(), done: false };
-  aheadMarks.delete(key); aheadMarks.set(key, m);   // retirée d'abord : le dernier geste s'applique après les autres
-  try { apply(data); } catch { /* rien à avancer : la demande part quand même */ }
-  aheadDraw();
+  F.marks.delete(key); F.marks.set(key, m);   // retirée d'abord : le dernier geste s'applique après les autres
+  try { apply(F.state()); } catch { /* rien à avancer : la demande part quand même */ }
+  F.draw();
   return (async () => {
     let err = '';
     try { const r = await send(); err = r && r.error ? String(r.error) : ''; } catch { err = T('échec de la demande', 'request failed'); }
-    if (aheadMarks.get(key) === m) { if (err) aheadMarks.delete(key); else { m.done = true; m.at = Date.now(); } }
+    if (F.marks.get(key) === m) { if (err) F.marks.delete(key); else { m.done = true; m.at = Date.now(); } }
     if (err) say((refused || T('refusé : ', 'refused: ')) + err);
-    void tick();
+    void F.load();
     return !err;
   })();
 }
