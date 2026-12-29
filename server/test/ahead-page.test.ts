@@ -132,7 +132,7 @@ describe('les autres gestes', () => {
 });
 
 describe('les « Vu » des écrans de module', () => {
-  const CH = 'canal:11111111-1111-1111-1111-111111111111:19:abc@thread.tacv2';
+  const CH = 'canal:equipe:salon';
   const chats = (): any => ({ rows: [
     { chatId: 'c1', type: 'oneOnOne', unseen: true, ball: null, lastAt: 100 },
     { chatId: 'c2', type: 'group', unseen: true, ball: 'reply', lastAt: 100 },
