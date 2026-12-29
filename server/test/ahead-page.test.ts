@@ -194,6 +194,20 @@ describe('les « Vu » des écrans de module', () => {
   });
 });
 
+describe('ouvrir une session', () => {
+  test('elle est marquée lue par le même mécanisme, après la note de l’enchaînement et avant le rendu', () => {
+    const m = js.match(/\nfunction select\(key, scroll\) \{[\s\S]*?\n\}\n/);
+    expect(m).not.toBeNull();
+    const body = m![0], note = body.indexOf('chainNote();'), seen = body.indexOf("void ahead('seen:' + it.sessionId"), draw = body.indexOf('renderList(); renderDetail(true);');
+    expect(note).toBeGreaterThan(-1);
+    expect(seen).toBeGreaterThan(note);
+    expect(draw).toBeGreaterThan(seen);
+    // Rien ne se dit en lecture seule ni serveur injoignable : on ne fait qu'ouvrir.
+    expect(body).toContain("if (it && canWrite && !link.down && (it.state === 'done' || it.state === 'ask'))");
+    expect(body).not.toContain("post(sx(it, '/api/ack");
+  });
+});
+
 describe('marques tenues d’un état reçu à l’autre', () => {
   const seen = (): Mark => ({ apply: (d) => P.aheadSeen(d, '', 'a', 10, true), at: 1000, done: false });
   test('demande en vol : chaque état reçu est corrigé, la marque reste', () => {

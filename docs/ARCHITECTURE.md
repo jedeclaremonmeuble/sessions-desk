@@ -1584,7 +1584,8 @@ and the last one wins. The appliers are pure and tested (`ahead-page.test.ts`): 
 by the `statusSince` of the click so that a new turn is never hidden), `aheadSnooze`, `aheadHold`, `aheadPoint`,
 `aheadWait`, `aheadTag`, `aheadEntry` (an entry of a table of the state: `delegations`, `relaunchLater`). They look
 for the session on its own machine (`aheadSession`, `aheadHost`: the state, or a peer's `sessions` and `host`).
-Covered: "Seen" and "Mark unread" of the detail, "all seen" of the list, put off and its cancelling, holding a
+Covered: opening a session, which marks it read (`select`: after `chainNote`, which keeps the tile as it waited,
+and inside the rendering `select` does itself, hence `AHEAD_OPEN`, a feed that draws nothing), "Seen" and "Mark unread" of the detail, "all seen" of the list, put off and its cancelling, holding a
 suggestion about to start by itself, the gestures on points, closing a Teams wait, tags, the delegation mandate, the
 restart at the end of the turn, a dismissed launch alert, the restart plan removed, the pre-restart list dismissed.
 Not covered, on purpose: what types into a terminal or opens something (send, keys, mode, close, restart, handoff),
