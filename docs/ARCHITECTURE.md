@@ -245,7 +245,8 @@ the search index. A new reader of transcripts does the same.
    messages (`scanCited`, same rule as `fileRef` in the page), kept only when they exist in the session's folders
    (`resolveFile`, the roots of `/api/files`) and were not written by the session. The absolute paths a session
    wrote or named (`IndicatorReader.known`) are served wherever they are — another worktree, an export left
-   elsewhere — once its indicators have been read; the refusals of `files.ts` (secrets, `.git`, network shares,
+   elsewhere; a request for an absolute path reads the transcript first (`knownNow`, only what was appended since
+   the last read), so the link is there even when the page asks before it read the indicators; the refusals of `files.ts` (secrets, `.git`, network shares,
    20 MB) still apply. A relative name is still looked for in the session's folders only.
    The session's hooks (`session-hooks.ts`, `hooks` of the answer, absent when it ran none): Claude Code writes an
    `attachment` line per hook run (`hook_success`, with the command and its duration), per hook that failed without

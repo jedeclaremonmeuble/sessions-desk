@@ -427,6 +427,12 @@ export class IndicatorReader {
   /** Chemins absolus (pathKey) que la session `id` a écrits ou cités, d'après sa dernière lecture ; vide avant elle.
    *  files.ts sert ces fichiers même hors des dossiers de la session. */
   known(id: string): ReadonlySet<string> { return this.#known.get(id) ?? new Set(); }
+  /** Les mêmes chemins, à jour : le transcript est d'abord lu (seule sa suite, s'il l'a déjà été). La page demande un
+   *  fichier cité dès qu'elle dessine le message, souvent avant d'avoir lu les indicateurs de la session. */
+  async knownNow(id: string, transcript: string): Promise<ReadonlySet<string>> {
+    try { await this.read(id, transcript); } catch { /* transcript illisible : ce qui était connu le reste */ }
+    return this.known(id);
+  }
   #pending = new Map<string, Promise<Indicators>>();
 
   /** `transcript` : chemin du .jsonl de la session. Deux demandes en même temps partagent la même lecture. */
