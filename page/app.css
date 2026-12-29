@@ -384,8 +384,12 @@ main { --paneh:max(320px, calc(100vh - 250px)); }
    bloc, les mises en page à une, deux ou trois lignes ci-dessus, quelle que soit leur précision. Mode lecture (.rdg) :
    la colonne de contexte est masquée en plus. */
 #dstick.hfold { flex-wrap:nowrap !important; } #dstick.hfold .sl2 { display:contents !important; } #dstick.hfold .hrow { display:none !important; }
-#dstick.hfold .dtitle { flex:1 1 0 !important; min-width:160px; cursor:pointer; } #dstick.hfold .dtitle::after { content:' ▾'; color:var(--mute); font-weight:400; }
-#dstick.hfold .sline { order:0 !important; flex:0 1 auto !important; } #dstick.hfold .sline > :not(.chip, .hpeer) { display:none; } #dstick.hfold #dacts { order:1; }
+#dstick.hfold .dtitle { flex:0 1 auto !important; min-width:160px; cursor:pointer; } #dstick.hfold .dtitle::after { content:' ▾'; color:var(--mute); font-weight:400; }
+#dstick.hfold .sline { order:0 !important; flex:0 1000 auto !important; min-width:90px; }
+/* Le nom passe avant l'état : il prend sa largeur, et c'est l'état qui cède la place (coupé par « … ») quand la
+   ligne est trop courte. Le nom n'est coupé à son tour que si l'état, réduit à 90 px, ne suffit pas. */
+#dstick.hfold .sline > .chip { display:block; flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; } #dstick.hfold .sline > .chip > .dot { margin-right:6px; }
+#dstick.hfold .sline > .hpeer { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; } #dstick.hfold .sline > :not(.chip, .hpeer) { display:none; } #dstick.hfold #dacts { order:1; }
 #dstick.hfold ~ #head { display:none; }
 #dstick.rdg ~ #body .split > :is(.cprompts, .vrz) { display:none; } #dstick.rdg ~ #body .split > .cterm { margin-right:0; }
 .hpeer { flex:0 0 auto; white-space:nowrap; padding:1px 8px; border:1px solid var(--busy); border-radius:999px; color:var(--busy); font-size:calc(12px * var(--subk, 1)); font-weight:600; text-decoration:none; cursor:help; } a.hpeer { cursor:pointer; } a.hpeer:hover { background:color-mix(in srgb, var(--busy) 14%, transparent); }
