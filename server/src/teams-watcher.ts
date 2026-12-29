@@ -5625,7 +5625,7 @@ async function askShare(cfg: WatcherConfig, machine: string): Promise<{ status: 
 
 // ─────────────── passe ───────────────
 
-interface OpenSession { sessionId: string; pid: string | number; status: string; headless?: boolean }
+export interface OpenSession { sessionId: string; pid: string | number; status: string; headless?: boolean }
 async function openSessions(cfg: WatcherConfig): Promise<OpenSession[]> {
   const r = await fetch(`${cfg.serverUrl}/api/state`, { signal: AbortSignal.timeout(10_000) });
   return ((await r.json()) as { sessions?: OpenSession[] }).sessions ?? [];
@@ -5800,6 +5800,47 @@ export async function runConversations(dir: string, cfg: Pick<WatcherConfig, 'co
 
 const chatMessagesPath = (chatId: string) => `/chats/${encodeURIComponent(chatId)}/messages?$top=50&$orderby=createdDateTime desc`;
 type Deliver = (w: Wait, text: string) => Promise<{ w: Wait; ok: boolean }>;
+/** Ce dont la remise a besoin du serveur : les sessions ouvertes (null : serveur injoignable), l'envoi, la réouverture. */
+export interface DeliverIo {
+  sessions(): Promise<OpenSession[] | null>;
+  send(pid: string | number, text: string): Promise<string | null>;
+  reopen(sessionId: string): Promise<string | null>;
+}
+/** Réponses du serveur à une réouverture qui ne sont PAS un échec : la session est réapparue depuis la lecture de la
+ *  liste, ou son onglet vient d'être demandé (clic dans la page, autre attente). Rien n'a été tenté : pas de compte. */
+const REOPEN_UNDERWAY = /^(session déjà ouverte|session already open|réouverture déjà en cours|reopen already in progress)$/;
+const REOPEN_REFUSED = 'réouverture impossible : ';
+/** La remise d'une passe : directement si la session est prête, après réouverture si elle est fermée (D5), plus tard
+ *  si elle travaille. Le quart d'heure laissé à une session rouverte vaut pour la SESSION, pas pour l'attente : avec
+ *  plusieurs attentes (deux fils, une réponse et une relance), dans la même passe ou à la suivante, elle n'est rouverte
+ *  qu'une fois — sinon chaque attente lançait son onglet et la conversation tournait dans deux process. Une réouverture que
+ *  le serveur refuse garde sa cause (transcript ou dossier de lancement disparu) une fois le plafond atteint : « rouverte
+ *  deux fois sans démarrer » la masquait, alors que rien n'avait été rouvert. */
+export function makeDeliver(io: DeliverIo, all: readonly Wait[], now: number, res: Pick<PassResult, 'reopened'>): Deliver {
+  /** Dernière réouverture réussie de chaque session, toutes attentes confondues. */
+  const reopening = new Map<string, number>();
+  for (const w of all) if (w.reopenedAt && !w.lastError?.startsWith(REOPEN_REFUSED) && w.reopenedAt > (reopening.get(w.sessionId) ?? 0)) reopening.set(w.sessionId, w.reopenedAt);
+  return async (w, text) => {
+    const list = await io.sessions();
+    if (list === null) return { w: { ...w, lastError: 'serveur 8765 injoignable' }, ok: false };
+    const s = list.find((x) => x.sessionId === w.sessionId);
+    if (s?.headless) return { w: { ...w, lastError: 'automate (claude -p) : exclu' }, ok: false };
+    if (!s) {
+      if (w.reopenedAt && now - w.reopenedAt < REOPEN_MS) return { w: { ...w, lastError: 'réouverture en cours' }, ok: false };
+      { const at = reopening.get(w.sessionId); if (at && now - at < REOPEN_MS) return { w: { ...w, reopenedAt: at, lastError: 'réouverture en cours' }, ok: false }; }
+      if ((w.reopens ?? 0) >= MAX_REOPENS) return { w: { ...w, lastError: w.lastError?.startsWith(REOPEN_REFUSED) ? w.lastError : 'session fermée (rouverte deux fois sans démarrer)' }, ok: false };
+      const err = await io.reopen(w.sessionId).catch((e: Error) => e.message);
+      if (err && REOPEN_UNDERWAY.test(err)) return { w: { ...w, reopenedAt: now, lastError: 'réouverture en cours' }, ok: false };
+      if (!err) { res.reopened++; reopening.set(w.sessionId, now); }
+      return { w: { ...w, reopenedAt: now, reopens: (w.reopens ?? 0) + 1, lastError: err ? REOPEN_REFUSED + err : 'réouverture en cours' }, ok: false };
+    }
+    if (s.status !== 'idle' && s.status !== 'shell') return { w: { ...w, lastError: `session ${s.status}` }, ok: false };
+    const err = await io.send(s.pid, text).catch((e: Error) => e.message);
+    if (err) return { w: { ...w, lastError: err }, ok: false };
+    s.status = 'busy';
+    return { w: { ...w, lastError: null, reopens: 0, reopenedAt: undefined }, ok: true };
+  };
+}
 interface GraphMailFull extends GraphMail {
   conversationId?: string; createdDateTime?: string | null; toRecipients?: { emailAddress?: { name?: string | null; address?: string | null } | null }[] | null;
 }
@@ -6032,29 +6073,7 @@ export async function runPass(dir: string, cfg: WatcherConfig, opts: PassOptions
   // null = serveur 8765 injoignable : on ne rouvre RIEN sur une liste vide qui ne veut rien dire.
   let sessions: OpenSession[] | null | undefined;
   const getSessions = async (): Promise<OpenSession[] | null> => (sessions === undefined ? (sessions = await openSessions(cfg).catch(() => null)) : sessions);
-  // Sessions rouvertes PENDANT cette passe : une session fermée avec plusieurs attentes (réponse + relance) n'est
-  // rouverte qu'une fois — sinon chaque attente lançait son onglet et la conversation tournait dans deux process.
-  const reopenedNow = new Set<string>();
-  /** Remet un texte à la session : directement si elle est prête, après réouverture si elle est fermée (D5), plus tard si elle travaille. */
-  const deliver = async (w: Wait, text: string): Promise<{ w: Wait; ok: boolean }> => {
-    const list = await getSessions();
-    if (list === null) return { w: { ...w, lastError: 'serveur 8765 injoignable' }, ok: false };
-    const s = list.find((x) => x.sessionId === w.sessionId);
-    if (s?.headless) return { w: { ...w, lastError: 'automate (claude -p) : exclu' }, ok: false };
-    if (!s) {
-      if (w.reopenedAt && now - w.reopenedAt < REOPEN_MS) return { w: { ...w, lastError: 'réouverture en cours' }, ok: false };
-      if (reopenedNow.has(w.sessionId)) return { w: { ...w, reopenedAt: now, lastError: 'réouverture en cours' }, ok: false };
-      if ((w.reopens ?? 0) >= MAX_REOPENS) return { w: { ...w, lastError: 'session fermée (rouverte deux fois sans démarrer)' }, ok: false };
-      const err = await reopen(cfg, w.sessionId).catch((e: Error) => e.message);
-      if (!err) { res.reopened++; reopenedNow.add(w.sessionId); }
-      return { w: { ...w, reopenedAt: now, reopens: (w.reopens ?? 0) + 1, lastError: err ? `réouverture impossible : ${err}` : 'réouverture en cours' }, ok: false };
-    }
-    if (s.status !== 'idle' && s.status !== 'shell') return { w: { ...w, lastError: `session ${s.status}` }, ok: false };
-    const err = await send(cfg, s.pid, text).catch((e: Error) => e.message);
-    if (err) return { w: { ...w, lastError: err }, ok: false };
-    s.status = 'busy';
-    return { w: { ...w, lastError: null, reopens: 0, reopenedAt: undefined }, ok: true };
-  };
+  const deliver = makeDeliver({ sessions: getSessions, send: (pid, text) => send(cfg, pid, text), reopen: (sid) => reopen(cfg, sid) }, all, now, res);
   // Tickets : lus par une commande du poste, sans Graph — avant tout ce qui demande le jeton.
   const ticketTodo: Wait[] = [];
   // FIN DE COURSE : rien ne se ferme en silence. L'attente est marquée et la page demande quoi en faire ; elle reste lue.
