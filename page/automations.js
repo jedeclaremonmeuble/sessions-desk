@@ -42,6 +42,7 @@ async function loadAutomations() {
   if (own !== undefined) autoOwn = own ? own.automations || [] : [];
   hosts.forEach((p, i) => { const v = far[i]; if (v) autoFar[p.name] = { list: v.automations || [], at: Date.now(), down: false }; else if (autoFar[p.name]) autoFar[p.name].down = true; });
   autoData = { automations: autoOwn.concat(...Object.keys(autoFar).sort().map(n => farAutomations(n, autoFar[n].list, autoFar[n].at, autoFar[n].down))) };
+  aheadStep(autoAhead.marks, autoData, Date.now());
   if (data) { renderList(); renderDetail(); autoRowsDraw(); autoFicheDraw(); }
   if (pendingPass && autoData) { const p = pendingPass; pendingPass = null; openPass(p); }
 }
@@ -196,10 +197,21 @@ function autoSeenButton(a, v) {
   b.onclick = e => { e.stopPropagation(); autoSeen(a); };
   return b;
 }
+// « Vu » se voit au clic (ahead, app.js). aheadAutoSeen est PURE (testée par server/test/ahead-page.test.ts) : le relevé
+// des automates + le geste → vrai s'il a dû le changer. Vu à `now` (heure du serveur) : ce qu'une passe plus récente
+// signale compte encore.
+function aheadAutoSeen(d, id, now) {
+  const a = ((d && d.automations) || []).find(a => a && a.id === id && !a.far); if (!a) return false;
+  const w = a.week, left = !!(w && w.failuresUnseen);
+  if (a.seenAt >= now && !left) return false;
+  a.seenAt = Math.max(a.seenAt || 0, now); if (left) w.failuresUnseen = 0;
+  return true;
+}
+const autoAhead = { marks: new Map(), state: () => autoData, draw: () => { if (data) { renderList(); renderDetail(); autoRowsDraw(); autoFicheDraw(); } }, load: () => loadAutomations() };
 async function autoSeen(a) {
   if (!canWrite || a.far) return;
-  try { const x = await postJson('/api/automations/seen', { id: a.id }); if (x.error) { say(T('refusé : ', 'refused: ') + x.error); return; } } catch { say(T('échec de la demande', 'request failed')); return; }
-  await loadAutomations();
+  const at = Date.now() - skew;
+  await ahead('auto:' + a.id, d => aheadAutoSeen(d, a.id, at), () => aheadSend('/api/automations/seen', { id: a.id }), null, autoAhead);
 }
 // Frise d'un automate : une case par jour, qui ouvre la passe du jour. `big` : celle de la fiche, sur toute la largeur.
 function autoStrip(a, days, big) {

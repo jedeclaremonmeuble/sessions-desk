@@ -1574,6 +1574,31 @@ always shows (`mosaicLeft`, pure). Kept in that window only. A dialog option, Es
 same way (`mosaicAnswerGo`): the tile comes back as soon as the screen read shows another dialog with options — the
 next question — (`mosaicLeftAsks`, pure), or when nothing was sent because the dialog had changed.
 
+**A gesture shows at the click** (`ahead` in `page/app.js`). A gesture whose effect is known beforehand used to wait
+for the action queue before anything moved on screen. `ahead(key, apply, send)` applies it at once to the state the
+page holds, makes the request behind, and applies it again to every state received (`aheadStep`, called by `tick`
+right after the state is adopted) until the server shows it by itself: 15 s at most after its answer, 90 s without
+one. Refused or failed, the mark is dropped, the bottom line says why and the state read again puts the screen back.
+A mark is `{ apply(state) → true when it had to change it, at, done }`; two gestures on the same thing share a key
+and the last one wins. The appliers are pure and tested (`ahead-page.test.ts`): `aheadSeen` (seen / unread, guarded
+by the `statusSince` of the click so that a new turn is never hidden), `aheadSnooze`, `aheadHold`, `aheadPoint`,
+`aheadWait`, `aheadTag`, `aheadEntry` (an entry of a table of the state: `delegations`, `relaunchLater`). They look
+for the session on its own machine (`aheadSession`, `aheadHost`: the state, or a peer's `sessions` and `host`).
+Covered: "Seen" and "Mark unread" of the detail, "all seen" of the list, put off and its cancelling, holding a
+suggestion about to start by itself, the gestures on points, closing a Teams wait, tags, the delegation mandate, the
+restart at the end of the turn, a dismissed launch alert, the restart plan removed, the pre-restart list dismissed.
+Not covered, on purpose: what types into a terminal or opens something (send, keys, mode, close, restart, handoff),
+whose outcome only the server knows. A new gesture of that kind goes through `ahead` with its own applier, never
+through `await post(...)` followed by `tick()`.
+
+A module screen has a read of its own, so it gives `ahead` its feed as last argument: `{ marks, state(), draw(),
+load() }`, and calls `aheadStep` itself on each read it receives. Four of them do, for their "Seen": the Teams
+conversations (`chatsAhead`, `aheadChat` in `page/teams.js`: one conversation, a channel, every channel or
+everything, as the server's `channelSeenTargets`; a message newer than what was shown stays to look at), the
+automations (`autoAhead`, `aheadAutoSeen`), the Notion tasks (`notionAhead`, `aheadNotionSeen`) and the tasks
+without a terminal (`htAhead`, `aheadTaskSeen`: stepped on each machine's read in `htRead`, a mark waiting for the
+read that carries its task).
+
 A session tile carries actions of the detail (`mosaicActButtons`): the list is `actionsFor`'s, so the rules, the
 greyed-out reasons and the gestures (`ACTION_RUN`, with their confirmations) are the detail's. `mosaicActions` (pure)
 picks which ones and where: `✕` (close) in view, the others in a `⋯` menu, "Later" first. Those that open a form of

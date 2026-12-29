@@ -232,10 +232,11 @@ describe('points restés ouverts — page', () => {
     expect(v).toMatchObject({ total: 3, open: 3 });
   });
   test('câblage du clavier et de l’annulation', () => {
-    expect(js).toContain("for (const id of [p.id, ...(p.same || [])]) { const k = await pointPost(it, id, state);");
+    expect(js).toContain("const done = await pointsAhead(it, [p.id, ...(p.same || [])], state);");
+    expect(js).toContain("(await Promise.all(ids.map(id => pointPost(who, id, state)))).forEach((r, i) => { if (r) ko = r; else done.push({ who, id: ids[i] }); });");
     expect(js).toContain('if (pointsMode && pointsKey(e)) return;');
     expect(js).toContain("const act = { r: 'main', f: 'done', x: 'drop' }[e.key]; if (!act) return false;");
-    expect(js).toContain("if (await pointPost(x.who, x.id, 'open')) ko++;");
+    expect(js).toContain("const ko = (await Promise.all(u.items.map(x => pointPost(x.who, x.id, 'open')))).filter(Boolean).length;");
   });
   test('câblage de l’écran : adresse, touche, menu ; ouvrir un autre écran ou une session le ferme', () => {
     expect(js).toMatch(/'hosts', 'chats', 'points',/);
