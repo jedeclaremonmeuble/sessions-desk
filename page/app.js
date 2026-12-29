@@ -67,8 +67,8 @@ function applyStaticText() {
   set('envsbtn', 'title', 'Environnements de test : les emplacements pris et libres, ce que chacun porte, lesquels libérer', 'Test environments: the slots taken and free, what each one holds, which to release'); set('lb-envsbtn', '', 'Environnements', 'Environments');
   set('headbtn', 'title', 'Sans terminal : les tâches lancées à la demande, sans onglet — ce qui t’attend, ce qui tourne, ce qui a fini', 'Without a terminal: the tasks started on request, with no tab — what waits for you, what runs, what finished');
   set('deploybtn', 'title', 'Déploiements : ce que la production porte, ce qui attend d’y partir, ce qui vient d’y arriver  ( y )', 'Deployments: what production runs, what awaits deployment, what just arrived  ( y )');
-  set('launchbtn', 'title', 'Demandes du lanceur : ce qui t’attend, ce qu’il travaille, ce que tu as répondu ; puis son état et ses runs  ( l )', 'Launcher requests: what waits for you, what it works on, what you answered; then its status and runs  ( l )');
-  set('mosbtn', 'title', 'Mosaïque : tout ce qui t’attend, en tuiles, dans sa propre fenêtre à poser sur un autre écran — Maj+clic ou g : dans cette fenêtre', 'Mosaic: everything waiting for you, as tiles, in its own window to put on another screen — Shift+click or g: in this window');
+  for (const id of ['launchbtn', 'raillaunch']) set(id, 'title', 'Demandes du lanceur : ce qui t’attend, ce qu’il travaille, ce que tu as répondu ; puis son état et ses runs  ( l )', 'Launcher requests: what waits for you, what it works on, what you answered; then its status and runs  ( l )');
+  for (const id of ['mosbtn', 'railmos']) set(id, 'title', 'Mosaïque : tout ce qui t’attend, en tuiles, dans sa propre fenêtre à poser sur un autre écran — Maj+clic ou g : dans cette fenêtre', 'Mosaic: everything waiting for you, as tiles, in its own window to put on another screen — Shift+click or g: in this window');
   set('queuebtn', 'title', 'File : ce qui t’attend, une tâche à la fois, la plus urgente en haut  ( u )', 'Queue: what waits for you, one task at a time, the most urgent on top  ( u )');
   set('boardbtn', 'title', 'Tableau par projet : à cadrer → en cours → en recette → à merger → livré  ( t )', 'Board by project: to scope → in progress → in review → to merge → shipped  ( t )');
   set('bcbtn', 'title', 'Écrire le même message à plusieurs sessions', 'Send the same message to several sessions');
@@ -6712,6 +6712,8 @@ function applyRail() {
   $('railopen').title = T('Déplier la colonne des sessions', 'Unfold the session column');
   $('railnew').title = T('Lancer une nouvelle session  ( + )', 'Start a new session  ( + )'); $('railnew').onclick = () => $('newbtn').click();
   $('railfind').title = T('Rechercher  ( / )', 'Search  ( / )'); $('railfind').onclick = () => { setPeek(true); $('q').focus(); $('q').select(); };
+  $('railmos').onclick = e => $('mosbtn').onclick(e);   // même geste que ⊞ : sa propre fenêtre, Maj+clic ici
+  $('raillaunch').onclick = () => $('launchbtn').click();
   for (const k of ['todo', 'work', 'idle']) $('rail' + k).onclick = () => setPeek(true);
   document.addEventListener('pointerdown', e => { if (railPeek && !e.composedPath().includes(document.querySelector('aside'))) setPeek(false); });
 }
@@ -8630,7 +8632,7 @@ function renderList() {
   }
   if (!flat.length && expandAll) list.append(el('div', 'grp', favOnly && !tokens.length ? T('Aucun favori — touche f sur une session', 'No favourites — press f on a session') : T('Aucun résultat', 'No results')));
   morphChildren($('list'), list);
-  { const n = launcherOff() ? 0 : allItems().filter(it => it.kind === 'run' && it.todo).length, b = $('launchn'); if (b) b.textContent = badgeText(n); }
+  { const n = launcherOff() ? 0 : allItems().filter(it => it.kind === 'run' && it.todo).length, b = $('launchn'); if (b) b.textContent = badgeText(n); $('raillaunchn').textContent = badgeText(n); }
   htBadge();   // ⚙ : tâches, passes et runs « à toi » (module « headless »)
   const unread = data.notifs.filter(nf => nf.at > Number(localStorage.getItem('cc.notifSeen') || 0)).length; $('belln').textContent = badgeText(unread);
   const todo = allItems().filter(it => TODO.includes(it.state)).length;
@@ -13287,7 +13289,7 @@ function renderDetail(force) {
   syncRoute(); renderTabs();
   $('newbtn').classList.toggle('on', newMode); $('bcbtn').classList.toggle('on', bcMode); $('boardbtn').classList.toggle('on', boardMode); $('mosbtn').classList.toggle('on', mosaicMode && !queueMode); $('queuebtn').classList.toggle('on', mosaicMode && queueMode);
   document.body.classList.toggle('mosaic', mosaicMode); document.body.classList.toggle('queue', mosaicMode && queueMode); winAnnounce();
-  $('launchbtn').classList.toggle('on', launchMode); $('deploybtn').classList.toggle('on', deployMode); $('headbtn').classList.toggle('on', htMode); $('envsbtn').classList.toggle('on', envsMode); $('wtbtn').classList.toggle('on', wtMode); $('histbtn').classList.toggle('on', histMode); $('membtn').classList.toggle('on', memMode); $('hostsbtn').classList.toggle('on', hostsMode); $('pointsbtn').classList.toggle('on', pointsMode); $('cfgbtn').classList.toggle('on', cfgMode);
+  $('launchbtn').classList.toggle('on', launchMode); $('raillaunch').classList.toggle('on', launchMode); $('deploybtn').classList.toggle('on', deployMode); $('headbtn').classList.toggle('on', htMode); $('envsbtn').classList.toggle('on', envsMode); $('wtbtn').classList.toggle('on', wtMode); $('histbtn').classList.toggle('on', histMode); $('membtn').classList.toggle('on', memMode); $('hostsbtn').classList.toggle('on', hostsMode); $('pointsbtn').classList.toggle('on', pointsMode); $('cfgbtn').classList.toggle('on', cfgMode);
   { const n = data ? pointsNow().total : 0; $('lb-pointsbtn').textContent = T('Points à traiter', 'Points to handle') + (n ? ' · ' + n : ''); } $('chatsbtn').classList.toggle('on', chatsMode); $('notionbtn').classList.toggle('on', notionMode);
   { const sig = [selected || '', newMode, bcMode, boardMode, launchMode, deployMode, envsMode, htMode, wtMode, histMode, memMode, hostsMode, pointsMode, cfgMode, chatsMode, notionMode, mosaicMode, reviewMode].join('|');   // une session ou un écran vient de s'ouvrir : la colonne dépliée par-dessus se replie
     if (railPeek && railSig !== null && sig !== railSig) setPeek(false); railSig = sig; }
@@ -16362,7 +16364,7 @@ async function tick() {
     ticking = false; return;
   }
   try {
-    data = srv; skew = data.now ? Date.now() - data.now : 0; pushSync(); adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); adoptRecent(data.recent); adoptShared(data.memory); adoptDocs(data.docs, data.now); $('launchbtn').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); $('headbtn').hidden = headlessOff(); if (htMode && headlessOff()) closeHeadless(); $('envsbtn').hidden = envsOff(); $('promptsbtn').hidden = promptsOff(); if (envsMode && envsOff()) closeEnvs(); $('hostsbtn').hidden = hostsOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge(); notionBadge();
+    data = srv; skew = data.now ? Date.now() - data.now : 0; pushSync(); adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); adoptRecent(data.recent); adoptShared(data.memory); adoptDocs(data.docs, data.now); $('launchbtn').hidden = $('raillaunch').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); $('headbtn').hidden = headlessOff(); if (htMode && headlessOff()) closeHeadless(); $('envsbtn').hidden = envsOff(); $('promptsbtn').hidden = promptsOff(); if (envsMode && envsOff()) closeEnvs(); $('hostsbtn').hidden = hostsOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge(); notionBadge();
     if (linkUp(data.server)) return;
     followClose(); followRestart(); followRunOpen(); followReopen(); soundTick(); accountTick();
     chainNote(); renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); } try { renderSignals(); } catch (e) { console.log('[sessions] signaux :', e); } try { renderStatus(); } catch (e) { console.log('[sessions] ligne d’état :', e); } try { applyRail(); } catch (e) { console.log('[sessions] colonne réduite :', e); }
