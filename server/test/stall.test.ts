@@ -15,7 +15,13 @@ const REPO = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const dir = mkdtempSync(join(tmpdir(), 'sd-stall-'));
 afterAll(() => { rmSync(dir, { recursive: true, force: true }); });
 const read = (f: string): string => { try { return readFileSync(f, 'utf8'); } catch { return ''; } };
-const busy = (ms: number): void => { const end = Date.now() + ms; while (Date.now() < end) { /* calcul */ } };
+/** Calcule pendant `ms` ; rend le CPU que le process a consommé pendant ce temps (tous ses fils) et la durée réelle. */
+const busy = (ms: number): { cpu: number; wall: number } => {
+  const c0 = process.cpuUsage(), t0 = Date.now(), end = t0 + ms;
+  while (Date.now() < end) { /* calcul */ }
+  const u = process.cpuUsage(c0);
+  return { cpu: (u.user + u.system) / 1000, wall: Date.now() - t0 };
+};
 const asleep = (ms: number): void => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 const until = async (f: () => boolean, ms = 3000): Promise<void> => { for (let i = 0; i < ms / 50 && !f(); i++) await sleep(50); };
 // Ces essais tournent aussi sur un poste chargé (runner partagé avec des sessions au travail), où le fil principal se
@@ -59,9 +65,9 @@ test('ligne de démarrage : chaque phase, le total, le CPU ; « LENT » au-delà
 test('gel par CALCUL puis gel par ATTENTE : vus du fil de travail, avec la phase et le bon verdict', async () => {
   const f = join(dir, 'a.perf.log');
   const w = startStallWatch(f, { thresholdMs: 500, everyMs: 100, beatMs: 50, repeatMs: 400 });
-  let calcLog = '', waitLog = '';
+  let calcLog = '', waitLog = '', own = { cpu: 0, wall: 0 };
   try {
-    calcLog = await freezeIn(f, 'état', () => busy(1500));
+    calcLog = await freezeIn(f, 'état', () => { own = busy(1500); });
     waitLog = await freezeIn(f, 'index', () => asleep(1500));
   } finally { await w.stop(); }
   expect(calcLog).toMatch(/boucle toujours figée depuis \d+ ms \(phase état\)/);   // un gel qui dure est re-signalé
@@ -80,6 +86,13 @@ test('gel par CALCUL puis gel par ATTENTE : vus du fil de travail, avec la phase
   expect(calc.verdict).not.toMatch(/attendait/);
   expect(wait.verdict).toMatch(/attendait/);
   expect(calc.cpu / calc.wall).toBeGreaterThan(wait.cpu / wait.wall + 0.2);
+  // Le CPU écrit par le guetteur est celui que le calcul a VRAIMENT consommé, mesuré ici de l'intérieur du gel. Sa
+  // fenêtre ne perd que le début du gel : le dernier repère pris sur un battement frais (100 ms ici), plus une marge.
+  // Vrai quelle que soit la charge du poste : un poste qui donne peu de CPU en donne peu aux deux mesures.
+  expect(calc.cpu).toBeGreaterThanOrEqual(own.cpu - 250);
+  // Et quand le poste a donné son cœur au calcul et que le guetteur a vu le dégel à l'heure, le verdict est bien
+  // « calculait », pas « mêlés » : c'est le contrôle d'origine, gardé partout où le poste le permet.
+  if (own.cpu / own.wall >= 0.9 && calc.wall <= own.wall + 400) expect(calc.verdict).toMatch(/calculait/);
   // La fenêtre de mesure du CPU couvre TOUT le gel : un repère pris pendant le gel la raccourcirait. Vrai de chaque gel
   // du journal, y compris ceux que le poste a ajoutés.
   for (const m of read(f).matchAll(/débloquée après (\d+) ms .* sur (\d+) ms/g)) expect(Number(m[2])).toBeGreaterThanOrEqual(Number(m[1]) * 0.9);
