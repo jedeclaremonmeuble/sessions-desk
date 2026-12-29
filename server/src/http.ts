@@ -1238,7 +1238,12 @@ export class Server {
     // Captures et pièces des messages Teams ou email remis à la session (commande `attachment` du veilleur).
     // Dossier absent : resolveFile l'écarte.
     const dirs = [m?.wt, m?.cwd, join(tmpdir(), 'sessions-desk-pieces', id)].filter((d): d is string => !!d);
-    return { dirs: [...new Set([...dirs, ...await scratchpads(tempDir, id, parseHints(q.get('hints')))])], tempDir, claudeDir: this.cfg.claude, known: this.#indicatorReader.known(id) };
+    // Un chemin absolu demandé n'est servi hors de ces dossiers que si la session l'a écrit ou cité : son transcript
+    // est lu d'abord (seule sa suite, s'il l'a déjà été), sans attendre que la page ait demandé ses indicateurs.
+    const abs = [q.get('name'), ...(q.get('names') ?? '').split('\n')].some((n) => !!n && (isAbsolute(n) || /^[A-Za-z]:[\\/]/.test(n)));
+    const f = abs ? this.d.metaCache.get(id)?.path ?? this.d.findTranscript(id) : null;
+    const known = f && exists(f) ? await this.#indicatorReader.knownNow(id, f) : this.#indicatorReader.known(id);
+    return { dirs: [...new Set([...dirs, ...await scratchpads(tempDir, id, parseHints(q.get('hints')))])], tempDir, claudeDir: this.cfg.claude, known };
   }
   /** `/api/files?id=…&names=a%0Ab&hints=6d193f22` : ceux des noms (un par ligne) qui désignent un fichier de la session,
    *  et si ce poste a un éditeur déclaré où les ouvrir. */
