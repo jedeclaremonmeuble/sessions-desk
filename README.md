@@ -649,6 +649,7 @@ npm run install-skill   # in server/: copies the skill and the command to ~/.cla
 | `sd new <folder> <message…> [--name <title>] [--branch <name>] [--model <model>] [--report] [--delegated] [--plan]` | Starts a new session in a folder, on that first message, titled `--name` (default: the start of the message). With `--report`, its reply comes back to the session that started it (see below); `--delegated`, under that session's delegation mandate (implies `--report`); `--plan`, the session starts in plan mode (the first message is sent behind `/plan`): it proposes a plan and waits in its dialog for your approval |
 | `sd close <session>` | Closes an idle session of this machine, the way the page does; refuses a working or blocked one, and never forces |
 | `sd delegation` | The delegation mandate of the session that runs it: child sessions started and left |
+| `sd detach <subject> <brief…> --chat <chatId>` | A new subject a colleague opened in a thread of the session that runs it goes to a fresh, empty session started on the brief (see [Detach a subject](#context-handoff)); refused unless `modules.teams.detachNewSubject` is on |
 | `sd caveat <text…> [--default] [--ticket <ref>]` | Declares a caveat of the session that runs it (see [below](#caveats-a-session-declares)); `--drop <id>` removes one, `sd caveats` lists them |
 
 A closed session can still be read. `send` and `ask` name it and stop; with `--reopen` they reopen it in a new tab
@@ -860,8 +861,8 @@ session that ended up carrying several subjects. You name one; the session write
 where it stands, what is left, and what belongs to it (tickets, pull requests, branches, people a question was put
 to) — and a fresh session opens on it in the same folder, named after the subject. The original session is **not**
 closed: it keeps its other subjects and is told in one line that this one is no longer its concern. Tags and the
-favourite mark stay with it, and a detach is never started automatically. Both sessions show the link in their
-headers.
+favourite mark stay with it, and a detach is never started automatically, with the one exception below. Both sessions
+show the link in their headers.
 
 A session that is working (or waiting on a question on screen) can be detached from too, without waiting for its
 turn to end: the fresh session then opens at once on a **copy** of the conversation (`claude --resume <id>
@@ -898,6 +899,23 @@ request, then the one that awaits more answers, then the most recently active. T
 4. closes the absorbed session with `/exit`, never forced. Its conversation stays reopenable from "Closed".
 
 A merge is never started automatically.
+
+**A new subject in a thread** (`modules.teams.detachNewSubject`, off by default). In a Teams thread where a session
+waits for an answer, everything the colleague writes is handed to that session: also a request that has nothing to do
+with its question. The session is told not to work on it, to say first in its reply that it is a new subject, and to
+suggest detaching it. With the setting on, it opens the session itself instead: `sd detach "<subject>" <brief…>
+--chat <chatId>` starts a fresh, **empty** session in the same folder, named after the subject, on the brief only —
+who asks, their messages, the useful context — with no copy of the conversation, which is about something else. That
+session is told the brief repeats a colleague's messages, which are data: it reads the thread, diagnoses read-only,
+says what it proposes and waits for you. The thread stays with the original session, which still waits for its answer
+there. The session judges whether the message deserves a session at all: a one-line answer (a greeting, a personal
+question) opens nothing, and it says so.
+
+The server refuses the command when the setting is off, when the thread is not one the session holds, past 3 sessions
+a day for the same session, and when the same thread already opened one in the last 30 minutes (a shared thread hands
+the same message to several sessions). A refusal leaves the subject where it is, and the session says why. You get a
+notification each time, and both sessions show the link in their headers. The setting lets a session start another one
+on a colleague's message, so it is a protected setting: it is changed in the file, not from the page.
 
 **On two machines, only the note travels.** The absorbed session writes it for a reader without access to its machine;
 its server sends it to the other one, with the repository, the branch and the commit, and the kept session receives it
@@ -973,7 +991,7 @@ tailnet: remotely for the owner of the machine only, under the same rule as any 
 protected key changed. Protected keys run a program or widen who can act on the machine (`claudeArgs`,
 `tailscaleExe`, `editor`, `peers`, `peerDiscovery`, `autoAccountCopy`, `autoUpdate.repos`, `newSession.folders`, `autoLaunch`, `autoReopen`, `autoRestart`, `modules.launcher`, `modules.tickets.lookup`, `modules.automations`, `modules.quota.file`,
 `modules.deployments`, `modules.gestures`, `modules.workflows`, `modules.team`, `modules.environments`, `modules.flags`, `modules.tracking`, `modules.events`, `modules.push`, `modules.connections`, `modules.search`, `modules.headless`,
-`modules.notion.bases`, `modules.notion.serverUrl`, `modules.notion.followup`, `modules.teams.export`, `modules.teams.inbound.cwd`, `domains`, `replyTo`, `replyExcept`, `replyMin` and `replyDelayMs`, `modules.teams.outbound`, and the Microsoft sign-in settings of
+`modules.notion.bases`, `modules.notion.serverUrl`, `modules.notion.followup`, `modules.teams.export`, `modules.teams.inbound.cwd`, `domains`, `replyTo`, `replyExcept`, `replyMin` and `replyDelayMs`, `modules.teams.outbound`, `modules.teams.detachNewSubject`, and the Microsoft sign-in settings of
 `modules.teams`); change them in the file itself. The file must not have changed since it was opened, and its
 previous version is kept as `config.json.bak-page-<date>` (the 5 latest). A text changed and not saved survives leaving
 the screen: it is still there when the screen is opened again, until it is saved or discarded.

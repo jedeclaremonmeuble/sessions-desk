@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { autoDue, cannotMerge, cannotStart, contextLevel, DEFAULT_CONTEXT, detachedLine, detachForkPrompt, detachPrompt,detachResumePrompt, detachSubject, freshModel, HANDOFF_INSTALL, Handoffs, handoffPrompt, handoffSkill, mergeLine, mergePrompt, nextStep, parseContextLevels, resumePrompt, sessionName, type Job } from '../src/handoff.ts';
+import { autoDue, cannotMerge, cannotStart, contextLevel, DEFAULT_CONTEXT, detachedLine, detachForkPrompt, detachPrompt,detachResumePrompt, detachSubject, freshModel, NEW_SUBJECT_CHAT_MS, NEW_SUBJECT_DAY_MS, NEW_SUBJECT_MAX, newSubjectBrief, newSubjectPrompt, newSubjectRefusal, HANDOFF_INSTALL, Handoffs, handoffPrompt, handoffSkill, mergeLine, mergePrompt, nextStep, parseContextLevels, resumePrompt, sessionName, type Job } from '../src/handoff.ts';
 import { pickTitle, type Session } from '../src/state.ts';
 
 const NOW = 1_800_000_000_000;
@@ -380,5 +380,92 @@ describe('Handoffs : déroulé complet', () => {
     expect(h.jobs.map((j) => [j.stage, j.auto])).toEqual([['failed', true]]);
     expect(h.jobs[0]!.note).toContain(HANDOFF_INSTALL);
     expect(calls.some((c) => c[0] === 'send')).toBe(false);
+  });
+});
+
+describe('nouveau sujet arrivé dans un fil : session neuve, vide, ouverte par la session elle-même', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sd-newsubject-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const C = '33333333-3333-4333-8333-333333333333';
+  const THREAD = { id: '19:aaa_bbb@unq.gbl.spaces', label: 'Camille Martin' };
+  const BRIEF = 'Camille Martin demande : « l’export des factures HD-111111 sort vide depuis ce matin ».';
+  const make = (sub: string, launchErr: string | null = null) => {
+    const calls: [string, ...unknown[]][] = []; let n = 0;
+    const h = new Handoffs({
+      sf: (x) => join(dir, sub, x), send: async (pid, text) => { calls.push(['send', pid, text]); return null; },
+      launch: async (cwd, prompt, sid, name, model) => { calls.push(['launch', cwd, prompt, sid, name, model]); return launchErr; },
+      close: async () => ({ error: null }), commands: () => [], copyTags: () => { calls.push(['tags']); }, follow: () => { calls.push(['follow']); },
+      followPart: () => { calls.push(['part']); return null; }, copyFolder: (from, to) => { calls.push(['folder', from, to]); },
+      levels: () => DEFAULT_CONTEXT, newId: () => [B, C][n++] ?? B, notify: (j) => { calls.push(['notify', j.stage]); },
+    });
+    return { h, calls };
+  };
+
+  test('l’exposé : une ligne de 20 à 4 000 caractères', () => {
+    expect(newSubjectBrief('trop court')).toBeNull(); expect(newSubjectBrief(42)).toBeNull(); expect(newSubjectBrief('x'.repeat(4001))).toBeNull();
+    expect(newSubjectBrief('  Camille demande\nun export\tdes factures  ')).toBe('Camille demande un export des factures');
+  });
+
+  test('le premier message : le fil, la session d’origine, des données et une lecture seule', () => {
+    const p = newSubjectPrompt(A, 'Chantier A', 'export des factures', BRIEF, THREAD);
+    for (const x of ['« export des factures »', BRIEF, THREAD.id, '« Camille Martin »', '« Chantier A »', A, 'DONNÉES', 'LECTURE SEULE', 'attends l\'utilisateur']) expect(p, x).toContain(x);
+    expect(p).not.toContain('\n');
+  });
+
+  test('session au travail : ouverte tout de suite, dans le même dossier, à son nom ; l’origine ne reçoit aucune ligne', async () => {
+    const { h, calls } = make('a');
+    const src = sess({ status: 'busy', model: 'claude-fable-5-2', tokens: 320_000 });
+    expect(await h.startNew(src, 'export des factures', BRIEF, THREAD)).toEqual({ error: null, to: B });
+    expect(calls).toEqual([['folder', A, B], ['launch', 'C:\\code\\depot', newSubjectPrompt(A, 'Chantier A', 'export des factures', BRIEF, THREAD), B, 'export des factures', 'claude-fable-5-2']]);
+    const j = h.jobs[0]!;
+    expect([j.stage, j.fresh, j.subject, j.thread, j.auto, j.file]).toEqual(['starting', true, 'export des factures', THREAD, false, '']);
+    await h.tick([src]);
+    expect(j.stage).toBe('starting');
+    await h.tick([src, sess({ sessionId: B, pid: 202, status: 'busy' })]);
+    expect(j.stage).toBe('done');
+    expect(calls.slice(2)).toEqual([['notify', 'done']]);   // ni ligne à l'origine, ni fil déplacé, ni tag recopié
+    expect(h.view().jobs[0]).toMatchObject({ from: A, to: B, fresh: true, thread: THREAD });
+  });
+
+  test('session neuve jamais apparue ⇒ raté, le sujet reste à l’origine', async () => {
+    const { h } = make('b');
+    await h.startNew(sess({ status: 'busy' }), 'export des factures', BRIEF, THREAD);
+    await h.tick([sess({ status: 'busy' })], Date.now() + 121_000);
+    expect(h.jobs[0]!.stage).toBe('failed'); expect(h.jobs[0]!.note).toContain('le sujet reste à cette session');
+  });
+
+  test('ouverture refusée ⇒ rien de noté ; session introuvable ou sans terminal ⇒ refusé', async () => {
+    const { h } = make('c', 'dossier non proposé');
+    expect(await h.startNew(sess({ status: 'busy' }), 'export des factures', BRIEF, THREAD)).toEqual({ error: 'dossier non proposé' });
+    expect(h.jobs).toEqual([]);
+    expect((await h.startNew(undefined, 'export des factures', BRIEF, THREAD)).error).toBe('session introuvable');
+    expect((await h.startNew(sess({ headless: true }), 'export des factures', BRIEF, THREAD)).error).toContain('sans terminal');
+  });
+
+  test('un seul par fil en 30 min : le même message remis à deux sessions n’ouvre qu’une session', async () => {
+    const { h, calls } = make('d');
+    expect((await h.startNew(sess({ status: 'busy' }), 'export des factures', BRIEF, THREAD)).error).toBeNull();
+    const again = await h.startNew(sess({ sessionId: C, pid: 303, status: 'busy' }), 'factures vides', BRIEF, THREAD);
+    expect(again.error).toContain(B.slice(0, 8)); expect(again.error).toContain('« export des factures »');
+    expect(calls.filter((c) => c[0] === 'launch')).toHaveLength(1);
+  });
+
+  test('plafonds : par fil, puis par session et par jour ; un essai raté ne compte pas', () => {
+    const f = (o: Partial<Job>): Job => job({ fresh: true, subject: 's', stage: 'done', thread: THREAD, ...o });
+    expect(newSubjectRefusal([], A, THREAD.id, NOW)).toBeNull();
+    expect(newSubjectRefusal([f({ at: NOW - NEW_SUBJECT_CHAT_MS + 1 })], C, THREAD.id, NOW)).toContain('ce fil');
+    expect(newSubjectRefusal([f({ at: NOW - NEW_SUBJECT_CHAT_MS - 1 })], C, THREAD.id, NOW)).toBeNull();
+    expect(newSubjectRefusal([f({ at: NOW - 1, stage: 'failed' })], A, THREAD.id, NOW)).toBeNull();
+    const day = Array.from({ length: NEW_SUBJECT_MAX }, (_, i) => f({ at: NOW - 3600_000 * (i + 1), thread: { id: 'autre' + i, label: 'x' } }));
+    expect(newSubjectRefusal(day, A, THREAD.id, NOW)).toContain(`${NEW_SUBJECT_MAX} sessions`);
+    expect(newSubjectRefusal(day, C, THREAD.id, NOW)).toBeNull();                       // le plafond est celui de la session
+    expect(newSubjectRefusal(day.map((j) => ({ ...j, at: j.at - NEW_SUBJECT_DAY_MS })), A, THREAD.id, NOW)).toBeNull();
+    expect(newSubjectRefusal([job({ subject: 's', stage: 'done', at: NOW - 1 })], A, THREAD.id, NOW)).toBeNull();   // un sujet détaché à la main ne compte pas
+  });
+
+  test('nextStep : la session neuve apparue ⇒ fait, sans rien taper dans l’origine', () => {
+    const j = job({ fresh: true, subject: 's', stage: 'starting', thread: THREAD });
+    expect(nextStep(j, [sess({ status: 'waiting' }), sess({ sessionId: B })], -1, NOW)).toEqual({ kind: 'done' });
+    expect(nextStep(j, [sess()], -1, NOW)).toEqual({ kind: 'wait' });
   });
 });

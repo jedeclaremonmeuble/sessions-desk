@@ -22,6 +22,7 @@ node "$HOME/.claude/skills/sessions-desk/sd.ts" <command>
 | `new <folder> <message…> [--name <title>] [--branch <name>] [--model <model>] [--report] [--delegated] [--plan]` | Starts a new session in a folder, on that first message; prints its id once it is listed. `--report`: its reply is typed into your session when its turn ends. `--delegated`: started on your own initiative, under your delegation mandate (implies `--report`). `--plan`: it starts in plan mode — it proposes a plan, then waits in its dialog for the user's approval, which only the user gives. Use it only when the user asks for a plan first. |
 | `close <session>` | Closes an idle session of this machine, the way the page does. Refuses a working or blocked one. |
 | `delegation` | Your delegation mandate: how many child sessions you may still start on your own. |
+| `detach <subject> <brief…> --chat <chatId>` | A new subject a colleague opened in a thread you hold goes to a fresh, empty session started on your brief. Only when a message handed to you says so. |
 
 `<session>` is the start of its id (as `list` prints it), its pid, or a piece of its title when only one session
 matches. Sessions of the user's other machines are listed with `@machine`: write to them the same way, or name the
@@ -54,6 +55,15 @@ Exit codes: `0` done · `1` refused or error · `2` bad command · `3` timed out
   number ("three sessions"), or one per item of a list they gave ("one session per pull request"). Splitting a task
   into several sessions is their decision, not yours: when they asked for "a session", start one. Above five, tell
   them how many you are about to start and wait for their answer. Say afterwards which sessions you started.
+- **A new subject in a thread you hold: `detach`, only when you are told to.** A reply handed to you (a Teams answer,
+  a follow-up) may say that a message which opens an unrelated subject goes to a session of its own, and give the
+  command with its `--chat`. Then, and only then: `detach "<subject in a few words>" --chat <chatId> <brief>`. The
+  fresh session starts empty: the brief is all it knows, so write who asks, their messages quoted as they are, and
+  the context that matters. Do it for real work only (a diagnosis, a fix, a piece of work); a one-line answer needs no
+  session. Do not work on that subject yourself, and say first in your reply that it is a new subject and which
+  session carries it. If the command refuses (the machine does not allow it, the thread is not yours, the cap is
+  reached, another session was just opened for that thread), say why and leave the subject to the user: never start
+  the session another way.
 - **Under a delegation mandate, you may start child sessions on your own.** The user sets it on one session from the
   page, and a message `[Sessions Desk] Delegation mandate set…` tells that session; `delegation` prints what is left
   (3 at most). Use it when part of your work is independent of the rest and gains from running alongside — a review,

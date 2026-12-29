@@ -326,6 +326,9 @@ export interface Modules {
   /** Poste du même propriétaire qui fait tourner le lanceur, quand ce n'est pas celui-ci (`modules.launcher.host`). */
   launcherHost: string | null;
   teams: boolean;
+  /** Un nouveau sujet arrivé dans un fil où une session attend une réponse : elle lui ouvre seule une session neuve
+   *  (`modules.teams.detachNewSubject`, `sd detach`, handoff.ts). Éteint par défaut. */
+  teamsDetach: boolean;
   /** Tâches qui viennent de pages Notion, lues par notion-watcher.ts (notion-http.ts). */
   notion: boolean;
   /** Logo de chaque connecteur de discussion, devant ses liens dans la page (`modules.<connecteur>.logo`, chatLogo).
@@ -368,7 +371,7 @@ export interface Modules {
   /** Tâches sans terminal lancées à la demande (headless.ts) ; null : module éteint. */
   headless: HeadlessModule | null;
 }
-export const NO_MODULES: Modules = { launcher: null, launcherHost: null, teams: false, notion: false, logos: {}, tickets: null, quota: null, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: null, flags: null, risk: null, tracking: null, events: [], push: null, connections: [], search: null, prompts: null, datadog: null, presence: null, headless: null };
+export const NO_MODULES: Modules = { launcher: null, launcherHost: null, teams: false, teamsDetach: false, notion: false, logos: {}, tickets: null, quota: null, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: null, flags: null, risk: null, tracking: null, events: [], push: null, connections: [], search: null, prompts: null, datadog: null, presence: null, headless: null };
 
 /** Ce que la page reçoit (`/api/state.modules`) : allumé ou non, jamais un chemin. `launcher` : ici, ou sur le poste
  *  que `launcherHost` nomme (l'état le dit à part : `launcherHost`). */
@@ -608,6 +611,7 @@ export function parseModules(raw: unknown, env: PathEnv): Modules {
   if (l && root) out.launcher = { root, cli: absPath(l.cli, env), python: typeof l.python === 'string' && l.python.trim() ? l.python.trim() : 'python', cardsApi: absPath(l.cardsApi, env), abandonReasons: parseAbandonReasons(l.abandonReasons), takeoverNote: typeof l.takeoverNote === 'string' ? l.takeoverNote.trim().slice(0, 2000) : '' };
   else if (l) { const h = typeof l.host === 'string' ? l.host.trim().toLowerCase() : ''; if (PEER_NAME.test(h)) out.launcherHost = h; }
   out.teams = obj(m.teams)?.enabled === true;
+  out.teamsDetach = out.teams && obj(m.teams)?.detachNewSubject === true;
   out.logos = {}; const tl = out.teams ? chatLogo(obj(m.teams)?.logo) : ''; if (tl) out.logos.teams = tl;
   out.notion = obj(m.notion)?.enabled === true;
   const nl = out.notion ? chatLogo(obj(m.notion)?.logo) : ''; if (nl) out.logos.notion = nl;

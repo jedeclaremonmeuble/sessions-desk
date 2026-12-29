@@ -230,6 +230,10 @@
               "type": "boolean",
               "description": "Automatic reminders to colleagues."
             },
+            "detachNewSubject": {
+              "type": "boolean",
+              "description": "A colleague opens an unrelated subject in a thread where a session waits for an answer: the session starts a fresh session on it by itself (sd detach) instead of suggesting it to you. Off by default; at most 3 a day per session, one per thread every 30 minutes."
+            },
             "ownerName": {
               "type": "string",
               "description": "Owner's name in the prompts sent to sessions.",

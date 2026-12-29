@@ -14,6 +14,10 @@
 //       --plan : la session démarre en mode plan — le premier message part derrière « /plan », comme la case du
 //       formulaire Nouvelle session. Elle propose un plan puis attend, dans son dialogue, l'accord de la personne.
 //   sd delegation                        le mandat de délégation de CETTE session : places prises et restantes
+//   sd detach <sujet> <exposé…> --chat <chatId>   un NOUVEAU sujet arrivé dans un fil que CETTE session tient part dans
+//       une session neuve, vide, ouverte sur l'exposé (POST /api/new-subject, handoff.ts). Seule commande par laquelle
+//       une session en ouvre une autre sans mandat ni demande : le poste doit l'avoir allumée
+//       (`modules.teams.detachNewSubject`), et le serveur la plafonne.
 //   sd caveat <texte…> [--default] [--ticket <réf>]   déclarer un point d'attention de CETTE session
 //   sd caveat --drop <id>                retirer un point qu'elle a déclaré
 //   sd caveats                           ses points déclarés
@@ -67,7 +71,7 @@ export interface Sess { pid: number; sessionId: string; title?: string | null; n
 /** Un autre poste, tel que l'état le donne. */
 export interface PeerState { name: string; ok: boolean; error?: string | null; sessions?: Sess[] }
 export type State = 'working' | 'blocked' | 'idle';
-export interface Args { cmd: 'list' | 'read' | 'send' | 'wait' | 'ask' | 'new' | 'close' | 'caveat' | 'caveats' | 'delegation' | 'help'; /** `caveat` : décision prise par défaut. */ byDefault: boolean; /** `caveat` : ticket concerné. */ ticket: string; /** `caveat` : identifiant du point à retirer. */ drop: string; /** La session visée ; pour `new`, le dossier. */ target: string; /** `wait` : toutes les sessions visées (la première est `target`). */ targets: string[]; /** `wait` : attendre toutes les sessions, pas la première. */ all: boolean; text: string; branch: string; model: string; /** `new` : nom de la session lancée. */ name: string; screen: boolean; json: boolean; reopen: boolean; /** `new` : la réponse de la session lancée est tapée dans celle-ci à la fin de son tour. */ report: boolean; /** `new` : lancée sous le mandat de délégation (implique `report`). */ delegated: boolean; /** `new` : la session lancée démarre en mode plan (`/plan` devant le premier message). */ plan: boolean; until: 'idle' | 'blocked' | 'any'; timeout: number; port: number }
+export interface Args { cmd: 'list' | 'read' | 'send' | 'wait' | 'ask' | 'new' | 'close' | 'caveat' | 'caveats' | 'delegation' | 'detach' | 'help'; /** `detach` : le fil d'où vient le nouveau sujet. */ chat: string; /** `caveat` : décision prise par défaut. */ byDefault: boolean; /** `caveat` : ticket concerné. */ ticket: string; /** `caveat` : identifiant du point à retirer. */ drop: string; /** La session visée ; pour `new`, le dossier. */ target: string; /** `wait` : toutes les sessions visées (la première est `target`). */ targets: string[]; /** `wait` : attendre toutes les sessions, pas la première. */ all: boolean; text: string; branch: string; model: string; /** `new` : nom de la session lancée. */ name: string; screen: boolean; json: boolean; reopen: boolean; /** `new` : la réponse de la session lancée est tapée dans celle-ci à la fin de son tour. */ report: boolean; /** `new` : lancée sous le mandat de délégation (implique `report`). */ delegated: boolean; /** `new` : la session lancée démarre en mode plan (`/plan` devant le premier message). */ plan: boolean; until: 'idle' | 'blocked' | 'any'; timeout: number; port: number }
 
 export const USAGE = `sd — work with the other Claude Code sessions of this machine (through Sessions Desk)
 
@@ -79,6 +83,7 @@ export const USAGE = `sd — work with the other Claude Code sessions of this ma
   sd new  <folder> <message…> [--name <title>] [--branch <name>] [--model <model>] [--report] [--delegated] [--plan]   start a new session on that first message; --report: its reply is typed into this session when its turn ends; --delegated: started on your own initiative, under this session's delegation mandate (implies --report); --plan: it starts in plan mode, proposes a plan and waits in its dialog for the person's approval
   sd close <session>                    close an idle session of this machine, the way the page does (never a working or blocked one)
   sd delegation                         this session's delegation mandate: child sessions started and left
+  sd detach <subject> <brief…> --chat <chatId>   a NEW subject a colleague opened in a thread of THIS session goes to a fresh, empty session started on your brief
   sd caveat <text…> [--default] [--ticket <ref>]   declare a caveat of THIS session; --drop <id> removes one
   sd caveats                            the caveats this session declared
 
@@ -92,6 +97,10 @@ new: <folder> is one Sessions Desk offers for a new session ("." is the current 
 worktree on that new branch; --name gives its title (default: the start of the message). It returns once the session is listed, without waiting for its reply (sd wait, sd read).
 wait with several sessions returns once ONE of them is done, or once ALL are with --all, and prints one line per
 session (id, state, title); a session closed meanwhile counts as done (state: closed).
+detach: only when a message you were handed says so (a colleague opened an unrelated subject in a thread you hold),
+and only for real work — a one-line answer needs no session. <subject>: a few words, it names the session; <brief>:
+who asks, their messages quoted as they are, the useful context — the fresh session knows nothing else. The machine
+must allow it, and the server caps it; a refusal says why: tell the user, do not start the session another way.
 caveat: one thing the user must have seen before acting on what you delivered — a known limit or cost, or, with
 --default, a decision you took yourself because nobody answered. One per call, one or two plain sentences. The page
 keeps it in front of the user until they mark it seen; it is not a message and starts nothing.
@@ -120,6 +129,13 @@ export function closeResult(st: { closes?: unknown } | null | undefined, id: unk
   return job.running || !job.result || typeof job.result !== 'object' ? null : job.result;
 }
 
+/** `sd detach` : ce que dit la commande d'après la réponse de /api/new-subject. Pure. */
+export function detachVerdict(subject: string, r: { error?: unknown; sessionId?: unknown }): { code: number; text: string } {
+  if (r.error || typeof r.sessionId !== 'string') return { code: 1, text: `not detached — ${String(r.error ?? 'refused')}. The subject stays here: say so first in your reply to the user, and do not start a session for it another way` };
+  const id = r.sessionId.slice(0, 8);
+  return { code: 0, text: `session ${id} is opening on "${subject}", from your brief only. Do not work on that subject here. Say first in your reply to the user that it is a new subject and that session ${id} carries it. The thread stays yours: if a later message there is about that subject, pass it on as it is (sd send ${id} <the message, and from whom>) instead of handling it` };
+}
+
 /** `sd delegation` : le mandat de la session, tel que l'état le donne ({ max, used }). Pure. */
 export function delegationLine(d: unknown): string {
   const o = d && typeof d === 'object' ? d as Record<string, unknown> : null;
@@ -131,7 +147,7 @@ export function delegationLine(d: unknown): string {
 
 /** Ligne de commande → demande ; une erreur d'écriture est un texte. */
 export function parseArgs(argv: string[], env: Record<string, string | undefined> = {}): Args | string {
-  const a: Args = { cmd: 'help', byDefault: false, ticket: '', drop: '', target: '', targets: [], all: false, text: '', branch: '', model: '', name: '', screen: false, json: false, reopen: false, report: false, delegated: false, plan: false, until: 'any', timeout: 600, port: Number(env.SD_PORT) || 8765 };
+  const a: Args = { cmd: 'help', chat: '', byDefault: false, ticket: '', drop: '', target: '', targets: [], all: false, text: '', branch: '', model: '', name: '', screen: false, json: false, reopen: false, report: false, delegated: false, plan: false, until: 'any', timeout: 600, port: Number(env.SD_PORT) || 8765 };
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const x = argv[i]!;
@@ -144,10 +160,10 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
     else if (x === '--all') a.all = true;
     else if (x === '--default') a.byDefault = true;
     else if (x === '--help' || x === '-h') return { ...a, cmd: 'help' };
-    else if (x === '--until' || x === '--timeout' || x === '--port' || x === '--branch' || x === '--model' || x === '--name' || x === '--ticket' || x === '--drop') {
+    else if (x === '--until' || x === '--timeout' || x === '--port' || x === '--branch' || x === '--model' || x === '--name' || x === '--ticket' || x === '--drop' || x === '--chat') {
       const v = argv[++i];
       if (v === undefined) return `${x}: a value is expected`;
-      if (x === '--branch') a.branch = v; else if (x === '--model') a.model = v; else if (x === '--name') a.name = v; else if (x === '--ticket') a.ticket = v; else if (x === '--drop') a.drop = v;
+      if (x === '--branch') a.branch = v; else if (x === '--model') a.model = v; else if (x === '--name') a.name = v; else if (x === '--ticket') a.ticket = v; else if (x === '--drop') a.drop = v; else if (x === '--chat') a.chat = v;
       else if (x === '--until') { if (v !== 'idle' && v !== 'blocked' && v !== 'any') return '--until: idle, blocked or any'; a.until = v; }
       else { const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > (x === '--port' ? 65535 : 3600)) return `${x}: ${x === '--port' ? 'a port number' : 'between 1 and 3600 seconds'}`; if (x === '--port') a.port = n; else a.timeout = n; }
     }
@@ -157,13 +173,14 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
   }
   const cmd = rest.shift();
   if (cmd === undefined || cmd === 'help') return a;
-  if (cmd !== 'list' && cmd !== 'read' && cmd !== 'send' && cmd !== 'wait' && cmd !== 'ask' && cmd !== 'new' && cmd !== 'close' && cmd !== 'caveat' && cmd !== 'caveats' && cmd !== 'delegation') return `unknown command ${cmd}`;
+  if (cmd !== 'list' && cmd !== 'read' && cmd !== 'send' && cmd !== 'wait' && cmd !== 'ask' && cmd !== 'new' && cmd !== 'close' && cmd !== 'caveat' && cmd !== 'caveats' && cmd !== 'delegation' && cmd !== 'detach') return `unknown command ${cmd}`;
   a.cmd = cmd;
   if (a.reopen && cmd !== 'send' && cmd !== 'ask') return '--reopen: with send or ask only';
   if (a.report && cmd !== 'new') return `${a.delegated ? '--delegated' : '--report'}: with new only`;
   if (a.plan && cmd !== 'new') return '--plan: with new only';
   if ((a.branch || a.model || a.name) && cmd !== 'new') return `${a.branch ? '--branch' : a.model ? '--model' : '--name'}: with new only`;
   if (a.all && cmd !== 'wait') return '--all: with wait only';
+  if (a.chat && cmd !== 'detach') return '--chat: with detach only';
   if ((a.byDefault || a.ticket || a.drop) && cmd !== 'caveat') return `${a.byDefault ? '--default' : a.ticket ? '--ticket' : '--drop'}: with caveat only`;
   if (cmd === 'list' || cmd === 'caveats' || cmd === 'delegation') return rest.length ? `${cmd} takes no argument` : a;
   if (cmd === 'caveat') {
@@ -172,10 +189,12 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
     return a.text ? a : 'caveat: a text is expected';
   }
   a.target = rest.shift() ?? '';
-  if (!a.target) return cmd === 'new' ? 'new: which folder?' : `${cmd}: which session?`;
+  if (!a.target) return cmd === 'new' ? 'new: which folder?' : cmd === 'detach' ? 'detach: which subject?' : `${cmd}: which session?`;
   if (cmd === 'wait') { a.targets = [a.target, ...rest]; return a; }
   a.text = rest.join(' ').trim();
   if ((cmd === 'send' || cmd === 'ask' || cmd === 'new') && !a.text) return `${cmd}: a message is expected`;
+  if (cmd === 'detach' && !a.text) return 'detach: a brief for the fresh session is expected (who asks, their messages, the useful context)';
+  if (cmd === 'detach' && !a.chat) return 'detach: --chat <chatId> is expected (the thread the new subject arrived in)';
   if ((cmd === 'read' || cmd === 'close') && a.text) return `${cmd}: unexpected "${a.text}"`;
   return a;
 }
@@ -389,6 +408,15 @@ async function main(argv: string[]): Promise<number> {
       if (r.error || !r.ok) { err(`sd: not declared — ${r.error ?? 'refused'}`); return 1; }
       say(`caveat ${r.point?.id} declared${a.byDefault ? ' (decision taken by default)' : ''} — the page shows it until the user marks it seen`);
       return 0;
+    } catch (e) { err(`sd: Sessions Desk does not answer on ${base} (${(e as Error).message})`); return 1; }
+  }
+  if (a.cmd === 'detach') {
+    if (!self) { err('sd: this is not a Claude Code session (CLAUDE_CODE_SESSION_ID is not set): only a session detaches a subject that reached it'); return 1; }
+    try {
+      const r = await api('/api/new-subject', { id: self, subject: a.target, brief: a.text, chat: a.chat });
+      const v = detachVerdict(a.target, r);
+      if (v.code) err(`sd: ${v.text}`); else say(v.text);
+      return v.code;
     } catch (e) { err(`sd: Sessions Desk does not answer on ${base} (${(e as Error).message})`); return 1; }
   }
   let sessions: Sess[] = [], peers: PeerState[] = [], here: string | null = null;
