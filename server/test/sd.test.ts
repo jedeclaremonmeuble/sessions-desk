@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { closeResult, closeVerdict, allSessions, firstPrompt, lastReply, NO_OPEN, parseArgs, peersPending, pick, pickClosed, routeOf, row, splitRef, SESSION_MARK, stateOf, taskName, waitFor, waitListed, waitMany, waitOpen, wrap, type Sess } from '../src/sd.ts';
+import { closeResult, closeVerdict, detachVerdict, allSessions, firstPrompt, lastReply, NO_OPEN, parseArgs, peersPending, pick, pickClosed, routeOf, row, splitRef, SESSION_MARK, stateOf, taskName, waitFor, waitListed, waitMany, waitOpen, wrap, type Sess } from '../src/sd.ts';
 import { FROM_SESSION_MARK, isFromSession, isRelance } from '../src/quiet.ts';
 import { FILES, installSkill, uninstallSkill } from '../scripts/install-skill.ts';
 
@@ -317,5 +317,24 @@ describe('sd close', () => {
     expect(closeResult(st, 5)).toBe('gone');
     expect(closeResult({}, 3)).toBe('gone');
     expect(closeResult(null, 3)).toBe('gone');
+  });
+});
+
+describe('sd detach', () => {
+  const CHAT = '19:aaa_bbb@unq.gbl.spaces';
+  test('ligne de commande : le sujet, l’exposé, le fil', () => {
+    expect(parseArgs(['detach', 'export des factures', 'Camille', 'demande', 'un', 'export', '--chat', CHAT])).toMatchObject({ cmd: 'detach', target: 'export des factures', text: 'Camille demande un export', chat: CHAT });
+    expect(parseArgs(['detach', '--chat', CHAT, 'export des factures', 'Camille demande un export'])).toMatchObject({ cmd: 'detach', target: 'export des factures', chat: CHAT });
+    expect(parseArgs(['detach'])).toBe('detach: which subject?');
+    expect(parseArgs(['detach', 'export', '--chat', CHAT])).toMatch(/a brief for the fresh session/);
+    expect(parseArgs(['detach', 'export', 'Camille demande un export'])).toMatch(/--chat <chatId> is expected/);
+    expect(parseArgs(['list', '--chat', CHAT])).toBe('--chat: with detach only');
+  });
+  test('ce que la commande dit : ouverte, ou refusée sans autre voie', () => {
+    const ok = detachVerdict('export des factures', { error: null, sessionId: '22222222-2222-4222-8222-222222222222' });
+    expect(ok.code).toBe(0); expect(ok.text).toContain('session 22222222'); expect(ok.text).toContain('"export des factures"'); expect(ok.text).toContain('sd send 22222222');
+    const no = detachVerdict('export', { error: 'this machine does not open a session on its own' });
+    expect(no.code).toBe(1); expect(no.text).toContain('this machine does not open'); expect(no.text).toContain('do not start a session for it another way');
+    expect(detachVerdict('export', {}).code).toBe(1);
   });
 });

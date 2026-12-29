@@ -45,14 +45,14 @@ describe('fichier de configuration', () => {
     writeFileSync(f, '\ufeff' + JSON.stringify({ modules: { launcher: { root: '%LOCALAPPDATA%\\orchestrateur', cli: '~\\outils\\cli.py' }, teams: { enabled: true },
       tickets: { pattern: 'ABC-\\d{4}' }, quota: { file: '%localappdata%\\orchestrateur\\usage.json' }, deployments: { file: '~\\releve.json' }, gestures: { file: '~\\gestes.jsonl' }, workflows: { repos: ['moi/appli'] }, environments: { command: ['node', 'C:\\outils\\env.mjs'] }, aidlc: { enabled: true }, flags: { command: ['python', 'flags.py'] }, tracking: { command: ['python', 'suivi.py'] } } }));
     const m = loadModules(f, env);
-    expect(m).toEqual({ launcher: { root: 'C:\\Users\\moi\\AppData\\Local\\orchestrateur', cli: 'C:\\Users\\moi\\outils\\cli.py', python: 'python', cardsApi: '', abandonReasons: [], takeoverNote: '' }, launcherHost: null, teams: true, notion: false, logos: {},
+    expect(m).toEqual({ launcher: { root: 'C:\\Users\\moi\\AppData\\Local\\orchestrateur', cli: 'C:\\Users\\moi\\outils\\cli.py', python: 'python', cardsApi: '', abandonReasons: [], takeoverNote: '' }, launcherHost: null, teams: true, teamsDetach: false, notion: false, logos: {},
       tickets: { pattern: 'ABC-\\d{4}', ref: 'ABC-{id}', url: '', label: '', lookup: [], done: [] }, quota: { file: 'C:\\Users\\moi\\AppData\\Local\\orchestrateur\\usage.json' }, automations: [], deployments: { file: 'C:\\Users\\moi\\releve.json' }, gestures: { file: 'C:\\Users\\moi\\gestes.jsonl' }, workflows: { repos: ['moi/appli'] }, team: null, environments: { command: ['node', 'C:\\outils\\env.mjs'], everyMinutes: 5, release: null }, aidlc: { command: [], everySeconds: 0 }, flags: { command: ['python', 'flags.py'], everyMinutes: 5 }, risk: null, tracking: { command: ['python', 'suivi.py'], everyMinutes: 10 }, events: [], push: null, connections: [], search: null, prompts: null, datadog: null, presence: null, headless: null });
     expect(modulesView(m)).toEqual({ launcher: true, teams: true, notion: false, tickets: true, quota: true, automations: false, deployments: true, gestures: true, workflows: true, team: false, environments: true, aidlc: true, flags: true, risk: false, tracking: true, events: false, push: false, connections: false, search: false, prompts: false, datadog: false, presence: false, headless: false });
   });
 
   test('un module mal décrit reste éteint, sans éteindre les autres', () => {
     const m = parseModules({ modules: { launcher: { root: 'relatif\\dossier' }, teams: { enabled: 'oui' }, tickets: { pattern: '(' }, quota: { file: 'C:\\q.json' }, deployments: { file: 'relatif.json' }, workflows: { repos: ['pas un dépôt', '-x/y'] }, environments: { command: 'node env.mjs' }, aidlc: { enabled: 'oui' }, flags: { command: 'python flags.py' }, tracking: { command: 'python suivi.py' } } }, env);
-    expect(m).toEqual({ launcher: null, launcherHost: null, teams: false, notion: false, logos: {}, tickets: null, quota: { file: 'C:\\q.json' }, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: null, flags: null, risk: null, tracking: null, events: [], push: null, connections: [], search: null, prompts: null, datadog: null, presence: null, headless: null });
+    expect(m).toEqual({ launcher: null, launcherHost: null, teams: false, teamsDetach: false, notion: false, logos: {}, tickets: null, quota: { file: 'C:\\q.json' }, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: null, flags: null, risk: null, tracking: null, events: [], push: null, connections: [], search: null, prompts: null, datadog: null, presence: null, headless: null });
     // Lanceur sans commande : la vue marche, les ordres disent pourquoi ils ne partent pas.
     expect(parseModules({ modules: { launcher: { root: 'C:\\l', python: ' py ' } } }, env).launcher).toEqual({ root: 'C:\\l', cli: '', python: 'py', cardsApi: '', abandonReasons: [], takeoverNote: '' });
   });
@@ -167,6 +167,12 @@ describe('autres réglages du poste (quota, délais, Tailscale)', () => {
 
 describe('serveur sans aucun module', () => {
   const cfg = parseArgs(['--config', join(dir, 'absent.json')], { USERPROFILE: dir, LOCALAPPDATA: join(dir, 'lad'), TEMP: dir });
+
+  test('teams.detachNewSubject : éteint par défaut, et sans le module', () => {
+    const on = (teams: unknown): boolean => parseModules({ modules: { teams } }, env).teamsDetach;
+    expect(on({ enabled: true })).toBe(false); expect(on({ enabled: true, detachNewSubject: 'oui' })).toBe(false);
+    expect(on({ enabled: true, detachNewSubject: true })).toBe(true); expect(on({ enabled: false, detachNewSubject: true })).toBe(false);
+  });
 
   test('--config, puis SD_CONFIG, puis ~/.claude/sessions-desk/config.json', () => {
     expect(cfg.modules).toEqual(NO_MODULES);

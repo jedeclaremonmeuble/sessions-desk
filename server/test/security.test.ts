@@ -63,6 +63,7 @@ describe('points d’une session (points.ts)', () => {
     expect(ACTIONS.has('/api/owed-off')).toBe(true); expect(REMOTE_OK.has('/api/owed-off')).toBe(false); expect(REMOTE_NEVER.has('/api/owed-off')).toBe(false); expect(peerRelayed('POST', 'owed-off')).toBe(true);   // dit d'un poste à l'autre, par le propriétaire
     expect(ACTIONS.has('/api/snooze')).toBe(true);
     expect(ACTIONS.has('/api/reboot-planned')).toBe(true); expect(REMOTE_NEVER.has('/api/reboot-planned')).toBe(false);   // posé aussi depuis un autre poste
+    expect(ACTIONS.has('/api/new-subject')).toBe(true); expect(REMOTE_OK.has('/api/new-subject')).toBe(false); expect(REMOTE_NEVER.has('/api/new-subject')).toBe(true);   // `sd detach` : une session en ouvre une autre, de ce poste seulement
     expect(ACTIONS.has('/api/detach')).toBe(true); expect(REMOTE_OK.has('/api/detach')).toBe(false);   // ouvre une session : une action
     // Note d'une fusion entre deux postes : de serveur à serveur, jamais relayée pour une page.
     expect(ACTIONS.has('/api/merge-note')).toBe(true); expect(REMOTE_OK.has('/api/merge-note')).toBe(false); expect(REMOTE_NEVER.has('/api/merge-note')).toBe(false); expect(peerRelayed('POST', 'merge-note')).toBe(false);

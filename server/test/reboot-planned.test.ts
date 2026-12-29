@@ -11,7 +11,7 @@ const S = (o: Record<string, unknown>): Session => ({ sessionId: 'aaaaaaaa-0000-
 
 describe('qui passe', () => {
   test('une session neuve est refusée à tous, même tapée dans la page', () => {
-    for (const p of ['/api/new', '/api/reopen', '/api/reopen-many', '/api/handoff', '/api/detach', '/api/team/accept']) {
+    for (const p of ['/api/new', '/api/reopen', '/api/reopen-many', '/api/handoff', '/api/detach', '/api/new-subject', '/api/team/accept']) {
       expect(rebootGate(p, true), p).toMatch(/aucune nouvelle session|no new session/);
       expect(rebootGate(p, false), p).not.toBeNull();
     }

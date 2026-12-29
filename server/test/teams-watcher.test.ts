@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { READ_MAX_AGE_MS, askedReminder, lastCall, reminderFoot, loginScope, runMarkRead, tokenTenant } from '../src/teams-watcher.ts';
 import { setOwner, defaultConfig, defaultInbound, inboundFollowUp, inboundPrompt, inboundSendRule, repliesAlone, isAck, judgeInbound, runInbound, type InboundDeps, type InboundState } from '../src/teams-watcher.ts';
-import { HOOK_MATCHER, MAIL_TOOLS, GROUP_MS, TOOL, addBusinessHours, applyAction, keepDelivery, businessClamp, chatLabel, htmlText, injectionText, installHook, inBusinessHours, isBusinessDay, judge, loadWaits, nextBusinessDayAt, nextStep, noReplyExpected, parisAt, quotedIds, record, reminderText, saveWait, sentMessageId, sharedNote, summarize, waitFromHook, type GraphMessage, type Wait } from '../src/teams-watcher.ts';
+import { HOOK_MATCHER, MAIL_TOOLS, GROUP_MS, TOOL, addBusinessHours, applyAction, keepDelivery, businessClamp, chatLabel, htmlText, injectionText, setAutoDetach, installHook, inBusinessHours, isBusinessDay, judge, loadWaits, nextBusinessDayAt, nextStep, noReplyExpected, parisAt, quotedIds, record, reminderText, saveWait, sentMessageId, sharedNote, summarize, waitFromHook, type GraphMessage, type Wait } from '../src/teams-watcher.ts';
 
 setOwner('Alex');   // le propriétaire du poste, tel que les invites le nomment
 
@@ -94,6 +94,17 @@ describe('réponse', () => {
     // Une demande sans rapport arrivée dans le fil attendu : la session la signale au lieu de la traiter.
     expect(t).toContain('ouvre un AUTRE sujet'); expect(t).toContain('Détacher un sujet'); expect(t).toMatch(/nouveau sujet/);
     expect(t.indexOf('reprends là où tu en étais')).toBeLessThan(t.indexOf('AUTRE sujet'));
+    expect(t).not.toContain('sd detach');
+    // Réglage allumé (modules.teams.detachNewSubject) : la session ouvre elle-même la session du nouveau sujet.
+    setAutoDetach(true);
+    try {
+      const w = { ...wait(), chatLabel: 'Camille' }, a = injectionText(w, [{ id: 'a', at: SENT + 1000, from: 'Camille', text: 'vas-y, merge', files: [] }]);
+      expect(a).toContain(`sd detach "<le sujet en quelques mots>" --chat ${w.chatId} `); expect(a).toContain('sans demander');
+      expect(a).toContain('Si une réponse d\'une ligne suffit'); expect(a).toContain('Détacher un sujet');   // refus : on retombe sur la proposition
+      expect(injectionText(w, [{ id: 'a', at: 1, from: 'X', text: 'y'.repeat(9000), files: [] }]).length).toBeLessThanOrEqual(3600);
+      expect(inboundFollowUp('Camille MARTIN', [{ id: 'a', at: 1, from: 'Camille MARTIN', text: 'autre chose', files: [] }])).not.toContain('sd detach');   // sans fil connu : proposer
+      expect(inboundFollowUp('Camille MARTIN', [{ id: 'a', at: 1, from: 'Camille MARTIN', text: 'autre chose', files: [] }], undefined, undefined, false, w.chatId)).toContain(`--chat ${w.chatId} `);
+    } finally { setAutoDetach(false); }
   });
   test('mise en page de la réponse gardée : paragraphes et puces lus, remis sur une ligne avec « ⏎ »', () => {
     const m = [msg('a', SENT + 1000, 'camille', '<p>Voici le bilan</p><p>Rôles</p><ul><li>Les 4 restent</li><li>Deux retirés</li></ul>')];

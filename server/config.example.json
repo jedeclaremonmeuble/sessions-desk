@@ -44,6 +44,7 @@
       "hub": "",
       "reminders": false,
       "ownerName": "Alex",
+      "detachNewSubject": false,
       "mail": false,
       "files": false,
       "directory": false,
