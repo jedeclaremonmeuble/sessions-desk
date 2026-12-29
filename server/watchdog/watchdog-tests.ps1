@@ -5,7 +5,7 @@
   USERPROFILE, LOCALAPPDATA et TEMP pointent vers un dossier temporaire : rien du vrai ~/.claude n'est lu ni écrit,
   aucune tâche planifiée n'est posée, ni le .ps1 de production ni son watchdog ne sont touchés. Le pilote doit être
   compilé (npm run build:driver). Couvre : démarrage, rien à faire quand il répond, relance après plantage (kill),
-  serveur FIGÉ (port tenu, pas de réponse) arrêté puis relancé, port tenu par un AUTRE process laissé tranquille,
+  serveur FIGÉ (port tenu, pas de réponse) arrêté puis relancé, serveur muet mais VIVANT (fichier de vitalité) épargné, port tenu par un AUTRE process laissé tranquille,
   refus de 8765, lecture seule par défaut (whoami.write = false) et écriture seulement sous -AllowWrite.
 #>
 param([int]$TestPort = 8841)
@@ -102,8 +102,16 @@ try {
     $n = LogLines; RunWd
     Check 'déploiement en attente : serveur encore muet laissé en vie, rien de tracé' ([bool](Get-Process -Id $h.Id -ErrorAction SilentlyContinue) -and (LogLines) -eq $n)
     (Get-Item $marker).LastWriteTime = (Get-Date).AddMinutes(-3)
+    # 4 b. Muet mais VIVANT : son fil de vitalité vient d'écrire que la boucle est figée et qu'elle attend (disque).
+    #      Il est épargné, et le journal le dit. Sans ce fichier, il est arrêté comme avant.
+    $aliveFile = Join-Path $state "sessions-desk-node-$TestPort.alive.json"
+    @{ pid = $h.Id; at = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); frozenMs = 40000; computing = $false; phase = 'requête' } | ConvertTo-Json | Set-Content $aliveFile
     RunWd
     Check 'marqueur périmé : retiré' (-not (Test-Path $marker))
+    Check 'lent mais vivant : épargné' ([bool](Get-Process -Id $h.Id -ErrorAction SilentlyContinue))
+    Check 'lent mais vivant : tracé avec sa raison' ((Get-Content $log -Raw) -match "serveur lent mais vivant \(pid $($h.Id)\) : boucle figée depuis 40 s \(phase requête\), épargné depuis 0 min sur 15 => pas d'arrêt")
+    Remove-Item $aliveFile -Force
+    RunWd
     Check 'figé : arrêté' (-not (Get-Process -Id $h.Id -ErrorAction SilentlyContinue))
     Check 'figé : vrai serveur relancé' (WaitUp)
     Check 'figé : arrêt tracé' ((Get-Content $log -Raw) -match "serveur figé ou muet \(pid $($h.Id)\)")

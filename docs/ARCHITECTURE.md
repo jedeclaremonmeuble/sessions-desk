@@ -720,6 +720,15 @@ a safe first look.
   `session-tags/` (written by the tagger). Suffixed `-<port>` off 8765.
 - `~/.claude/sessions-desk/config.json` — the machine's settings (read, watched, edited from the page with backups).
 - `%TEMP%\sessions-desk-node-<port>.perf.log`, `%TEMP%\sessions-desk-node-watchdog.log` — performance and deploy logs.
+- `%TEMP%\sessions-desk-node-<port>.alive.json` — vitality, rewritten every 5 s by the stall worker of `stall.ts` (a
+  thread of its own, so it keeps writing while the event loop is frozen): pid, how long the loop has been frozen, and
+  whether it is computing. Before stopping a server that does not answer `/api/ping`, the watchdog reads it
+  (`Get-SpareReason`) and spares a server whose worker wrote less than 30 s ago for that pid, when its loop is frozen
+  and *waiting* (disk, antivirus) or when its port is not open yet (still starting), for up to `-SlowGraceMinutes`
+  (15) counted from the first time it spared it (`.spared`). A silent worker, another pid, a loop computing for more
+  than 5 minutes, a server that answers 503 (loop alive, port open: its state is no longer computed) or one found
+  during a deployment is stopped as before. Without this, a saturated disk made the watchdog stop a server that was
+  still starting, and the next one started over on the same disk, again and again.
 - `%LOCALAPPDATA%\sessions-desk\` — deployed copy `node-<port>` (previous one in `.previous`), usage probe folder,
   auto-update decision.
 
