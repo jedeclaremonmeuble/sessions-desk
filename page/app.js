@@ -1130,8 +1130,10 @@ function signalsView(autos, dep, flows, now, conns, mcp, peers, cc, envs) {
   for (const p of peers || []) {
     if (!p || !p.name) continue;
     const down = !p.ok && !!p.error, tip = [];
-    if (p.ok) tip.push(T('Poste « ' + p.name + ' » : joignable — ' + (p.n || 0) + ' session(s) ouverte(s) dans la liste', 'Machine "' + p.name + '": reachable — ' + (p.n || 0) + ' open session(s) in the list'));
-    else if (down) {
+    if (p.ok) {
+      tip.push(T('Poste « ' + p.name + ' » : joignable — ' + (p.n || 0) + ' session(s) ouverte(s) dans la liste', 'Machine "' + p.name + '": reachable — ' + (p.n || 0) + ' open session(s) in the list'));
+      if (p.stale) tip.push(p.error ? T('Dernière lecture en échec (' + p.error + ') : dernier relevé gardé, une minute au plus.', 'Last read failed (' + p.error + '): last reading kept, for a minute at most.') : T('Relevé de plus de 10 s : gardé, une minute au plus.', 'Reading older than 10 s: kept, for a minute at most.'));
+    } else if (down) {
       tip.push(T('Poste « ' + p.name + ' » injoignable', 'Machine "' + p.name + '" unreachable') + (p.since ? T(' depuis ', ' for ') + since(now - p.since) : '') + T(' : ', ': ') + p.error);
       tip.push(p.at ? T('Dernière lecture réussie il y a ', 'Last successful read ') + since(now - p.at) + T('', ' ago') : T('Jamais lu depuis le démarrage de ce serveur', 'Never read since this server started'));
       tip.push(T('Ses sessions ne sont plus dans la liste tant qu’il ne répond pas. Éteint ou en veille : c’est attendu.', 'Its sessions are out of the list until it answers. Powered off or asleep: that is expected.'));
@@ -1250,7 +1252,7 @@ function signalsNow() {
   const v = signalsView(automationsOff() || !autoData ? null : autoData.automations, dep, data && data.workflows, Date.now(), conns,
     allItems().map(it => ({ it, nav: isLive(it) ? browserTag(it.browser, chromeOf(it), browserPlace(it.browser, it.machine, browserPairs())) : null })).filter(x => isLive(x.it) && ((Array.isArray(x.it.mcpDown) && x.it.mcpDown.length) || x.nav))
       .map(x => ({ key: x.it.key, label: label(x.it), down: x.it.mcpDown || [], ...(x.nav ? { browser: x.nav } : {}) })),
-    ((data && data.peers) || []).filter(Boolean).map(p => ({ name: p.name, ok: p.ok, at: p.at, error: p.error, since: p.since, n: (p.sessions || []).length })), claudeNow(), envSignal(data && data.environments, Date.now() - skew));
+    ((data && data.peers) || []).filter(Boolean).map(p => ({ name: p.name, ok: p.ok, stale: !!p.stale, at: p.at, error: p.error, since: p.since, n: (p.sessions || []).length })), claudeNow(), envSignal(data && data.environments, Date.now() - skew));
   // Les versions de ce poste se rangent après la santé et la production, avant la CI et les connexions.
   const srv = data && data.server, peerSrv = p => (p.ok ? p.host : p.last && p.last.host) || {};
   const vers = versionCells({ launcher: launcherOff() ? null : data && hostOf({ machine: data.launcherHost }, data).launcherVersion,
@@ -9705,6 +9707,12 @@ function tabView(url, all) {
   const it = all.get(r.sel);
   return it ? { text: label(it), state: it.look || it.state || '', fresh: tabFresh(tabSeen.get(r.sel), it.state, it.since, TODO) } : { text: T('session…', 'session…'), state: '' };
 }
+// Une session vue ouverte dans un onglet et dite fermée : l'onglet se ferme tout de suite si CETTE page a demandé la
+// fermeture, sinon seulement si elle le reste TAB_ENDED_MS — une session relancée d'ailleurs (autre fenêtre, téléphone,
+// relance automatique) passe quelques secondes par les fermées avant de revenir, son onglet ne doit pas partir. PURE (testée).
+const TAB_ENDED_MS = 10000;
+function tabEnded(closedFor, asked) { return !!asked || closedFor >= TAB_ENDED_MS; }
+const endedSince = new Map();
 function renderTabs() {
   const bar = $('tabs'); if (!bar) return;
   const on = tabsOn() && !mosaicMode;
@@ -9714,10 +9722,11 @@ function renderTabs() {
   const all = new Map(allItems().map(it => [it.key, it]));
   tabKeys = data && closedData.days ? new Set(all.keys()) : null;
   const keys = tabs.list.map(u => routeParse(u).sel || '');
-  for (const k of keys) { const it = k && all.get(k); if (it && isLive(it)) tabLive.add(k); }
+  for (const k of keys) { const it = k && all.get(k); if (it) keySeen(k, it); if (it && isLive(it)) tabLive.add(k); }
   for (const k of [...tabLive]) if (!keys.includes(k)) tabLive.delete(k);
-  const ended = k => tabLive.has(k) && !awaitingRelaunch(k) && (all.get(k) || {}).kind === 'closed';
-  if (data && closedData.days) tabsSet(tabsPrune(tabs, u => { const k = routeParse(u).sel; return !!k && (ended(k) || (!all.has(k) && !awaitingRelaunch(k) && !sourcePending(k))); }));
+  for (const k of [...endedSince.keys()]) if ((all.get(k) || {}).kind !== 'closed' || !keys.includes(k)) endedSince.delete(k);
+  const ended = k => { if (!tabLive.has(k) || awaitingRelaunch(k) || (all.get(k) || {}).kind !== 'closed') return false; if (!endedSince.has(k)) endedSince.set(k, Date.now()); return tabEnded(Date.now() - endedSince.get(k), closeOwn.has(k)); };
+  if (data && closedData.days) tabsSet(tabsPrune(tabs, u => { const k = routeParse(u).sel; return !!k && (ended(k) || (!all.has(k) && !awaitingRelaunch(k) && !sourcePending(k) && keyGone(k))); }));   // absente d'une lecture : attendue (keyGone), pas retirée
   const cur0 = tabs.list[tabs.active], k0 = routeParse(cur0).sel;
   if (k0 && ended(k0)) {   // la session de l'onglet actif vient d'être fermée : il se ferme après ce rendu, son voisin prend la place
     tabLive.delete(k0);
@@ -10192,7 +10201,7 @@ async function closeSession(it) {
 // D'ici là la session reste listée « ouverte » : sa ligne et son bouton le disent (closingOf). Rien pendant une
 // question : elle n'est pas encore décidée.
 async function closePost(it, force) {
-  closing.set(it.key, Date.now()); renderList(); renderDetail();
+  closing.set(it.key, Date.now()); closeOwn.set(it.key, Date.now()); renderList(); renderDetail();
   try {
     const r = await post(sx(it, '/api/close?async=1&pid=' + it.pid + (force ? '&force=1' : '')));
     if (r.started) closeAsked.set((it.machine || '') + '|' + r.id, { name: label(it), it, force });      // le résultat viendra par l'état
@@ -10249,6 +10258,7 @@ function followCloseOne() {
 }
 // Sessions dont la fermeture est demandée (clé → heure) : vraie tant qu'elles sont encore listées ouvertes, une minute au plus.
 const closing = new Map();
+const closeOwn = new Map();   // fermetures demandées par cette page, gardées après la sortie de la session (tabEnded) ; `closing` se vide dès qu'elle n'est plus ouverte
 const closingOf = it => { if (isLive(it) && closeRunningFor(hostOf(it, data).closes, it.pid)) return true;   // dit par le serveur : vaut pour toutes les pages
   const at = it && closing.get(it.key); if (!at) return false;
   if (!isLive(it) || Date.now() - at > 60000) { closing.delete(it.key); return false; } return true; };
@@ -13283,10 +13293,73 @@ function awaitCount() { const n = $('awn'); if (n && relaunching) n.textContent 
 
 // Un run (hd:, run:) ou une passe (pass:) vient d'une lecture à part : tant qu'elle n'a pas eu lieu, la clé n'est pas « disparue ».
 const sourcePending = key => (/^(hd|run):/.test(key) && !runsRead && !launcherOff()) || (/^pass:/.test(key) && !autoData && !automationsOff()) || (/^task:/.test(key) && !htData && !headlessOff());
+// Une session choisie (ou tenue par un onglet) absente d'UNE lecture d'état n'est pas « disparue » : un autre poste qui
+// manque une lecture, une session qui se ferme ou redémarre sans que cette page l'ait demandé, un relevé de process en
+// échec la sortent de l'état quelques secondes. Elle est ATTENDUE tant que rien ne confirme sa disparition.
+// `m` : since (premier manque, horloge de la page), closedAt (dernière lecture réussie des fermées), machine (poste de la
+// session quand elle a été vue : '' ce poste-ci, null jamais vue depuis le chargement), asked (cette page a demandé sa
+// fermeture), peers (ceux de l'état). 'wait' ou 'gone'. PURE (testée).
+const MISS_GRACE_MS = 30000, MISS_DOWN_MS = 60000;
+function missVerdict(m, now) {
+  m = m || {};
+  const peers = (Array.isArray(m.peers) ? m.peers : []).filter(p => p && p.name), since = Number(m.since) || 0, waited = now - since;
+  if (m.machine) {
+    const p = peers.find(x => x.name === m.machine);
+    if (p && p.ok && m.asked) return 'gone';   // fermée d'ici sur un autre poste : elle ne passe pas dans les fermées de ce poste-ci
+    if (p && !p.ok) return 'wait';             // son poste ne répond pas : inconnue, pas disparue
+  } else if (m.machine == null) {
+    const off = peers.filter(p => !p.ok);
+    if (off.some(p => !p.error)) return 'wait';                  // un poste pas encore lu : elle est peut-être chez lui
+    if (off.length && waited < MISS_DOWN_MS) return 'wait';      // un poste en échec : le temps qu'il réponde
+  }
+  const reread = (Number(m.closedAt) || 0) > since;
+  if (m.asked && reread) return 'gone';   // fermée d'ici, fermées relues sans elle (session sans conversation) : rien à attendre
+  return waited < MISS_GRACE_MS || !reread ? 'wait' : 'gone';   // le délai, ET des fermées relues depuis
+}
+// Tenue (impure) : premier manque et poste connu de chaque clé suivie — la session choisie et celles des onglets.
+let closedAt = 0, missAsked = 0;
+const missSince = new Map(), seenHome = new Map();
+const keySeen = (key, it) => { if (it) { seenHome.set(key, it.machine || ''); missSince.delete(key); } };
+function keyGone(key) {
+  if (!missSince.has(key)) missSince.set(key, Date.now());
+  return missVerdict({ since: missSince.get(key), closedAt, machine: seenHome.has(key) ? seenHome.get(key) : null, asked: closing.has(key), peers: data && data.peers }, Date.now()) === 'gone';
+}
+function missSweep() {
+  const ref = new Set(tabs.list.map(u => routeParse(u).sel)); ref.add(selected);
+  for (const m of [missSince, seenHome]) for (const k of [...m.keys()]) if (!ref.has(k)) m.delete(k);
+}
+/** La session choisie manque dans l'état et n'est pas (encore) dite disparue. */
+const selWaits = () => !!(selected && data && closedData.days && !awaitingRelaunch(selected) && !sourcePending(selected) && !keyGone(selected));
+// Ligne posée sur un détail gardé à l'écran pendant que sa session manque ; null : la retire.
+function missNote(text) {
+  let n = $('missnote');
+  if (!text) { if (n) n.remove(); return; }
+  if (n && n.dataset.t === text) return;
+  if (!n) { n = el('div', 'banner refused'); n.id = 'missnote'; n.style.marginTop = '10px'; const st = $('dstick'), main = $('main'); if (st && st.parentNode === main) st.after(n); else main.prepend(n); }
+  const go = el('button', null, T('Vue d’ensemble', 'Overview')); go.type = 'button'; go.style.marginLeft = '10px'; go.onclick = () => select(null);
+  n.dataset.t = text; n.replaceChildren(el('span', null, text), go);
+}
+// Session choisie absente de l'état, pas encore dite disparue : son détail déjà dessiné reste tel quel sous une ligne
+// qui le dit ; sinon un écran d'attente. Les fermées sont relues au premier manque, puis toutes les 5 s au plus tant
+// que le verdict en dépend.
+function renderMissing(force) {
+  const now = Date.now(), since = missSince.get(selected) || now;
+  if ((now - since < MISS_GRACE_MS + 5000 || closedAt <= since) && now - missAsked >= 5000) { missAsked = now; loadClosed(); }
+  const home = seenHome.get(selected), p = home ? ((data && data.peers) || []).find(x => x && x.name === home) : null;
+  const text = p && !p.ok ? T('⚠ Le poste « ' + home + ' » ne répond pas : cette session n’est plus lue. Elle revient d’elle-même dès qu’il répond.', '⚠ Machine "' + home + '" is not answering: this session is no longer read. It comes back by itself as soon as it answers.')
+    : T('⚠ Session absente de la liste pour l’instant — elle est relue ; elle revient d’elle-même si elle est toujours là.', '⚠ Session not listed right now — reading again; it comes back by itself if it is still there.');
+  if (detailKey === selected) return missNote(text);
+  if (detailKey !== '__miss__' || force || renderMissing.sig !== selected + '|' + text) {
+    detailKey = '__miss__'; renderMissing.sig = selected + '|' + text;
+    const box = el('div', 'awaiting'), go = el('button', null, T('Vue d’ensemble', 'Overview')); go.type = 'button'; go.onclick = () => select(null);
+    box.append(el('span', 'spin'), el('div', 'awt', T('Session attendue…', 'Waiting for the session…')), el('div', 'meta', text), go);
+    $('main').replaceChildren(box);
+  }
+}
 function renderDetail(force) {
   spinPhase();
   keepDraft();   // avant tout re-rendu : la zone de réponse peut être recréée (ou quittée)
-  syncRoute(); renderTabs();
+  syncRoute(); renderTabs(); missSweep();
   $('newbtn').classList.toggle('on', newMode); $('bcbtn').classList.toggle('on', bcMode); $('boardbtn').classList.toggle('on', boardMode); $('mosbtn').classList.toggle('on', mosaicMode && !queueMode); $('queuebtn').classList.toggle('on', mosaicMode && queueMode);
   document.body.classList.toggle('mosaic', mosaicMode); document.body.classList.toggle('queue', mosaicMode && queueMode); winAnnounce();
   $('launchbtn').classList.toggle('on', launchMode); $('raillaunch').classList.toggle('on', launchMode); $('deploybtn').classList.toggle('on', deployMode); $('headbtn').classList.toggle('on', htMode); $('envsbtn').classList.toggle('on', envsMode); $('wtbtn').classList.toggle('on', wtMode); $('histbtn').classList.toggle('on', histMode); $('membtn').classList.toggle('on', memMode); $('hostsbtn').classList.toggle('on', hostsMode); $('pointsbtn').classList.toggle('on', pointsMode); $('cfgbtn').classList.toggle('on', cfgMode);
@@ -13296,7 +13369,7 @@ function renderDetail(force) {
   $('morebtn').classList.toggle('on', bcMode || deployMode || envsMode || wtMode || histMode || memMode || hostsMode || pointsMode || cfgMode);   // un écran du menu est ouvert : « ⋯ » le dit
   document.body.classList.toggle('finding', findMode);
   const mt = (v => v ? screenName(v) : null)(routeNow().view);
-  if (mt) setMobileTitle(mt); else { const cur = selected && byKey(selected); cur ? setMobileTitle(label(cur), cur.look || cur.state) : setMobileTitle(T('Vue d’ensemble', 'Overview')); }
+  if (mt) setMobileTitle(mt); else { const cur = selected && byKey(selected); if (cur) setMobileTitle(label(cur), cur.look || cur.state); else if (!selWaits()) setMobileTitle(T('Vue d’ensemble', 'Overview')); }   // session attendue : le titre reste le sien
   if (launchMode) { if (detailKey !== '__launch__' || force) renderLauncher(); return; }   // rafraîchie par son propre minuteur (10 s)
   if (deployMode) { if (detailKey !== '__deploys__' || force) renderDeploys(); return; }   // redessinée à chaque relevé lu (30 s)
   if (envsMode) { renderEnvs(force); return; }   // redessiné quand l'état du module change
@@ -13317,12 +13390,18 @@ function renderDetail(force) {
   if (bcMode) { if (detailKey !== '__bc__' || force) renderBc(); return; }
   if (findMode) { if (detailKey !== '__find__' || force) renderFind(); return; }
   const main = $('main'); const it = selected && byKey(selected);
+  if (it) keySeen(selected, it);
   if (!it && selected && awaitingRelaunch(selected)) return renderAwaiting(force);
   if (!it) {
-    if (selected && data && closedData.days && !awaitingRelaunch(selected) && !sourcePending(selected)) { selected = null; sessionStorage.removeItem('cc.sel'); navReplace = true; syncRoute(); }   // session disparue : adresse corrigée, sans entrée
+    if (selected && data && closedData.days && !awaitingRelaunch(selected) && !sourcePending(selected)) {
+      if (!keyGone(selected)) return renderMissing(force);   // absente de cette lecture : attendue, rien ne bouge (sélection, adresse, onglet)
+      if (!closing.has(selected)) say(T('session introuvable (ni ouverte, ni fermée, sur aucun poste qui répond) — retour à la vue d’ensemble', 'session not found (neither open nor closed, on any machine that answers) — back to the overview'));
+      selected = null; sessionStorage.removeItem('cc.sel'); navReplace = true; syncRoute(); setMobileTitle(T('Vue d’ensemble', 'Overview'));   // session disparue : adresse corrigée, sans entrée
+    }
     if (detailKey !== '' || force) { detailKey = ''; main.replaceChildren(el('div', null), el('div', null)); main.firstChild.id = 'head'; main.lastChild.id = 'body'; }
     renderOverview(); return;
   }
+  missNote(null);
   if (it.kind === 'run') return renderRunDetail(pickRun(it), force);
   if (it.kind === 'pass') return renderPassDetail(it, force);
   if (it.kind === 'task') return renderTaskDetail(it, force);
@@ -16290,7 +16369,7 @@ setInterval(async () => {
   dialogPoll = true; try { await refreshScreen(); } finally { dialogPoll = false; }
 }, 500);
 
-async function loadClosed() { try { closedData = await (await fetch('/api/closed', { cache:'no-store' })).json(); if (data) { renderList(); renderDetail(); } } catch {} }
+async function loadClosed() { try { closedData = await (await fetch('/api/closed', { cache:'no-store' })).json(); closedAt = Date.now(); if (data) { renderList(); renderDetail(); } } catch {} }
 // ───── Lien avec le serveur : coupure, reconnexion, redémarrage ─────
 // Le serveur annonce dans /api/state l'identifiant de SON démarrage (boot) et l'empreinte des fichiers de la page
 // (page). Coupure ⇒ bandeau « reconnexion en cours », actions suspendues, la lecture continue toutes les 2 s.

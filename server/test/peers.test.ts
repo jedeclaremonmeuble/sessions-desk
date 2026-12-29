@@ -273,13 +273,14 @@ describe('lecture de l’état des pairs', () => {
     expect(v[0]!.sessions[0]).toMatchObject({ machine: 'portable', pid: 4242 });
     expect(v[0]!.host).toEqual({ autoClose: {} });
   });
-  test('le poste suit ses sessions : lu avec elles, retiré quand le pair ne répond plus', async () => {
+  test('le poste suit ses sessions : lu avec elles, gardé une minute sans lecture fraîche, retiré ensuite', async () => {
     const sid = session().sessionId;
     const { peers } = make(['portable'], () => answer({ now: Date.now(), sessions: [session()], quota: [{ alias: 'moi@example.com', weeklyPct: 12 }], autoClose: { [sid]: { why: 'question non lue' }, autre: {} } }));
     const now = Date.now(); peers.touch(now);
     await Promise.all(peers.tick(now));
     expect(peers.view(Date.now())[0]!.host).toEqual({ quota: [{ alias: 'moi@example.com', weeklyPct: 12 }], autoClose: { [sid]: { why: 'question non lue' } } });
-    expect(peers.view(Date.now() + 11_000)[0]!.host).toBeNull();
+    expect(peers.view(Date.now() + 11_000)[0]!.host).toEqual({ quota: [{ alias: 'moi@example.com', weeklyPct: 12 }], autoClose: { [sid]: { why: 'question non lue' } } });
+    expect(peers.view(Date.now() + 61_000)[0]!.host).toBeNull();
   });
   test('rythme : pas deux lectures en moins de 2 s, et plus rien 20 s après la dernière page', async () => {
     const { peers, calls } = make(['portable'], () => answer({ now: Date.now(), sessions: [] }));
@@ -322,13 +323,37 @@ describe('lecture de l’état des pairs', () => {
     await Promise.all(peers.tick(now));
     expect(peers.view(Date.now())[0]).toMatchObject({ ok: false, error: 'accès refusé par ce poste (403)', sessions: [] });
   });
-  test('dernier état trop vieux : le pair redevient injoignable, ses sessions disparaissent', async () => {
+  test('dernier état de plus de 10 s, sans aucun échec : gardé une minute (stale), ses sessions restent ; au-delà le pair redevient injoignable', async () => {
     const { peers } = make(['portable'], () => answer({ now: Date.now(), sessions: [session()] }));
     const now = Date.now(); peers.touch(now);
     await Promise.all(peers.tick(now));
-    const v = peers.view(Date.now() + 11_000);
-    expect(v[0]).toMatchObject({ ok: false, sessions: [] });
+    expect(peers.view(Date.now())[0]).not.toHaveProperty('stale');
+    const held = peers.view(Date.now() + 11_000)[0]!;
+    expect(held).toMatchObject({ ok: true, stale: true, error: null, since: 0, last: null });
+    expect(held.sessions).toHaveLength(1);
+    const v = peers.view(Date.now() + 61_000);
+    expect(v[0]).toMatchObject({ ok: false, sessions: [], host: null });
+    expect(v[0]).not.toHaveProperty('stale');
     expect(v[0]!.at).toBeGreaterThan(0);
+  });
+  test('une lecture en échec après une réussie : sessions et poste gardés (stale), l’échec est dit ; la réussite suivante l’efface', async () => {
+    let up = true; const sid = session().sessionId;
+    const { peers } = make(['portable'], () => { if (!up) throw Object.assign(new Error('fetch failed'), { cause: { code: 'ENOTFOUND' } }); return answer({ now: Date.now(), sessions: [session()], autoClose: { [sid]: { why: 'x' } } }); });
+    const t = Date.now(); peers.touch(t);
+    await Promise.all(peers.tick(t));
+    up = false;
+    await Promise.all(peers.tick(t + 2100));
+    const v = peers.view(Date.now())[0]!;
+    expect(v).toMatchObject({ ok: true, stale: true, error: 'ENOTFOUND', last: null, host: { autoClose: { [sid]: { why: 'x' } } } });
+    expect(v.since).toBeGreaterThanOrEqual(t);
+    expect(v.sessions).toHaveLength(1);
+    expect(v.sessions[0]).toMatchObject({ machine: 'portable', pid: 4242, sessionId: sid });
+    up = true;
+    await Promise.all(peers.tick(t + 4200));
+    const back = peers.view(Date.now())[0]!;
+    expect(back).toMatchObject({ ok: true, error: null, since: 0 });
+    expect(back).not.toHaveProperty('stale');
+    expect(back.sessions).toHaveLength(1);
   });
   test('identité Tailscale de ce poste inconnue : aucun appel, la raison est dite', async () => {
     const { peers, calls } = make(['portable'], () => answer({}), null);
@@ -337,7 +362,7 @@ describe('lecture de l’état des pairs', () => {
     expect(calls).toEqual([]);
     expect(peers.view(Date.now())[0]!.error).toBe('identité Tailscale de ce poste inconnue');
   });
-  test('dernier relevé : tu quand le poste répond, montré quand il ne répond plus — le poste, et ses sessions réduites à de quoi les reconnaître', async () => {
+  test('dernier relevé : tu quand le poste répond et tant que son relevé est gardé, montré une minute après la dernière lecture réussie — le poste, et ses sessions réduites à de quoi les reconnaître', async () => {
     let up = true; const sid = session().sessionId;
     const { peers } = make(['portable'], () => { if (!up) throw Object.assign(new Error('fetch failed'), { cause: { code: 'ENOTFOUND' } });
       return answer({ now: Date.now(), sessions: [session()], quota: [{ alias: 'moi@example.com', weeklyPct: 12 }], vitals: { at: Date.now(), ram: { freeGb: 4, totalGb: 16 } }, server: { version: '0.1.300', commit: 'abc' }, autoClose: { [sid]: { why: 'x' } } }); });
@@ -346,13 +371,18 @@ describe('lecture de l’état des pairs', () => {
     expect(peers.view(Date.now())[0]!.last).toBeNull();
     up = false;
     await Promise.all(peers.tick(t + 2100));
-    const v = peers.view(Date.now())[0]!;
+    expect(peers.view(Date.now())[0]).toMatchObject({ ok: true, stale: true, error: 'ENOTFOUND', last: null });   // relevé gardé : pas encore « dernier relevé »
+    // Une minute plus tard, une page regarde toujours et le poste ne répond toujours pas.
+    peers.touch(t + 62_000);
+    await Promise.all(peers.tick(t + 62_000));
+    const v = peers.view(Date.now() + 62_000)[0]!;
     expect(v).toMatchObject({ ok: false, error: 'ENOTFOUND', sessions: [], host: null });
+    expect(v).not.toHaveProperty('stale');
     expect(v.last).toEqual({ at: expect.any(Number), n: 1, host: { quota: [{ alias: 'moi@example.com', weeklyPct: 12 }], vitals: expect.objectContaining({ ram: { freeGb: 4, totalGb: 16 } }), server: { version: '0.1.300', commit: 'abc' } },
       sessions: [{ id: sid, title: expect.any(String), status: expect.any(String), done: expect.any(Boolean), since: expect.any(Number) }] });
     expect(v.last!.at).toBe(v.at);
     // Plus aucune page ouverte, relevé trop vieux : le dernier relevé reste dit.
-    expect(peers.view(Date.now() + 60_000)[0]).toMatchObject({ ok: false, error: null, last: { n: 1 } });
+    expect(peers.view(Date.now() + 120_000)[0]).toMatchObject({ ok: false, error: null, last: { n: 1 } });
   });
   test('dernier relevé : écrit au premier échec, relu au démarrage suivant pour les postes configurés seulement', async () => {
     let up = true; const written: string[] = [];

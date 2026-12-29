@@ -179,6 +179,14 @@ describe('ligne de signaux', () => {
     expect(c.tip.split('\n')).toEqual(['Poste « portable » : joignable — 3 session(s) ouverte(s) dans la liste', 'Clic : ouvrir l’écran « Postes »']);
   });
 
+  test('autre poste dont le dernier relevé est gardé (lecture manquée) : toujours vert, le survol dit l’échec', () => {
+    const c = signalsView(null, null, null, NOW, null, null, [{ name: 'portable', ok: true, stale: true, at: NOW - 12_000, error: 'pas de réponse', since: NOW - 2000, n: 3 }])!.cells[0];
+    expect(c).toMatchObject({ big: '✓', level: 'busy' });
+    expect(c.tip.split('\n')).toEqual(['Poste « portable » : joignable — 3 session(s) ouverte(s) dans la liste', 'Dernière lecture en échec (pas de réponse) : dernier relevé gardé, une minute au plus.', 'Clic : ouvrir l’écran « Postes »']);
+    const late = signalsView(null, null, null, NOW, null, null, [{ name: 'portable', ok: true, stale: true, at: NOW - 12_000, error: null, since: 0, n: 3 }])!.cells[0];
+    expect(late.tip.split('\n')[1]).toBe('Relevé de plus de 10 s : gardé, une minute au plus.');
+  });
+
   test('autre poste injoignable : orange, depuis quand, pourquoi, et la dernière lecture réussie', () => {
     const c = signalsView(null, null, null, NOW, null, null, [{ name: 'portable', ok: false, at: NOW - 3 * 60 * MIN, error: 'pas de réponse', since: NOW - 12 * MIN, n: 0, url: '' }])!.cells[0];
     expect(c).toMatchObject({ big: 'injoignable 12 min', level: 'ask', go: { view: 'hosts' } });

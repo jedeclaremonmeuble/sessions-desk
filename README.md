@@ -1080,8 +1080,15 @@ page does, and a click opens the session there.
   quota (the one that session uses, which may not be the quota of the banner), whatever crossed a threshold among
   its vitals, and its server version. All of it is read-only from here.
 - Each of these machines has a 🖧 cell in the signals line: green while it answers, orange with "unreachable", for
-  how long and why when it does not (powered off, asleep, access refused). Its sessions leave the list meanwhile.
+  how long and why when it does not (powered off, asleep, access refused). Its sessions leave the list meanwhile —
+  but not for a hiccup: after a failed or late read, the last reading is kept for up to a minute (the cell stays
+  green and its tip says the last read failed), so the sessions stay in the list.
   A click opens the **Machines** screen.
+- A session you are reading does not send you back to the overview because one reading of the state lacks it
+  (its machine did not answer, it is restarting, it was closed from elsewhere): its detail, its address and its
+  tab stay, under a line that says it is not listed right now, with an "Overview" button. It comes back by itself;
+  the page gives up only once the session is confirmed gone — 30 seconds and a fresh reading of the closed
+  sessions — and never while its machine is the one that does not answer.
 - The **Machines** screen (`🖧` in the `⋯` menu, key `o`, address `?view=hosts`) shows this machine and the others
   together, one line each: reachable or not, its open sessions counted by status, the account signed in there with
   its weekly quota, its vitals (in colour past a threshold), its server version, flagged when it differs from this

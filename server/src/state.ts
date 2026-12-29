@@ -301,6 +301,8 @@ export function withDeclaredFolders(recent: { path: string; last: number; count:
   return out;
 }
 
+/** Relevé de process en échec : le dernier réussi vaut encore ce délai (alivePids). */
+const ALIVE_HOLD_MS = 30_000;
 export class Dashboard {
   readonly cfg: Config;
   /** `.claude.json`, un seul exemplaire pour tous ses lecteurs (approbations, serveurs MCP, navigateur apparié). */
@@ -1082,8 +1084,15 @@ export class Dashboard {
   }
 
   // ───── Get-OpenSessions ─────
+  /** Dernier relevé de process réussi. Un appel au pilote qui échoue (délai, pilote relancé) n'est pas « aucun
+   *  process » : ce relevé est repris ALIVE_HOLD_MS au plus, sinon toutes les sessions sortaient de l'état d'un coup. */
+  #alive: { pids: Set<number>; at: number } | null = null;
   async alivePids(): Promise<Set<number>> {
-    try { return new Set((await this.driver.call('procs', { name: 'claude' }) as { pid: number }[]).map((p) => p.pid)); } catch { return new Set(); }
+    try {
+      const pids = new Set((await this.driver.call('procs', { name: 'claude' }) as { pid: number }[]).map((p) => p.pid));
+      this.#alive = { pids, at: nowMs() };
+      return pids;
+    } catch { return this.#alive && nowMs() - this.#alive.at <= ALIVE_HOLD_MS ? this.#alive.pids : new Set(); }
   }
   /** Titre d'une session qui est la conversation d'un run du lanceur (posé par le module `launcher`, absent sinon) :
    *  son transcript n'en porte aucun. Un titre du transcript (/rename dans la session rouverte) l'emporte. Seulement
