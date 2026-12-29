@@ -27,7 +27,7 @@ function closeChats() { chatsMode = false; notionMode = false; setPane(false); c
 async function loadChats(force) {
   if (!chatsMode) { clearInterval(chatsTimer); return; }
   // Pendant qu'on tape une réponse, la liste n'est pas redessinée sous les doigts (elle l'est à l'envoi, ou à la relecture suivante).
-  try { const r = await fetch(teamsApi('/api/teams-conversations'), { cache:'no-store' }); chatsData = r.ok ? await r.json() : null; if (chatsMode && (force === true || !chatBusy())) renderChats(); } catch { say(T('conversations illisibles', 'could not read the conversations')); }
+  try { const r = await fetch(teamsApi('/api/teams-conversations'), { cache:'no-store' }); chatsData = r.ok ? await r.json() : null; if (chatsData) aheadStep(chatsAhead.marks, chatsData, Date.now()); if (chatsMode && (force === true || !chatBusy())) renderChats(); } catch { say(T('conversations illisibles', 'could not read the conversations')); }
 }
 // chatGroups est PURE (testée par server/test/conversations-page.test.ts) : lignes du serveur → les trois groupes de la vue.
 function chatGroups(rows) {
@@ -165,13 +165,27 @@ function chanPickBox() {
     + T('un canal ajouté est lu à la prochaine passe du veilleur ; ce qui y a été écrit avant est réputé vu. Répondre dans un canal et ouvrir une session à chaque post se règlent dans le fichier de configuration (réglages protégés).', 'a channel you add is read at the watcher’s next pass; what was written there before counts as seen. Replying in a channel and opening a session for each post are set in the configuration file (protected settings).')));
   return box;
 }
+// Le pointage se voit au clic (ahead, app.js) : la ligne change de groupe tout de suite, la demande part derrière.
+// aheadChat est PURE (testée par server/test/ahead-page.test.ts) : la lecture des conversations + le geste → vrai si
+// elle a dû la changer. `chatId` : une conversation, un canal (sa clé), « canal:* » ou « * », comme le serveur
+// (channelSeenTargets). Un message arrivé après ce qui était affiché (`at`) reste à voir. « Rien à répondre » ne
+// rend la main que sur LA conversation cliquée : un pointage en nombre laisse celles où c'est à toi de répondre.
+function aheadChat(d, chatId, action, at) {
+  let changed = false;
+  for (const r of (d && d.rows) || []) {
+    const id = String(r.chatId), chan = r.type === 'channel';
+    if (!(chatId === '*' || (chatId === 'canal:*' ? chan : id === chatId || (chan && id.startsWith(chatId + ':'))))) continue;
+    if (action === 'unseen') { if (id === chatId && !r.unseen) { r.unseen = true; changed = true; } continue; }
+    if (r.lastAt > at) continue;
+    if (r.unseen) { r.unseen = false; changed = true; }
+    if (id === chatId && r.ball === 'reply') { r.ball = null; changed = true; }
+  }
+  return changed;
+}
+const chatsAhead = { marks: new Map(), state: () => chatsData, draw: () => { if (chatsMode) renderChats(); }, load: () => loadChats(true) };
 async function chatSeen(chatId, action, at) {
   if (!canWrite) return;
-  try {
-    const r = await (await fetch(teamsApi('/api/teams-seen'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ chatId, action, at }) })).json();
-    if (r.error) say(T('refusé : ', 'refused: ') + r.error);
-  } catch { say(T('échec de la demande', 'request failed')); }
-  loadChats(true);
+  await ahead('chat:' + chatId, d => aheadChat(d, chatId, action, at), () => aheadSend(teamsApi('/api/teams-seen'), { chatId, action, at }), null, chatsAhead);
 }
 // Fils d'une session : ils arrivent dans l'état (`teams.rooms`, par session), le plus récent d'abord. Sans `kind` : un
 // fil de groupe créé pour elle (réglage `rooms`) ; `direct` : le chat 1:1 qu'elle a reçu ; `linked` : un fil qu'elle

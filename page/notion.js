@@ -22,7 +22,7 @@ function openNotion() { if (notionOff()) return; findMode = false; newMode = fal
 function closeNotion() { notionMode = false; notionPicking = null; setPane(false); clearInterval(notionTimer); renderDetail(true); }
 async function loadNotion() {
   if (!notionMode) { clearInterval(notionTimer); return; }
-  try { const r = await fetch('/api/notion-tasks', { cache:'no-store' }); notionData = r.ok ? { ...(await r.json()), loaded: data ? data.now : 0 } : null; if (notionMode && !notionPicking) renderNotion(); } catch { say(T('tâches Notion illisibles', 'could not read the Notion tasks')); }
+  try { const r = await fetch('/api/notion-tasks', { cache:'no-store' }); notionData = r.ok ? { ...(await r.json()), loaded: data ? data.now : 0 } : null; if (notionData) aheadStep(notionAhead.marks, notionData, Date.now()); if (notionMode && !notionPicking) renderNotion(); } catch { say(T('tâches Notion illisibles', 'could not read the Notion tasks')); }
 }
 // notionGroups est PURE (testée par server/test/notion-page.test.ts) : lignes du serveur → les trois groupes de l'écran.
 function notionGroups(rows) {
@@ -69,7 +69,22 @@ async function notionPost(path, body, done) {
   } catch { say(T('échec de la demande', 'request failed')); }
   notionPicking = null; if (notionMode) loadNotion(); else renderDetail(true);
 }
-const notionSeen = (pageId, action) => notionPost('/api/notion-seen', { pageId, action });
+// Le pointage se voit au clic (ahead, app.js). aheadNotionSeen est PURE (testée par server/test/ahead-page.test.ts) : la
+// lecture des tâches + le geste → vrai si elle a dû la changer. « * » : toutes celles à traiter, comme le serveur.
+function aheadNotionSeen(d, pageId, action) {
+  let changed = false;
+  for (const r of (d && d.rows) || []) {
+    if (action === 'unseen') { if (r.pageId === pageId && r.rank === 'seen') { r.rank = 'todo'; changed = true; } }
+    else if ((pageId === '*' || r.pageId === pageId) && (r.rank === 'todo' || r.rank === 'reply')) { r.rank = 'seen'; changed = true; }
+  }
+  return changed;
+}
+const notionAhead = { marks: new Map(), state: () => notionData, draw: () => { if (notionMode) renderNotion(); }, load: () => loadNotion() };
+function notionSeen(pageId, action) {
+  if (!canWrite) return;
+  notionPicking = null;
+  return ahead('notion:' + pageId, d => aheadNotionSeen(d, pageId, action), () => aheadSend('/api/notion-seen', { pageId, action }), null, notionAhead);
+}
 const notionLink = (pageId, action, sessionId, o) => notionPost('/api/notion-link', { pageId, action, sessionId, ...(o || {}) },
   action === 'detach' ? T('page détachée', 'page detached') : action === 'done' ? T('« fait » demandé : le veilleur l’écrit dans Notion', '"done" requested: the watcher writes it to Notion') : sessionId === 'new' ? T('une nouvelle session s’ouvre sur cette page', 'a new session is opening on this page') : T('page confiée : la session la reçoit dès qu’elle est au repos', 'page handed over: the session gets it as soon as it is idle'));
 // Nouvelle session : les dossiers proposés sont ceux de « Nouvelle session » (/api/folders) ; ceux que Claude Code n'a

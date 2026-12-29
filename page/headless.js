@@ -638,6 +638,7 @@ async function htRead(host) {
   // undefined : pas de réponse (le dernier relevé reste) ; null : la liste n'existe pas là-bas (module éteint, version plus ancienne).
   let v; try { const r = await fetch(htApi(host, '/api/headless?hours=' + htHours), { cache:'no-store', signal: AbortSignal.timeout(HT_READ_MS) }); v = r.ok ? await r.json() : r.status === 404 ? null : undefined; } catch { v = undefined; }
   htBusy.delete(host);
+  if (v) aheadStep(htAhead.marks, v, Date.now());   // les gestes en route tiennent sur le relevé reçu (ahead, app.js)
   if (!host) { if (v !== undefined) htOwn = v; }
   else if (v) { htNo.delete(host); htFar[host] = { view: v, at: Date.now(), down: false, shift: htShift(htFar[host] ? htFar[host].shift : NaN, typeof v.now === 'number' ? Date.now() - skew - v.now : NaN) }; }
   else if (v === null) { htNo.add(host); delete htFar[host]; }
@@ -1041,7 +1042,21 @@ async function htStop(t) {
   if (!await ask(T('Arrêter cette tâche ?\n\n', 'Stop this task?\n\n') + htView(t, Date.now() - skew).kind + ' — « ' + (t.head || '') + ' »' + T('\n\nSon process est arrêté tout de suite. Ce qu’elle a déjà fait reste fait.', '\n\nIts process is stopped right away. What it already did stays done.'), T('Arrêter', 'Stop'), true)) return;
   await htPost(t, 'stop', T('arrêt demandé…', 'stop requested…'));
 }
-function htSeen(t) { return htPost(t, 'seen', null); }
+// « Vu » se voit au clic (ahead, app.js) : la tâche quitte « À toi » tout de suite. aheadTaskSeen est PURE (testée par
+// server/test/ahead-page.test.ts) : un relevé de tâches + le geste → vrai s'il a dû le changer. Les tâches de la vue
+// fusionnée sont celles des relevés reçus (htMerge ne les copie pas).
+function aheadTaskSeen(d, id, now) {
+  let changed = false;
+  for (const t of (d && d.tasks) || []) if (t && t.id === id && !t.seenAt) { t.seenAt = now; changed = true; }
+  return changed;
+}
+const htAhead = { marks: new Map(), state: () => htAll, draw: () => { htBadge(); renderList(); if (htMode) renderHeadless(); else renderDetail(); }, load: () => loadHeadless(true) };
+function htSeen(t) {
+  if (!canWrite) return false;
+  const at = Date.now() - skew;
+  // Le relevé d'un autre poste ne porte pas cette tâche : la marque y reste, elle attend celui du sien.
+  return ahead('task:' + t.id, d => !((d && d.tasks) || []).some(x => x && x.id === t.id) || aheadTaskSeen(d, t.id, at), () => aheadSend(htApi(htHostOf(t), '/api/headless/seen'), { id: t.id }), null, htAhead);
+}
 // Une tâche programmée : l'annuler (elle ne partira pas), ou la faire partir sans attendre son heure. Annuler ne
 // demande pas de confirmation : rien n'a tourné, et la tâche annulée reste dans « Terminées », d'où elle se relance.
 function htCancel(t) { return htPost(t, 'cancel', T('tâche annulée — elle reste dans « Terminées », d’où elle se relance', 'task cancelled — it stays under "Finished", where it can be run again')); }
