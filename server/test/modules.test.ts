@@ -90,7 +90,7 @@ describe('réglages d\'affichage du poste (ui)', () => {
   test('absents ou mal décrits : rien n\'est affiché de plus', () => {
     expect(parseUi({}, env)).toEqual(NO_UI);
     expect(parseUi({ ui: { pathPrefix: 'relatif', prUrl: 'javascript:alert(1)' } }, env)).toEqual(NO_UI);
-    expect(loadSettings(join(dir, 'absent.json'), env)).toEqual({ modules: NO_MODULES, ui: NO_UI, claudeArgs: '', editor: null, delays: {}, tagVocab: { domaines: [], outils: [] }, autoLaunch: { suggestions: [], afterSeconds: 20 }, autoClose: { enabled: false, afterMinutes: 30, outsideWorktreeAfterMinutes: null }, autoReopen: { enabled: false, afterSeconds: 30, max: 15 }, autoRestart: { enabled: false, idleMinutes: 120, everyDays: 3, hours: null }, newFolders: [], newAccounts: [], newStarters: null, peers: [], peerDiscovery: false, autoAccountCopy: false, error: null, warnings: [] });
+    expect(loadSettings(join(dir, 'absent.json'), env)).toEqual({ modules: NO_MODULES, ui: NO_UI, claudeArgs: '', editor: null, delays: {}, tagVocab: { domaines: [], outils: [], themes: [] }, autoLaunch: { suggestions: [], afterSeconds: 20 }, autoClose: { enabled: false, afterMinutes: 30, outsideWorktreeAfterMinutes: null }, autoReopen: { enabled: false, afterSeconds: 30, max: 15 }, autoRestart: { enabled: false, idleMinutes: 120, everyDays: 3, hours: null }, newFolders: [], newAccounts: [], newStarters: null, peers: [], peerDiscovery: false, autoAccountCopy: false, error: null, warnings: [] });
   });
   test('seules des adresses http(s) et un chemin absolu sont gardés', () => {
     expect(parseUi({ ui: { pathPrefix: '%USERPROFILE%\\code', prUrl: 'https://github.com/o/r/pull/' } }, env))
@@ -125,9 +125,10 @@ describe('fichier illisible, vocabulaire des tags', () => {
     expect(s.modules).toEqual(NO_MODULES); expect(s.error).toContain(f);
     expect(parseArgs(['--config', f], { USERPROFILE: dir, LOCALAPPDATA: join(dir, 'lad'), TEMP: dir }).configError).toContain(f);
   });
-  test('vocabulaire : domaines (sans « Autre ») et outils de la section tagger', () => {
-    expect(parseTagVocab({ tagger: { domains: ['Compta', 'Autre', 3], tools: [{ v: 'infra', re: [] }, { re: [] }] } })).toEqual({ domaines: ['Compta'], outils: ['infra'] });
-    expect(parseTagVocab({})).toEqual({ domaines: [], outils: [] });
+  test('vocabulaire : domaines (sans « Autre »), outils et thèmes de la section tagger', () => {
+    expect(parseTagVocab({ tagger: { domains: ['Compta', 'Autre', 3], tools: [{ v: 'infra', re: [] }, { re: [] }] } })).toEqual({ domaines: ['Compta'], outils: ['infra'], themes: [] });
+    expect(parseTagVocab({ tagger: { themes: ['Outillage', { v: ' Offre  premium ', desc: 'x' }, { desc: 'sans nom' }, '', 3] } }).themes).toEqual(['Outillage', 'Offre premium']);
+    expect(parseTagVocab({})).toEqual({ domaines: [], outils: [], themes: [] });
   });
 });
 
@@ -191,7 +192,11 @@ describe('vocabulaire des tags : publié par l\'étiqueteur, lu par le serveur',
     const { loadVocab } = await import('../src/state.ts');
     const tags = join(dir, 'session-tags'); const { mkdirSync } = await import('node:fs'); mkdirSync(tags, { recursive: true });
     writeFileSync(join(tags, '_vocab.json'), JSON.stringify({ domaines: ['Compta', '', 3, 'x'.repeat(61)], outils: ['cli'] }));
-    expect(loadVocab(tags)).toEqual({ domaines: ['Compta'], outils: ['cli'] });
+    expect(loadVocab(tags)).toEqual({ domaines: ['Compta'], outils: ['cli'], themes: [] });
+    // Un étiqueteur d'avant les thèmes ne les publie pas : ceux du fichier de configuration valent.
+    expect(loadVocab(tags, { domaines: [], outils: [], themes: ['Outillage'] }).themes).toEqual(['Outillage']);
+    writeFileSync(join(tags, '_vocab.json'), JSON.stringify({ domaines: [], outils: [], themes: ['Compta'] }));
+    expect(loadVocab(tags, { domaines: [], outils: [], themes: ['Outillage'] }).themes).toEqual(['Compta']);
     writeFileSync(join(tags, '_vocab.json'), '{ pas du json');
     expect(loadVocab(tags)).toEqual(loadVocab());
     expect(loadVocab(join(dir, 'absent'))).toEqual(loadVocab());

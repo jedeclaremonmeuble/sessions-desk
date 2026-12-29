@@ -213,7 +213,7 @@ export function ntfsSort(names: string[]): string[] {
 function listDir(dir: string): string[] { try { return ntfsSort(readdirSync(dir)); } catch { return []; } }
 
 export interface SessionTag { axis: string; v: string; src: string }
-const TAG_AXES = new Set(['origine', 'domaine', 'outil', 'fonction', 'hd', 'demandeur', 'responsable']);
+const TAG_AXES = new Set(['origine', 'theme', 'domaine', 'outil', 'fonction', 'hd', 'demandeur', 'responsable']);
 /** Get-SessionTags : `tags` d'un fichier de l'étiqueteur, filtrés (axe connu, valeur texte de 1 à 60 caractères,
  *  20 au plus) ; null si ce n'est pas un tableau ou qu'il ne reste rien. */
 export function cleanTags(raw: unknown): SessionTag[] | null {
@@ -231,7 +231,7 @@ export function cleanTags(raw: unknown): SessionTag[] | null {
 
 // ───── Correction à la main — même règle que le .ps1 (ConvertTo-TagList, Get-SessionTags, Set-SessionTag) ─────
 export interface ManualTags { add: { axis: string; v: string }[]; remove: { axis: string; v: string }[] }
-const TAG_EDITABLE = new Set(['domaine', 'outil', 'fonction']);
+const TAG_EDITABLE = new Set(['theme', 'domaine', 'outil', 'fonction']);
 function tagList(raw: unknown): { axis: string; v: string }[] {
   const out: { axis: string; v: string }[] = [];
   for (const t of Array.isArray(raw) ? raw : raw === undefined || raw === null ? [] : [raw]) {
@@ -253,33 +253,36 @@ export function parseManual(j: unknown): Map<string, ManualTags> {
   }
   return m;
 }
-/** Le manuel par-dessus l'automatique : retirés écartés, ajoutés à la fin (src « manuel »), sans doublon. */
+/** Le manuel par-dessus l'automatique : retirés écartés, ajoutés à la fin (src « manuel »), sans doublon. Une session
+ *  n'a qu'UN thème : celui posé à la main remplace celui de l'étiqueteur. */
 export function applyManual(auto: SessionTag[] | null, m: ManualTags | undefined): SessionTag[] | null {
   if (!m) return auto;
   const rm = new Set(m.remove.map((t) => t.axis + '\t' + t.v));
   const seen = new Set<string>(); const out: SessionTag[] = [];
-  for (const t of auto ?? []) { const k = t.axis + '\t' + t.v; if (rm.has(k)) continue; seen.add(k); out.push(t); }
+  const theme = m.add.some((t) => t.axis === 'theme');
+  for (const t of auto ?? []) { const k = t.axis + '\t' + t.v; if (rm.has(k) || (theme && t.axis === 'theme' && !m.add.some((x) => x.axis === 'theme' && x.v === t.v))) continue; seen.add(k); out.push(t); }
   for (const t of m.add) { const k = t.axis + '\t' + t.v; if (!seen.has(k)) { seen.add(k); out.push({ axis: t.axis, v: t.v, src: 'manuel' }); } }
   return out.length ? out : null;
 }
-export function checkTag(id: string, axis: string, v: string, vocab: { domaines: string[]; outils: string[] }): string | null {
+export function checkTag(id: string, axis: string, v: string, vocab: { domaines: string[]; outils: string[]; themes?: string[] }): string | null {
   if (!GUID.test(id)) return T('session inconnue', 'unknown session');
-  if (!TAG_EDITABLE.has(axis)) return T('axe non modifiable (domaine, outil ou fonction)', 'axis not editable (domaine, outil or fonction)');
+  if (!TAG_EDITABLE.has(axis)) return T('axe non modifiable (theme, domaine, outil ou fonction)', 'axis not editable (theme, domaine, outil or fonction)');
+  if (axis === 'theme' && !(vocab.themes ?? []).includes(v)) return T('thème hors liste', 'theme not in the list');
   if (axis === 'domaine' && !vocab.domaines.includes(v)) return T('domaine hors liste', 'domain not in the list');
   if (axis === 'outil' && !vocab.outils.includes(v)) return T('outil hors liste', 'tool not in the list');
   if (axis === 'fonction' && (v.length < 3 || v.length > 40 || !/^[a-z0-9]+(-[a-z0-9]+){0,4}$/.test(v))) return T('fonction : 1 à 5 mots en minuscules reliés par « - », 3 à 40 caractères', 'function: 1 to 5 lowercase words joined by "-", 3 to 40 characters');
   return null;
 }
 /** Valeurs admises pour les axes fermés. L'étiqueteur n'est pas une pièce du serveur : il publie son vocabulaire dans
- *  `<tags>/_vocab.json` ({ domaines: [...], outils: [...] }) à côté des tags qu'il écrit. À défaut — il n'a pas encore
+ *  `<tags>/_vocab.json` ({ domaines: [...], outils: [...], themes: [...] }) à côté des tags qu'il écrit. À défaut — il n'a pas encore
  *  tourné — la section `tagger` du fichier de configuration (`fallback`). Ni l'un ni l'autre : aucun axe fermé admis. */
-export function loadVocab(tagsDir?: string, fallback: { domaines: string[]; outils: string[] } = { domaines: [], outils: [] }): { domaines: string[]; outils: string[] } {
+export function loadVocab(tagsDir?: string, fallback: { domaines: string[]; outils: string[]; themes?: string[] } = { domaines: [], outils: [] }): { domaines: string[]; outils: string[]; themes: string[] } {
   if (tagsDir) {
-    const v = readJson(join(tagsDir, '_vocab.json')) as { domaines?: unknown; outils?: unknown } | undefined;
+    const v = readJson(join(tagsDir, '_vocab.json')) as { domaines?: unknown; outils?: unknown; themes?: unknown } | undefined;
     const list = (x: unknown): string[] => (Array.isArray(x) ? x.filter((s): s is string => typeof s === 'string' && s.length > 0 && s.length <= 60) : []);
-    if (v && typeof v === 'object' && (Array.isArray(v.domaines) || Array.isArray(v.outils))) return { domaines: list(v.domaines), outils: list(v.outils) };
+    if (v && typeof v === 'object' && (Array.isArray(v.domaines) || Array.isArray(v.outils))) return { domaines: list(v.domaines), outils: list(v.outils), themes: Array.isArray(v.themes) ? list(v.themes) : [...(fallback.themes ?? [])] };   // étiqueteur d'avant les thèmes : ceux du fichier de configuration
   }
-  return { domaines: [...fallback.domaines], outils: [...fallback.outils] };
+  return { domaines: [...fallback.domaines], outils: [...fallback.outils], themes: [...(fallback.themes ?? [])] };
 }
 
 /** Dossier proposé par « Nouvelle session » ; `declared` : écrit dans `newSession.folders` de config.json. */
@@ -582,7 +585,7 @@ export class Dashboard {
     this.tagsManual = parseManual(readJson(p));
   }
   /** Listes fermées : publiées par l'étiqueteur, sinon la section `tagger` du fichier de configuration. */
-  tagVocab(): { domaines: string[]; outils: string[] } { return loadVocab(this.sf('session-tags'), this.cfg.tagVocab); }
+  tagVocab(): { domaines: string[]; outils: string[]; themes: string[] } { return loadVocab(this.sf('session-tags'), this.cfg.tagVocab); }
   /** Set-SessionTag : null, ou le motif du refus (même texte que le .ps1). */
   setTag(id: string, axis: string, v: string, on: boolean): string | null {
     const err = checkTag(id, axis, v, this.tagVocab()); if (err) return err;
@@ -592,6 +595,8 @@ export class Dashboard {
     const same = (t: { axis: string; v: string }) => t.axis === axis && t.v === v;
     const [from, to] = on ? [m.remove, m.add] : [m.add, m.remove];
     for (let i = from.length - 1; i >= 0; i--) if (same(from[i]!)) from.splice(i, 1);
+    // Un seul thème par session : en poser un retire celui qu'on avait posé avant.
+    if (on && axis === 'theme') for (let i = m.add.length - 1; i >= 0; i--) if (m.add[i]!.axis === 'theme' && m.add[i]!.v !== v) m.add.splice(i, 1);
     // Un retrait ne s'inscrit que contre un tag AUTOMATIQUE (retirer son propre ajout ne doit pas masquer une future
     // proposition de l'étiqueteur) ; un ajout, seulement s'il n'est pas déjà proposé automatiquement.
     const isAuto = (this.autoTags(id) ?? []).some(same);

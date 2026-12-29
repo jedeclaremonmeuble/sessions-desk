@@ -24,10 +24,21 @@ describe('tags corrigés à la main (Get-SessionTags, Set-SessionTag)', () => {
     expect(applyManual(null, { add: [], remove: [] })).toBeNull();
     expect(applyManual(auto, undefined)).toBe(auto);
   });
+  test('un seul thème : celui posé à la main remplace celui de l’étiqueteur', () => {
+    const auto = [{ axis: 'origine', v: 'interactive', src: 'entrypoint' }, { axis: 'theme', v: 'Compta', src: 'ia' }];
+    expect(applyManual(auto, { add: [{ axis: 'theme', v: 'Outillage' }], remove: [] }))
+      .toEqual([{ axis: 'origine', v: 'interactive', src: 'entrypoint' }, { axis: 'theme', v: 'Outillage', src: 'manuel' }]);
+    expect(applyManual(auto, { add: [], remove: [{ axis: 'theme', v: 'Compta' }] })).toEqual([{ axis: 'origine', v: 'interactive', src: 'entrypoint' }]);
+    expect(applyManual(auto, { add: [{ axis: 'fonction', v: 'f-x' }], remove: [] })).toHaveLength(3);
+    expect(cleanTags([{ axis: 'theme', v: 'Compta', src: 'ia' }])).toHaveLength(1); expect(TAG_TOKEN.test('theme:compta')).toBe(true);
+  });
   test('refus nommés', () => {
     const vocab = { domaines: ['Compta'], outils: ['infra'] };
     expect(checkTag('x', 'outil', 'infra', vocab)).toBe('session inconnue');
-    expect(checkTag(A, 'origine', 'automate', vocab)).toBe('axe non modifiable (domaine, outil ou fonction)');
+    expect(checkTag(A, 'origine', 'automate', vocab)).toBe('axe non modifiable (theme, domaine, outil ou fonction)');
+    // Le thème : liste fermée du poste ; sans liste, aucun n'est admis.
+    expect(checkTag(A, 'theme', 'Compta', vocab)).toBe('thème hors liste');
+    expect(checkTag(A, 'theme', 'Outillage', { ...vocab, themes: ['Outillage'] })).toBeNull(); expect(checkTag(A, 'theme', 'outillage', { ...vocab, themes: ['Outillage'] })).toBe('thème hors liste');
     expect(checkTag(A, 'domaine', 'Autre', vocab)).toBe('domaine hors liste');
     expect(checkTag(A, 'fonction', 'ab', vocab)).not.toBeNull(); expect(checkTag(A, 'fonction', 'a-b-c-d-e-f', vocab)).not.toBeNull();
     expect(checkTag(A, 'fonction', 'power-dial', vocab)).toBeNull(); expect(checkTag(A, 'outil', 'infra', vocab)).toBeNull();
