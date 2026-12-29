@@ -9810,10 +9810,12 @@ function select(key, scroll) {
   setPane(!!key);
   key ? sessionStorage.setItem('cc.sel', key) : sessionStorage.removeItem('cc.sel');
   chainNote();
+  // Ouvrir une session la marque lue, et cela se voit tout de suite dans la liste (ahead) : après chainNote, qui retient
+  // la tuile telle qu'elle attendait, et avant le rendu ci-dessous, qui est celui de ce geste.
+  const it = key && byKey(key);
+  if (it && canWrite && !link.down && (it.state === 'done' || it.state === 'ask')) void ahead('seen:' + it.sessionId, d => aheadSeen(d, it.machine || '', it.sessionId, it.statusSince, true), () => aheadSend(sx(it, '/api/ack?id=' + it.sessionId)), T('non marquée vue : ', 'not marked seen: '), AHEAD_OPEN);
   renderList(); renderDetail(true);
   if (scroll) { const r = document.querySelector('.row-s.sel'); if (r) r.scrollIntoView({ block:'nearest' }); }
-  const it = key && byKey(key);
-  if (it && (it.state === 'done' || it.state === 'ask')) post(sx(it, '/api/ack?id=' + it.sessionId)).catch(() => {});
   refreshScreen();
 }
 
@@ -10163,6 +10165,8 @@ function aheadDraw() { chainNote(); renderList(); renderDetail(true); }
 // automates, tâches…) et donne la sienne (`feed`) : ses marques, ce qu'il tient, comment le redessiner et le relire.
 // C'est lui qui appelle aheadStep sur chaque lecture reçue.
 const AHEAD_STATE = { marks: aheadMarks, state: () => data, draw: aheadDraw, load: () => tick() };
+// Le même état, pour un geste fait au milieu d'un rendu que l'appelant mène lui-même (select).
+const AHEAD_OPEN = { ...AHEAD_STATE, draw: () => {} };
 // Rend une promesse : vrai si le serveur a pris le geste. `send()` fait la demande ; `refused` : le début du message d'un refus.
 function ahead(key, apply, send, refused, feed) {
   const F = feed || AHEAD_STATE;
