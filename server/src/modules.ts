@@ -789,13 +789,15 @@ export function claudeArgsOk(v: unknown): string | null {
 export const parseClaudeArgs = (raw: unknown): string => claudeArgsOk(obj(raw)?.claudeArgs) ?? '';
 
 /** Fichier de configuration du poste, lu une fois : `modules`, `ui` et `claudeArgs`. */
-/** Vocabulaire des axes fermés des tags (domaines, outils) : section `tagger` (domains, tools[].v). « Autre » n'en est pas. */
-export interface TagVocab { domaines: string[]; outils: string[] }
+/** Vocabulaire des axes fermés des tags (domaines, outils, thèmes) : section `tagger` (domains, tools[].v, themes — un
+ *  nom ou { v }). « Autre » n'en est pas. */
+export interface TagVocab { domaines: string[]; outils: string[]; themes: string[] }
 export function parseTagVocab(raw: unknown): TagVocab {
-  const t = obj(obj(raw)?.tagger); if (!t) return { domaines: [], outils: [] };
+  const t = obj(obj(raw)?.tagger); if (!t) return { domaines: [], outils: [], themes: [] };
   const domaines = Array.isArray(t.domains) ? t.domains.filter((x): x is string => typeof x === 'string' && x !== 'Autre') : [];
   const outils = Array.isArray(t.tools) ? t.tools.map((r) => obj(r)?.v).filter((x): x is string => typeof x === 'string') : [];
-  return { domaines, outils };
+  const themes = Array.isArray(t.themes) ? t.themes.map((r) => (typeof r === 'string' ? r : obj(r)?.v)).filter((x): x is string => typeof x === 'string' && x.trim().length > 0 && x.length <= 60).map((x) => x.replace(/\s+/g, ' ').trim()) : [];
+  return { domaines, outils, themes };
 }
 
 export interface Settings { modules: Modules; ui: UiConfig; claudeArgs: string; delays: Delays; tailscaleExe?: string; editor: string[] | null; tagVocab: TagVocab;
@@ -823,7 +825,7 @@ export interface Settings { modules: Modules; ui: UiConfig; claudeArgs: string; 
   /** Lu, mais pas conforme au schéma (config.schema.json) : une ligne par réglage ignoré ou refusé. */
   warnings: string[] }
 export function loadSettings(file: string, env: PathEnv): Settings {
-  const none = (error: string | null): Settings => ({ modules: { ...NO_MODULES }, ui: { ...NO_UI }, claudeArgs: '', editor: null, delays: {}, tagVocab: { domaines: [], outils: [] }, autoLaunch: parseAutoLaunch(null), autoClose: parseAutoClose(null), autoReopen: parseAutoReopen(null), autoRestart: parseAutoRestart(null), newFolders: [], newAccounts: [], newStarters: null, peers: [], peerDiscovery: false, autoAccountCopy: false, error, warnings: [] });
+  const none = (error: string | null): Settings => ({ modules: { ...NO_MODULES }, ui: { ...NO_UI }, claudeArgs: '', editor: null, delays: {}, tagVocab: { domaines: [], outils: [], themes: [] }, autoLaunch: parseAutoLaunch(null), autoClose: parseAutoClose(null), autoReopen: parseAutoReopen(null), autoRestart: parseAutoRestart(null), newFolders: [], newAccounts: [], newStarters: null, peers: [], peerDiscovery: false, autoAccountCopy: false, error, warnings: [] });
   let text: string;
   try { text = readFileSync(file, 'utf8'); } catch { return none(null); }   // absent : rien d'allumé, ce n'est pas une erreur
   let raw: unknown;

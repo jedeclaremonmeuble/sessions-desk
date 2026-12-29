@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { ticketPeople } from '../src/tickets.ts';
-import { classify, decide, featureSlug, feedLine, hdPeople, isFeatureSlug, launchKind, LLM_VERSION, newAcc, parseLlm, relPath, runPass, taggerConfigFrom, topDirs, useConfig, weeklyQuotaPct, worktreeOf, type Acc, type TaggerConfig } from '../src/tagger.ts';
+import { classify, decide, featureSlug, feedLine, hdPeople, isFeatureSlug, launchKind, llmPrompt, LLM_VERSION, newAcc, parseLlm, parseThemes, relPath, runPass, taggerConfigFrom, themePrompt, topDirs, useConfig, weeklyQuotaPct, worktreeOf, type Acc, type TaggerConfig } from '../src/tagger.ts';
 
 const cfg = taggerConfigFrom(JSON.parse(readFileSync(new URL('./fixtures/tagger-config.json', import.meta.url), 'utf8')));
 useConfig(cfg);
@@ -425,5 +425,88 @@ describe('configuration (section tagger du fichier du poste)', () => {
     expect(taggerConfigFrom(raw).rulesVersion).toBe(cfg.rulesVersion);
     expect(taggerConfigFrom({ ...raw, tagger: { ...raw.tagger, genericWords: ['x'] } }).rulesVersion).not.toBe(cfg.rulesVersion);
     expect(taggerConfigFrom({ ...raw, modules: { tickets: { pattern: 'ABC-\d{4}' } } }).rulesVersion).not.toBe(cfg.rulesVersion);
+  });
+});
+describe('thèmes (tagger.themes) : le grand sujet d’une session, un seul, dans une liste fermée', () => {
+  const raw = JSON.parse(readFileSync(new URL('./fixtures/tagger-config.json', import.meta.url), 'utf8'));
+  const withThemes = (themes: unknown) => taggerConfigFrom({ ...raw, tagger: { ...raw.tagger, themes } });
+  const themed = withThemes(['Téléphonie', { v: 'Offre premium', desc: 'ce qui est vendu aux clients premium', re: ['\\bpremium\\b'] }, 'Sessions Desk', 'téléphonie', '', 3]);
+  const ID = '11111111-2222-3333-4444-555555555555';
+  const title = (t: string) => JSON.stringify({ type: 'ai-title', aiTitle: t });
+  const theme = (tags: { axis: string }[]) => tags.filter((t) => t.axis === 'theme');
+  let root = '';
+  afterEach(() => { useConfig(cfg); if (root) rmSync(root, { recursive: true, force: true }); });
+
+  test('liste : noms ou { v, desc, re }, sans doublon ni vide ; empreinte seulement s’il y a des thèmes', () => {
+    expect(themed.themes.map((t) => t.v)).toEqual(['Téléphonie', 'Offre premium', 'Sessions Desk']);
+    expect(themed.themes[1]).toEqual({ v: 'Offre premium', desc: 'ce qui est vendu aux clients premium', re: ['\\bpremium\\b'] });
+    expect(cfg.themes).toEqual([]); expect(cfg.themesKey).toBe(''); expect(themed.themesKey).toMatch(/^[0-9a-f]{12}$/);
+    expect(withThemes(['Téléphonie']).themesKey).not.toBe(themed.themesKey);
+    expect(themed.rulesVersion).not.toBe(cfg.rulesVersion);
+    expect(() => withThemes([{ v: 'X', re: ['('] }])).toThrow(/tagger\.themes/);
+  });
+  test('décision : l’expression du thème, puis le petit modèle, puis un domaine ou un outil du même nom', () => {
+    const bare = feed([user('Corrige le libellé')]);
+    expect(theme(decide(bare, null, themed))).toEqual([]);
+    expect(theme(decide(bare, null, cfg, { at: 1, title: null, fonction: [], domaine: null, theme: 'Téléphonie' }))).toEqual([]);   // poste sans thèmes
+    // L'expression, sans casse, dans le 1er message, le titre de la session ou celui du ticket : elle passe devant le modèle.
+    const llm = { at: 1, title: null, fonction: [], domaine: null, theme: 'sessions desk' };
+    expect(decide(feed([user('Relance des clients Premium')]), null, themed, llm)[1]).toEqual({ axis: 'theme', v: 'Offre premium', src: 'regle' });
+    expect(theme(decide(feed([user('x'), title('Tarifs premium')]), null, themed))).toEqual([{ axis: 'theme', v: 'Offre premium', src: 'regle' }]);
+    expect(theme(decide(bare, null, themed, null, null, null, 'Export Premium en erreur'))).toEqual([{ axis: 'theme', v: 'Offre premium', src: 'regle' }]);
+    // Le modèle : le nom de la liste, à la casse près ; un nom hors liste ne donne rien.
+    expect(theme(decide(bare, null, themed, llm))).toEqual([{ axis: 'theme', v: 'Sessions Desk', src: 'ia' }]);
+    expect(theme(decide(bare, null, themed, { ...llm, theme: 'Inventé' }))).toEqual([]);
+    // Sans l'un ni l'autre : le domaine, puis l'outil, qui portent le nom d'un thème.
+    expect(theme(decide(feed([user('x'), tool('Edit', { file_path: W + 'Application/Twilio/A.cs' })]), null, themed))).toEqual([{ axis: 'theme', v: 'Téléphonie', src: 'fichiers' }]);
+    expect(theme(decide(bare, 'Téléphonie', themed))).toEqual([{ axis: 'theme', v: 'Téléphonie', src: 'hd' }]);
+    expect(theme(decide(feed([user('x'), tool('Edit', { file_path: 'D:\\work\\acme\\sessions-desk-tags\\server\\src\\state.ts' })]), null, themed))).toEqual([{ axis: 'theme', v: 'Sessions Desk', src: 'fichiers' }]);
+    // Un automate cite des exemples dans son prompt : ni expression ni modèle, seulement ce qu'il a touché.
+    const auto = feed([user('Session SANS personne devant, lancée par `scripts/DatadogStatus/datadog_status.py`. Exemple : offre premium', { entrypoint: 'sdk-cli' })]);
+    expect(theme(decide(auto, null, themed, llm))).toEqual([]);
+  });
+  test('petit modèle : le thème n’est demandé que si le poste a une liste ; réponse ramenée au nom de la liste', () => {
+    const items = [{ id: 's1', origine: 'interactive', titre: 'T', demande: null, message: 'm', dossiers: [], worktree: null }];
+    expect(llmPrompt(items, [], cfg)).not.toContain('"theme"');
+    const p = llmPrompt(items, [], themed);
+    expect(p).toContain('"theme"'); expect(p).toContain('Offre premium (ce qui est vendu aux clients premium)'); expect(p).toContain('"fonction"');
+    const got = parseLlm('{"a": {"fonction": ["power-dial"], "domaine": null, "theme": "offre premium (ce qui est vendu aux clients premium)"}, "b": {"fonction": [], "domaine": null, "theme": "Autre chose"}}', ['a', 'b'], themed, 5, new Map());
+    expect(got.get('a')).toMatchObject({ theme: 'Offre premium', themesKey: themed.themesKey }); expect(got.get('b')).toMatchObject({ theme: null, themesKey: themed.themesKey });
+    const only = themePrompt([{ ...items[0]!, tags: ['outil:webapp'] }], themed);
+    expect(only).toContain('"theme"'); expect(only).not.toContain('"fonction"'); expect(only).toContain('outil:webapp');
+    expect([...parseThemes('ok {"s1": {"theme": "TÉLÉPHONIE"}, "s2": {"theme": null}, "s3": 4}', ['s1', 's2', 's3', 's4'], themed)]).toEqual([['s1', 'Téléphonie'], ['s2', null]]);
+  });
+  test('passe : poser ou changer la liste redemande le thème seul à toutes les sessions déjà classées', () => {
+    root = mkdtempSync(join(tmpdir(), 'sd-tagger-'));
+    const proj = join(root, 'projects', 'C--x'); mkdirSync(proj, { recursive: true }); const out = join(root, 'tags');
+    writeFileSync(join(proj, ID + '.jsonl'), [user('Bouton de rappel'), title('Bouton rappel')].join('\n') + '\n');
+    const read = () => JSON.parse(readFileSync(join(out, ID + '.json'), 'utf8'));
+    const prompts: string[] = []; let answer: unknown = { s1: { fonction: ['bouton-rappel'], domaine: null } };
+    const llm = (p: string) => { prompts.push(p); return JSON.stringify(answer); };
+    const pass = (c: TaggerConfig) => runPass({ projectsDir: join(root, 'projects'), outDir: out, cfg: c, hdLookup: () => undefined, llm });
+    // Poste sans thèmes : la question d'avant, aucun thème.
+    expect(pass(cfg)).toMatchObject({ llmCalls: 1, llmTagged: 1 });
+    expect(theme(read().tags)).toEqual([]); expect(JSON.parse(readFileSync(join(out, '_vocab.json'), 'utf8')).themes).toEqual([]);
+    // La liste est posée : le thème seul est demandé, la fonctionnalité déjà trouvée reste.
+    answer = { s1: { theme: 'Téléphonie' } };
+    expect(pass(themed)).toMatchObject({ llmCalls: 1, llmTagged: 1, llmWaiting: 1 });
+    expect(prompts[1]).not.toContain('"fonction"');
+    expect(read().tags.slice(0, 2)).toEqual([{ axis: 'origine', v: 'interactive', src: 'entrypoint' }, { axis: 'theme', v: 'Téléphonie', src: 'ia' }]);
+    expect(read().tags.filter((t: any) => t.axis === 'fonction')).toEqual([{ axis: 'fonction', v: 'bouton-rappel', src: 'ia' }]);
+    expect(JSON.parse(readFileSync(join(out, '_vocab.json'), 'utf8')).themes).toEqual(['Téléphonie', 'Offre premium', 'Sessions Desk']);
+    expect(pass(themed).llmCalls).toBe(0);                                              // même liste : pas de nouvelle question
+    // La liste change : redemandé ; sans réponse pour elle, « aucun thème » est noté et on n'y revient pas.
+    const other = withThemes(['Sessions Desk', 'Compta']); answer = {};
+    expect(pass(other)).toMatchObject({ llmCalls: 1, llmFailed: 1 });
+    expect(theme(read().tags)).toEqual([]); expect(read().llm).toMatchObject({ theme: null, themesKey: other.themesKey, fonction: ['bouton-rappel'] });
+    expect(pass(other).llmCalls).toBe(0);
+    // Modèle en échec : rien de noté, redemandé à la passe suivante.
+    const r = runPass({ projectsDir: join(root, 'projects'), outDir: out, cfg: themed, hdLookup: () => undefined, llm: () => undefined });
+    expect(r).toMatchObject({ llmCalls: 1, llmFailed: 1 }); expect(read().llm.themesKey).toBe(other.themesKey);
+    // Une session neuve reçoit thème et fonctionnalité dans la même question.
+    appendFileSync(join(proj, ID + '.jsonl'), title('Bouton de rappel planifié') + '\n');
+    answer = { s1: { fonction: ['bouton-rappel'], domaine: null, theme: 'Sessions Desk' } };
+    expect(pass(themed)).toMatchObject({ llmCalls: 1, llmTagged: 1 });
+    expect(prompts[prompts.length - 1]).toContain('"fonction"'); expect(theme(read().tags)).toEqual([{ axis: 'theme', v: 'Sessions Desk', src: 'ia' }]);
   });
 });

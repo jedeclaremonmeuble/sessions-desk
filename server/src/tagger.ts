@@ -1,6 +1,7 @@
 // ÉTIQUETEUR DES SESSIONS.
 // Lit les transcripts ~/.claude/projects/*/*.jsonl et écrit ~/.claude/state/session-tags/<sessionId>.json :
 //   { sessionId, rulesVersion, computedAt, transcriptLen, acc, hdPending, tags: [{ axis, v, src }] }
+// Axe « theme » : le grand sujet de la session, UN seul, pris dans la liste fermée `tagger.themes` du poste.
 // Règles : section `tagger` du fichier de configuration du poste (~/.claude/sessions-desk/config.json, ou --config,
 // ou SD_CONFIG) — rien de propre à un poste ou à une équipe n'est écrit ici. `rulesVersion` est une empreinte de
 // cette section : la modifier recalcule tous les tags.
@@ -15,14 +16,20 @@ import { createHash } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export type Axis = 'origine' | 'domaine' | 'outil' | 'fonction' | 'hd' | 'demandeur' | 'responsable';
+export type Axis = 'origine' | 'theme' | 'domaine' | 'outil' | 'fonction' | 'hd' | 'demandeur' | 'responsable';
 export interface Tag { axis: Axis; v: string; src: string }
 export interface Rule { v: string; re: string[] }
+/** Un thème de la liste fermée `tagger.themes` : son nom, ce qu'il couvre (dit au petit modèle), et des expressions
+ *  (sans casse) qui le donnent d'office quand le titre, le 1er message ou le titre du ticket en contient une. */
+export interface Theme { v: string; desc: string; re: string[] }
 /** Racine d'un dépôt dans un chemin absolu : `re` (sur le chemin en minuscules, séparateur « / ») capture en groupe 1
  *  le chemin relatif, auquel s'ajoute `prefix` devant. */
 export interface Root { re: RegExp; prefix: string }
 export interface TaggerConfig {
   rulesVersion: string; hdDomains: string[]; outils: Rule[]; domaines: Rule[]; claudeDocs: Record<string, string>;
+  /** Liste fermée des thèmes (vide : aucun axe « theme ») et son empreinte ('' : vide) : une réponse du petit modèle
+   *  donnée pour une autre liste est redemandée, pour le thème seulement. */
+  themes: Theme[]; themesKey: string;
   outilsSansDomaine?: string[];
   /** Connecteur tickets du poste (tickets.ts) : identifiant d'une référence et commande de lecture ; null : aucun. */
   tickets: TaggerTickets | null; maxBytesPerPass: number; maxHdLookupsPerPass: number;
@@ -43,7 +50,9 @@ export interface TaggerConfig {
   llmModel?: string; llmBatch?: number; maxLlmBatchesPerPass?: number; llmQuotaMaxPct?: number; llmIdleMinutes?: number;
 }
 /** Ce que le petit modèle a proposé, et pour quel titre (un titre qui change ⇒ nouvelle question). */
-export interface LlmResult { at: number; title: string | null; fonction: string[]; domaine: string | null; v?: number }
+export interface LlmResult { at: number; title: string | null; fonction: string[]; domaine: string | null; v?: number;
+  /** Thème choisi dans `tagger.themes` (null : aucun ne convient) et empreinte de la liste proposée ce jour-là. */
+  theme?: string | null; themesKey?: string }
 /** Version de la question posée au petit modèle : une réponse d'une version antérieure est redemandée.
  *  2 : pour une session du lanceur, la fonctionnalité de la DEMANDE, pas le processus (517 valeurs distinctes en v1,
  *  dont auto-diag, auto-relecture-pr, auto-diag-correctif-simple…). */
@@ -99,7 +108,7 @@ const READ_TOOLS = new Set(['Read', 'Glob', 'Grep']);
 
 /** Section `tagger` absente : aucune règle, seuls les worktrees de Claude Code sont reconnus. */
 export const EMPTY_CONFIG: TaggerConfig = {
-  rulesVersion: '', hdDomains: [], outils: [], domaines: [], claudeDocs: {}, outilsSansDomaine: [], tickets: null, maxBytesPerPass: 50 * 1024 * 1024,
+  rulesVersion: '', hdDomains: [], outils: [], domaines: [], claudeDocs: {}, themes: [], themesKey: '', outilsSansDomaine: [], tickets: null, maxBytesPerPass: 50 * 1024 * 1024,
   maxHdLookupsPerPass: 20, roots: [{ re: /^.*\/\.claude\/worktrees\/[^/]+\/(.+)$/, prefix: '' }], worktrees: [/\/\.claude\/worktrees\/([^/]+)/],
   ticketPattern: '', deepDirs: [], genericWords: [], launchKinds: {}, context: 'un projet logiciel', usageFile: '',
 };
@@ -120,6 +129,19 @@ export function useConfig(cfg: TaggerConfig): void {
 const str = (v: unknown, d = ''): string => (typeof v === 'string' ? v : d);
 const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 const num = (v: unknown, d: number): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : d);
+/** `tagger.themes` : des noms, ou { v, desc, re }. Sans doublon (à la casse et aux accents près), 60 au plus. */
+export function themesFrom(v: unknown): Theme[] {
+  const out: Theme[] = [], seen = new Set<string>();
+  for (const x of Array.isArray(v) ? v : []) {
+    const o = x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : null;
+    const name = (typeof x === 'string' ? x : str(o?.v)).replace(/\s+/g, ' ').trim(), k = themeSlug(name);
+    if (!name || name.length > 60 || !k || seen.has(k) || out.length >= 60) continue;
+    seen.add(k); out.push({ v: name, desc: str(o?.desc).replace(/\s+/g, ' ').trim().slice(0, 200), re: strs(o?.re) });
+  }
+  return out;
+}
+/** Un nom sans casse, accent ni ponctuation (« Sessions Desk » = « sessions-desk ») : même règle que tagSlug du serveur. */
+export const themeSlug = (v: string): string => v.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const rules = (v: unknown): Rule[] => (Array.isArray(v) ? v.filter((r: any) => r && typeof r.v === 'string' && Array.isArray(r.re)).map((r: any) => ({ v: r.v, re: strs(r.re) })) : []);
 /** %VAR% (et ~) d'un chemin, comme le serveur (modules.ts, expandPath). */
 export function expandEnv(p: string, env: Record<string, string | undefined> = process.env): string {
@@ -150,7 +172,7 @@ export function taggerConfigFrom(raw: unknown, env: Record<string, string | unde
     rulesVersion: 'h:' + createHash('sha1').update(JSON.stringify([t, ticketPattern])).digest('hex').slice(0, 12),
     hdDomains: strs(t.domains), outils: rules(t.tools), domaines: rules(t.topics),
     claudeDocs: t.docs && typeof t.docs === 'object' ? Object.fromEntries(Object.entries(t.docs).filter(([, v]) => typeof v === 'string')) as Record<string, string> : {},
-    outilsSansDomaine: strs(t.toolsWithoutTopic), roots, worktrees,
+    themes: themesFrom(t.themes), outilsSansDomaine: strs(t.toolsWithoutTopic), roots, worktrees,
     deepDirs: strs(t.deepDirs).map((d) => d.toLowerCase()), genericWords: strs(t.genericWords).map((w) => w.toLowerCase()),
     launchKinds: t.launchKinds && typeof t.launchKinds === 'object'
       ? Object.fromEntries(Object.entries(t.launchKinds).filter(([, v]) => typeof v === 'string' && v).map(([k, v]) => [k.toLowerCase(), v as string]))
@@ -162,6 +184,8 @@ export function taggerConfigFrom(raw: unknown, env: Record<string, string | unde
     const v = t[k]; if (k === 'llmModel' ? typeof v === 'string' && v : typeof v === 'number' && Number.isFinite(v)) (cfg as any)[k] = v;
   }
   for (const r of [...cfg.outils, ...cfg.domaines]) for (const x of r.re) rx(x, 'tools/topics');
+  for (const r of cfg.themes) for (const x of r.re) rx(x, 'themes');
+  if (cfg.themes.length) cfg.themesKey = createHash('sha1').update(JSON.stringify(cfg.themes.map((r) => [r.v, r.desc]))).digest('hex').slice(0, 12);
   return cfg;
 }
 
@@ -304,13 +328,15 @@ export function feedLine(acc: Acc, line: string): void {
   }
 }
 
-interface Compiled { outils: { v: string; re: RegExp[] }[]; domaines: { v: string; re: RegExp[] }[]; docs: Map<string, string>; hdDomains: Set<string>; noDomain: Set<string> }
+interface Compiled { outils: { v: string; re: RegExp[] }[]; domaines: { v: string; re: RegExp[] }[]; docs: Map<string, string>; hdDomains: Set<string>; noDomain: Set<string>;
+  themes: { v: string; re: RegExp[] }[]; themeBySlug: Map<string, string> }
 const compiledCache = new WeakMap<TaggerConfig, Compiled>();
 function compile(cfg: TaggerConfig): Compiled {
   let c = compiledCache.get(cfg);
   if (!c) {
     const mk = (rs: Rule[]) => rs.map((r) => ({ v: r.v, re: r.re.map((x) => new RegExp(x)) }));
-    c = { outils: mk(cfg.outils), domaines: mk(cfg.domaines), docs: new Map(Object.entries(cfg.claudeDocs).map(([k, v]) => [k.toLowerCase(), v])), hdDomains: new Set(cfg.hdDomains), noDomain: new Set(cfg.outilsSansDomaine ?? []) };
+    c = { outils: mk(cfg.outils), domaines: mk(cfg.domaines), docs: new Map(Object.entries(cfg.claudeDocs).map(([k, v]) => [k.toLowerCase(), v])), hdDomains: new Set(cfg.hdDomains), noDomain: new Set(cfg.outilsSansDomaine ?? []),
+      themes: cfg.themes.map((r) => ({ v: r.v, re: r.re.map((x) => new RegExp(x, 'i')) })), themeBySlug: new Map(cfg.themes.map((r) => [themeSlug(r.v), r.v])) };
     compiledCache.set(cfg, c);
   }
   return c;
@@ -334,8 +360,8 @@ function ranked(score: Map<string, number>): [string, number][] {
 
 /** Les tags d'une session, de ce que la lecture a relevé, du domaine HD de son ticket (null : inconnu), de ce
  *  qu'a proposé le petit modèle (null : pas encore demandé), du demandeur de son ticket et de la personne à qui il est
- *  confié (null : inconnus). */
-export function decide(acc: Acc, hdDomain: string | null, cfg: TaggerConfig, llm: LlmResult | null = null, hdRequester: string | null = null, hdAssignee: string | null = null): Tag[] {
+ *  confié (null : inconnus), et du titre de ce ticket (null : inconnu). */
+export function decide(acc: Acc, hdDomain: string | null, cfg: TaggerConfig, llm: LlmResult | null = null, hdRequester: string | null = null, hdAssignee: string | null = null, hdTitle: string | null = null): Tag[] {
   const c = compile(cfg);
   const tags: Tag[] = [];
   // origine : qui a lancé la session. Un automate qui n'est pas le lanceur (statut Datadog, ménage de la mémoire) cite
@@ -346,7 +372,7 @@ export function decide(acc: Acc, hdDomain: string | null, cfg: TaggerConfig, llm
   // « demande » : une tâche lancée à la main depuis la page — son ticket est son sujet, elle n'est ni automate ni lanceur.
   const origine = !headless ? 'interactive' : automate ? 'automate' : kind === 'demande' ? 'demande' : 'lanceur-' + kind;
   tags.push({ axis: 'origine', v: origine, src: acc.kind ? 'prompt' : 'entrypoint' });
-  if (automate) { hdDomain = null; llm = null; hdRequester = null; hdAssignee = null; }
+  if (automate) { hdDomain = null; llm = null; hdRequester = null; hdAssignee = null; hdTitle = null; }
 
   const dw = new Map<string, number>(), dr = new Map<string, number>(), ow = new Map<string, number>(), or = new Map<string, number>(), wts = new Map<string, number>();
   for (const [key, mode] of Object.entries(acc.files)) {
@@ -371,10 +397,23 @@ export function decide(acc: Acc, hdDomain: string | null, cfg: TaggerConfig, llm
   }
   if (!dom.length && llm?.domaine && c.hdDomains.has(llm.domaine) && llm.domaine !== 'Autre') dom.push({ axis: 'domaine', v: llm.domaine, src: 'ia' });
   tags.push(...dom);
+  const domAt = tags.length - dom.length;
 
   // outil : tout outil d'un fichier écrit ; à défaut, les 2 premiers d'au moins 3 fichiers lus. 4 au plus.
   const outils = ow.size ? ranked(ow) : ranked(or).filter(([, n]) => n >= 3).slice(0, 2);
   for (const [o] of outils.slice(0, 4)) tags.push({ axis: 'outil', v: o, src: ow.size ? 'fichiers' : 'lectures' });
+
+  // theme : UN seul, de la liste fermée. Dans l'ordre : une expression du thème trouvée dans le titre, le 1er message
+  // ou le titre du ticket (pas pour un automate : son prompt cite des exemples) ; le choix du petit modèle ; un domaine
+  // puis un outil de la session qui porte le nom d'un thème (« sessions-desk » vaut « Sessions Desk »).
+  if (c.themes.length) {
+    const text = automate ? '' : [acc.title ?? '', acc.firstText, hdTitle ?? ''].join('\n');
+    const byRule = text.trim() ? c.themes.find((r) => r.re.some((x) => x.test(text))) : undefined;
+    const byLlm = llm?.theme ? c.themeBySlug.get(themeSlug(llm.theme)) : undefined;
+    const byTag = tags.slice(domAt).map((t) => ({ v: c.themeBySlug.get(themeSlug(t.v)), src: t.src })).find((t) => t.v);
+    const theme: Tag | null = byRule ? { axis: 'theme', v: byRule.v, src: 'regle' } : byLlm ? { axis: 'theme', v: byLlm, src: 'ia' } : byTag ? { axis: 'theme', v: byTag.v!, src: byTag.src } : null;
+    if (theme) tags.splice(1, 0, theme);
+  }
 
   // fonction : ce qu'a proposé le petit modèle (2 au plus), puis le worktree où la session a le plus travaillé
   // (à défaut son dossier de départ, sa branche) ; 3 au plus. Un automate : le script qui l'a lancé.
@@ -454,11 +493,45 @@ export function llmPrompt(items: LlmItem[], known: string[], cfg: TaggerConfig):
     '- "fonction" : 1 ou 2 identifiants de fonctionnalité en kebab-case, 1 à 4 mots, minuscules sans accents (ex. "power-dial", "bdc-relance", "tags-sessions"). RÉUTILISE en priorité un identifiant de la liste connue dès qu\'il désigne la même fonctionnalité ou une très proche (même écran, même flux, même chantier) ; n\'en crée un nouveau que si AUCUN ne convient. Le but est un vocabulaire court et stable pour retrouver les sessions d\'un même sujet. Chaque session se juge SEULE, sur son titre, sa demande et son message : ne recopie pas la réponse d\'une voisine. Pas de numéro de ticket, pas de mot vide ("fix", "bug", "session").',
     `- Session d'origine "lanceur-…" (diagnostic, développement, relecture, recette ou reprise AUTOMATIQUES d'une demande) : la fonctionnalité est celle de la DEMANDE (son titre), JAMAIS le processus du lanceur — pas de "auto-diag", "auto-dev", "relecture", "recette", "correctif", "reprise". Son message est surtout la consigne du lanceur : fie-toi à la demande. Si tu ne peux pas savoir la fonctionnalité, réponds "fonction": [] — JAMAIS un bouche-trou ("demande-sans-titre", "inconnu", "divers").`,
     '- "domaine" : un seul domaine métier parmi ' + JSON.stringify(cfg.hdDomains) + ', ou null si aucun ne convient vraiment. L\'OUTILLAGE n\'est PAS un domaine métier : le lanceur (diagnostic et développement automatiques), le poste de suivi des sessions (sessions-desk), l\'infra, la CI, la mémoire de Claude ⇒ null. "Autre" ⇒ null.',
+    ...(cfg.themes.length ? [themeLine(cfg)] : []),
     'Fonctionnalités déjà connues (les plus fréquentes d\'abord) : ' + JSON.stringify(known),
-    'Réponds UNIQUEMENT par un objet JSON {"<id>": {"fonction": [...], "domaine": ... }, ...}, une entrée par session, sans texte autour.',
+    'Réponds UNIQUEMENT par un objet JSON {"<id>": {"fonction": [...], "domaine": ... ' + (cfg.themes.length ? ', "theme": ... ' : '') + '}, ...}, une entrée par session, sans texte autour.',
     'Sessions :',
     JSON.stringify(items),
   ].join('\n');
+}
+
+/** La consigne du thème : la liste fermée, avec ce que chaque thème couvre quand le poste le dit. */
+function themeLine(cfg: TaggerConfig): string {
+  return '- "theme" : le GRAND SUJET de la session, UN SEUL nom recopié tel quel de cette liste, ou null si aucun ne convient vraiment : '
+    + JSON.stringify(cfg.themes.map((r) => (r.desc ? r.v + ' (' + r.desc + ')' : r.v)))
+    + '. Un thème est plus large qu\'une fonctionnalité : un produit, une offre, un métier, un outil. Juge sur ce dont la session PARLE (titre, demande, message), pas sur un mot cité en passant. Ne recopie pas la parenthèse.';
+}
+/** La question du thème SEUL, pour les sessions déjà classées avant que la liste des thèmes ne change : leur
+ *  fonctionnalité et leur domaine ne sont pas redemandés. `tags` : ce que la session porte déjà. */
+export function themePrompt(items: (LlmItem & { tags: string[] })[], cfg: TaggerConfig): string {
+  return [
+    'Tu classes des sessions de travail d\'un développeur (Claude Code) sur ' + cfg.context + '.',
+    'Pour CHAQUE session, propose :',
+    themeLine(cfg),
+    'Chaque session se juge SEULE. "tags" : ce qu\'elle porte déjà (domaine, outil, fonctionnalité), pour t\'aider.',
+    'Réponds UNIQUEMENT par un objet JSON {"<id>": {"theme": ... }, ...}, une entrée par session, sans texte autour.',
+    'Sessions :',
+    JSON.stringify(items),
+  ].join('\n');
+}
+/** Le thème de la liste que nomme une réponse (à la casse et aux accents près), ou null. */
+function themeIn(v: unknown, cfg: TaggerConfig): string | null {
+  return typeof v === 'string' ? compile(cfg).themeBySlug.get(themeSlug(v.replace(/\s*\(.*$/, ''))) ?? null : null;
+}
+/** Réponse à la question du thème seul → thème par session (null : aucun ne convient) ; absente : pas de réponse. */
+export function parseThemes(raw: string, ids: string[], cfg: TaggerConfig): Map<string, string | null> {
+  const out = new Map<string, string | null>();
+  const m = /\{[\s\S]*\}/.exec(raw); if (!m) return out;
+  let j: any; try { j = JSON.parse(m[0]); } catch { return out; }
+  if (!j || typeof j !== 'object') return out;
+  for (const id of ids) { const e = j[id]; if (e && typeof e === 'object') out.set(id, themeIn(e.theme, cfg)); }
+  return out;
 }
 
 /** Réponse du modèle → résultats par session (identifiants filtrés, domaines hors liste écartés). */
@@ -472,7 +545,7 @@ export function parseLlm(raw: string, ids: string[], cfg: TaggerConfig, now: num
     const e = j[id]; if (!e || typeof e !== 'object') continue;
     const fonction = (Array.isArray(e.fonction) ? e.fonction : [e.fonction]).filter(isFeatureSlug).filter((v: string, i: number, a: string[]) => a.indexOf(v) === i).slice(0, 2);
     const domaine = typeof e.domaine === 'string' && doms.has(e.domaine) ? e.domaine : null;
-    out.set(id, { at: now, title: titles.get(id) ?? null, fonction, domaine, v: LLM_VERSION });
+    out.set(id, { at: now, title: titles.get(id) ?? null, fonction, domaine, v: LLM_VERSION, ...(cfg.themes.length ? { theme: themeIn(e.theme, cfg), themesKey: cfg.themesKey } : {}) });
   }
   return out;
 }
@@ -574,7 +647,9 @@ export function runPass(o: PassOptions): PassResult {
   res.sessions = files.length;
   const ids = new Set(files.map((f) => f.id));
   const known = new Map<string, number>();
-  const waiting: { out: string; tf: TagFile; hdDomain: string | null; hdTitle: string | null; hdRequester: string | null; hdAssignee: string | null }[] = [];
+  type Waiting = { out: string; tf: TagFile; hdDomain: string | null; hdTitle: string | null; hdRequester: string | null; hdAssignee: string | null };
+  // `themeWaiting` : déjà classées, mais pour une autre liste de thèmes — seul le thème leur est demandé.
+  const waiting: Waiting[] = [], themeWaiting: Waiting[] = [];
   const idleMs = (o.cfg.llmIdleMinutes ?? 15) * 60000;
 
   for (const f of files) {
@@ -592,7 +667,7 @@ export function runPass(o: PassOptions): PassResult {
       if (mainHd(tf.acc)) {
         // Par hdOf, pas le cache seul : une session inchangée dont la demande n'a pas de titre en cache le fait relire.
         const r = hdOf(mainHd(tf.acc)!); hdDomain = r.info.domain; hdTitle = r.info.title; hdRequester = r.info.requester ?? null; hdAssignee = r.info.assignee ?? null;
-        const tags = decide(tf.acc, hdDomain, o.cfg, tf.llm, hdRequester, hdAssignee), people = r.info.people ?? undefined;
+        const tags = decide(tf.acc, hdDomain, o.cfg, tf.llm, hdRequester, hdAssignee, hdTitle), people = r.info.people ?? undefined;
         if (JSON.stringify(tags) !== JSON.stringify(tf.tags) || JSON.stringify(people ?? null) !== JSON.stringify(tf.people ?? null)) { tf = { ...tf, tags, people, computedAt: now }; write(out, tf); }
       }
     } else {
@@ -610,7 +685,7 @@ export function runPass(o: PassOptions): PassResult {
       if (mainHd(acc)) { const r = hdOf(mainHd(acc)!); people = r.info.people ?? undefined; hdDomain = r.info.domain; hdTitle = r.info.title; hdRequester = r.info.requester ?? null; hdAssignee = r.info.assignee ?? null; pending = r.pending; }
       if (pending) res.pending++;
       const llm = prev?.llm ?? null;
-      tf = { sessionId: f.id, rulesVersion: o.cfg.rulesVersion, accVersion: ACC_VERSION, computedAt: now, transcriptLen: cut ? -1 : f.size, acc, hdPending: pending, llm, tags: decide(acc, hdDomain, o.cfg, llm, hdRequester, hdAssignee), people };
+      tf = { sessionId: f.id, rulesVersion: o.cfg.rulesVersion, accVersion: ACC_VERSION, computedAt: now, transcriptLen: cut ? -1 : f.size, acc, hdPending: pending, llm, tags: decide(acc, hdDomain, o.cfg, llm, hdRequester, hdAssignee, hdTitle), people };
       write(out, tf);
       res.updated++;
     }
@@ -618,13 +693,20 @@ export function runPass(o: PassOptions): PassResult {
     // En attente d'une proposition : ni automate, un 1er message lu, jamais demandée ou titre changé depuis, et la
     // session a un titre ou ne bouge plus (une session sans tête n'a pas de titre : on attend qu'elle ait fini).
     const automate = tf.tags.some((t) => t.axis === 'origine' && t.v === 'automate');
-    if (!automate && tf.acc.firstUser && tf.transcriptLen !== -1 && (!tf.llm || tf.llm.title !== tf.acc.title || (tf.llm.v ?? 1) !== LLM_VERSION) && (tf.acc.title || now - f.mtime > idleMs) && (!mainHd(tf.acc) || titleKnown(mainHd(tf.acc)!))) {
-      waiting.push({ out, tf, hdDomain, hdTitle, hdRequester, hdAssignee });
+    const stale = !tf.llm || tf.llm.title !== tf.acc.title || (tf.llm.v ?? 1) !== LLM_VERSION;
+    const themeStale = !stale && !!o.cfg.themesKey && (tf.llm!.themesKey ?? '') !== o.cfg.themesKey;
+    if (!automate && tf.acc.firstUser && tf.transcriptLen !== -1 && (stale || themeStale) && (tf.acc.title || now - f.mtime > idleMs) && (!mainHd(tf.acc) || titleKnown(mainHd(tf.acc)!))) {
+      (stale ? waiting : themeWaiting).push({ out, tf, hdDomain, hdTitle, hdRequester, hdAssignee });
     }
   }
-  res.llmWaiting = waiting.length;
+  res.llmWaiting = waiting.length + themeWaiting.length;
 
   // Petit modèle : par lots, les plus récentes d'abord, plafonné par passe.
+  const size0 = Math.max(1, o.cfg.llmBatch ?? 20), maxCalls0 = o.cfg.maxLlmBatchesPerPass ?? 5;
+  const llmItem = (w: Waiting, id: string): LlmItem => ({
+    id, origine: w.tf.tags.find((t) => t.axis === 'origine')?.v ?? 'interactive', titre: w.tf.acc.title, demande: w.hdTitle ? `${mainHd(w.tf.acc)} — ${w.hdTitle}` : null,
+    message: w.tf.acc.firstText, dossiers: topDirs(w.tf.acc), worktree: w.tf.tags.find((t) => t.axis === 'fonction' && t.src === 'worktree')?.v ?? null,
+  });
   if (o.llm && waiting.length) {
     const size = Math.max(1, o.cfg.llmBatch ?? 20), maxCalls = o.cfg.maxLlmBatchesPerPass ?? 5;
     // Une valeur portée par une seule session n'est pas (encore) du vocabulaire : la proposer entretient la traîne.
@@ -633,19 +715,35 @@ export function runPass(o: PassOptions): PassResult {
       const batch = waiting.slice(i, i + size);
       // Clés courtes (s1, s2…) : avec des UUID presque semblables, le modèle attribuait une réponse à la mauvaise session.
       const key = (k: number) => 's' + (k + 1);
-      const items: LlmItem[] = batch.map((w, k) => ({
-        id: key(k), origine: w.tf.tags.find((t) => t.axis === 'origine')?.v ?? 'interactive', titre: w.tf.acc.title, demande: w.hdTitle ? `${mainHd(w.tf.acc)} — ${w.hdTitle}` : null,
-        message: w.tf.acc.firstText, dossiers: topDirs(w.tf.acc), worktree: w.tf.tags.find((t) => t.axis === 'fonction' && t.src === 'worktree')?.v ?? null,
-      }));
+      const items: LlmItem[] = batch.map((w, k) => llmItem(w, key(k)));
       res.llmCalls++;
       const raw = o.llm(llmPrompt(items, knownList, o.cfg));
       if (raw === undefined) { res.llmFailed += batch.length; continue; }
       const got = parseLlm(raw, items.map((x) => x.id), o.cfg, now, new Map(batch.map((w, k) => [key(k), w.tf.acc.title])));
       for (const [k, w] of batch.entries()) {
         // Sans réponse pour elle : notée « demandée, rien » (pas de nouvelle question tant que le titre ne change pas).
-        const llm = got.get(key(k)) ?? { at: now, title: w.tf.acc.title, fonction: [], domaine: null, v: LLM_VERSION };
+        const llm: LlmResult = got.get(key(k)) ?? { at: now, title: w.tf.acc.title, fonction: [], domaine: null, v: LLM_VERSION, ...(o.cfg.themesKey ? { theme: null, themesKey: o.cfg.themesKey } : {}) };
         if (got.has(key(k))) res.llmTagged++; else res.llmFailed++;
-        w.tf.llm = llm; w.tf.computedAt = now; w.tf.tags = decide(w.tf.acc, w.hdDomain, o.cfg, llm, w.hdRequester, w.hdAssignee);
+        w.tf.llm = llm; w.tf.computedAt = now; w.tf.tags = decide(w.tf.acc, w.hdDomain, o.cfg, llm, w.hdRequester, w.hdAssignee, w.hdTitle);
+        write(w.out, w.tf);
+      }
+    }
+  }
+  // Le thème seul, pour celles que le petit modèle a classées avant que la liste des thèmes ne change : c'est ce qui
+  // balaie toutes les sessions quand le poste pose ou modifie `tagger.themes`. Même plafond d'appels par passe.
+  if (o.llm && themeWaiting.length) {
+    for (let i = 0; i < themeWaiting.length && res.llmCalls < maxCalls0; i += size0) {
+      const batch = themeWaiting.slice(i, i + size0), key = (k: number) => 's' + (k + 1);
+      const items = batch.map((w, k) => ({ ...llmItem(w, key(k)), tags: w.tf.tags.filter((t) => t.axis === 'domaine' || t.axis === 'outil' || t.axis === 'fonction').map((t) => t.axis + ':' + t.v) }));
+      res.llmCalls++;
+      const raw = o.llm(themePrompt(items, o.cfg));
+      if (raw === undefined) { res.llmFailed += batch.length; continue; }
+      const got = parseThemes(raw, items.map((x) => x.id), o.cfg);
+      for (const [k, w] of batch.entries()) {
+        if (got.has(key(k))) res.llmTagged++; else res.llmFailed++;
+        // Sans réponse pour elle : notée « demandée, aucun thème » (pas de nouvelle question tant que la liste ne change pas).
+        const llm: LlmResult = { ...w.tf.llm!, theme: got.get(key(k)) ?? null, themesKey: o.cfg.themesKey };
+        w.tf.llm = llm; w.tf.computedAt = now; w.tf.tags = decide(w.tf.acc, w.hdDomain, o.cfg, llm, w.hdRequester, w.hdAssignee, w.hdTitle);
         write(w.out, w.tf);
       }
     }
@@ -661,7 +759,7 @@ export function runPass(o: PassOptions): PassResult {
   if (cacheDirty) { writeFileSync(cachePath + '.tmp', JSON.stringify(hdCache)); renameSync(cachePath + '.tmp', cachePath); }
   // Vocabulaire des axes fermés, pour le serveur qui lit les tags sans connaître les règles (state.ts, loadVocab).
   try {
-    const vocab = JSON.stringify({ domaines: o.cfg.hdDomains.filter((d) => d !== 'Autre'), outils: o.cfg.outils.map((r) => r.v) });
+    const vocab = JSON.stringify({ domaines: o.cfg.hdDomains.filter((d) => d !== 'Autre'), outils: o.cfg.outils.map((r) => r.v), themes: o.cfg.themes.map((r) => r.v) });
     const vp = join(o.outDir, '_vocab.json'); let old = ''; try { old = readFileSync(vp, 'utf8'); } catch { /* premier passage */ }
     if (old !== vocab) { writeFileSync(vp + '.tmp', vocab); renameSync(vp + '.tmp', vp); }
   } catch { /* facultatif : le serveur retombe sur la section tagger de son fichier de configuration */ }

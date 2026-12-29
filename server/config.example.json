@@ -525,6 +525,17 @@
       "Calls",
       "Reporting"
     ],
+    "themes": [
+      "Billing",
+      {
+        "v": "Premium offer",
+        "desc": "everything sold or done for premium customers",
+        "re": [
+          "\\bpremium\\b"
+        ]
+      },
+      "Tooling"
+    ],
     "tools": [
       {
         "v": "webapp",

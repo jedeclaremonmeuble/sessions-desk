@@ -53,7 +53,7 @@ function applyStaticText() {
   document.querySelector('.sidehead h1').textContent = T('Sessions Claude Code', 'Claude Code sessions');
   set('resizer', 'title', 'Glisser pour redimensionner · double-clic : largeur par défaut', 'Drag to resize · double-click: default width');
   set('q', 'placeholder', 'Rechercher…  ( / )', 'Search…  ( / )');
-  set('q', 'title', 'Titre, prompt, numéro de PR, dossier, identifiant — et des filtres : tag:, domaine:, outil:, fonction:, demandeur:, responsable:, etat:, dossier:… proposés en tapant', 'Title, prompt, PR number, folder, id — and filters: tag:, domaine:, outil:, fonction:, demandeur:, responsable:, state:, folder:… suggested as you type');
+  set('q', 'title', 'Titre, prompt, numéro de PR, dossier, identifiant — et des filtres : theme:, tag:, domaine:, outil:, fonction:, demandeur:, responsable:, etat:, dossier:… proposés en tapant', 'Title, prompt, PR number, folder, id — and filters: theme:, tag:, domaine:, outil:, fonction:, demandeur:, responsable:, state:, folder:… suggested as you type');
   set('favonly', 'title', "N'afficher que les favoris", 'Show favourites only');
   set('sortbtn', 'title', 'Ordre dans chaque groupe : dernière activité ou date de création', 'Order within each group: last activity or creation date');
   set('bell', 'title', 'Notifications récentes', 'Recent notifications');
@@ -2691,11 +2691,12 @@ function owedFirst(a, b) {
 
 // ── Tags de l'étiqueteur ──
 // Puces par axe sous la ligne ; clic = filtre « axe:valeur » ajouté à la recherche (« tag:valeur » cherche tous les axes).
-const TAG_AXES = ['domaine', 'outil', 'fonction', 'origine', 'hd', 'demandeur', 'responsable'];
+// Le thème (un seul par session, liste fermée du poste) vient en premier : c'est par lui qu'on retrouve une session.
+const TAG_AXES = ['theme', 'domaine', 'outil', 'fonction', 'origine', 'hd', 'demandeur', 'responsable'];
 const ORIGINE_FR = { 'lanceur-diag':T('lanceur · diagnostic', 'launcher · diagnosis'), 'lanceur-dev':T('lanceur · dev', 'launcher · dev'), 'lanceur-relecture':T('lanceur · relecture', 'launcher · code review'), 'lanceur-recette':T('lanceur · recette', 'launcher · testing'), 'lanceur-reprise':T('lanceur · reprise', 'launcher · rework'),  'lanceur-conflit':T('lanceur · conflit', 'launcher · conflict'), automate:T('automate', 'automation'), demande:T('à la demande', 'on request'), interactive:T('interactive', 'interactive') };
 const tagSlug = v => norm(v).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const tagToken = t => t.axis + ':' + tagSlug(t.v);
-const isTagToken = s => /^(domaine|outil|fonction|origine|hd|demandeur|responsable|tag):/i.test(s);
+const isTagToken = s => /^(th[eè]me|domaine|outil|fonction|origine|hd|demandeur|responsable|tag):/i.test(s);
 const tagHay = it => (it.tags || []).map(t => tagToken(t) + ' tag:' + tagSlug(t.v)).join(' ');
 // Un filtre de tag vaut la valeur EXACTE (« fonction:lanceur » ne prend pas « fonction:lanceur-priorite ») ; undefined :
 // ce n'est pas un filtre de tag, la recherche texte s'applique.
@@ -2705,7 +2706,7 @@ const STATE_TOKEN = /^(etat|state):([a-z]+)$/;
 const isStateToken = s => STATE_TOKEN.test(norm(s));
 // Filtres de la recherche dans les conversations (date, dépôt, rôle) : le serveur les applique, la liste les ignore.
 const isFindToken = s => /^(depuis|since|avant|before|depot|repo|role):/.test(norm(s));
-const isBareFilter = s => /^(domaine|outil|fonction|origine|hd|demandeur|responsable|tag|etat|state|poste|machine|dossier|folder|depuis|since|avant|before|depot|repo|role):$/.test(norm(s));   // axe choisi, valeur pas encore tapée
+const isBareFilter = s => /^(theme|domaine|outil|fonction|origine|hd|demandeur|responsable|tag|etat|state|poste|machine|dossier|folder|depuis|since|avant|before|depot|repo|role):$/.test(norm(s));   // axe choisi, valeur pas encore tapée
 const stateToken = st => T('etat:', 'state:') + st;
 // Filtre de dossier (« dossier:clients », « folder:clients » en anglais) : la session rangée dans ce dossier ou un de ses
 // sous-dossiers. Comme le filtre d'état, il ne filtre que la liste et ne part jamais au serveur (voir scheduleFind).
@@ -2754,7 +2755,7 @@ function tagChips(it, cls) {
     box.append(c);
   }
   if (edit) {
-    const add = el('span', 'chip add', '+ tag'); add.title = T('Ajouter un domaine, un outil ou une fonctionnalité', 'Add a domain, a tool or a feature');
+    const add = el('span', 'chip add', '+ tag'); add.title = T('Ajouter un thème, un domaine, un outil ou une fonctionnalité', 'Add a theme, a domain, a tool or a feature');
     add.onclick = e => { e.stopPropagation(); openTagEdit(it, add); };
     box.append(add);
   }
@@ -2762,10 +2763,12 @@ function tagChips(it, cls) {
 }
 
 // ── Correction à la main : POST /api/tags {id, axis, v, on} ; listes fermées par /api/tag-vocab ──
-const TAG_EDITABLE = ['domaine', 'outil', 'fonction'];
+const TAG_EDITABLE = ['theme', 'domaine', 'outil', 'fonction'];
+// Liste fermée d'un axe (thèmes, domaines, outils du poste), ou null : valeur libre (fonction). PURE.
+const tagClosed = (axis, vocab) => axis === 'theme' ? (vocab && vocab.themes) || [] : axis === 'domaine' ? (vocab && vocab.domaines) || [] : axis === 'outil' ? (vocab && vocab.outils) || [] : null;
 let tagVocab = null;
 async function loadTagVocab() {
-  if (!tagVocab) { try { tagVocab = await (await fetch('/api/tag-vocab', { cache:'no-store' })).json(); } catch { return { domaines:[], outils:[] }; } }
+  if (!tagVocab) { try { tagVocab = await (await fetch('/api/tag-vocab', { cache:'no-store' })).json(); } catch { return { domaines:[], outils:[], themes:[] }; } }
   return tagVocab;
 }
 async function postTag(it, axis, v, on) {
@@ -2789,11 +2792,12 @@ async function openTagEdit(it, anchor) {
   })();
   const pop = el('div', 'tagpop'); const r = anchor.getBoundingClientRect();
   pop.style.left = '8px'; pop.style.top = zpx(r.bottom + 6) + 'px';
-  const ax = el('select'); for (const a of TAG_EDITABLE) { const o = el('option', null, a); o.value = a; ax.append(o); }
+  // Sans thème configuré sur le poste, l'axe n'est pas proposé.
+  const ax = el('select'); for (const a of TAG_EDITABLE) { if (a === 'theme' && !tagClosed(a, vocab).length) continue; const o = el('option', null, a); o.value = a; ax.append(o); }
   const inp = el('input'); inp.type = 'text'; inp.autocomplete = 'off'; inp.spellcheck = false; inp.setAttribute('list', 'tagopts');
   const dl = el('datalist'); dl.id = 'tagopts';
   const fill = () => {
-    dl.replaceChildren(); const list = ax.value === 'domaine' ? vocab.domaines : ax.value === 'outil' ? vocab.outils : fonctions;
+    dl.replaceChildren(); const list = tagClosed(ax.value, vocab) || fonctions;
     for (const v of list) { const o = el('option'); o.value = v; dl.append(o); }
     inp.placeholder = ax.value === 'fonction' ? T('ex. power-dial (minuscules, mots reliés par -)', 'e.g. power-dial (lowercase, words joined by -)') : T('choisir dans la liste', 'pick from the list');
   };
@@ -2803,7 +2807,7 @@ async function openTagEdit(it, anchor) {
   const outside = e => { if (!pop.contains(e.target)) close(); };
   const submit = async () => {
     const v = inp.value.trim(); if (!v) return;
-    const closed = ax.value === 'domaine' ? vocab.domaines : ax.value === 'outil' ? vocab.outils : null;
+    const closed = tagClosed(ax.value, vocab);
     if (closed && !closed.includes(v)) { say(T(ax.value + ' hors liste : ' + v, ax.value + ' not in the list: ' + v)); return; }
     if (await postTag(it, ax.value, v, true)) close();
   };
@@ -4447,7 +4451,7 @@ function filterTag(t) {
 function searchSuggest(value, items, L) {
   const v = String(value || ''), start = v.search(/\S*$/), token = norm(v.slice(start)), others = norm(v.slice(0, start)).split(/\s+/).filter(Boolean);
   const pool = items.filter(it => !it.hidden && others.every(t => L.match(it, t)));
-  const TAGS = ['domaine', 'outil', 'fonction', 'origine', 'hd', 'demandeur', 'responsable'];
+  const TAGS = ['theme', 'domaine', 'outil', 'fonction', 'origine', 'hd', 'demandeur', 'responsable'];
   // Valeurs d'un axe : slug → { insert, label, hint, n } (n : sessions distinctes du pool qui la portent).
   const valuesOf = (axis, word) => {
     const out = new Map();
@@ -4487,6 +4491,7 @@ function searchSuggest(value, items, L) {
 }
 // Axes proposés, dans l'ordre affiché ; « etat »/« state », « poste »/« machine » et « dossier »/« folder » : deux mots pour le même filtre.
 const SEARCH_AXES = () => [
+  { name: 'theme', desc: T('grand sujet de la session', 'broad subject of the session') },
   { name: 'domaine', desc: T('domaine métier', 'business domain') }, { name: 'outil', desc: T('outil, technologie', 'tool, technology') },
   { name: 'fonction', desc: T('fonctionnalité', 'feature') }, { name: 'origine', desc: T('lanceur, automate, à la demande, interactive', 'launcher, automation, on request, interactive') },
   { name: 'hd', desc: T('numéro de ticket', 'ticket number') }, { name: 'demandeur', desc: T('qui a ouvert le ticket', 'who opened the ticket') }, { name: 'responsable', desc: T('à qui le ticket est confié', 'who the ticket is assigned to') }, { name: 'tag', desc: T('tous les axes de tags', 'all tag axes') },
@@ -7412,6 +7417,12 @@ function histTagLabel(t) {
   const axis = t.slice(0, i), v = t.slice(i + 1);
   return axis === 'hd' ? v.toUpperCase() : axis + ' : ' + v;
 }
+// Les thèmes parmi les tags comptés d'une liste de choix (« theme:valeur »), et les autres. PURE.
+function histThemes(tags) {
+  const themes = [], others = [];
+  for (const f of tags || []) (f && String(f.v).startsWith('theme:') ? themes : others).push(f);
+  return { themes, others };
+}
 // Un nombre de tokens, court : « 950 », « 12,3 k », « 4,56 M ». `sep` : le séparateur décimal de la page. PURE.
 function histNum(n, sep) {
   const x = Math.max(0, Math.round(Number(n) || 0));
@@ -7524,17 +7535,21 @@ function renderHist() {
   };
   bar.append(sel(T('État', 'State'), h.state, [['all', T('Ouvertes et fermées', 'Open and closed')], ['open', T('Ouvertes', 'Open')], ['closed', T('Fermées', 'Closed')]], v => histSet({ state: v })));
   bar.append(sel(T('Période', 'Period'), h.days, [[0, T('Toute période', 'Any time')], [1, T('Dernières 24 h', 'Last 24 h')], [7, T('7 derniers jours', 'Last 7 days')], [30, T('30 derniers jours', 'Last 30 days')], [90, T('3 derniers mois', 'Last 3 months')], [365, T('Dernière année', 'Last year')]], v => histSet({ days: Number(v) })));
-  const facet = (name, all, key, list, lab) => {
+  // `cur` : la valeur du filtre qui revient à CETTE liste (thème et tag partagent le filtre « tag »).
+  const facet = (name, all, key, list, lab, cur = h[key]) => {
     const opts = [['', all]], seen = new Set();
     for (const f of list || []) { opts.push([f.v, lab(f.v) + ' (' + f.n + ')']); seen.add(f.v); }
-    if (h[key] && !seen.has(h[key])) opts.push([h[key], lab(h[key])]);   // le choix fait reste lisible, même sans compte
-    return sel(name, h[key], opts, v => histSet({ [key]: v }));
+    if (cur && !seen.has(cur)) opts.push([cur, lab(cur)]);   // le choix fait reste lisible, même sans compte
+    return sel(name, cur, opts, v => histSet({ [key]: v }));
   };
   const fc = (r && r.facets) || { repo: [], machine: [], tags: [] };
+  const ht = histThemes(fc.tags), onTheme = String(h.tag || '').startsWith('theme:');
   bar.append(facet(T('Dépôt', 'Repository'), T('Tous les dépôts', 'Every repository'), 'repo', fc.repo, v => histRepos(v).join(' + ')));
   const self = r && r.self;
   if ((fc.machine || []).length > 1 || h.machine) bar.append(facet(T('Poste', 'Machine'), T('Tous les postes', 'Every machine'), 'machine', fc.machine, v => !v || v === self ? T('ce poste', 'this machine') : v));
-  bar.append(facet('Tag', T('Tous les tags', 'Every tag'), 'tag', fc.tags, histTagLabel));
+  // Le thème a sa liste à lui, avant les autres tags : c'est le filtre le plus large.
+  if (ht.themes.length || onTheme) bar.append(facet(T('Thème', 'Theme'), T('Tous les thèmes', 'Every theme'), 'tag', ht.themes, v => String(v).slice(6), onTheme ? h.tag : ''));
+  bar.append(facet('Tag', T('Tous les tags', 'Every tag'), 'tag', ht.others, histTagLabel, onTheme ? '' : h.tag));
   if ((fc.model || []).length || h.model) bar.append(facet(T('Modèle', 'Model'), T('Tous les modèles', 'Every model'), 'model', fc.model, histModel));
   // Durée active (somme des écarts de moins de 5 min entre deux lignes) : servie par Typesense, comme le relevé.
   bar.append(sel(T('Durée active', 'Active time'), h.active, [['', T('Toute durée active', 'Any active time')], ['lt5', T('Moins de 5 min', 'Under 5 min')], ['5', T('5 min ou plus', '5 min or more')], ['30', T('30 min ou plus', '30 min or more')], ['120', T('2 h ou plus', '2 h or more')], ['480', T('8 h ou plus', '8 h or more')]], v => histSet({ active: v })));
@@ -12670,10 +12685,11 @@ function withCommand(text, cmd, others = [], args = '') {
 const forkTags = fork => fork && fork.tags ? fork.tags.filter(t => TAG_EDITABLE.includes(t.axis)).map(t => ({ axis: t.axis, v: t.v })).slice(0, 8) : [];
 function parseNewTag(text, vocab) {
   const s = text.trim(); if (!s) return null;
-  const m = /^(domaine|outil|fonction)\s*:\s*(.+)$/i.exec(s);
-  const axis = m ? m[1].toLowerCase() : null, raw = m ? m[2].trim() : s;
-  const lists = { domaine: vocab.domaines || [], outil: vocab.outils || [] };
-  for (const a of ['domaine', 'outil']) {
+  const m = /^(th[eè]me|domaine|outil|fonction)\s*:\s*(.+)$/i.exec(s);
+  const axis = m ? m[1].toLowerCase().replace('è', 'e') : null, raw = m ? m[2].trim() : s;
+  // Un mot seul : domaine, puis outil, puis thème (« theme:… » pour un thème qui porte le nom d'un domaine).
+  const lists = { domaine: vocab.domaines || [], outil: vocab.outils || [], theme: vocab.themes || [] };
+  for (const a of ['domaine', 'outil', 'theme']) {
     if (axis && axis !== a) continue;
     const v = lists[a].find(x => tagSlug(x) === tagSlug(raw)); if (v) return { axis: a, v };
     if (axis) return { error: T(a + ' hors liste : ' + raw, a + ' not in the list: ' + raw) };
@@ -12702,7 +12718,7 @@ function drawNewTags() {
 function newTagOptions(dl) {
   const v = tagVocab || {}, used = new Set(newTags.map(t => t.axis + ':' + t.v)), fn = new Map();
   for (const it of allItems()) for (const t of it.tags || []) if (t.axis === 'fonction' && isFonction(t.v)) fn.set(t.v, (fn.get(t.v) || 0) + 1);
-  const opts = [...(v.domaines || []).map(x => ['domaine', x]), ...(v.outils || []).map(x => ['outil', x]),
+  const opts = [...(v.themes || []).map(x => ['theme', x]), ...(v.domaines || []).map(x => ['domaine', x]), ...(v.outils || []).map(x => ['outil', x]),
                 ...[...fn].sort((a, b) => b[1] - a[1]).slice(0, 300).map(([x]) => ['fonction', x])];
   dl.replaceChildren();
   for (const [a, x] of opts) { if (used.has(a + ':' + x)) continue; const o = el('option'); o.value = a + ':' + x; dl.append(o); }
@@ -13067,7 +13083,7 @@ function renderNew() {
            el('div', 'hint', T('Envoyé tel quel à la session dès son démarrage. Vide : la session attend ta première demande.', 'Sent as is to the session as soon as it starts. Empty: the session waits for your first request.')),
            el('label', null, T('Pièces jointes', 'Attachments')), attachBar('new'),
            el('label', null, 'Tags'), tbox, tdl,
-           el('div', 'hint', T('Entrée ajoute · clic sur un tag le retire. Domaine et outil : listes fermées ; sinon le mot devient une fonction (power-dial). Posés comme une correction à la main : l’étiqueteur ne les retire jamais.', 'Enter adds · click a tag to remove it. Domain and tool: fixed lists; otherwise the word becomes a function (power-dial). Set as a manual correction: the tagger never removes them.')),
+           el('div', 'hint', T('Entrée ajoute · clic sur un tag le retire. Thème (theme:…), domaine et outil : listes fermées ; sinon le mot devient une fonction (power-dial). Posés comme une correction à la main : l’étiqueteur ne les retire jamais.', 'Enter adds · click a tag to remove it. Theme (theme:…), domain and tool: fixed lists; otherwise the word becomes a function (power-dial). Set as a manual correction: the tagger never removes them.')),
            el('label', null, T('Tâche', 'Task')), taskBox,
            el('label', null, T('Modèle', 'Model')), mbox,
            el('label', null, T('Branche neuve', 'New branch')), br,

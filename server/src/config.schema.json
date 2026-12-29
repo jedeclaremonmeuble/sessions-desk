@@ -2392,6 +2392,48 @@
             "$ref": "#/$defs/rule"
           }
         },
+        "themes": {
+          "type": "array",
+          "maxItems": 60,
+          "description": "Closed list of themes: the broad subject of a session (a product, an offer, a line of work, a tool), one per session. A name, or an object that also says what the theme covers and which words give it outright. Changing the list asks the small model again, for the theme only.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "v": {
+                    "type": "string",
+                    "description": "Theme name.",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "desc": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "What the theme covers, in a few words, for the small model."
+                  },
+                  "re": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "regex"
+                    },
+                    "description": "Case-insensitive regexes on the session title, its first message and its ticket title: a match gives the theme without asking the model."
+                  }
+                },
+                "required": [
+                  "v"
+                ]
+              }
+            ]
+          }
+        },
         "toolsWithoutTopic": {
           "type": "array",
           "items": {

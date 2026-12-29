@@ -557,14 +557,19 @@ describe.each(KINDS)('serveur %s', (kind) => {
       expect((await post(s, '/api/tags', { id: fx.ids.A, axis: 'domaine', v: 'Téléphonie', on: true })).json().tags).toContainEqual({ axis: 'domaine', v: 'Téléphonie', src: 'hd' });
       const err = async (b: unknown) => { const x = await post(s, '/api/tags', b); return [x.code, x.body ? JSON.parse(x.body) : null]; };
       expect(await err({ id: 'pas-un-id', axis: 'outil', v: 'infra', on: true })).toEqual([400, { error: 'session inconnue' }]);
-      expect(await err({ id: fx.ids.B, axis: 'hd', v: 'HD-1', on: true })).toEqual([400, { error: 'axe non modifiable (domaine, outil ou fonction)' }]);
+      expect(await err({ id: fx.ids.B, axis: 'hd', v: 'HD-1', on: true })).toEqual([400, { error: 'axe non modifiable (theme, domaine, outil ou fonction)' }]);
+      // Le thème : liste fermée, et un seul par session — en poser un autre remplace le premier.
+      expect(await err({ id: fx.ids.B, axis: 'theme', v: 'Inventé', on: true })).toEqual([400, { error: 'thème hors liste' }]);
+      expect((await post(s, '/api/tags', { id: fx.ids.B, axis: 'theme', v: 'Outillage', on: true })).json()).toEqual({ tags: [{ axis: 'theme', v: 'Outillage', src: 'manuel' }] });
+      expect((await post(s, '/api/tags', { id: fx.ids.B, axis: 'theme', v: 'Suivi', on: true })).json()).toEqual({ tags: [{ axis: 'theme', v: 'Suivi', src: 'manuel' }] });
+      expect((await post(s, '/api/tags', { id: fx.ids.B, axis: 'theme', v: 'Suivi', on: false })).json()).toEqual({ tags: null });
       expect(await err({ id: fx.ids.B, axis: 'domaine', v: 'Inventé', on: true })).toEqual([400, { error: 'domaine hors liste' }]);
       expect(await err({ id: fx.ids.B, axis: 'outil', v: 'Autre', on: true })).toEqual([400, { error: 'outil hors liste' }]);
       expect(await err({ id: fx.ids.B, axis: 'fonction', v: 'Power Dial', on: true })).toEqual([400, { error: 'fonction : 1 à 5 mots en minuscules reliés par « - », 3 à 40 caractères' }]);
       expect(await err({ id: fx.ids.B, axis: 'fonction', v: 3, on: true })).toEqual([400, {}]);
       expect((await post(s, '/api/tags', 'null')).code).toBe(400);
       const vocab = (await call(s, '/api/tag-vocab')).json();
-      expect(vocab.domaines).toContain('Téléphonie'); expect(vocab.domaines).not.toContain('Autre'); expect(vocab.outils).toContain('infra');
+      expect(vocab.domaines).toContain('Téléphonie'); expect(vocab.domaines).not.toContain('Autre'); expect(vocab.outils).toContain('infra'); expect(vocab.themes).toEqual(['Outillage', 'Suivi']);
     });
     test('masquer / ré-afficher : nombre de changements', async () => {
       expect((await post(s, '/api/hide', { ids: [fx.ids.H, 'pas-un-id'], on: true })).json()).toEqual({ changed: 1 });
@@ -612,7 +617,7 @@ describe.each(KINDS)('serveur %s', (kind) => {
     test('tags choisis : refusés avant tout onglet (liste, nombre, axe, listes fermées, forme)', async () => {
       expect(await nb({ tags: 'x' })).toBe('tags : liste attendue');
       expect(await nb({ tags: Array.from({ length: 9 }, (_, i) => ({ axis: 'fonction', v: 'fn-' + i })) })).toBe('tags : 8 au plus');
-      expect(await nb({ tags: [{ axis: 'hd', v: 'HD-555555' }] })).toBe('tag hd:HD-555555 : axe non modifiable (domaine, outil ou fonction)');
+      expect(await nb({ tags: [{ axis: 'hd', v: 'HD-555555' }] })).toBe('tag hd:HD-555555 : axe non modifiable (theme, domaine, outil ou fonction)');
       expect(await nb({ tags: [{ axis: 'domaine', v: 'Téléphonie' }, { axis: 'domaine', v: 'Inexistant' }] })).toBe('tag domaine:Inexistant : domaine hors liste');
       expect(await nb({ tags: [{ axis: 'outil', v: 'Contact-Center' }] })).toBe('tag outil:Contact-Center : outil hors liste');
       expect(await nb({ tags: [{ axis: 'fonction', v: 'Power Dial' }] })).toBe('tag fonction:Power Dial : fonction : 1 à 5 mots en minuscules reliés par « - », 3 à 40 caractères');

@@ -11,16 +11,17 @@ const cut = (sig: string): string => {
 };
 const line = (re: RegExp): string => { const m = re.exec(js); if (!m) throw new Error(`${re} introuvable dans la page`); return m[0] + '\n'; };
 const src = line(/\nconst norm = [^\n]*/) + line(/\nconst tagSlug = [^\n]*/) + line(/\nconst HIST_PER_PAGE = [^\n]*/)
-  + ['histOpenIds(items)', 'histParams(h, open)', 'histRepo(cwd)', 'histRepos(v)', 'histLocal(items, h, now, seen)', 'histTagLabel(t)', 'histNum(n, sep)', 'histModel(m)', 'indicDur(ms)', 'histSpan(ms)', 'histShare(worked, span)', 'histSorts(h, stats)'].map(cut).join('');
+  + ['histOpenIds(items)', 'histParams(h, open)', 'histRepo(cwd)', 'histRepos(v)', 'histLocal(items, h, now, seen)', 'histTagLabel(t)', 'histThemes(tags)', 'histNum(n, sep)', 'histModel(m)', 'indicDur(ms)', 'histSpan(ms)', 'histShare(worked, span)', 'histSorts(h, stats)'].map(cut).join('');
 type Row = { sessionId: string; machine: string; repo: string; tags: string[]; first: number; last: number; open: boolean; prs: { n: number; url: string }[] };
 type Res = { rows: Row[]; found: number; pages: number; facets: Record<string, { v: string; n: number }[]> };
-const f = new Function('T', `${src}; return { histOpenIds, histParams, histRepo, histRepos, histLocal, histTagLabel, histNum, histModel, histSpan, histShare, histSorts };`)((fr: string) => fr) as {
+const f = new Function('T', `${src}; return { histOpenIds, histParams, histRepo, histRepos, histLocal, histTagLabel, histThemes, histNum, histModel, histSpan, histShare, histSorts };`)((fr: string) => fr) as {
   histOpenIds: (items: unknown[]) => string[];
   histParams: (h: Record<string, unknown>, open: string[]) => string;
   histRepo: (cwd: string) => string;
   histRepos: (v: string) => string[];
   histLocal: (items: unknown[], h: Record<string, unknown>, now: number, seen?: { k: string; at: number }[]) => Res;
   histTagLabel: (t: string) => string;
+  histThemes: (tags: unknown) => { themes: { v: string; n: number }[]; others: { v: string; n: number }[] };
   histNum: (n: number, sep: string) => string;
   histModel: (m: string) => string;
   histSpan: (ms: number) => string;
@@ -37,6 +38,20 @@ describe('requête au serveur', () => {
   test('seulement ce qui diffère du défaut ; la liste des ouvertes seulement pour le filtre d’état', () => {
     expect(f.histParams(H, ['a'])).toBe('');
     expect(f.histParams({ ...H, q: 'export', sort: 'first', dir: 'asc', state: 'open', days: 7, repo: 'depot', tag: 'hd:hd-111111', page: 2 }, ['a', 'b'])).toBe('q=export&sort=first&dir=asc&state=open&days=7&repo=depot&tag=hd%3Ahd-111111&page=2&open=a%2Cb');
+  });
+});
+
+describe('thèmes : une liste de choix à eux, tirée des tags comptés', () => {
+  test('« theme:… » d’un côté, les autres tags de l’autre, dans l’ordre reçu', () => {
+    const tags = [{ v: 'hd:hd-111111', n: 3 }, { v: 'theme:outillage', n: 2 }, { v: 'fonction:export', n: 1 }, { v: 'theme:compta', n: 1 }];
+    expect(f.histThemes(tags)).toEqual({ themes: [tags[1], tags[3]], others: [tags[0], tags[2]] });
+    expect(f.histThemes(undefined)).toEqual({ themes: [], others: [] });
+  });
+  test('le filtre est celui des tags : la session qui porte le thème, comptée avec les autres', () => {
+    const items = [{ kind: 'open', sessionId: 'a', title: 'A', cwd: '/x/depot', tags: [{ axis: 'theme', v: 'Offre premium' }], statusSince: 2 }, { kind: 'closed', sessionId: 'b', title: 'B', cwd: '/x/depot', tags: [{ axis: 'theme', v: 'Outillage' }], lastActivity: 1 }];
+    const r = f.histLocal(items, { ...H, tag: 'theme:offre-premium' }, now);
+    expect(r.rows.map((x) => x.sessionId)).toEqual(['a']);
+    expect(f.histThemes(r.facets.tags).themes).toEqual([{ v: 'theme:offre-premium', n: 1 }, { v: 'theme:outillage', n: 1 }]);
   });
 });
 

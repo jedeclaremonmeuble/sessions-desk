@@ -3325,6 +3325,7 @@ same `config.json` (see `server/config.example.json`):
 |---|---|
 | `tagger.tools`, `tagger.topics` | `[{ "v": "<tag>", "re": ["<regex on the repo-relative path, lowercase, '/'>"] }]` — a file written or read by the session gives these tags (first matching tool only) |
 | `tagger.domains` | Closed list of business domains (also the ones a ticket can carry) |
+| `tagger.themes` | Closed list of themes, see [below](#themes): `"<name>"` or `{ "v": "<name>", "desc": "<what it covers>", "re": ["<case-insensitive regex>"] }` |
 | `tagger.toolsWithoutTopic` | Tools whose files never give a domain (tooling) |
 | `tagger.docs` | `docs/claude/<name>.md` → domain |
 | `tagger.roots` | `[{ "re": "<regex whose group 1 is the repo-relative path>", "prefix": "" }]`, tried in order; default: Claude Code worktrees only |
@@ -3338,6 +3339,26 @@ Ticket references use `modules.tickets.pattern`; the ticket title, domain, reque
 requesters and filter on one (`demandeur:martin-camille`), alone or with words searched in the conversations. A tag filter typed alone also lists the past sessions that carry it, most recent first. The person the ticket is assigned to is a `responsable` tag, filtered the same way
 (`responsable:`); it follows the ticket, re-read once a week. Changing the section recomputes every tag (its fingerprint is the rules version).
 An unreadable `config.json` stops the tagger with the reason, and the page shows it.
+
+#### Themes
+
+Functions are precise, so there are many of them; a domain only comes from a ticket or from the files touched. A
+**theme** is the broad subject of a session — a product, an offer, a line of work, a tool — taken from a short list
+you write yourself in `tagger.themes`. A session carries one theme at most, shown first among its tags.
+
+The tagger picks it in this order: a regex of the theme (`re`) found in the session title, its first message or
+its ticket title; else the choice of the small model, which is given the list (and each `desc`); else a domain,
+then a tool of the session that bears the name of a theme (`sessions-desk` counts as `Sessions Desk`). Sessions
+started by an automation only get the last rule. Without `tagger.themes` there is no theme and nothing more is
+asked of the model.
+
+Writing or changing the list sweeps every session: the rules apply at the next pass, and the sessions the model
+had already classified are asked again for their theme only, in batches (`llmBatch` × `maxLlmBatchesPerPass` per
+pass), without changing their function or domain.
+
+To find sessions by theme: click the theme of a session, type `theme:` in the search (the values are suggested,
+and a filter typed alone also lists past sessions), or pick it in the **Theme** list of "All sessions". In a
+session's detail, **+ tag** sets the theme by hand; it replaces the tagger's choice and is never overwritten.
 
 ### A command of your own for workflow runs
 

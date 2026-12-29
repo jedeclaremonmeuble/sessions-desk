@@ -231,7 +231,7 @@ async function fixtureOn(releasePorts: () => void): Promise<Fixture> {
   // qui n'est pas un tableau ; D un tableau dont rien ne reste. Les deux serveurs doivent rendre la même chose.
   const tagDir = join(claude, 'state', 'session-tags'); mkdirSync(tagDir, { recursive: true });
   // Vocabulaire des tags, publié dans le profil factice comme le ferait l'étiqueteur.
-  writeFileSync(join(tagDir, '_vocab.json'), JSON.stringify({ domaines: ['Téléphonie', 'Compta', 'Tickets'], outils: ['infra', 'mcp', 'page'] }));
+  writeFileSync(join(tagDir, '_vocab.json'), JSON.stringify({ domaines: ['Téléphonie', 'Compta', 'Tickets'], outils: ['infra', 'mcp', 'page'], themes: ['Outillage', 'Suivi'] }));
   writeFileSync(join(tagDir, `${ids.A}.json`), JSON.stringify({ sessionId: ids.A, tags: [
     { axis: 'origine', v: 'interactive', src: 'entrypoint' }, { axis: 'domaine', v: 'Téléphonie', src: 'hd' }, { axis: 'outil', v: 'infra' },
     { axis: 'inconnu', v: 'x', src: 'y' }, { axis: 'outil', v: '' }, { axis: 'fonction', v: 'f'.repeat(61) }, { axis: 'hd', v: 12 }, 'texte', null,
