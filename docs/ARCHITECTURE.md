@@ -1175,8 +1175,10 @@ block — sending, waiting for the launcher with its seconds, not taken yet (`ti
 updates it in place). A `sending` nothing follows is forgotten after 30 s.
 
 A mosaic also says it is open (`mosaic`, every tick, and when it stops). While one is open in another window, a usual
-page folds its list column into a narrow rail (`applyRail`, `body.rail`): unfold, new session, search and one counter
-per state. The `«` / `»` button overrides this by hand until the situation changes (a mosaic opens or closes), then
+page folds its list column into a narrow rail (`applyRail`, `body.rail`): unfold, new session, search, the mosaic, the
+launcher's requests (when the module is on, with the badge of the full column) and one counter per state. Those two
+buttons only relay the click to `#mosbtn` and `#launchbtn`. The `«` / `»` button overrides this by hand until the
+situation changes (a mosaic opens or closes), then
 the automatic rule takes over again. From the rail, the search, a counter or `/` bring the whole column back over the
 detail (`body.peek`) until a session or a screen is opened. In that column, "To handle" then sits under "Idle"
 (`listGroups`, pure) and is folded, its counter kept; a click on its title unfolds it until the mosaic closes, without
