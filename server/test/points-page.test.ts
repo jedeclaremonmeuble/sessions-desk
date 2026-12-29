@@ -226,6 +226,11 @@ describe('points restés ouverts — page', () => {
     // Un doublon dont l'attente est levée passe devant.
     const ready = { ...a, id: 'r', since: 40, awaits: { ref: 'HD-111111', status: 'Résolu', done: true, at: 1 } };
     expect(sort.pointsMerge!([b, c, ready])).toMatchObject([{ id: 'r', since: 10, same: ['b', 'c'] }]);
+    // D'autres mots : le serveur dit lequel un point répète (`dup`), même si celui-ci n'est plus dans la liste.
+    const un = { id: 'u', text: 'Donner un avis sur la proposition', wait: '', since: 50, dup: 'a' }, autre = { id: 'v', text: 'Rendre son avis', wait: '', since: 60, dup: 'a' };
+    expect(sort.pointsMerge!([a, other, un])).toEqual([{ ...un, since: 30, same: ['a'] }, other]);
+    expect(sort.pointsMerge!([other, un, autre])).toEqual([other, { ...un, same: ['v'] }]);
+    expect(sort.pointsMerge!([a, b, autre])).toMatchObject([{ id: 'v', since: 10, same: ['a', 'b'] }]);
     // L'écran et ses compteurs voient la ligne unique.
     const v = pointsBoard([{ key: 's', sessionId: 's', kind: 'open', title: 'Session', state: 'idle', points: [a, b, c, other] }], [{ sessionId: 'z', title: 'Fermée', points: [a, b] }]);
     expect(v.rows.map((r) => r.points.length)).toEqual([2, 1]);
