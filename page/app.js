@@ -2775,14 +2775,13 @@ async function loadTagVocab() {
 }
 async function postTag(it, axis, v, on) {
   if (!canWrite) return;
-  try {
-    const r = await fetch('/api/tags', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ id: it.sessionId, axis, v, on }) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) { say(j.error || T('correction refusée', 'change refused')); return false; }
-    // Run du lanceur : sa vue est gardée par le serveur ; on y reporte la correction tout de suite.
-    if (runData && Array.isArray(j.tags)) for (const r of runData.runs || []) if (r.sessionId === it.sessionId) r.tags = j.tags;
-    say((on ? T('tag ajouté : ', 'tag added: ') : T('tag retiré : ', 'tag removed: ')) + axis + ' ' + v); tick(); return true;
-  } catch { say(T('correction impossible', 'could not change the tag')); return false; }
+  let tags = null;
+  const ok = await ahead('tag:' + it.sessionId + ':' + axis + ':' + v, d => aheadTag(d, '', it.sessionId, axis, v, on),
+    async () => { const j = await aheadSend('/api/tags', { id: it.sessionId, axis, v, on }); tags = j && j.tags; return j; }, T('correction refusée : ', 'change refused: '));
+  if (!ok) return false;
+  // Run du lanceur : sa vue est gardée par le serveur ; on y reporte la correction tout de suite.
+  if (runData && Array.isArray(tags)) for (const r of runData.runs || []) if (r.sessionId === it.sessionId) r.tags = tags;
+  say((on ? T('tag ajouté : ', 'tag added: ') : T('tag retiré : ', 'tag removed: ')) + axis + ' ' + v); return true;
 }
 /** Fenêtre flottante attachée au document (l'en-tête du détail est redessiné toutes les 2 s : elle doit lui survivre). */
 async function openTagEdit(it, anchor) {
@@ -2811,7 +2810,7 @@ async function openTagEdit(it, anchor) {
     const v = inp.value.trim(); if (!v) return;
     const closed = tagClosed(ax.value, vocab);
     if (closed && !closed.includes(v)) { say(T(ax.value + ' hors liste : ' + v, ax.value + ' not in the list: ' + v)); return; }
-    if (await postTag(it, ax.value, v, true)) close();
+    close(); void postTag(it, ax.value, v, true);   // le tag se voit au clic ; refusé, le message du bas le dit
   };
   ok.onclick = submit; ko.onclick = close;
   inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } else if (e.key === 'Escape') close(); e.stopPropagation(); };
@@ -4159,13 +4158,8 @@ function caveatsOf(points) {
 }
 async function attentionAck(it, p, how) {
   if (!canWrite) return;
-  try {
-    const r = await fetch(sx(it, '/api/point'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ id: it.sessionId, point: p.id, state: how }) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok || j.error) { say(j.error || T('action refusée', 'action refused')); return; }
-    pointUndoOffer([{ who: it, id: p.id }], how === 'confirmed' ? T('Choix confirmé', 'Choice confirmed') : T('Point marqué vu', 'Point marked seen'));
-    tick();
-  } catch { say(T('action impossible', 'action failed')); }
+  const done = await pointsAhead(it, [p.id], how);
+  if (done.length) pointUndoOffer(done, how === 'confirmed' ? T('Choix confirmé', 'Choice confirmed') : T('Point marqué vu', 'Point marked seen'));
 }
 function browserTagEl(it, cls) { const g = isLive(it) ? browserTag(it.browser, chromeOf(it), browserPlace(it.browser, it.machine, browserPairs())) : null; if (!g) return null; const x = el('span', cls + ' navtag' + (g.level === 'waiting' ? ' bad' : ''), '🌐 ' + g.text); x.title = g.tip; return x; }
 // Pastille d'une session dont un serveur MCP est tombé (état : it.mcpDown) ; '' sinon. Pure (testée).
@@ -4274,11 +4268,14 @@ function teamsWaitLine(w, now, remindersOn) {
 // Boutons d'une attente : la règle est dans teams-watcher.ts, le serveur l'appelle.
 async function teamsWaitAction(it, w, action) {
   if (!canWrite) return;
+  const body = { sessionId: it.sessionId, messageId: w.messageId, action };
+  // Fermer une attente : elle quitte la liste au clic. Les autres gestes changent ce que le serveur calcule (prochaine relance, alerte).
+  if (action === 'dismiss') { if (await ahead('wait:' + it.sessionId + ':' + w.messageId, d => aheadWait(d, it.machine || '', it.sessionId, w.messageId), () => aheadSend(sx(it, '/api/teams-wait'), body))) say(T('attente fermée', 'wait closed')); return; }
   try {
-    const r = await fetch(sx(it, '/api/teams-wait'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ sessionId: it.sessionId, messageId: w.messageId, action }) });
+    const r = await fetch(sx(it, '/api/teams-wait'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || j.error) { say(j.error || T('action refusée', 'action refused')); return; }
-    say(action === 'dismiss' ? T('attente fermée', 'wait closed') : action === 'voice' ? T('rien ne partira : la question revient dans deux jours ouvrés si rien n’a bougé', 'nothing will leave: the question comes back in two working days if nothing moved') : action === 'remind' ? T('relance demandée : la session va écrire dans le chat', 'reminder requested: the session will write in the chat') : T('relance repoussée au prochain jour ouvré, 10 h', 'reminder postponed to the next working day, 10:00')); tick();
+    say(action === 'voice' ? T('rien ne partira : la question revient dans deux jours ouvrés si rien n’a bougé', 'nothing will leave: the question comes back in two working days if nothing moved') : action === 'remind' ? T('relance demandée : la session va écrire dans le chat', 'reminder requested: the session will write in the chat') : T('relance repoussée au prochain jour ouvré, 10 h', 'reminder postponed to the next working day, 10:00')); tick();
   } catch { say(T('action impossible', 'action failed')); }
 }
 // Rangée dans « ⏳ Attente Teams » : session terminée-à-relire, inactive ou fermée qui a au moins une attente OUVERTE
@@ -4305,12 +4302,12 @@ function laterUntil(choice, now) {
 const snoozeOf = it => { const z = hostOf(it, data).snoozed, e = z && it.sessionId ? z[it.sessionId] : null; return e && typeof e.until === 'number' ? e.until : null; };
 // « 💤 Plus tard » : la session quitte « À traiter » jusqu'à l'heure choisie ; `choice` nul annule la remise. Rend vrai si c'est fait.
 async function snooze(it, choice) {
-  try {
-    const r = await postJson(sx(it, '/api/snooze'), { id: it.sessionId, until: choice ? laterUntil(choice, Date.now() - skew) : 0 });
-    if (!r || r.error) { say((r && r.error) || T('action refusée', 'action refused')); return false; }
-    say(choice ? T('remise à plus tard : elle reviendra ' + schedWhen({ at: r.until }, Date.now() - skew), 'put off: it comes back ' + schedWhen({ at: r.until }, Date.now() - skew)) : T('remise à plus tard annulée', 'no longer put off'));
-    tick(); return true;
-  } catch { say(T('échec de la demande', 'request failed')); return false; }
+  const until = choice ? laterUntil(choice, Date.now() - skew) : 0, m = it.machine || '';
+  // Remise, la session est vue (le serveur le fait aussi) : elle quitte « à relire » du même geste.
+  const ok = await ahead('snooze:' + it.sessionId, d => { const a = aheadSnooze(d, m, it.sessionId, until), b = !!until && aheadSeen(d, m, it.sessionId, it.statusSince, true); return a || b; },
+    () => aheadSend(sx(it, '/api/snooze'), { id: it.sessionId, until }), T('non remise à plus tard : ', 'not put off: '));
+  if (ok) say(choice ? T('remise à plus tard : elle reviendra ' + schedWhen({ at: until }, Date.now() - skew), 'put off: it comes back ' + schedWhen({ at: until }, Date.now() - skew)) : T('remise à plus tard annulée', 'no longer put off'));
+  return ok;
 }
 // PARTIRA SEULE : la proposition 💡 de cette session que le serveur va lancer sans clic (réglage autoLaunch), avec son
 // heure de départ, ou retenue depuis la page. `e` : ce que le serveur en dit ; null : rien à montrer. Pure (testée).
@@ -4323,11 +4320,7 @@ function autoLaunchLine(e, shown, locale) {
 }
 const autoLaunchOf = it => { const m = hostOf(it, data).autoLaunch; return m && it.sessionId ? m[it.sessionId] || null : null; };
 async function holdLaunch(it, on) {
-  try {
-    const r = await postJson(sx(it, '/api/auto-launch/hold'), { id: it.sessionId, on });
-    if (!r || r.error) say((r && r.error) || T('action refusée', 'action refused'));
-    tick();
-  } catch { say(T('échec de la demande', 'request failed')); }
+  await ahead('hold:' + it.sessionId, d => aheadHold(d, it.machine || '', it.sessionId, on), () => aheadSend(sx(it, '/api/auto-launch/hold'), { id: it.sessionId, on }));
 }
 function autoLaunchBox(it, line) {
   const box = el('span', 'alaunch'), b = el('button', null, line.held ? T('Laisser partir', 'Let it start') : T('Retenir', 'Hold'));
@@ -4908,27 +4901,36 @@ function renderPoints(force) {
   if (ptCur != null) pointsCursor(0);
   if (typing) { q.focus(); q.setSelectionRange(typing[0], typing[1]); }
 }
-// Fait ou abandonné (serveur : /api/point). La liste revient avec l'état suivant, et le geste s'annule (pointUndoOffer).
+// Fait ou abandonné (serveur : /api/point). Le point quitte la liste au clic, et le geste s'annule (pointUndoOffer).
+// Le geste part pour chaque point à la fois et se voit au clic (ahead). Rend ceux que le serveur a pris, pour « Annuler ».
+// Une session fermée vient d'une autre lecture que l'état (closedData) : le geste y est reporté de même.
+async function pointsAhead(who, ids, state) {
+  const m = who.machine || '', done = [];
+  await ahead('point:' + who.sessionId + ':' + ids.join(','), d => { const a = aheadPoint(d, m, who.sessionId, ids, state), b = !m && aheadPoint({ sessions: closedData.closed }, '', who.sessionId, ids, state); return a || b; }, async () => {
+    let ko = '';
+    (await Promise.all(ids.map(id => pointPost(who, id, state)))).forEach((r, i) => { if (r) ko = r; else done.push({ who, id: ids[i] }); });
+    return { error: done.length ? '' : ko };
+  });
+  return done;
+}
 async function pointSet(it, p, state) {
   if (!canWrite) return;
-  const done = []; let ko = '';
-  for (const id of [p.id, ...(p.same || [])]) { const k = await pointPost(it, id, state); if (k) ko = k; else done.push({ who: it, id }); }   // un point noté plusieurs fois : tous ensemble
-  if (done.length) pointUndoOffer(done, state === 'done' ? T('Point marqué fait', 'Point marked done') : T('Point abandonné', 'Point dropped')); else say(ko);
-  tick();
+  const done = await pointsAhead(it, [p.id, ...(p.same || [])], state);   // un point noté plusieurs fois : tous ensemble
+  if (done.length) pointUndoOffer(done, state === 'done' ? T('Point marqué fait', 'Point marked done') : T('Point abandonné', 'Point dropped'));
 }
 // Un geste sur un point ; '' : fait, sinon ce qu'il faut en dire.
 async function pointPost(who, id, state) {
   try {
     const r = await fetch(sx(who, '/api/point'), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ id: who.sessionId, point: id, state }) });
-    return r.ok ? '' : T('ce point n’est plus dans la liste', 'this point is no longer in the list');
+    const j = await r.json().catch(() => ({}));
+    return r.ok && !j.error ? '' : j.error || T('ce point n’est plus dans la liste', 'this point is no longer in the list');
   } catch { return T('échec de la demande', 'request failed'); }
 }
 // « Tout fait » d'une carte de l'écran : les points restés ouverts qu'elle montre, d'un seul geste, annulable d'un seul.
 async function pointSetMany(who, points) {
   if (!canWrite) return;
-  const done = []; for (const id of points.flatMap(p => [p.id, ...(p.same || [])])) if (!(await pointPost(who, id, 'done'))) done.push({ who, id });
-  if (done.length) pointUndoOffer(done, T(points.length + ' points marqués faits', points.length + ' points marked done')); else say(T('ces points ne sont plus dans la liste', 'these points are no longer in the list'));
-  tick();
+  const done = await pointsAhead(who, points.flatMap(p => [p.id, ...(p.same || [])]), 'done');
+  if (done.length) pointUndoOffer(done, T(points.length + ' points marqués faits', points.length + ' points marked done'));
 }
 // ANNULER le dernier geste sur des points (fait, abandonné, vu, confirmé) : proposé dans le message du bas de l'écran,
 // et par la touche z sur l'écran « Points à traiter ». Le serveur ne rouvre que ce que la personne a fermé.
@@ -4940,8 +4942,8 @@ function pointUndoOffer(items, text) {
 }
 async function pointUndo() {
   const u = ptUndo; if (!u || !canWrite) { say(T('rien à annuler', 'nothing to undo')); return; }
-  ptUndo = null; let ko = 0;
-  for (const x of u.items) if (await pointPost(x.who, x.id, 'open')) ko++;
+  ptUndo = null;
+  const ko = (await Promise.all(u.items.map(x => pointPost(x.who, x.id, 'open')))).filter(Boolean).length;
   say(ko ? T(ko === u.items.length ? 'annulation impossible : ce point ne peut plus être rouvert' : ko + ' points non rouverts', ko === u.items.length ? 'undo failed: this point can no longer be reopened' : ko + ' points not reopened') : T('geste annulé', 'undone'));
   tick();
 }
@@ -5557,11 +5559,9 @@ async function restartMany(o = {}) {
 // Pose (`on`) ou retire la demande de relance à la fin du tour pour ces sessions (serveur : /api/relaunch-later).
 async function restartLater(list, on, quiet) {
   if (!canWrite || !list.length) return;
-  try {
-    await (await fetch('/api/relaunch-later', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ ids: list.map(it => it.sessionId), on }) })).json();
-    if (!quiet) say(on ? T(plural(list.length, 'session sera relancée', 'sessions seront relancées') + ' à la fin de ' + (list.length > 1 ? 'leur' : 'son') + ' tour', plural(list.length, 'session', 'sessions') + ' will restart at the end of ' + (list.length > 1 ? 'their' : 'its') + ' turn') : T('relance en fin de tour annulée', 'restart at end of turn cancelled'));
-  } catch { say(T('échec de la demande', 'request failed')); }
-  if (!quiet) tick();
+  const ids = list.map(it => it.sessionId);
+  const ok = await ahead('later:' + ids.join(','), d => ids.map(id => aheadEntry(d, '', 'relaunchLater', id, on ? { why: '' } : null)).some(Boolean), () => aheadSend('/api/relaunch-later', { ids, on }));
+  if (ok && !quiet) say(on ? T(plural(list.length, 'session sera relancée', 'sessions seront relancées') + ' à la fin de ' + (list.length > 1 ? 'leur' : 'son') + ' tour', plural(list.length, 'session', 'sessions') + ' will restart at the end of ' + (list.length > 1 ? 'their' : 'its') + ' turn') : T('relance en fin de tour annulée', 'restart at end of turn cancelled'));
 }
 // ── Recharger les plugins partout : « /reload-plugins » tapé dans chaque session ouverte, d'ici et des autres postes,
 // SANS la relancer — après la mise à jour d'un plugin. Une session inactive le reçoit tout de suite ; une session au
@@ -8206,13 +8206,10 @@ function launchBanner(l) {
   return b;
 }
 async function dismissLaunch(id) {
-  if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
-  try {
-    await (await fetch('/api/launch-dismiss', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ id }) })).json();
-    data.launches = (data.launches || []).filter(l => l.id !== id); renderList(); say(T('signal écarté', 'alert dismissed'));
-  } catch { say(T('échec de la demande', 'request failed')); }
+  const drop = d => { const l = d.launches || [], keep = l.filter(x => x.id !== id); if (keep.length === l.length) return false; d.launches = keep; return true; };
+  if (await ahead('launch:' + id, drop, () => aheadSend('/api/launch-dismiss', { id }))) say(T('signal écarté', 'alert dismissed'));
 }
-async function dismissReboot() { try { await post('/api/reboot-dismiss'); say(T('liste d\'avant le redémarrage oubliée', 'pre-restart list dismissed')); } catch { say(T('échec de la demande', 'request failed')); } tick(); }
+async function dismissReboot() { if (await ahead('reboot', d => { if (!d.reboot) return false; d.reboot = null; return true; }, () => aheadSend('/api/reboot-dismiss'))) say(T('liste d\'avant le redémarrage oubliée', 'pre-restart list dismissed')); }
 // Titres de la liste d'avant le redémarrage. `rb.back` : celles déjà rouvertes (réouverture automatique, clic) ; sans
 // lui, « 18 sessions étaient ouvertes » laissait croire que la liste était complète alors que 15 autres étaient déjà
 // revenues. Pures (testées : server/test/reboot-headline.test.ts).
@@ -8248,10 +8245,12 @@ function rebootSentNote(rp, fr) {
 }
 async function setRebootPlanned(on) {
   if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
+  // Retirer : le bandeau part au clic. Poser : c'est le serveur qui dit quelles sessions travaillent encore.
+  if (!on) { if (await ahead('rebootPlanned', d => { if (!d.rebootPlanned) return false; d.rebootPlanned = null; return true; }, () => aheadSend('/api/reboot-planned', { on }), T('échec : ', 'failed: '))) say(T('redémarrage prévu retiré : tout reprend', 'restart plan removed: everything resumes')); return; }
   try {
     const r = await (await fetch('/api/reboot-planned', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ on }) })).json();
     if (r.error) say(T('échec : ', 'failed: ') + r.error);
-    else say(on ? T('redémarrage prévu : plus de nouvelle session ni d’envoi automatique sur ce poste', 'restart planned: no new session nor automatic message on this machine') : T('redémarrage prévu retiré : tout reprend', 'restart plan removed: everything resumes'));
+    else say(T('redémarrage prévu : plus de nouvelle session ni d’envoi automatique sur ce poste', 'restart planned: no new session nor automatic message on this machine'));
   } catch { say(T('échec de la demande', 'request failed')); }
   tick();
 }
@@ -8503,7 +8502,7 @@ function renderList() {
     if (g.key === 'auto') head.title = T('Demandes du lanceur : celles qui t’attendent (jusqu’à 7 jours), celles qui ont tourné depuis minuit et tout run en cours, plus les autres claude -p. « 👉 à toi » : les demandes qui attendent ton feu vert, ta validation ou ta réponse. Replié : seulement en cours, en échec et à toi. L’historique long est dans la vue 🤖 ( l ).', 'Launcher requests: those waiting for you (up to 7 days), those that ran since midnight and any running run, plus the other claude -p. "👉 for you": the requests waiting for your go-ahead, your approval or your answer. Collapsed: only running, failed and for you. The long history is in the 🤖 view ( l ).');
     if (g.key === 'todo' && rows.some(it => it.state === 'done' || it.state === 'ask')) {
       const all = el('a', null, T('tout marquer vu', 'mark all seen')); all.href = '#'; all.title = T('Celles qui te demandent quelque chose restent ici jusqu’à ta réponse (ou « rien à répondre »).', 'Those that ask you something stay here until you answer (or say "nothing to answer").'); all.style.textTransform = 'none'; all.style.letterSpacing = '0'; all.style.fontWeight = '400';
-      all.onclick = async e => { e.preventDefault(); e.stopPropagation(); try { await post('/api/ack?all=1'); say(T('sessions terminées marquées comme vues', 'finished sessions marked as seen')); tick(); } catch {} };
+      all.onclick = async e => { e.preventDefault(); e.stopPropagation(); const list = data.sessions.filter(s => s.status === 'idle' && s.done).map(s => [s.sessionId, s.statusSince]); if (await ahead('seen:*', d => list.map(([id, since]) => aheadSeen(d, '', id, since, true)).some(Boolean), () => aheadSend('/api/ack?all=1'))) say(T('sessions terminées marquées comme vues', 'finished sessions marked as seen')); };
       head.insertBefore(all, head.lastChild);
     }
     // Inactives dont la réponse est attendue : leur nombre dans le titre ; un clic ne montre plus qu'elles (2e clic : toutes).
@@ -10071,6 +10070,112 @@ async function cfgSend(kind) {
   for (const [cls, t] of cfgLines(r, kind)) { const d = document.createElement('div'); if (cls) d.className = cls; d.textContent = t; out.appendChild(d); }
   if (r && r.saved && typeof r.text === 'string') { cfgBase = r.base; if (r.text !== text) cfgSetText(r.text); else cfgLoaded = r.text; cfgDirtyShow(); say(T('configuration enregistrée', 'configuration saved')); }
 }
+// ── LE GESTE SE VOIT AU CLIC. Un geste dont l'effet est connu d'avance (« Vu », « plus tard », un point réglé, un
+// tag…) attendait la file des actions du serveur avant de se voir : plusieurs secondes quand elle est occupée.
+// ahead() l'applique tout de suite à l'état que la page tient, fait la demande derrière, et le réapplique à chaque
+// état reçu tant que le serveur ne le montre pas lui-même : 15 s au plus après sa réponse, 90 s sans réponse.
+// Refusé ou en échec : la marque tombe, le message du bas dit pourquoi et l'état relu remet l'écran d'avant.
+// Une marque = { apply(état) → vrai si elle a dû changer l'état, at, done }. Deux gestes sur la même chose portent la
+// même clé : le second remplace le premier. aheadStep et les fonctions aheadXxx sont PURES (testées par
+// server/test/ahead-page.test.ts) : elles changent l'état donné et disent si elles ont eu à le faire.
+const aheadMarks = new Map();
+// À chaque état REÇU (jamais deux fois sur le même : une marque faite que l'état ne contredit plus est retirée).
+function aheadStep(marks, state, now) {
+  for (const [k, m] of [...marks]) {
+    if (now - m.at >= (m.done ? 15000 : 90000)) { marks.delete(k); continue; }
+    let changed = false; try { changed = !!m.apply(state); } catch { /* l'état ne porte plus ce qu'elle visait */ }
+    if (m.done && !changed) marks.delete(k);
+  }
+}
+// Ce que publie le poste `machine` ('' : celui-ci) dans l'état `d`, et la session `id` de ce poste.
+function aheadHost(d, machine) {
+  if (!machine) return d || null;
+  const p = ((d && d.peers) || []).find(p => p && p.name === machine);
+  return p ? p.host || (p.host = {}) : null;
+}
+function aheadSession(d, machine, id) {
+  const list = machine ? (((d && d.peers) || []).find(p => p && p.name === machine) || {}).sessions : d && d.sessions;
+  return (list || []).find(s => s && s.sessionId === id) || null;
+}
+// « Vu » (`on`) ou « non lue ». `since` : le statusSince du clic — une session qui a changé d'état depuis n'est pas touchée.
+function aheadSeen(d, machine, id, since, on) {
+  const s = aheadSession(d, machine, id);
+  if (!s || s.statusSince !== since) return false;
+  if (s.status === 'idle') { if (!!s.done === !on) return false; s.done = !on; return true; }
+  if (s.status === 'shell') { if (!!s.shellSeen === on) return false; if (on) s.shellSeen = true; else delete s.shellSeen; return true; }
+  return false;
+}
+// Remise à plus tard jusqu'à `until` (ms ; 0 ou null : remise annulée). Le serveur peut arrondir l'heure : à une minute près, c'est la sienne.
+function aheadSnooze(d, machine, id, until) {
+  const h = aheadHost(d, machine); if (!h) return false;
+  const z = h.snoozed || (h.snoozed = {}), e = z[id];
+  if (!until) { if (!e) return false; delete z[id]; return true; }
+  if (e && typeof e.until === 'number' && Math.abs(e.until - until) < 60000) return false;
+  z[id] = { ...(e || {}), until }; return true;
+}
+// La proposition qui allait partir seule, retenue (`on`) ou relâchée.
+function aheadHold(d, machine, id, on) {
+  const h = aheadHost(d, machine), e = h && h.autoLaunch && h.autoLaunch[id];
+  if (!e || !!e.held === on) return false;
+  e.held = on; return true;
+}
+// Un geste sur des points (`points` : leurs identifiants) : vu ou confirmé, le point garde sa ligne et porte son état ;
+// fait ou abandonné, il quitte la liste.
+function aheadPoint(d, machine, id, points, state) {
+  const s = aheadSession(d, machine, id); if (!s || !Array.isArray(s.points)) return false;
+  let changed = false;
+  if (state === 'done' || state === 'dropped') { const keep = s.points.filter(p => !(p && points.includes(p.id))); changed = keep.length !== s.points.length; if (changed) s.points = keep; }
+  else for (const p of s.points) if (p && points.includes(p.id) && p.state !== state) { p.state = state; changed = true; }
+  return changed;
+}
+// Une attente Teams fermée à la main : elle quitte la liste de la session.
+function aheadWait(d, machine, id, messageId) {
+  const h = aheadHost(d, machine), t = h && h.teams, l = t && t.sessions && t.sessions[id];
+  if (!Array.isArray(l)) return false;
+  const keep = l.filter(w => !(w && w.messageId === messageId));
+  if (keep.length === l.length) return false;
+  t.sessions[id] = keep; return true;
+}
+// Un tag posé (`on`) ou retiré à la main. Un seul thème par session : en poser un retire l'autre, comme le fait le serveur.
+function aheadTag(d, machine, id, axis, v, on) {
+  const s = aheadSession(d, machine, id); if (!s) return false;
+  const tags = Array.isArray(s.tags) ? s.tags : [], same = t => t && t.axis === axis && t.v === v;
+  if (tags.some(same) === on) return false;
+  s.tags = on ? tags.filter(t => !(axis === 'theme' && t && t.axis === 'theme')).concat([{ axis, v, src: 'manuel' }]) : tags.filter(t => !same(t));
+  return true;
+}
+// Une entrée d'une table de l'état, par identifiant (`map` : « delegations », « relaunchLater »…) : posée (`value`), ou retirée (null).
+function aheadEntry(d, machine, map, id, value) {
+  const h = aheadHost(d, machine); if (!h) return false;
+  const m = h[map] || (h[map] = {});
+  if (value == null) { if (!(id in m)) return false; delete m[id]; return true; }
+  if (id in m) return false;
+  m[id] = value; return true;
+}
+// La demande d'un geste : la réponse du serveur, avec `error` dès qu'il refuse (y compris sans dire pourquoi).
+async function aheadSend(path, body) {
+  const r = await fetch(path, body === undefined ? { method:'POST' } : { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  return !r.ok && !(j && j.error) ? { ...(j || {}), error: T('action refusée', 'action refused') } : j;
+}
+function aheadDraw() { chainNote(); renderList(); renderDetail(true); }
+// Rend une promesse : vrai si le serveur a pris le geste. `send()` fait la demande ; `refused` : le début du message d'un refus.
+function ahead(key, apply, send, refused) {
+  if (!canWrite) { say(T('lecture seule à distance', 'read-only remotely')); return Promise.resolve(false); }
+  if (link.down) { say(T('serveur injoignable — reconnexion en cours', 'server unreachable — reconnecting')); return Promise.resolve(false); }
+  const m = { apply, at: Date.now(), done: false };
+  aheadMarks.delete(key); aheadMarks.set(key, m);   // retirée d'abord : le dernier geste s'applique après les autres
+  try { apply(data); } catch { /* rien à avancer : la demande part quand même */ }
+  aheadDraw();
+  return (async () => {
+    let err = '';
+    try { const r = await send(); err = r && r.error ? String(r.error) : ''; } catch { err = T('échec de la demande', 'request failed'); }
+    if (aheadMarks.get(key) === m) { if (err) aheadMarks.delete(key); else { m.done = true; m.at = Date.now(); } }
+    if (err) say((refused || T('refusé : ', 'refused: ')) + err);
+    void tick();
+    return !err;
+  })();
+}
 async function post(path) {
   if (!canWrite) return { error: T('lecture seule à distance', 'read-only remotely'), code: 4 };
   if (link.down) return { error: T('serveur injoignable — reconnexion en cours', 'server unreachable — reconnecting'), code: 5 };
@@ -10515,16 +10620,15 @@ function handoffAsk(sid, out, now, asked = handoffAsked) {
 }
 async function toggleDelegation(it) {
   if (!it || !it.sessionId) return;
-  const id = String(it.sessionId).toLowerCase(), all = data.delegations || (data.delegations = {}), on = !all[id];
-  try {
-    const r = await post('/api/delegation?id=' + id + '&on=' + (on ? 1 : 0));
-    if (r && r.error) return say(T('mandat non posé : ', 'mandate not set: ') + r.error);
-    if (on) all[id] = { max: 3, used: 0 }; else delete all[id];
-    renderDetail();
-    say(!on ? T('mandat de délégation retiré : elle ne lance plus de session d’elle-même', 'delegation mandate removed: it no longer starts sessions on its own')
-      : r && r.told ? T('mandat posé, mais la session n’a pas été prévenue : ' + r.told, 'mandate set, but the session was not told: ' + r.told)
-      : T('mandat de délégation posé : la session en est prévenue, elle peut lancer jusqu’à 3 sessions filles', 'delegation mandate set: the session was told, it may start up to 3 child sessions'));
-  } catch { say(T('échec de la demande', 'request failed')); }
+  const id = String(it.sessionId).toLowerCase(), on = !(data.delegations || {})[id];
+  let told = '';
+  // Posé : la session est prévenue par un message tapé dans son terminal, la réponse attend cette frappe.
+  const ok = await ahead('delegation:' + id, d => aheadEntry(d, '', 'delegations', id, on ? { max: 3, used: 0 } : null),
+    async () => { const r = await aheadSend('/api/delegation?id=' + id + '&on=' + (on ? 1 : 0)); told = (r && r.told) || ''; return r; }, T('mandat non posé : ', 'mandate not set: '));
+  if (!ok) return;
+  say(!on ? T('mandat de délégation retiré : elle ne lance plus de session d’elle-même', 'delegation mandate removed: it no longer starts sessions on its own')
+    : told ? T('mandat posé, mais la session n’a pas été prévenue : ' + told, 'mandate set, but the session was not told: ' + told)
+    : T('mandat de délégation posé : la session en est prévenue, elle peut lancer jusqu’à 3 sessions filles', 'delegation mandate set: the session was told, it may start up to 3 child sessions'));
 }
 async function toggleHandoffAuto(it) {
   if (!it || !it.sessionId) return;
@@ -10719,10 +10823,10 @@ function handoffInline(it) {
 // pour une session déjà vue dont la réponse est attendue, la pastille écartée (owedOffToggle), comme son « ✕ ».
 async function markSeen(it) {
   if (!it.done && !(it.status === 'shell' && !it.shellSeen)) { if (it.owed) owedOffToggle(it, true); return; }
-  try { const r = await post(sx(it, '/api/ack?id=' + it.sessionId)); if (r && r.error) say(T('non marquée vue : ', 'not marked seen: ') + r.error); else { say(T('session marquée vue', 'session marked seen')); tick(); } } catch { say(T('échec de la demande', 'request failed')); }
+  if (await ahead('seen:' + it.sessionId, d => aheadSeen(d, it.machine || '', it.sessionId, it.statusSince, true), () => aheadSend(sx(it, '/api/ack?id=' + it.sessionId)), T('non marquée vue : ', 'not marked seen: '))) say(T('session marquée vue', 'session marked seen'));
 }
 async function markUnread(it) {
-  try { await post(sx(it, '/api/ack?id=' + it.sessionId + '&unseen=1')); say(T('session remise en non lue', 'session marked as unread')); tick(); } catch { say(T('échec de la demande', 'request failed')); }
+  if (await ahead('seen:' + it.sessionId, d => aheadSeen(d, it.machine || '', it.sessionId, it.statusSince, false), () => aheadSend(sx(it, '/api/ack?id=' + it.sessionId + '&unseen=1')), T('non remise en non lue : ', 'not marked as unread: '))) say(T('session remise en non lue', 'session marked as unread'));
 }
 async function toggleFav(it) {
   const on = !favs.has(it.key); on ? favs.add(it.key) : favs.delete(it.key);
@@ -16443,7 +16547,7 @@ async function tick() {
     ticking = false; return;
   }
   try {
-    data = srv; skew = data.now ? Date.now() - data.now : 0; pushSync(); adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); adoptRecent(data.recent); adoptShared(data.memory); adoptDocs(data.docs, data.now); $('launchbtn').hidden = $('raillaunch').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); $('headbtn').hidden = headlessOff(); if (htMode && headlessOff()) closeHeadless(); $('envsbtn').hidden = envsOff(); $('promptsbtn').hidden = promptsOff(); if (envsMode && envsOff()) closeEnvs(); $('hostsbtn').hidden = hostsOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge(); notionBadge();
+    data = srv; aheadStep(aheadMarks, data, Date.now()); skew = data.now ? Date.now() - data.now : 0; pushSync(); adoptPostLanguage(data.ui && data.ui.language); cfgErr(data.configError, data.configWarnings, data.configErrorKept, data.configRestart); favs = new Set(data.favs || []); hiddenSet = new Set(data.hidden || []); adoptRecent(data.recent); adoptShared(data.memory); adoptDocs(data.docs, data.now); $('launchbtn').hidden = $('raillaunch').hidden = launcherOff(); $('deploybtn').hidden = deploysOff(); $('headbtn').hidden = headlessOff(); if (htMode && headlessOff()) closeHeadless(); $('envsbtn').hidden = envsOff(); $('promptsbtn').hidden = promptsOff(); if (envsMode && envsOff()) closeEnvs(); $('hostsbtn').hidden = hostsOff(); if (deployMode && deploysOff()) closeDeploys(); chatsBadge(); notionBadge();
     if (linkUp(data.server)) return;
     followClose(); followRestart(); followRunOpen(); followReopen(); soundTick(); accountTick();
     chainNote(); renderList(); renderDetail(); refreshScreen(); refreshConv(); try { renderQuota(); } catch (e) { console.log('[sessions] quota :', e); } try { renderVitals(); } catch (e) { console.log('[sessions] signes vitaux :', e); } try { renderSignals(); } catch (e) { console.log('[sessions] signaux :', e); } try { renderStatus(); } catch (e) { console.log('[sessions] ligne d’état :', e); } try { applyRail(); } catch (e) { console.log('[sessions] colonne réduite :', e); }
