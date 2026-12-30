@@ -811,12 +811,15 @@ export class Actions {
 
   /** Invoke-New : nouvelle session (dossier proposé, premier message, modèle, worktree neuf facultatif,
    *  session source facultative : `--resume <id> --fork-session`, nouvel identifiant, source intacte). */
-  async newSession(cwd: string, prompt: string, model: string, branchRaw: string, forkRaw = '', tagsRaw: unknown = undefined, sidRaw = '', nameRaw = ''): Promise<string | null> {
+  async newSession(cwd: string, prompt: string, model: string, branchRaw: string, forkRaw = '', tagsRaw: unknown = undefined, sidRaw = '', nameRaw = '', declared = false): Promise<string | null> {
     const want = cwd.replace(/\\+$/, '');
     // Un worktree connu du poste (worktrees.ts, « Nouvelle session ici ») s'ajoute aux dossiers proposés.
     const wt = this.d.knownWorktree?.(want) ?? null;
-    const dir = (await this.d.newFolders()).find((f) => ieq(f.path, want)) ?? (wt && isDir(wt) ? { path: wt } : undefined);
-    if (!dir) return T('dossier non proposé', 'folder not offered');
+    // `declared` : le dossier vient de la configuration du poste (automate : geste proposé, ordre « session »), jamais
+    // de la page. Il vaut alors sans être dans la liste proposée, où n'entre qu'un dossier qui a déjà porté une session
+    // à titre : le dossier d'un prompt joué sans terminal n'y est jamais. L'approbation de Claude Code reste exigée.
+    const dir = (await this.d.newFolders()).find((f) => ieq(f.path, want)) ?? (wt && isDir(wt) ? { path: wt } : undefined) ?? (declared && want && isDir(want) ? { path: want } : undefined);
+    if (!dir) return declared ? T(`dossier introuvable : ${want}`, `folder not found: ${want}`) : T('dossier non proposé', 'folder not offered');
     if (model && !/^[A-Za-z0-9][A-Za-z0-9.\-\[\]]{0,60}$/.test(model)) return T('modèle invalide', 'invalid model');
     if (prompt.length > 20000) return T('premier message trop long', 'first message too long');
     // Nom de la session (`--name`, titre posé comme par /rename) : sans lui, Claude Code tire le titre du premier

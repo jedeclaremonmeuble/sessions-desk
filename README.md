@@ -2659,7 +2659,9 @@ dropped). The detail of the pass lists them under "Proposed actions", each with 
 an interactive session with that prompt as its first message (`POST /api/automations/propose`, write allowed), named
 after the automation and the action. Nothing runs before that click. The session opens in the automation's
 `sessionCwd`; without it, in the `cwd` of its `run` (a prompt), else in the git repository that holds its `cli`
-(a script). That folder must be one the "New session" form offers. For an automation of another machine, the button
+(a script). That folder is named by the machine's configuration, so it need not be one the "New session" form
+offers; it must exist and be trusted in Claude Code (run `claude` in it once and accept), or the click is refused
+with that reason. The same holds for the folder of a `session` order. For an automation of another machine, the button
 names that machine and the session opens there, through the relay. So a script that used to end on a list — flags to
 remove, branches to delete, references to repair — hands each line over as a piece of work.
 

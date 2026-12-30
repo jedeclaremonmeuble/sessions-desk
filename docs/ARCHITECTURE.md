@@ -965,7 +965,9 @@ signature.**
   without their prompt; `POST /api/automations/propose {id, run, n}` (`Automations.propose`) opens a session
   on the prompt of proposal `n` — for any automation: a script of the machine writes `proposals` in its own history
   line and gets the same button. The folder is `proposalCwd` (pure but for the `.git` test): the setting
-  `sessionCwd`, else `run.cwd`, else the git repository that holds `cli`, else the folder of `cli`; none is a 409
+  `sessionCwd`, else `run.cwd`, else the git repository that holds `cli`, else the folder of `cli`; none is a 409. It is opened by `newSession(…, declared = true)`: a folder named by the
+  configuration (`modules.automations` is `PROTECTED`) is accepted outside the offered list when it exists — the
+  folder of a prompt run without a terminal never enters that list — and the trust check still applies
   (page: `passProposalsBox`, `proposalLines` pure; for an automation of another
   machine, `proposalAsk`, pure, gives the relayed route — `automations/propose` is in `PEER_DEEP` — and the session opens on the machine of the pass). The order `run` of such an automation
   (`automationView` adds it, `Automations.order`) starts a pass on request. `healthAlerts` (pure) adds to `alerts()`
