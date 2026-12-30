@@ -154,4 +154,19 @@ describe('newSession note le lancement', () => {
     expect(await a.newSession(join(dir, 'pas-propose'), '', '', '')).not.toBeNull();
     expect(w.list()).toEqual([]);
   });
+  test('dossier dit par la configuration du poste (automate) : accepté hors de la liste proposée, s’il existe', async () => {
+    const { a, w } = make();
+    const hors = mkdtempSync(join(dir, 'hors-liste-'));
+    expect(await a.newSession(hors, 'fais le geste', '', '')).toBe('dossier non proposé');
+    expect(await a.newSession(hors, 'fais le geste', '', '', '', undefined, '', 'Résumé — geste', true)).toBeNull();
+    expect(w.list()).toMatchObject([{ cwd: hors, prompt: 'fais le geste' }]);
+    expect(await a.newSession(join(dir, 'absent'), '', '', '', '', undefined, '', '', true)).toBe('dossier introuvable : ' + join(dir, 'absent'));
+  });
+  test('dossier de la configuration non approuvé par Claude Code : toujours refusé, avec la marche à suivre', async () => {
+    const { a, w } = make();
+    const hors = mkdtempSync(join(dir, 'non-approuve-'));
+    (a.d as unknown as { trusted: () => boolean }).trusted = () => false;
+    expect(await a.newSession(hors, 'fais le geste', '', '', '', undefined, '', '', true)).toContain('non approuvé');
+    expect(w.list()).toEqual([]);
+  });
 });
