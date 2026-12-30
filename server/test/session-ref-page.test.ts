@@ -6,13 +6,13 @@ import { pageSource } from './page-source.ts';
 
 const js = pageSource().replace(/\r\n/g, '\n');   // poste en autocrlf : fins de ligne CRLF
 const grab = (re: RegExp, name: string): string => { const m = re.exec(js); if (!m) throw new Error(`${name} introuvable dans la page`); return m[0]; };
-const src = grab(/\nfunction sessionRef\(it\) \{[\s\S]*?\n\}\n/, 'sessionRef') + grab(/\nfunction followUp\(it\) \{[\s\S]*?\n\}\n/, 'followUp') + grab(/\nfunction sesRefParts\([^)]*\) \{[\s\S]*?\n\}\n/, 'sesRefParts')
+const src = grab(/\nfunction sessionRef\(it\) \{[\s\S]*?\n\}\n/, 'sessionRef') + grab(/\nfunction followUp\(it\) \{[\s\S]*?\n\}\n/, 'followUp') + grab(/\nfunction summaryAsk\(\) \{[\s\S]*?\n\}\n/, 'summaryAsk') + grab(/\nfunction summaryReply\([^)]*\) \{[\s\S]*?\n\}\n/, 'summaryReply') + grab(/\nfunction withSummary\([^)]*\) \{[\s\S]*?\n\}\n/, 'withSummary') + grab(/\nfunction sesRefParts\([^)]*\) \{[\s\S]*?\n\}\n/, 'sesRefParts')
   + grab(/\nconst WRITE_ACTIONS = .*\n/, 'WRITE_ACTIONS') + grab(/\nfunction actionsFor\([^)]*\) \{[\s\S]*?\n\}\n/, 'actionsFor');
-interface Form { title: string; prompt: string; tags: Array<{ axis: string; v: string }>; note: string; caret: number }
+interface Form { follow: { sessionId: string; machine: string; title: string }; title: string; prompt: string; tags: Array<{ axis: string; v: string }>; note: string; caret: number }
 type Act = { id: string; label: string; disabled: boolean };
 type Part = string | { id: string; t: string };
-const load = (lang: 'fr' | 'en') => new Function(`const T = (fr, en) => ${lang === 'fr' ? 'fr' : 'en'};${src}\nreturn { sessionRef, followUp, sesRefParts, actionsFor };`)() as
-  { sessionRef: (it: unknown) => string; followUp: (it: unknown) => Form | null; sesRefParts: (s: string, known: (id: string) => string | null) => Part[]; actionsFor: (it: object, ctx?: object) => Act[] };
+const load = (lang: 'fr' | 'en') => new Function(`const T = (fr, en) => ${lang === 'fr' ? 'fr' : 'en'};${src}\nreturn { sessionRef, followUp, sesRefParts, actionsFor, summaryAsk, summaryReply, withSummary };`)() as
+  { summaryAsk: () => { mark: string; text: string }; summaryReply: (items: unknown, mark: string) => string; withSummary: (prompt: string, summary: string, head: string) => string; sessionRef: (it: unknown) => string; followUp: (it: unknown) => Form | null; sesRefParts: (s: string, known: (id: string) => string | null) => Part[]; actionsFor: (it: object, ctx?: object) => Act[] };
 const fr = load('fr'), en = load('en');
 const SID = '6d193f22-0000-4000-8000-000000000001';
 const sess = (more: object = {}) => ({ kind: 'open', key: 'k', status: 'idle', state: 'idle', sessionId: SID, title: 'Arrondi du total du panier', cwd: 'C:\\code\\boutique', ...more });
@@ -57,6 +57,34 @@ describe('followUp', () => {
     expect(fr.followUp(sess({ title: '' }))!.title).toBe('Suite de « 6d193f22 »');
     expect(fr.followUp({ kind: 'open' })).toBeNull();
     expect(fr.followUp(null)).toBeNull();
+  });
+});
+
+describe('résumé demandé à la session d’origine', () => {
+  const q = fr.summaryAsk(), A = (t: string, n?: string) => ({ r: 'assistant', t, ...(n ? { n } : {}) }), U = (t: string) => ({ r: 'user', t });
+  test('followUp dit à qui le demander', () => {
+    expect(fr.followUp(sess({ machine: 'portable' }))!.follow).toEqual({ sessionId: SID, machine: 'portable', title: 'Arrondi du total du panier' });
+    expect(fr.followUp(sess({ title: '' }))!.follow).toEqual({ sessionId: SID, machine: '', title: '6d193f22' });
+  });
+  test('le message commence par sa marque, n’est pas une commande et interdit d’agir', () => {
+    expect(q.text.startsWith(q.mark)).toBe(true);
+    expect(q.text.startsWith('/')).toBe(false);
+    expect(q.text).toContain('Ne modifie rien et ne lance rien');
+    expect(en.summaryAsk().text).toContain('Change nothing and run nothing');
+  });
+  test('la réponse : les textes écrits depuis notre message, sans les appels d’outils', () => {
+    expect(fr.summaryReply([U('avant'), A('vieux'), U(q.text), A('Où on en est.'), A('', 'Read'), A('lecture', 'Read'), A('Reste à faire.')], q.mark)).toBe('Où on en est.\n\nReste à faire.');
+  });
+  test('rien tant que notre message n’est pas le dernier reçu, ou que rien n’est écrit depuis', () => {
+    expect(fr.summaryReply([U('avant'), A('réponse d’avant')], q.mark)).toBe('');
+    expect(fr.summaryReply([U(q.text)], q.mark)).toBe('');
+    expect(fr.summaryReply([U(q.text), A('résumé'), U('autre chose'), A('autre réponse')], q.mark)).toBe('');
+    expect(fr.summaryReply(null, q.mark)).toBe('');
+  });
+  test('le résumé se pose à la fin du premier message, et remplace un résumé déjà posé', () => {
+    const one = fr.withSummary('Ma tâche\n\nContexte : suite de la session.\n', ' premier \n', 'Résumé :');
+    expect(one).toBe('Ma tâche\n\nContexte : suite de la session.\n\nRésumé :\npremier');
+    expect(fr.withSummary(one, 'second', 'Résumé :')).toBe('Ma tâche\n\nContexte : suite de la session.\n\nRésumé :\nsecond');
   });
 });
 

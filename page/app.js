@@ -12004,9 +12004,76 @@ function followUp(it) {
     + 'Tu ne vois rien de sa conversation. Si ce qui s’y est dit ou décidé te manque, lis-la avec la skill sessions-desk (`sd read ' + id8 + '`) au lieu de le supposer ; ne lui écris pas sans que je le demande.',
     'Context: this request follows the ' + ref + (facts ? ' — ' + facts : '') + '.\n'
     + 'You see nothing of its conversation. If you miss what was said or decided there, read it with the sessions-desk skill (`sd read ' + id8 + '`) instead of assuming; do not write to it unless I ask.');
-  return { title: T('Suite de « ' + name + ' »', 'Follow-up of "' + name + '"'), prompt, caret: 0, tags: (it.tags || []).filter(t => t && ['domaine', 'outil', 'fonction'].includes(t.axis)).map(t => ({ axis: t.axis, v: t.v })).slice(0, 8),
+  return { title: T('Suite de « ' + name + ' »', 'Follow-up of "' + name + '"'), prompt, caret: 0, follow: { sessionId: it.sessionId, machine: it.machine || '', title: name }, tags: (it.tags || []).filter(t => t && ['domaine', 'outil', 'fonction'].includes(t.axis)).map(t => ({ axis: t.axis, v: t.v })).slice(0, 8),
     note: T('Premier message d’une session neuve qui fait suite à « ' + name + ' » sans reprendre sa conversation : écris la tâche au-dessus du contexte, puis « Lancer », ou « Enregistrer en brouillon » pour la lancer plus tard.',
       'First message of a fresh session that follows "' + name + '" without carrying its conversation over: write the task above the context, then "Launch", or "Save as draft" to launch it later.') };
+}
+// RÉSUMÉ DEMANDÉ À LA SESSION D'ORIGINE, depuis le formulaire d'une suite : la référence seule ne donne à la session
+// neuve que la dernière réponse de l'origine (`sd read`). Ici l'origine, qui a tout son contexte, écrit quelques
+// lignes ; elles sont posées sous le contexte du premier message, où on les relit avant de lancer. Le message part
+// dans une vraie session : après confirmation, et seulement quand elle est ouverte et inactive (sa réponse est alors
+// celle de ce tour-là). summaryAsk, summaryReply et withSummary sont PURES (testées : session-ref-page.test.ts).
+// summaryAsk : le message envoyé, et son début (`mark`) auquel on reconnaît ensuite le tour qui y répond.
+function summaryAsk() {
+  const mark = T('Une session neuve va prendre la suite de ce travail sans voir cette conversation.', 'A fresh session is about to follow up on this work without seeing this conversation.');
+  return { mark, text: mark + T(' Écris-lui un résumé, en réponse à ce message et sans rien d’autre : où en est le travail, les décisions prises et leur raison, ce qui reste à faire, les fichiers, branches et pull requests à connaître, les pièges rencontrés. Trente lignes au plus. Ne modifie rien et ne lance rien pour l’écrire.',
+    ' Write it a summary, as the reply to this message and nothing else: where the work stands, the decisions taken and why, what is left to do, the files, branches and pull requests to know, the traps met. Thirty lines at most. Change nothing and run nothing to write it.') };
+}
+// La réponse au message de résumé : les textes de l'assistant depuis ce message. '' tant que le dernier message reçu
+// n'est pas le nôtre, ou que rien n'est encore écrit depuis.
+function summaryReply(items, mark) {
+  const out = [];
+  for (let i = (items || []).length - 1; i >= 0; i--) {
+    const m = items[i] || {};
+    if (m.r === 'user') return String(m.t || '').includes(mark) ? out.join('\n\n') : '';
+    if (m.r === 'assistant' && !m.n && String(m.t || '').trim()) out.unshift(String(m.t).trim());
+  }
+  return '';
+}
+// Le premier message avec le résumé posé à la fin, sous son titre `head` ; un résumé déjà posé est remplacé.
+function withSummary(prompt, summary, head) {
+  const base = String(prompt || ''), at = base.indexOf('\n\n' + head);
+  return (at >= 0 ? base.slice(0, at) : base.replace(/\s+$/, '')) + '\n\n' + head + '\n' + String(summary || '').trim();
+}
+let sumAsk = null;   // { sid, until } : résumé demandé, réponse attendue
+function summarySync(b = $('nf-sum')) {
+  if (!b) return;
+  b.disabled = !!sumAsk; b.textContent = sumAsk ? T('Résumé demandé — en attente de la réponse…', 'Summary requested — waiting for the reply…') : T('✎ Demander un résumé à la session d’origine', '✎ Ask the original session for a summary');
+  b.title = T('Envoie à la session d’origine un message qui lui demande où en est le travail, les décisions prises et ce qui reste à faire (après confirmation), attend la fin de son tour, puis pose sa réponse sous le contexte du premier message. Possible quand elle est ouverte et inactive. Sans cela, la session neuve ne peut lire d’elle que sa dernière réponse.',
+    'Sends the original session a message asking where the work stands, the decisions taken and what is left to do (after confirmation), waits for its turn to end, then puts its reply under the context of the first message. Possible when it is open and idle. Without it, the fresh session can only read its last reply.');
+}
+function summaryBar(f) {
+  const box = el('div', 'hint'), b = el('button'); b.type = 'button'; b.id = 'nf-sum'; b.onclick = () => askSummary(f);
+  box.append(b); summarySync(b); return box;
+}
+async function askSummary(f) {
+  if (sumAsk) return;
+  if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
+  const find = () => sessionsOn(f.machine, data).find(x => x.sessionId === f.sessionId), s = find();
+  if (!s || s.status !== 'idle') return say(T('résumé : possible seulement quand la session d’origine est ouverte et inactive', 'summary: only possible when the original session is open and idle'));
+  const q = summaryAsk(), head = T('Résumé écrit par la session d’origine :', 'Summary written by the original session:');
+  if (!await ask(T('Demander un résumé à « ' + f.title + ' » ?\n\nCe message lui est envoyé ; sa réponse sera posée sous le contexte du premier message.\n\n', 'Ask "' + f.title + '" for a summary?\n\nThis message is sent to it; its reply will be put under the context of the first message.\n\n') + q.text, T('Envoyer', 'Send'))) return;
+  sumAsk = { sid: f.sessionId, until: Date.now() + 600000 }; summarySync();
+  try {
+    const r = await (await fetch(sx(f, '/api/send?pid=' + s.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ text: q.text }) })).json();
+    if (r.error) throw new Error(r.error);
+    for (;;) {
+      await new Promise(done => setTimeout(done, 3000));
+      if (Date.now() > sumAsk.until) throw new Error(T('pas de réponse en 10 min — elle sera la dernière réponse de la session d’origine', 'no reply within 10 min — it will be the last reply of the original session'));
+      const now = find();
+      if (!now) throw new Error(T('la session d’origine s’est fermée', 'the original session closed'));
+      if (now.status === 'busy') continue;
+      const j = await (await fetch(sx(f, '/api/transcript?id=' + encodeURIComponent(f.sessionId)), { cache:'no-store' })).json();
+      const text = summaryReply(j.items, q.mark);
+      if (!text && now.status !== 'idle' && now.status !== 'shell') throw new Error(T('la session d’origine attend une réponse à un dialogue', 'the original session is waiting on a dialog'));
+      if (!text) continue;
+      const pr = $('nf-prompt');
+      if (newMode && pr && newPrefill && newPrefill.follow && newPrefill.follow.sessionId === f.sessionId) { pr.value = withSummary(pr.value, text, head); pr.dispatchEvent(new Event('input')); say(T('résumé posé dans le premier message : relis-le', 'summary put in the first message: read it over')); }
+      else say(T('résumé reçu, formulaire fermé : c’est la dernière réponse de « ' + f.title + ' »', 'summary received, form closed: it is the last reply of "' + f.title + '"'));
+      return;
+    }
+  } catch (e) { say(T('résumé non reçu : ', 'summary not received: ') + (e.message || T('échec de la demande', 'request failed'))); }
+  finally { sumAsk = null; summarySync(); }
 }
 // Reprise du SUJET d'une demande du lanceur par une session NEUVE. « Reprendre dans un onglet » rouvre la conversation
 // du run telle quelle, sans passer par le formulaire « Nouvelle session » : ses amorces (cadrage, flux de travail du
@@ -13022,6 +13089,7 @@ function renderNew() {
   host.value = newAuto ? AUTO_HOST : newHost; host.disabled = !!pinned;
   const hostHint = el('div', 'hint', T('Sur un autre poste : la session s’ouvre dans un onglet de terminal LÀ-BAS, dans un dossier que ce poste propose, avec son compte et son quota. Les pièces jointes y sont recopiées au lancement ; les brouillons restent sur ce poste-ci.', 'On another machine: the session opens in a terminal tab THERE, in a folder that machine offers, with its account and its quota. Attachments are copied there at launch; drafts stay on this machine.'));
   if (newPrefill && !draft) main.append(el('div', 'banner', newPrefill.note || T('Premier message prérempli par le lanceur : relis-le, ajuste-le, choisis le dossier du dépôt concerné, puis « Lancer ». Rien n’est lancé ni mergé d’ici.', 'First message prefilled by the launcher: read it, adjust it, choose the folder of the repository concerned, then "Launch". Nothing is launched or merged from here.')));
+  if (newPrefill && newPrefill.follow && !draft) main.append(summaryBar(newPrefill.follow));
   const pr = el('textarea'); pr.id = 'nf-prompt'; pr.maxLength = 20000; pr.spellcheck = true;
   if (newPrefill) { pr.value = newPrefill.prompt; pr.rows = 8; }
   if (draft && draft.attachments.length && Date.now() - draft.updatedAt > 25 * 864e5) say(T('brouillon de plus de 25 jours : ses pièces jointes sont purgées du poste au bout de 30', 'draft older than 25 days: its attachments are purged from the machine after 30'));
