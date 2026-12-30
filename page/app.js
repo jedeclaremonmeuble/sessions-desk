@@ -11956,6 +11956,7 @@ function followReopen() {
   if (a === 'show' && !reopenShown(w.sid)) select(w.sid, true);
 }
 const resumeCmd = it => (it.cwd ? 'cd "' + it.cwd + '"; ' : '') + 'claude --dangerously-skip-permissions --resume ' + it.sessionId;
+async function copyRef(it) { try { await navigator.clipboard.writeText(sessionRef(it)); say(T('référence de la session copiée', 'session reference copied')); } catch { say(T('copie refusée par le navigateur', 'copy refused by the browser')); } }
 async function copyCmd(it) { try { await navigator.clipboard.writeText(resumeCmd(it)); say(T('commande de reprise copiée', 'resume command copied')); } catch { say(T('copie refusée par le navigateur', 'copy refused by the browser')); } }
 const primary = it => { touchRecent(it.key); if (it.kind === 'pass' || it.kind === 'peer' || it.kind === 'task') return undefined; return it.kind === 'run' ? (!it.run.running && it.resumed ? select(it.resumed, true) : !it.run.running && it.run.sessionId && !it.run.cwdGone ? openRunConversation(it.run) : undefined) : it.kind === 'open' ? openTab(it) : reopen(it); };
 // ── BOUTONS D'ACTION SELON L'ÉTAT. actionsFor est PURE (testée) : ce que la session ou le run permet MAINTENANT.
@@ -11981,6 +11982,98 @@ function freshReview(it) {
   return { title: T('Relecture de la PR #' + n, 'Review of PR #' + n), prompt, tags: (it.tags || []).filter(t => t && ['domaine', 'outil', 'fonction'].includes(t.axis)).map(t => ({ axis: t.axis, v: t.v })).slice(0, 8),
     note: T('Premier message d’une session neuve, qui relira la PR #' + n + ' sans avoir vu la conversation qui l’a écrite : relis-le, ajuste-le, puis « Lancer ». Elle s’ouvre dans le dossier de la session d’origine et ne doit rien y modifier.',
       'First message of a fresh session, which will review PR #' + n + ' without having seen the conversation that wrote it: read it, adjust it, then "Launch". It opens in the folder of the original session and must change nothing there.') };
+}
+// RÉFÉRENCE D'UNE SESSION : de quoi la désigner dans un message — son titre et son identifiant entier, suivi de
+// « @poste » quand un autre poste la porte (la forme que `sd` attend). La page rend l'identifiant en lien
+// (sesRefParts) ; une session qui a la skill sessions-desk la lit avec `sd read`. PURE (testée : session-ref-page.test.ts).
+function sessionRef(it) {
+  if (!it || !it.sessionId) return '';
+  const what = String(it.title || it.name || '').replace(/\s+/g, ' ').trim().slice(0, 200), id = it.sessionId + (it.machine ? '@' + it.machine : '');
+  return T('session ' + (what ? '« ' + what + ' » ' : '') + '(' + id + ')', 'session ' + (what ? '"' + what + '" ' : '') + '(' + id + ')');
+}
+// SUITE D'UNE SESSION dans une session neuve : le formulaire « Nouvelle session » prérempli d'un premier message qui
+// cite la session d'origine, à lancer ou à garder en brouillon. La tâche s'écrit AU-DESSUS (le curseur y est posé,
+// `caret`) : la première ligne du message donne son nom à la session. La session neuve ne reprend pas la conversation.
+// followUp est PURE (testée : session-ref-page.test.ts) : la session → { title, prompt, tags, note, caret }, ou null.
+function followUp(it) {
+  const ref = sessionRef(it); if (!ref) return null;
+  const id8 = it.sessionId.slice(0, 8) + (it.machine ? '@' + it.machine : ''), branch = it.git && it.git.branch ? it.git.branch : '', name = it.title || it.name || it.sessionId.slice(0, 8);
+  const facts = [it.cwd ? T('dossier ', 'folder ') + it.cwd : '', branch ? T('branche ', 'branch ') + branch : '', it.pr ? T('pull request #', 'pull request #') + it.pr : ''].filter(Boolean).join(' · ');
+  const prompt = '\n\n' + T(
+    'Contexte : cette demande fait suite à la ' + ref + (facts ? ' — ' + facts : '') + '.\n'
+    + 'Tu ne vois rien de sa conversation. Si ce qui s’y est dit ou décidé te manque, lis-la avec la skill sessions-desk (`sd read ' + id8 + '`) au lieu de le supposer ; ne lui écris pas sans que je le demande.',
+    'Context: this request follows the ' + ref + (facts ? ' — ' + facts : '') + '.\n'
+    + 'You see nothing of its conversation. If you miss what was said or decided there, read it with the sessions-desk skill (`sd read ' + id8 + '`) instead of assuming; do not write to it unless I ask.');
+  return { title: T('Suite de « ' + name + ' »', 'Follow-up of "' + name + '"'), prompt, caret: 0, follow: { sessionId: it.sessionId, machine: it.machine || '', title: name }, tags: (it.tags || []).filter(t => t && ['domaine', 'outil', 'fonction'].includes(t.axis)).map(t => ({ axis: t.axis, v: t.v })).slice(0, 8),
+    note: T('Premier message d’une session neuve qui fait suite à « ' + name + ' » sans reprendre sa conversation : écris la tâche au-dessus du contexte, puis « Lancer », ou « Enregistrer en brouillon » pour la lancer plus tard.',
+      'First message of a fresh session that follows "' + name + '" without carrying its conversation over: write the task above the context, then "Launch", or "Save as draft" to launch it later.') };
+}
+// RÉSUMÉ DEMANDÉ À LA SESSION D'ORIGINE, depuis le formulaire d'une suite : la référence seule ne donne à la session
+// neuve que la dernière réponse de l'origine (`sd read`). Ici l'origine, qui a tout son contexte, écrit quelques
+// lignes ; elles sont posées sous le contexte du premier message, où on les relit avant de lancer. Le message part
+// dans une vraie session : après confirmation, et seulement quand elle est ouverte et inactive (sa réponse est alors
+// celle de ce tour-là). summaryAsk, summaryReply et withSummary sont PURES (testées : session-ref-page.test.ts).
+// summaryAsk : le message envoyé, et son début (`mark`) auquel on reconnaît ensuite le tour qui y répond.
+function summaryAsk() {
+  const mark = T('Une session neuve va prendre la suite de ce travail sans voir cette conversation.', 'A fresh session is about to follow up on this work without seeing this conversation.');
+  return { mark, text: mark + T(' Écris-lui un résumé, en réponse à ce message et sans rien d’autre : où en est le travail, les décisions prises et leur raison, ce qui reste à faire, les fichiers, branches et pull requests à connaître, les pièges rencontrés. Trente lignes au plus. Ne modifie rien et ne lance rien pour l’écrire.',
+    ' Write it a summary, as the reply to this message and nothing else: where the work stands, the decisions taken and why, what is left to do, the files, branches and pull requests to know, the traps met. Thirty lines at most. Change nothing and run nothing to write it.') };
+}
+// La réponse au message de résumé : les textes de l'assistant depuis ce message. '' tant que le dernier message reçu
+// n'est pas le nôtre, ou que rien n'est encore écrit depuis.
+function summaryReply(items, mark) {
+  const out = [];
+  for (let i = (items || []).length - 1; i >= 0; i--) {
+    const m = items[i] || {};
+    if (m.r === 'user') return String(m.t || '').includes(mark) ? out.join('\n\n') : '';
+    if (m.r === 'assistant' && !m.n && String(m.t || '').trim()) out.unshift(String(m.t).trim());
+  }
+  return '';
+}
+// Le premier message avec le résumé posé à la fin, sous son titre `head` ; un résumé déjà posé est remplacé.
+function withSummary(prompt, summary, head) {
+  const base = String(prompt || ''), at = base.indexOf('\n\n' + head);
+  return (at >= 0 ? base.slice(0, at) : base.replace(/\s+$/, '')) + '\n\n' + head + '\n' + String(summary || '').trim();
+}
+let sumAsk = null;   // { sid, until } : résumé demandé, réponse attendue
+function summarySync(b = $('nf-sum')) {
+  if (!b) return;
+  b.disabled = !!sumAsk; b.textContent = sumAsk ? T('Résumé demandé — en attente de la réponse…', 'Summary requested — waiting for the reply…') : T('✎ Demander un résumé à la session d’origine', '✎ Ask the original session for a summary');
+  b.title = T('Envoie à la session d’origine un message qui lui demande où en est le travail, les décisions prises et ce qui reste à faire (après confirmation), attend la fin de son tour, puis pose sa réponse sous le contexte du premier message. Possible quand elle est ouverte et inactive. Sans cela, la session neuve ne peut lire d’elle que sa dernière réponse.',
+    'Sends the original session a message asking where the work stands, the decisions taken and what is left to do (after confirmation), waits for its turn to end, then puts its reply under the context of the first message. Possible when it is open and idle. Without it, the fresh session can only read its last reply.');
+}
+function summaryBar(f) {
+  const box = el('div', 'hint'), b = el('button'); b.type = 'button'; b.id = 'nf-sum'; b.onclick = () => askSummary(f);
+  box.append(b); summarySync(b); return box;
+}
+async function askSummary(f) {
+  if (sumAsk) return;
+  if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
+  const find = () => sessionsOn(f.machine, data).find(x => x.sessionId === f.sessionId), s = find();
+  if (!s || s.status !== 'idle') return say(T('résumé : possible seulement quand la session d’origine est ouverte et inactive', 'summary: only possible when the original session is open and idle'));
+  const q = summaryAsk(), head = T('Résumé écrit par la session d’origine :', 'Summary written by the original session:');
+  if (!await ask(T('Demander un résumé à « ' + f.title + ' » ?\n\nCe message lui est envoyé ; sa réponse sera posée sous le contexte du premier message.\n\n', 'Ask "' + f.title + '" for a summary?\n\nThis message is sent to it; its reply will be put under the context of the first message.\n\n') + q.text, T('Envoyer', 'Send'))) return;
+  sumAsk = { sid: f.sessionId, until: Date.now() + 600000 }; summarySync();
+  try {
+    const r = await (await fetch(sx(f, '/api/send?pid=' + s.pid), { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ text: q.text }) })).json();
+    if (r.error) throw new Error(r.error);
+    for (;;) {
+      await new Promise(done => setTimeout(done, 3000));
+      if (Date.now() > sumAsk.until) throw new Error(T('pas de réponse en 10 min — elle sera la dernière réponse de la session d’origine', 'no reply within 10 min — it will be the last reply of the original session'));
+      const now = find();
+      if (!now) throw new Error(T('la session d’origine s’est fermée', 'the original session closed'));
+      if (now.status === 'busy') continue;
+      const j = await (await fetch(sx(f, '/api/transcript?id=' + encodeURIComponent(f.sessionId)), { cache:'no-store' })).json();
+      const text = summaryReply(j.items, q.mark);
+      if (!text && now.status !== 'idle' && now.status !== 'shell') throw new Error(T('la session d’origine attend une réponse à un dialogue', 'the original session is waiting on a dialog'));
+      if (!text) continue;
+      const pr = $('nf-prompt');
+      if (newMode && pr && newPrefill && newPrefill.follow && newPrefill.follow.sessionId === f.sessionId) { pr.value = withSummary(pr.value, text, head); pr.dispatchEvent(new Event('input')); say(T('résumé posé dans le premier message : relis-le', 'summary put in the first message: read it over')); }
+      else say(T('résumé reçu, formulaire fermé : c’est la dernière réponse de « ' + f.title + ' »', 'summary received, form closed: it is the last reply of "' + f.title + '"'));
+      return;
+    }
+  } catch (e) { say(T('résumé non reçu : ', 'summary not received: ') + (e.message || T('échec de la demande', 'request failed'))); }
+  finally { sumAsk = null; summarySync(); }
 }
 // Reprise du SUJET d'une demande du lanceur par une session NEUVE. « Reprendre dans un onglet » rouvre la conversation
 // du run telle quelle, sans passer par le formulaire « Nouvelle session » : ses amorces (cadrage, flux de travail du
@@ -12144,8 +12237,10 @@ function actionsFor(it, ctx) {
       ? T('Marquer cette session comme lue : elle quitte « À traiter », sauf si elle te demande quelque chose. Rien ne lui est envoyé.', 'Mark this session as read: it leaves "To handle", unless it asks you something. Nothing is sent to it.')
       : T('Rien à répondre : écarte la réponse attendue, sans rien envoyer ; la session quitte « À traiter ». Elle reviendra si la session redemande quelque chose.', 'Nothing to answer: dismisses the reply awaited, without sending anything; the session leaves "To handle". It comes back if the session asks again.'));
     add('copy', T('Copier la commande de reprise', 'Copy the resume command'), it.resumeCmd || '');
+    add('ref', T('⧉ Copier la référence de la session', '⧉ Copy the session reference'), T('Copie son titre et son identifiant, à coller dans le premier message d’une autre session ou dans un message pour désigner celle-ci : dans la page l’identifiant devient un lien, et une session qui a la skill sessions-desk peut la lire (sd read).', 'Copies its title and its id, to paste into the first message of another session or into a message to point at this one: in the page the id becomes a link, and a session that has the sessions-desk skill can read it (sd read).'));
     fav(); folder();
     add('delegate', T('↘ Déléguer à une session fille', '↘ Delegate to a child session'), T('Ouvre le formulaire « Nouvelle session » pour confier une tâche à une session fille : elle part de ton seul message (ou de toute cette conversation, au choix), et sa réponse est tapée dans cette session-ci à la fin de son premier tour. Dans la liste, elle se range sous celle-ci.', 'Opens the "New session" form to hand a task to a child session: it starts from your message alone (or from this whole conversation, if you choose), and its reply is typed into this session when its first turn ends. In the list, it sits under this one.'));
+    add('followUp', T('↪ Préparer une session qui fait suite à celle-ci', '↪ Prepare a session that follows this one'), T('Ouvre le formulaire « Nouvelle session » avec un premier message qui cite cette session (titre, identifiant, dossier, branche, pull request) : écris la tâche au-dessus, puis « Lancer », ou « Enregistrer en brouillon » pour plus tard. La session neuve ne reprend pas cette conversation ; dans la liste, elle se range sous celle-ci. Rien n’est lancé avant « Lancer ».', 'Opens the "New session" form with a first message that cites this session (title, id, folder, branch, pull request): write the task above it, then "Launch", or "Save as draft" for later. The fresh session does not carry this conversation over; in the list, it sits under this one. Nothing is launched before "Launch".'));
     add('fork', T('⑂ Nouvelle session à partir de celle-ci', '⑂ New session from this one'), T('Ouvre une NOUVELLE session qui reprend toute cette conversation (claude --resume … --fork-session) ; celle-ci n’est pas touchée  ( d )', 'Opens a NEW session that carries over this whole conversation (claude --resume … --fork-session); this one is not touched  ( d )'));
     // PR ouverte (ou d'état pas encore lu) : la faire relire par une session qui n'a pas écrit le code.
     if (it.pr && !(it.prInfo && it.prInfo.state !== 'OPEN')) add('freshReview', T('🔎 Faire relire la PR par une session neuve', '🔎 Have the PR reviewed by a fresh session'), T('Ouvre le formulaire « Nouvelle session » prérempli : une session vierge, dans le même dossier, relit la PR #' + it.pr + ' sans avoir vu cette conversation. Rien n’est lancé avant « Lancer ».', 'Opens the "New session" form prefilled: a blank session, in the same folder, reviews PR #' + it.pr + ' without having seen this conversation. Nothing is launched before "Launch".'));
@@ -12185,7 +12280,9 @@ function actionsFor(it, ctx) {
     if (c.reopening) add('reopen', T('Réouverture en cours…', 'Reopening…'), '', { disabled: true, busy: true, why: T('nouvel onglet en cours d’ouverture — la session s’affiche ici dès qu’elle est listée', 'new tab opening — the session shows here as soon as it is listed') });
     else add('reopen', T('Rouvrir dans un nouvel onglet', 'Reopen in a new tab'), T('Reprend la conversation là où elle s’était arrêtée (claude --resume)  ( Entrée )', 'Picks the conversation up where it left off (claude --resume)  ( Enter )'));
     add('copy', T('Copier la commande de reprise', 'Copy the resume command'), it.resumeCmd || '');
+    add('ref', T('⧉ Copier la référence de la session', '⧉ Copy the session reference'), T('Copie son titre et son identifiant, à coller dans le premier message d’une autre session ou dans un message pour désigner celle-ci : dans la page l’identifiant devient un lien, et une session qui a la skill sessions-desk peut la lire (sd read).', 'Copies its title and its id, to paste into the first message of another session or into a message to point at this one: in the page the id becomes a link, and a session that has the sessions-desk skill can read it (sd read).'));
     fav(); folder();
+    add('followUp', T('↪ Préparer une session qui fait suite à celle-ci', '↪ Prepare a session that follows this one'), T('Ouvre le formulaire « Nouvelle session » avec un premier message qui cite cette session (titre, identifiant, dossier, branche, pull request) : écris la tâche au-dessus, puis « Lancer », ou « Enregistrer en brouillon » pour plus tard. La session neuve ne reprend pas cette conversation ; dans la liste, elle se range sous celle-ci. Rien n’est lancé avant « Lancer ».', 'Opens the "New session" form with a first message that cites this session (title, id, folder, branch, pull request): write the task above it, then "Launch", or "Save as draft" for later. The fresh session does not carry this conversation over; in the list, it sits under this one. Nothing is launched before "Launch".'));
     add('fork', T('⑂ Nouvelle session à partir de celle-ci', '⑂ New session from this one'), T('Ouvre une NOUVELLE session qui reprend toute cette conversation (claude --resume … --fork-session)  ( d )', 'Opens a NEW session that carries over this whole conversation (claude --resume … --fork-session)  ( d )'));
     write();
     add('hide', it.hidden ? T('Ré-afficher dans la liste', 'Show in the list again') : T('Masquer', 'Hide'), it.hidden ? T('La remet dans « Fermées, reprenables »  ( x )', 'Puts it back in "Closed, reopenable"  ( x )') : T('La retire de la liste ; la recherche la retrouve, le transcript est intact  ( x )', 'Removes it from the list; search still finds it, the transcript is intact  ( x )'));
@@ -12203,6 +12300,8 @@ const ACTION_RUN = {
   interrupt: it => interrupt(it), copy: it => copyCmd(it), fav: it => toggleFav(it), folder: it => folderDialog(it), unread: it => markUnread(it), seen: it => markSeen(it), later1h: it => snooze(it, '1h'), later3h: it => snooze(it, '3h'), laterDay: it => snooze(it, 'day'), laterOff: it => snooze(it, null), hide: it => setHidden([it], !it.hidden), close: it => closeSession(it), relaunch: it => relaunch(it),
   fork: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags, machine: it.machine || '' }),
   delegate: it => openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, tags: it.tags, note: true, report: true, machine: it.machine || '' }),
+  ref: it => copyRef(it),
+  followUp: it => { const p = followUp(it); if (p) openNew({ sessionId: it.sessionId, title: it.title, cwd: it.cwd, note: true, machine: it.machine || '' }, p); },
   write: it => writeFrom(it),
   handoff: it => handoff(it), handoffAuto: it => toggleHandoffAuto(it), delegation: it => toggleDelegation(it), detach: it => detach(it), merge: it => merge(it), transfer: it => transfer(it),
   prFeedback: it => sendPrFeedback(it),
@@ -12990,6 +13089,7 @@ function renderNew() {
   host.value = newAuto ? AUTO_HOST : newHost; host.disabled = !!pinned;
   const hostHint = el('div', 'hint', T('Sur un autre poste : la session s’ouvre dans un onglet de terminal LÀ-BAS, dans un dossier que ce poste propose, avec son compte et son quota. Les pièces jointes y sont recopiées au lancement ; les brouillons restent sur ce poste-ci.', 'On another machine: the session opens in a terminal tab THERE, in a folder that machine offers, with its account and its quota. Attachments are copied there at launch; drafts stay on this machine.'));
   if (newPrefill && !draft) main.append(el('div', 'banner', newPrefill.note || T('Premier message prérempli par le lanceur : relis-le, ajuste-le, choisis le dossier du dépôt concerné, puis « Lancer ». Rien n’est lancé ni mergé d’ici.', 'First message prefilled by the launcher: read it, adjust it, choose the folder of the repository concerned, then "Launch". Nothing is launched or merged from here.')));
+  if (newPrefill && newPrefill.follow && !draft) main.append(summaryBar(newPrefill.follow));
   const pr = el('textarea'); pr.id = 'nf-prompt'; pr.maxLength = 20000; pr.spellcheck = true;
   if (newPrefill) { pr.value = newPrefill.prompt; pr.rows = 8; }
   if (draft && draft.attachments.length && Date.now() - draft.updatedAt > 25 * 864e5) say(T('brouillon de plus de 25 jours : ses pièces jointes sont purgées du poste au bout de 30', 'draft older than 25 days: its attachments are purged from the machine after 30'));
@@ -13220,6 +13320,7 @@ function renderNew() {
            el('div', 'hint', T('Remplie : l’onglet récupère la branche principale du dépôt (origin/master, sinon origin/main), crée la branche dans un worktree neuf (.claude\\worktrees\\<dernier segment>) et y lance la session, au même sous-dossier. Vide : session dans le dossier choisi.', 'Filled: the tab fetches the repository’s main branch (origin/master, else origin/main), creates the branch in a new worktree (.claude\\worktrees\\<last segment>) and starts the session there, in the same subfolder. Empty: session in the chosen folder.')),
            acts, el('div', 'hint', T('Ctrl+Entrée lance · Ctrl+Maj+Entrée lance sans ouvrir · Ctrl+S enregistre en brouillon · Échap annule', 'Ctrl+Enter launches · Ctrl+Shift+Enter launches in background · Ctrl+S saves as draft · Esc cancels')));
   main.append(f); drawNewTags(); loadTagVocab(); pr.focus();
+  if (newPrefill && newPrefill.caret === 0) { pr.setSelectionRange(0, 0); pr.scrollTop = 0; }   // suite d'une session : la tâche s'écrit au-dessus du contexte
   // Dossiers du poste choisi : relus à chaque changement de poste ; une réponse arrivée après un autre choix est ignorée.
   const loadFolders = () => { const h = newHost; fetch(hx('/api/folders'), { cache:'no-store' }).then(r => r.json()).then(r => {
     if (!newMode || !cwd.isConnected || newHost !== h) return;

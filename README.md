@@ -326,9 +326,11 @@ longer explanations.
 - **Start, fork, reopen, close** — new session in a folder or in a fresh git worktree (created on the repository's
   main branch: `origin/master`, else `origin/main`), a fork of an existing
   session, a **child session** (**↘ Delegate** on an open session: the child starts from your message alone, or from
-  the whole conversation if you tick it, and its reply is typed into the parent when its first turn ends), reopen a closed one, close the ones whose work is merged. The form offers **starters**: buttons that start the
+  the whole conversation if you tick it, and its reply is typed into the parent when its first turn ends), a **follow-up session** (**↪ Prepare a session that follows this one**: the form opens on a first message that cites the session it comes from — title, id, folder, branch, pull request — with the task to write above it; its **Ask the original session for a summary** button sends that session a message, after confirmation and only while it is open and idle, and puts its reply under the context, since a reference alone lets the fresh session read only the last reply of its origin; launch it, or save it as a draft for later), reopen a closed one, close the ones whose work is merged. The form offers **starters**: buttons that start the
   first message with a skill's command, each shown only when its skill is installed (`newSession.starters`); a starter
-  can also be tied to a workflow the chosen repository provides, and then starts the session on a new branch. The
+  can also be tied to a workflow the chosen repository provides, and then starts the session on a new branch. **⧉ Copy
+  the session reference** puts a session's title and id on the clipboard, to name it in the first message of another
+  session: the page turns the id into a link, and a session with the `sessions-desk` skill can read it. The
   default one, **Scoping**, uses `grill-with-docs` (same plugin as `handoff`, see
   [Context handoff](#context-handoff)): the session opens on an interview that writes its decisions down. A folder Claude
   Code has not trusted yet is flagged in the form and refused: the session would otherwise sit, unseen, on the "Do you trust the files in this
