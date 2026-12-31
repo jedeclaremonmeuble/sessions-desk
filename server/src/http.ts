@@ -81,7 +81,7 @@ import { editorReady, fileHeaders, fileNameOk, MAX_NAMES, openInEditor, parseHin
 export { pget } from './util.ts';
 import { addContent, exists, GUID, ieq, isDir, isObjBody, nowMs, pget, psArray, psIntZero, psString, psTruthy, readJson, setContentAtomic, sleep, tryParseInt, tryParseUInt } from './util.ts';
 import { Watch } from './watch.ts';
-import { active as handoffActive, detachSubject, Handoffs, newSubjectBrief, sessionName, type Job } from './handoff.ts';
+import { active as handoffActive, DETACH_BRIEF_MAX, detachBrief, detachSubject, Handoffs, newSubjectBrief, sessionName, type Job } from './handoff.ts';
 import { acceptPrompt, fullPrompt, gitFacts, Inbox, installHistory, membersView, offerAccess, Transfers, type Transfer } from './team.ts';
 import { versionReader } from './version.ts';
 import { perfNote, setPhase } from './stall.ts';
@@ -1455,15 +1455,16 @@ export class Server {
           else { status = 400; body = '{}'; }
           break;
         case '/api/detach': {                            // un sujet de la session confié à une session neuve (handoff.ts)
-          const j = await payload(), subject = isObjBody(j) ? detachSubject(pget(j, 'subject')) : null;
+          const j = await payload(), subject = isObjBody(j) ? detachSubject(pget(j, 'subject')) : null, brief = isObjBody(j) ? detachBrief(pget(j, 'brief')) : '';
           if (!knownPid || !isObjBody(j)) { status = 400; body = '{}'; break; }
           if (!subject) { body = JSON.stringify({ error: T('sujet à détacher : une ligne de 3 à 200 caractères', 'subject to detach: one line of 3 to 200 characters') }); break; }
+          if (brief === null) { body = JSON.stringify({ error: T(`consigne : ${DETACH_BRIEF_MAX} caractères au plus`, `instruction: ${DETACH_BRIEF_MAX} characters at most`) }); break; }
           // Fils qui suivent le sujet : seulement ceux que CETTE session tient, avec le nom que le serveur leur connaît.
           const src = (await this.d.openSessions()).find((s) => Number(s.pid) === target);
           const asked = pget(j, 'chats'), ids = new Set(Array.isArray(asked) ? asked.filter((c): c is string => typeof c === 'string') : []);
           const chats = ids.size && src ? this.teams.chatsOf(src.sessionId).filter((c) => ids.has(c.chatId)).map((c) => ({ id: c.chatId, label: c.label })) : [];
           if (chats.length !== ids.size) { body = JSON.stringify({ error: T('fils à emporter : un de ces fils n’est pas à cette session', 'threads to take along: one of them does not belong to this session') }); break; }
-          body = JSON.stringify({ error: await this.handoffs.start(src, false, subject, chats) });
+          body = JSON.stringify({ error: await this.handoffs.start(src, false, subject, chats, brief) });
           break;
         }
         case '/api/new-subject': {                       // `sd detach` : un nouveau sujet arrivé dans un fil part dans une session neuve, vide (handoff.ts)

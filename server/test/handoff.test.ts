@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { autoDue, cannotMerge, cannotStart, contextLevel, DEFAULT_CONTEXT, detachedLine, detachForkPrompt, detachPrompt,detachResumePrompt, detachSubject, freshModel, NEW_SUBJECT_CHAT_MS, NEW_SUBJECT_DAY_MS, NEW_SUBJECT_MAX, newSubjectBrief, newSubjectPrompt, newSubjectRefusal, HANDOFF_INSTALL, Handoffs, handoffPrompt, handoffSkill, mergeLine, mergePrompt, nextStep, parseContextLevels, resumePrompt, sessionName, type Job } from '../src/handoff.ts';
+import { autoDue, cannotMerge, cannotStart, contextLevel, DEFAULT_CONTEXT, detachedLine, DETACH_BRIEF_MAX, detachBrief, detachForkPrompt, detachPrompt, detachResumePrompt, detachSubject, freshModel, NEW_SUBJECT_CHAT_MS, NEW_SUBJECT_DAY_MS, NEW_SUBJECT_MAX, newSubjectBrief, newSubjectPrompt, newSubjectRefusal, HANDOFF_INSTALL, Handoffs, handoffPrompt, handoffSkill, mergeLine, mergePrompt, nextStep, parseContextLevels, resumePrompt, sessionName, type Job } from '../src/handoff.ts';
 import { pickTitle, type Session } from '../src/state.ts';
 
 const NOW = 1_800_000_000_000;
@@ -330,6 +330,22 @@ describe('Handoffs : déroulé complet', () => {
     for (const v of ['', 'ab', 'x'.repeat(201), null, 3]) expect(detachSubject(v)).toBeNull();
     for (const p of [detachPrompt('/handoff', 'C:\\s\\a.md', 'les exports'), detachedLine('les exports', B)]) expect(p).not.toMatch(/[\r\n]/);
     expect(detachResumePrompt('C:\\s\\a.md', A, 'les exports')).toContain(`claude --resume ${A} --fork-session`);
+  });
+
+  test('consigne complète : remise en entier à la session neuve, sur une ligne à l’origine, dans la limite d’un envoi', async () => {
+    expect(detachBrief('  un\r\ndeux\t"trois"\u0007\n\n\n\nquatre ')).toBe('un\ndeux "trois"\n\nquatre');
+    expect(detachBrief(undefined)).toBe(''); expect(detachBrief('x'.repeat(DETACH_BRIEF_MAX + 1))).toBeNull();
+    const worst = detachPrompt('/handoff', 'C:\\' + 'd'.repeat(250) + '.md', 's'.repeat(200), 'x'.repeat(DETACH_BRIEF_MAX));
+    expect(worst.length).toBeLessThanOrEqual(4000);
+    const brief = 'les exports\nlis le cadrage, puis code';
+    expect(detachPrompt('/handoff', 'C:\\s\\a.md', 'les exports', brief)).not.toMatch(/[\r\n]/);
+    expect(detachForkPrompt(A, 'les exports', [], brief).endsWith(brief)).toBe(true);
+    const { h, calls } = make('brief');
+    expect(await h.start(sess(), false, 'les exports', [], brief)).toBeNull();
+    const j = h.jobs[0]!;
+    expect(calls.find((c) => c[0] === 'send')![2]).toContain('lis le cadrage, puis code');
+    expect(j.brief).toBe(brief); expect(h.view().jobs[0]).not.toHaveProperty('brief');   // gardée pour l'ouverture, pas envoyée à la page
+    expect(detachResumePrompt(j.file, A, 'les exports', [], brief).endsWith(brief)).toBe(true);
   });
 
   test('sujet détaché d’une session au travail : copie de la conversation ouverte tout de suite, l’origine prévenue en file', async () => {
