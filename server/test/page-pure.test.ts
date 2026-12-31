@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 import { pageSource } from './page-source.ts';
+import { DETACH_BRIEF_MAX } from '../src/handoff.ts';
 
 const js = pageSource().replace(/\r\n/g, '\n');
 function grab(name: string): string {
@@ -2051,6 +2052,25 @@ describe('detachChatLine', () => {
     expect(line({ chatId: 'c', label: 'Camille MARTIN', what: ['wait', 'question'], excerpt: 'On garde la règle ?' })).toBe('Camille MARTIN — réponse attendue, question métier : « On garde la règle ? »');
     expect(line({ chatId: 'c', label: 'Projet', what: ['room', 'inconnu'] })).toBe('Projet — fil de la session');
     expect(line({ chatId: 'c' })).toBe('?');
+  });
+});
+
+describe('detachParts', () => {
+  const f = load(grab('detachParts'), ['detachParts']).detachParts!;
+  test('sujet court : une ligne, sans consigne à côté', () => {
+    expect(f('  l’écran "des"  préférences ')).toEqual({ subject: 'l’écran des préférences', brief: '', over: 0 });
+    expect(f('')).toEqual({ subject: '', brief: '', over: 0 });
+  });
+  test('plusieurs lignes : la première nomme, tout le texte part en consigne', () => {
+    expect(f('HD-111111 : le lot 1\r\nLis le cadrage.\nPuis code.')).toEqual({ subject: 'HD-111111 : le lot 1', brief: 'HD-111111 : le lot 1\nLis le cadrage.\nPuis code.', over: 0 });
+  });
+  test('une longue ligne : intitulé abrégé au mot, texte entier gardé', () => {
+    const t = 'exporter les factures '.repeat(30).trim(), r = f(t);
+    expect(r.subject.length).toBeLessThanOrEqual(200); expect(r.subject).toMatch(/(exporter|les|factures)…$/);
+    expect(r.brief).toBe(t); expect(r.over).toBe(0);
+  });
+  test('au-delà de 2 700 caractères (la limite du serveur) : compté, jamais coupé', () => {
+    const r = f('x'.repeat(DETACH_BRIEF_MAX + 12)); expect(r.over).toBe(12); expect(r.brief).toHaveLength(DETACH_BRIEF_MAX + 12);
   });
 });
 

@@ -10416,24 +10416,37 @@ function detachChatLine(c) {
 // Un sujet se détache d'une session au travail (ou devant une question) par une copie de la conversation, sans
 // note (handoff.ts, detachByFork). PURE (testée).
 function detachForkable(it) { return !!it && (it.status === 'busy' || it.status === 'waiting'); }
+// Ce qui est tapé dans la boîte : un intitulé d'une ligne (il nomme la session neuve, 200 caractères au plus) et, si le
+// texte n'y tient pas, la consigne complète à côté. Rien n'est coupé sans le dire : `over` = caractères en trop (la limite
+// est celle du serveur, DETACH_BRIEF_MAX). PURE (testée).
+function detachParts(text) {
+  const MAX = 2700, flat = s => s.replace(/["\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const full = String(text || '').replace(/\r\n?/g, '\n').trim(), one = flat(full);
+  if (one.length <= 200 && !full.includes('\n')) return { subject: one, brief: '', over: 0 };
+  const first = flat(full.split('\n')[0]), t = first.length >= 3 ? first : one;
+  const subject = t.length <= 200 ? t : t.slice(0, 199).replace(/\s+\S*$/, '') + '…';
+  return { subject, brief: full, over: Math.max(0, full.length - MAX) };
+}
 async function detach(it) {
   if (!isLive(it)) return;
   if (!canWrite) return say(T('lecture seule à distance', 'read-only remotely'));
   // Les fils de discussion que la session tient : ceux qu'on coche suivent le sujet. Lecture ratée ou module éteint : aucun.
   let chats = []; try { const r = await (await fetch(sx(it, '/api/detach-options?id=' + encodeURIComponent(it.sessionId)))).json(); if (Array.isArray(r.chats)) chats = r.chats; } catch { /* la boîte s'ouvre sans eux */ }
   const picked = new Set();
-  const subject = await formDialog('teamdlg', (d, end) => {
+  const parts = await formDialog('teamdlg', (d, end) => {
     d.append(el('div', 'askq', T('Détacher un sujet de « ' + label(it) + ' »', 'Detach a subject from "' + label(it) + '"')));
     d.append(el('div', 'askbody', !detachForkable(it) ? T('Pour une session qui porte plusieurs sujets. Elle écrit une note sur ce seul sujet (skill /handoff), une session neuve s’ouvre dans le même dossier et le reprend à partir de cette note. Cette session reste ouverte avec ses autres sujets, et apprend par une ligne que celui-ci ne la concerne plus.',
       'For a session that carries several subjects. It writes a note on that one subject (/handoff skill), a fresh session opens in the same folder and picks it up from that note. This session stays open with its other subjects, and is told in one line that this one is no longer its concern.')
       : T('Pour une session qui porte plusieurs sujets. Elle travaille : sans attendre la fin de son tour, une session neuve s’ouvre dans le même dossier sur une COPIE de cette conversation (fork), et ne reprend que ce sujet. La copie s’arrête au milieu du tour en cours. Cette session continue, et apprend à la fin de son tour, par un message mis en file, que ce sujet ne la concerne plus.',
       'For a session that carries several subjects. It is working: without waiting for its turn to end, a fresh session opens in the same folder on a COPY of this conversation (fork), and takes over only that subject. The copy stops in the middle of the current turn. This session goes on, and learns at the end of its turn, through a queued message, that the subject is no longer its concern.')));
-    const x = el('input'); x.type = 'text'; x.maxLength = 200; x.placeholder = T('Le sujet à détacher, tel que la session le reconnaîtra (ex. « l’écran des préférences »)', 'The subject to detach, as the session will recognise it (e.g. "the preferences screen")');
+    const x = el('textarea'); x.rows = 5; x.placeholder = T('Le sujet à détacher, tel que la session le reconnaîtra (ex. « l’écran des préférences »), ou une consigne complète : la première ligne nomme la session neuve, qui reçoit tout le texte. Maj+Entrée : à la ligne', 'The subject to detach, as the session will recognise it (e.g. "the preferences screen"), or a full instruction: the first line names the fresh session, which receives the whole text. Shift+Enter: new line');
+    const warn = el('div', 'askbody'); warn.hidden = true;
     const no = el('button', '', T('Annuler', 'Cancel')), yes = el('button', 'primary', T('Détacher', 'Detach'));
-    const ok = () => { const v = x.value.replace(/["\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim(); if (v.length >= 3) end(v); else x.focus(); };
+    const ok = () => { const p = detachParts(x.value); if (p.subject.length >= 3 && !p.over) end(p); else x.focus(); };
+    x.oninput = () => { const n = detachParts(x.value).over; warn.hidden = !n; yes.disabled = !!n; warn.textContent = n ? T('Texte trop long : ' + n + ' caractères en trop (2 700 au plus)', 'Text too long: ' + n + ' characters over (2,700 at most)') : ''; };
     no.onclick = () => end(null); yes.onclick = ok;
-    x.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ok(); } });
-    const btns = el('div', 'askbtns'); btns.append(no, yes); d.append(x);
+    x.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ok(); } });
+    const btns = el('div', 'askbtns'); btns.append(no, yes); d.append(x, warn);
     if (chats.length) {
       d.append(el('div', 'askbody', T('Fils de discussion qui partent avec ce sujet (ce qui y sera répondu ira à la session neuve ; les autres restent ici) :', 'Discussion threads that leave with this subject (what is answered there will go to the fresh session; the others stay here):')));
       for (const c of chats) {
@@ -10445,8 +10458,8 @@ async function detach(it) {
     d.append(btns);
     setTimeout(() => x.focus(), 0);
   });
-  if (!subject) return;
-  try { const r = await postJson(sx(it, '/api/detach?pid=' + it.pid), { subject, chats: [...picked] }); say(r.error ? T('sujet non détaché : ', 'subject not detached: ') + r.error : detachForkable(it) ? T('détachement lancé — la session neuve s’ouvre sur une copie de la conversation', 'detaching — the fresh session opens on a copy of the conversation') : T('détachement lancé — la session écrit la note de ce sujet', 'detaching — the session is writing the note of that subject')); }
+  if (!parts) return;
+  try { const r = await postJson(sx(it, '/api/detach?pid=' + it.pid), { subject: parts.subject, brief: parts.brief, chats: [...picked] }); say(r.error ? T('sujet non détaché : ', 'subject not detached: ') + r.error : detachForkable(it) ? T('détachement lancé — la session neuve s’ouvre sur une copie de la conversation', 'detaching — the fresh session opens on a copy of the conversation') : T('détachement lancé — la session écrit la note de ce sujet', 'detaching — the session is writing the note of that subject')); }
   catch { say(T('échec de la demande', 'request failed')); }
   renderDetail(true); tick();
 }

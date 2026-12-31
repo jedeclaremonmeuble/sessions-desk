@@ -866,6 +866,9 @@ closed: it keeps its other subjects and is told in one line that this one is no 
 favourite mark stay with it, and a detach is never started automatically, with the one exception below. Both sessions
 show the link in their headers.
 
+The box also takes a full instruction, on several lines (2,700 characters at most): its first line names the fresh
+session, which receives the whole text at the end of its first message. A text that is too long is refused, never cut.
+
 A session that is working (or waiting on a question on screen) can be detached from too, without waiting for its
 turn to end: the fresh session then opens at once on a **copy** of the conversation (`claude --resume <id>
 --fork-session`) instead of a note, and takes over only the named subject. The copy stops in the middle of the
