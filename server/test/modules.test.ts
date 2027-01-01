@@ -45,7 +45,7 @@ describe('fichier de configuration', () => {
     writeFileSync(f, '\ufeff' + JSON.stringify({ modules: { launcher: { root: '%LOCALAPPDATA%\\orchestrateur', cli: '~\\outils\\cli.py' }, teams: { enabled: true },
       tickets: { pattern: 'ABC-\\d{4}' }, quota: { file: '%localappdata%\\orchestrateur\\usage.json' }, deployments: { file: '~\\releve.json' }, gestures: { file: '~\\gestes.jsonl' }, workflows: { repos: ['moi/appli'] }, environments: { command: ['node', 'C:\\outils\\env.mjs'] }, aidlc: { enabled: true }, flags: { command: ['python', 'flags.py'] }, tracking: { command: ['python', 'suivi.py'] } } }));
     const m = loadModules(f, env);
-    expect(m).toEqual({ launcher: { root: 'C:\\Users\\moi\\AppData\\Local\\orchestrateur', cli: 'C:\\Users\\moi\\outils\\cli.py', python: 'python', cardsApi: '', abandonReasons: [], takeoverNote: '' }, launcherHost: null, teams: true, teamsDetach: false, notion: false, logos: {},
+    expect(m).toEqual({ launcher: { root: 'C:\\Users\\moi\\AppData\\Local\\orchestrateur', cli: 'C:\\Users\\moi\\outils\\cli.py', python: 'python', cardsApi: '', abandonReasons: [], takeoverNote: '', hiddenRequesters: [] }, launcherHost: null, teams: true, teamsDetach: false, notion: false, logos: {},
       tickets: { pattern: 'ABC-\\d{4}', ref: 'ABC-{id}', url: '', label: '', lookup: [], done: [] }, quota: { file: 'C:\\Users\\moi\\AppData\\Local\\orchestrateur\\usage.json' }, automations: [], deployments: { file: 'C:\\Users\\moi\\releve.json' }, gestures: { file: 'C:\\Users\\moi\\gestes.jsonl' }, workflows: { repos: ['moi/appli'] }, team: null, environments: { command: ['node', 'C:\\outils\\env.mjs'], everyMinutes: 5, release: null }, aidlc: { command: [], everySeconds: 0 }, flags: { command: ['python', 'flags.py'], everyMinutes: 5 }, risk: null, tracking: { command: ['python', 'suivi.py'], everyMinutes: 10 }, events: [], push: null, connections: [], search: null, prompts: null, datadog: null, presence: null, headless: null });
     expect(modulesView(m)).toEqual({ launcher: true, teams: true, notion: false, tickets: true, quota: true, automations: false, deployments: true, gestures: true, workflows: true, team: false, environments: true, aidlc: true, flags: true, risk: false, tracking: true, events: false, push: false, connections: false, search: false, prompts: false, datadog: false, presence: false, headless: false });
   });
@@ -54,7 +54,7 @@ describe('fichier de configuration', () => {
     const m = parseModules({ modules: { launcher: { root: 'relatif\\dossier' }, teams: { enabled: 'oui' }, tickets: { pattern: '(' }, quota: { file: 'C:\\q.json' }, deployments: { file: 'relatif.json' }, workflows: { repos: ['pas un dépôt', '-x/y'] }, environments: { command: 'node env.mjs' }, aidlc: { enabled: 'oui' }, flags: { command: 'python flags.py' }, tracking: { command: 'python suivi.py' } } }, env);
     expect(m).toEqual({ launcher: null, launcherHost: null, teams: false, teamsDetach: false, notion: false, logos: {}, tickets: null, quota: { file: 'C:\\q.json' }, automations: [], deployments: null, gestures: null, workflows: null, team: null, environments: null, aidlc: null, flags: null, risk: null, tracking: null, events: [], push: null, connections: [], search: null, prompts: null, datadog: null, presence: null, headless: null });
     // Lanceur sans commande : la vue marche, les ordres disent pourquoi ils ne partent pas.
-    expect(parseModules({ modules: { launcher: { root: 'C:\\l', python: ' py ' } } }, env).launcher).toEqual({ root: 'C:\\l', cli: '', python: 'py', cardsApi: '', abandonReasons: [], takeoverNote: '' });
+    expect(parseModules({ modules: { launcher: { root: 'C:\\l', python: ' py ' } } }, env).launcher).toEqual({ root: 'C:\\l', cli: '', python: 'py', cardsApi: '', abandonReasons: [], takeoverNote: '', hiddenRequesters: [] });
   });
 
   test('motifs d\'abandon : textes non vides, sans doublon, 20 au plus', () => {
@@ -63,6 +63,13 @@ describe('fichier de configuration', () => {
     expect(l('Doublon')).toEqual([]);
     expect(l(Array.from({ length: 30 }, (_, i) => 'motif ' + i))).toHaveLength(20);
     expect(l(['x'.repeat(600)])![0]).toHaveLength(500);
+  });
+
+  test('demandeurs masqués : noms non vides, sans doublon, 50 au plus', () => {
+    const l = (hiddenRequesters: unknown) => parseModules({ modules: { launcher: { root: 'C:\\l', hiddenRequesters } } }, env).launcher?.hiddenRequesters;
+    expect(l([' MARTIN Camille ', '', 'MARTIN Camille', 42])).toEqual(['MARTIN Camille']);
+    for (const bad of [undefined, null, 'MARTIN Camille']) expect(l(bad)).toEqual([]);
+    expect(l(Array.from({ length: 60 }, (_, i) => 'personne ' + i))).toHaveLength(50);
   });
 
   test('note de reprise : un texte, rogné, 2000 caractères au plus', () => {

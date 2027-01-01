@@ -11,6 +11,7 @@
         "Le besoin n’est plus d’actualité."
       ],
       "takeoverNote": "Rends compte de l’avancement sur la demande {ref}, par étapes : python C:\\path\\to\\tickets.py note {id} <fichier> --step <étape>.",
+      "hiddenRequesters": ["MARTIN Camille"],
       "python": "python"
     },
     "notion": {

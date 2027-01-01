@@ -227,7 +227,9 @@ function renderLauncher() {
   if (!L) { main.append(loader(null, true)); return; }
   if (!L.present) { main.append(el('div', 'empty', T('Lanceur absent de ce poste.', 'No launcher on this machine.'))); return; }
   // D'abord les DEMANDES, rangées par qui a la main ; l'état du lanceur lui-même (santé, erreurs, runs) vient après.
-  inboxSection(main);
+  const hidden = hiddenNow(), shows = x => hiddenShown || !hidden.has(String(x.hd));
+  hiddenLine(main, hidden);
+  inboxSection(main, shows);
   chainSection(main, L);
   main.append(el('h2', 'ibx-h', T('🤖 État du lanceur', '🤖 Launcher status')));
   main.append(el('div', 'meta', T('Coût des runs affichés : ' + L.cost.toLocaleString(LOCALE) + ' $', 'Cost of the runs shown: $' + L.cost.toLocaleString('en-GB'))));
@@ -250,9 +252,10 @@ function renderLauncher() {
     const t = el('div', 'tile ' + qLevel(q.weeklyPct, 'idle')); t.append(el('b', null, (q.weeklyPct ?? '?') + ' %'), el('span', null, T('quota semaine ', 'weekly quota ') + (q.alias || '') + (q.weeklyResetsAt ? T(' · remise ', ' · reset ') + new Date(q.weeklyResetsAt).toLocaleString(LOCALE, { weekday:'short', hour:'2-digit', minute:'2-digit' }) : ''))); tiles.append(t);
     // Limite propre à un modèle (« Fable ») : sa tuile, mêmes seuils.
     for (const l of (q.limits || []).filter(l => l.model && l.pct != null)) { const tm = el('div', 'tile ' + qLevel(l.pct, 'idle')); tm.append(el('b', null, Math.round(l.pct) + ' %'), el('span', null, T('quota semaine ', 'weekly quota ') + l.model + ' ' + (q.alias || ''))); tiles.append(tm); } }
-  const running = L.runs.filter(r => r.running);
+  // Les runs EN COURS restent tous dits : c'est l'état du lanceur. Attentes, décisions et runs récents suivent le masque.
+  const running = L.runs.filter(r => r.running), waiting = L.waiting.filter(shows);
   const tr = el('div', 'tile busy'); tr.append(el('b', null, running.length), el('span', null, T('run(s) en cours', 'run(s) in progress'))); tiles.append(tr);
-  const tw = el('div', 'tile ask'); tw.append(el('b', null, L.waiting.length), el('span', null, T('ticket(s) qui attendent', 'waiting ticket(s)'))); tiles.append(tw);
+  const tw = el('div', 'tile ask'); tw.append(el('b', null, waiting.length), el('span', null, T('ticket(s) qui attendent', 'waiting ticket(s)'))); tiles.append(tw);
   main.append(tiles);
   if (versOpen && vv && vv.prod) {
     const box = el('div', 'notifs');
@@ -277,15 +280,15 @@ function renderLauncher() {
     main.append(c);
   }
   // Tickets qui attendent
-  main.append(el('h2', null, T('Tickets qui attendent — ', 'Waiting tickets — ') + L.waiting.length));
-  if (L.waiting.length) {
+  main.append(el('h2', null, T('Tickets qui attendent — ', 'Waiting tickets — ') + waiting.length));
+  if (waiting.length) {
     const w = el('div', 'tablewrap'), tb = el('table'), hr = el('tr'); [T('Depuis', 'Since'), 'Ticket', T('Étape', 'Stage'), T('Attend', 'Waiting on'), 'PR', T('Détail', 'Detail')].forEach(h => hr.append(el('th', null, h))); tb.append(hr);
-    for (const x of L.waiting) { const r = el('tr'); r.append(el('td', null, x.since ? T('il y a ' + ago(L.now - x.since), ago(L.now - x.since) + ' ago') : ''), el('td', 'w', refOf(x.hd) + ' ' + (x.title || '')), el('td', null, STAGE_FR[x.stage] || x.stage), el('td', null, x.waitingOn || ''));
+    for (const x of waiting) { const r = el('tr'); r.append(el('td', null, x.since ? T('il y a ' + ago(L.now - x.since), ago(L.now - x.since) + ' ago') : ''), el('td', 'w', refOf(x.hd) + ' ' + (x.title || '')), el('td', null, STAGE_FR[x.stage] || x.stage), el('td', null, x.waitingOn || ''));
       const pc = el('td'); if (x.prUrl && /^https:\/\/github\.com\//.test(x.prUrl)) { const a = el('a', null, '#' + x.prNumber); a.href = x.prUrl; a.target = '_blank'; a.rel = 'noopener'; pc.append(a); } r.append(pc, el('td', 'w', x.detail || '')); tb.append(r); }
     w.append(tb); main.append(w);
   } else main.append(el('div', 'empty', T('Aucun.', 'None.')));
   // Décisions de la Tech en attente (carte ✅ sous la dernière note) : ouvrir le run pour trancher
-  const decs = L.decisions || [];
+  const decs = (L.decisions || []).filter(shows);
   main.append(el('h2', null, T('Décisions de la Tech en attente — ', 'Pending tech decisions — ') + decs.length));
   if (decs.length) {
     const w = el('div', 'tablewrap'), tb = el('table'), hr = el('tr'); [T('Depuis', 'Since'), 'Ticket', T('Carte', 'Card'), 'Question', ''].forEach(h => hr.append(el('th', null, h))); tb.append(hr);
@@ -295,11 +298,11 @@ function renderLauncher() {
     w.append(tb); main.append(w);
   } else main.append(el('div', 'empty', T('Aucune.', 'None.')));
   // Runs récents
-  const hh = el('h2', null, 'Runs — ' + (launchHours <= 48 ? T('48 dernières heures', 'last 48 hours') : T('7 derniers jours', 'last 7 days')) + ' · ' + L.runs.length + ' '); const sw = el('a', null, launchHours <= 48 ? T('voir 7 jours', 'show 7 days') : T('revenir à 48 h', 'back to 48 h')); sw.href = '#'; sw.style.textTransform = 'none'; sw.style.fontWeight = '400';
+  const hh = el('h2', null, 'Runs — ' + (launchHours <= 48 ? T('48 dernières heures', 'last 48 hours') : T('7 derniers jours', 'last 7 days')) + ' · ' + L.runs.filter(shows).length + ' '); const sw = el('a', null, launchHours <= 48 ? T('voir 7 jours', 'show 7 days') : T('revenir à 48 h', 'back to 48 h')); sw.href = '#'; sw.style.textTransform = 'none'; sw.style.fontWeight = '400';
   sw.onclick = e => { e.preventDefault(); launchHours = launchHours <= 48 ? 168 : 48; launchData = null; renderLauncher(); loadLauncher(); }; hh.append(sw); main.append(hh);
   const fi = el('input'); fi.className = 'lfilter'; fi.placeholder = T('filtrer : ticket, titre, phase, résultat…', 'filter: ticket, title, phase, outcome…'); fi.value = launchFilter; fi.oninput = () => { launchFilter = fi.value; renderLauncher(); const n = document.querySelector('.lfilter'); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }; main.append(fi);
   const toks = norm(launchFilter).split(/\s+/).filter(Boolean);
-  const runs = L.runs.filter(r => toks.every(t => norm([refOf(r.hd), r.title, r.phase, r.outcome, r.verdict, r.detail, r.stage].join(' ')).includes(t)));
+  const runs = L.runs.filter(r => shows(r) && toks.every(t => norm([refOf(r.hd), r.title, r.phase, r.outcome, r.verdict, r.detail, r.stage].join(' ')).includes(t)));
   const list = el('div', 'lruns');
   for (const r of runs) {
     const ok = /^(posted|ready|pr-open|merged|ok|success|done|in-production)$/i.test(r.outcome || '') && r.verdict !== 'a-reprendre';
@@ -415,6 +418,30 @@ function originText(r, now) {
   if (!who && !at) return '';
   return T('demandée' + (who ? ' par ' + who : '') + (at ? ' il y a ' + ago(now - at) : ''), 'requested' + (who ? ' by ' + who : '') + (at ? ' ' + ago(now - at) + ' ago' : ''));
 }
+// Demandes MASQUÉES de l'écran 🤖 : celles des demandeurs que le poste du lanceur écarte (modules.launcher.hiddenRequesters,
+// portés par /api/launcher), pour n'y lire que ce que les autres demandent. Le nom se compare sans égard à la casse, aux
+// accents ni à l'ordre des mots. Demandeur pas encore lu : la demande reste montrée. La liste, la mosaïque et les
+// notifications les gardent. PURE (testée : server/test/page-inbox.test.ts) : runs, noms → numéro de demande → demandeur.
+function hiddenRequests(runs, names) {
+  const key = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[\s,]+/).filter(Boolean).sort().join(' ');
+  const off = new Set((Array.isArray(names) ? names : []).map(key).filter(Boolean)), out = new Map();
+  if (off.size) for (const r of runs || []) if (r && r.requester && off.has(key(r.requester))) out.set(String(r.hd), String(r.requester));
+  return out;
+}
+let hiddenShown = false;   // « les afficher » : vaut pour cette fenêtre, jusqu'au rechargement
+const hiddenNow = () => hiddenRequests([...((runData && runData.runs) || []), ...((launchData && launchData.runs) || [])], (runData || launchData || {}).hiddenRequesters);
+// La ligne qui le dit, en tête de l'écran : combien, de qui, combien t'attendent — et le lien qui les réaffiche.
+function hiddenLine(main, hidden) {
+  if (!hidden.size) return;
+  const n = hidden.size, who = [...new Set(hidden.values())].join(', '), box = el('div', 'meta');
+  const wait = allItems().filter(it => it.kind === 'run' && it.todo && hidden.has(String(it.run.hd))).length;
+  box.append(hiddenShown ? T('👁 Demandes de ' + who + ' affichées (' + n + ') — ', '👁 Requests from ' + who + ' shown (' + n + ') — ')
+    : T('🙈 ' + plural(n, 'demande masquée', 'demandes masquées') + ' (' + who + ')' + (wait ? ', dont ' + wait + ' à toi' : '') + ' — ', '🙈 ' + plural(n, 'request hidden', 'requests hidden') + ' (' + who + ')' + (wait ? ', ' + wait + ' of them for you' : '') + ' — '));
+  const a = el('a', null, hiddenShown ? T('les masquer', 'hide them') : T('les afficher', 'show them')); a.href = '#';
+  a.title = T('Demandeurs masqués par la configuration du poste du lanceur (modules.launcher.hiddenRequesters)', 'Requesters hidden by the configuration of the launcher’s machine (modules.launcher.hiddenRequesters)');
+  a.onclick = e => { e.preventDefault(); hiddenShown = !hiddenShown; renderLauncher(); };
+  box.append(a); main.append(box);
+}
 // La session qui traite la demande (sujet repris en session, cadrage mené en session) : son identifiant, pour le bouton
 // « Voir la session » de la ligne. Rien tant qu'elle n'est pas listée (session de cadrage tout juste lancée) : il n'y
 // aurait rien à afficher. PURE (testée : server/test/page-inbox.test.ts).
@@ -454,10 +481,10 @@ function inboxRow(x, now, aside) {
   c.title = T('Ouvrir la demande', 'Open the request'); c.onclick = () => openRun(r.hd);
   return c;
 }
-function inboxSection(main) {
+function inboxSection(main, shows) {
   if (!data || !runData) return;
-  const now = Date.now(), items = allItems().filter(it => it.kind === 'run'), box = inboxOf(items, now), aside = inboxOf(runGroup().aside, now).mine;
-  const given = givenRows(runData.given, runData.runs, now), byHd = new Map(items.map(it => [String(it.run.hd), it]));
+  const now = Date.now(), items = allItems().filter(it => it.kind === 'run' && shows(it.run)), box = inboxOf(items, now), aside = inboxOf(runGroup().aside.filter(it => shows(it.run)), now).mine;
+  const given = givenRows(runData.given, runData.runs, now).filter(shows), byHd = new Map(items.map(it => [String(it.run.hd), it]));
   const tiles = el('div', 'tiles');
   const tile = (look, n, text, id) => { const t = el('button', 'tile ' + look + (n ? '' : ' zero')); t.type = 'button'; t.append(el('b', null, n), el('span', null, text)); t.onclick = () => { const s = document.getElementById(id); if (s) { if (s.tagName === 'DETAILS') s.open = true; s.scrollIntoView({ block:'start' }); } }; tiles.append(t); };
   tile('ask', box.mine.length, T('à toi', 'for you'), 'ibx-mine'); tile('busy', box.moving.length, T('chez le lanceur', 'with the launcher'), 'ibx-moving');
