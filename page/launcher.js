@@ -408,7 +408,7 @@ function openRunWith(it, order) {
   runPick.delete(it.key); select(it.key, true);
   setTimeout(() => { const o = $('orders'); if (o && o.scrollIntoView) o.scrollIntoView({ block:'center' }); }, 80);
 }
-const TODO_GROUP_FR = { question:T('❓ Questions pour toi', '❓ Questions for you'), refused:T('⚠ Livraisons refusées', '⚠ Refused deliveries'), pr:T('🚀 PR à valider', '🚀 PRs to approve'), go:T('▶ Feux verts attendus', '▶ Go-aheads awaited'), scope:T('📐 Cadrages à faire', '📐 Scoping to do'),
+const TODO_GROUP_FR = { question:T('❓ Questions pour toi', '❓ Questions for you'), answer:T('⚖️ Décisions attendues', '⚖️ Decisions awaited'), refused:T('⚠ Livraisons refusées', '⚠ Refused deliveries'), pr:T('🚀 PR à valider', '🚀 PRs to approve'), go:T('▶ Feux verts attendus', '▶ Go-aheads awaited'), scope:T('📐 Cadrages à faire', '📐 Scoping to do'),
   close:T('✔ Pas de correctif à lancer — à voir, puis clore', '✔ No fix to start — check, then close'), manual:T('🔧 Gestes manuels à faire', '🔧 Manual actions needed'), other:T('👉 Suite à décider', '👉 Next step to decide') };
 const QUICK_FR = { merge:T('🚀 Livrer…', '🚀 Ship…'), go:T('▶ Feu vert…', '▶ Go-ahead…'), close:T('✔ Clore…', '✔ Close…') };
 // Qui a fait la demande et depuis quand elle existe (lus par le serveur dans le ticket, en tâche de fond) : « demandée

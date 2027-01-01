@@ -110,6 +110,11 @@ describe('originText : qui a fait la demande, et depuis quand', () => {
   });
 });
 
+test('chaque geste attendu a le titre de son groupe', () => {
+  const [order, titles] = new Function('const T = (fr) => fr;' + konst('TODO_ORDER') + konst('TODO_GROUP_FR') + 'return [TODO_ORDER, TODO_GROUP_FR];')() as [string[], Record<string, string>];
+  for (const k of order) expect(titles[k], k).toBeTruthy();
+});
+
 describe('hiddenRequests : les demandes des demandeurs que la configuration masque', () => {
   const runs = [{ hd: 111111, requester: 'MARTIN Camille' }, { hd: '111111', requester: 'MARTIN Camille' }, { hd: '222222', requester: 'DURAND Zoé' }, { hd: '333333' }, { hd: '444444', requester: 'MARTIN Sam' }];
   test('casse, accents et ordre des mots ne comptent pas ; un demandeur pas encore lu n’est pas masqué', () => {
