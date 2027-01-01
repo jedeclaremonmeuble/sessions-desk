@@ -99,8 +99,8 @@ const DEFAULT_DELAYS = { notifyAfterSeconds: 15, notifyDoneAfterMinutes: 3, clos
 export const RESTART_KEYS = ['modules.launcher', 'modules.teams', 'modules.notion', 'modules.quota', 'modules.automations', 'modules.deployments', 'modules.gestures', 'modules.workflows', 'modules.environments', 'modules.headless', 'tailscaleExe', 'peers', 'peerDiscovery'] as const;
 export function restartKeys(s: Settings): Record<string, string> {
   const v: Record<(typeof RESTART_KEYS)[number], unknown> = {
-    // Les motifs d'abandon et la note de reprise s'appliquent à chaud (applySettings) : les changer ne demande pas de redémarrage.
-    'modules.launcher': s.modules.launcher ? { ...s.modules.launcher, abandonReasons: undefined, takeoverNote: undefined } : s.modules.launcherHost && { host: s.modules.launcherHost }, 'modules.teams': s.modules.teams, 'modules.notion': s.modules.notion, 'modules.quota': s.modules.quota,
+    // Les motifs d'abandon, la note de reprise et les demandeurs masqués s'appliquent à chaud (applySettings) : les changer ne demande pas de redémarrage.
+    'modules.launcher': s.modules.launcher ? { ...s.modules.launcher, abandonReasons: undefined, takeoverNote: undefined, hiddenRequesters: undefined } : s.modules.launcherHost && { host: s.modules.launcherHost }, 'modules.teams': s.modules.teams, 'modules.notion': s.modules.notion, 'modules.quota': s.modules.quota,
     'modules.automations': s.modules.automations, 'modules.deployments': s.modules.deployments, 'modules.gestures': s.modules.gestures, 'modules.workflows': s.modules.workflows, 'modules.environments': s.modules.environments, 'modules.headless': s.modules.headless, tailscaleExe: s.tailscaleExe ?? null, peers: s.peers, peerDiscovery: s.peerDiscovery,
   };
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, JSON.stringify(x ?? null)]));
@@ -113,7 +113,7 @@ export function applySettings(cfg: Config, s: Settings): void {
   cfg.configError = null; cfg.configErrorKept = false; cfg.configWarnings = s.warnings;
   cfg.ui = s.ui; cfg.editor = s.editor; cfg.tagVocab = s.tagVocab; cfg.newFolders = s.newFolders; cfg.newAccounts = s.newAccounts; cfg.newStarters = s.newStarters; cfg.autoLaunch = s.autoLaunch; cfg.autoClose = s.autoClose; cfg.autoReopen = s.autoReopen; cfg.autoRestart = s.autoRestart; cfg.autoAccountCopy = s.autoAccountCopy;
   cfg.modules = { ...cfg.modules, logos: s.modules.logos, tickets: s.modules.tickets, team: s.modules.team, events: s.modules.events, push: s.modules.push, connections: s.modules.connections, aidlc: s.modules.aidlc, flags: s.modules.flags, tracking: s.modules.tracking, search: s.modules.search, prompts: s.modules.prompts, datadog: s.modules.datadog, presence: s.modules.presence };
-  if (cfg.modules.launcher && s.modules.launcher) cfg.modules.launcher = { ...cfg.modules.launcher, abandonReasons: s.modules.launcher.abandonReasons, takeoverNote: s.modules.launcher.takeoverNote };
+  if (cfg.modules.launcher && s.modules.launcher) cfg.modules.launcher = { ...cfg.modules.launcher, abandonReasons: s.modules.launcher.abandonReasons, takeoverNote: s.modules.launcher.takeoverNote, hiddenRequesters: s.modules.launcher.hiddenRequesters };
   if (!cfg.pinned.claudeArgs) cfg.claudeArgs = s.claudeArgs;
   if (!cfg.pinned.notifyAfterSeconds) cfg.notifyAfterSeconds = s.delays.notifyAfterSeconds ?? DEFAULT_DELAYS.notifyAfterSeconds;
   if (!cfg.pinned.notifyDoneAfterMinutes) cfg.notifyDoneAfterMinutes = s.delays.notifyDoneAfterMinutes ?? DEFAULT_DELAYS.notifyDoneAfterMinutes;

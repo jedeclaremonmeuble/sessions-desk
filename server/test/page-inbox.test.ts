@@ -16,9 +16,9 @@ type Row = { hd: string; kind: string; since: number; why: string; pill?: string
 type Given = { at: number; hd: string; order: string; value: string; text: string; adopt: boolean; answers: unknown; said: string; src: string };
 type Fns = { inboxOf: (items: unknown[] | null, now: number) => { mine: Row[]; moving: Row[]; others: Row[]; rest: Row[] };
   givenRows: (given: unknown[] | null, runs: unknown[] | null, now: number) => Given[]; givenLine: (x: unknown) => { head: string; more: string };
-  originText: (r: unknown, now: number) => string; inboxSession: (it: unknown) => string | null };
-const fns = new Function(konst('ago') + konst('TODO_ORDER') + konst('GIVEN_RUN') + konst('GIVEN_FR') + ['inboxOf', 'givenRows', 'givenLine', 'originText', 'inboxSession'].map(grab).join('\n')
-  + '\nreturn { inboxOf, givenRows, givenLine, originText, inboxSession };')() as Fns;
+  originText: (r: unknown, now: number) => string; inboxSession: (it: unknown) => string | null; hiddenRequests: (runs: unknown, names: unknown) => Map<string, string> };
+const fns = new Function(konst('ago') + konst('TODO_ORDER') + konst('GIVEN_RUN') + konst('GIVEN_FR') + ['inboxOf', 'givenRows', 'givenLine', 'originText', 'inboxSession', 'hiddenRequests'].map(grab).join('\n')
+  + '\nreturn { inboxOf, givenRows, givenLine, originText, inboxSession, hiddenRequests };')() as Fns;
 
 const NOW = Date.UTC(2026, 10, 25, 9, 0, 0), MIN = 60000, HOUR = 60 * MIN;
 const item = (hd: string, o: Record<string, unknown> = {}, run: Record<string, unknown> = {}) => ({ kind: 'run', key: 'hd:' + hd, since: NOW - HOUR, run: { hd, at: NOW - 2 * HOUR, view: { ball: 'none' }, ...run }, ...o });
@@ -107,6 +107,22 @@ describe('originText : qui a fait la demande, et depuis quand', () => {
     expect(fns.originText({ requester: 'MARTIN Camille', askedAt: null }, NOW)).toBe('demandée par MARTIN Camille');
     expect(fns.originText({ requester: null, askedAt: NOW - 3 * HOUR }, NOW)).toBe('demandée il y a 3 h 00');
     for (const r of [{}, null, { requester: '', askedAt: 0 }]) expect(fns.originText(r, NOW)).toBe('');
+  });
+});
+
+test('chaque geste attendu a le titre de son groupe', () => {
+  const [order, titles] = new Function('const T = (fr) => fr;' + konst('TODO_ORDER') + konst('TODO_GROUP_FR') + 'return [TODO_ORDER, TODO_GROUP_FR];')() as [string[], Record<string, string>];
+  for (const k of order) expect(titles[k], k).toBeTruthy();
+});
+
+describe('hiddenRequests : les demandes des demandeurs que la configuration masque', () => {
+  const runs = [{ hd: 111111, requester: 'MARTIN Camille' }, { hd: '111111', requester: 'MARTIN Camille' }, { hd: '222222', requester: 'DURAND Zoé' }, { hd: '333333' }, { hd: '444444', requester: 'MARTIN Sam' }];
+  test('casse, accents et ordre des mots ne comptent pas ; un demandeur pas encore lu n’est pas masqué', () => {
+    expect([...fns.hiddenRequests(runs, ['camille martin', 'Durand ZOE'])]).toEqual([['111111', 'MARTIN Camille'], ['222222', 'DURAND Zoé']]);
+  });
+  test('un nom partiel ne masque personne ; sans réglage, rien', () => {
+    for (const names of [['MARTIN'], [], [' '], undefined, null, 'MARTIN Camille']) expect(fns.hiddenRequests(runs, names).size).toBe(0);
+    expect(fns.hiddenRequests(null, ['MARTIN Camille']).size).toBe(0);
   });
 });
 

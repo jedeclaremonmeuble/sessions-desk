@@ -125,6 +125,15 @@ describe('reloadConfig', () => {
     expect(cfg.modules.launcher?.root).toBe('C:\\lanceur');
     expect(cfg.modules.launcher?.abandonReasons).toEqual([]);
   });
+  test('demandeurs masqués du lanceur : appliqués sans redémarrage', () => {
+    const tickets = { pattern: 'HD-(\\d+)' };
+    const { cfg, write } = boot({ modules: { launcher: { root: 'C:\\lanceur' }, tickets } });
+    expect(cfg.modules.launcher?.hiddenRequesters).toEqual([]);
+    write({ modules: { launcher: { root: 'C:\\lanceur', hiddenRequesters: ['MARTIN Camille'] }, tickets } });
+    reloadConfig(cfg);
+    expect(cfg.modules.launcher?.hiddenRequesters).toEqual(['MARTIN Camille']);
+    expect(cfg.configRestart).toEqual([]);
+  });
   test('note de reprise du lanceur : appliquée sans redémarrage', () => {
     const { cfg, write } = boot({ modules: { launcher: { root: 'C:\\lanceur' } } });
     expect(cfg.modules.launcher?.takeoverNote).toBe('');

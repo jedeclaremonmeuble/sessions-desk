@@ -846,10 +846,11 @@ export class Launcher {
       r.view = flags || tracking || same ? { ...view, ...(flags ? { flags } : {}), ...(tracking ? { tracking } : {}), ...(same ? { same } : {}) } : view;
       if (latest && !view.closed && view.band?.look !== 'prod') listed.push(hd);
       if (latest) listedAll.push(hd);
-      // Qui a fait la demande, et quand : dit sur chaque ligne de l'écran des demandes. Lu une fois par demande ouverte.
+      // Qui a fait la demande, et quand : dit sur chaque ligne de l'écran des demandes. Lu une fois par demande ouverte ;
+      // des demandeurs masqués (modules.launcher.hiddenRequesters) : aussi pour les closes et les livrées, à masquer de même.
       { const o = this.#origins?.of(hd) ?? null;
         if (o) { r.requester = o.requester; r.askedAt = o.askedAt; }
-        else if (latest && this.#origins && !view.closed && view.band?.look !== 'prod') this.#origins.watch(hd); }
+        else if (latest && this.#origins && (this.d.cfg.modules.launcher?.hiddenRequesters?.length || (!view.closed && view.band?.look !== 'prod'))) this.#origins.watch(hd); }
       // Rien de livré par le lanceur sur une demande ouverte : ses PR sont peut-être mergées par une autre voie.
       if (latest && this.#outside && view.band?.look === 'none' && view.closed !== 'dropped' && view.band.kind !== 'merged-outside') this.#outside.watch(hd);
       if (!view.known && view.stage && !this.#unknownStages.has(view.stage)) {
@@ -891,6 +892,7 @@ export class Launcher {
       given: this.#given(now), standing, cards: Array.isArray(feed.cards) ? feed.cards : [], cardsToken: psString(feed.token) || 'unknown', cardsError: feed.error ?? null,
       abandonReasons: this.d.cfg.modules.launcher?.abandonReasons ?? [],
       takeoverNote: this.d.cfg.modules.launcher?.takeoverNote ?? '',
+      hiddenRequesters: this.d.cfg.modules.launcher?.hiddenRequesters ?? [],
       cost: roundHalfEven(runs.reduce((t, r) => t + (Number(r.costUsd ?? 0) || 0), 0), 2),
       triage: st?.triage ?? null, devMode: st?.devMode ?? null, recetteMode: st?.recetteMode ?? null, reworkMode: st?.reworkMode ?? null };
     if (gen === this.#gen) {

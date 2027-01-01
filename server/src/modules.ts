@@ -91,6 +91,8 @@
 //   `takeoverNote` = texte ajouté au premier message prérempli d'une session qui reprend une demande (dev abandonné ou
 //   en échec, geste confié, livraison refusée, session neuve) : ce que CE poste attend d'elle — où rendre compte, par
 //   quelle commande. `{id}` (ou `{hd}`) y devient le numéro de la demande, `{ref}` sa référence (module « tickets »). 2000 caractères au plus ; vide : rien. Rechargé à chaud.
+//   `hiddenRequesters` = demandeurs dont l'écran des demandes masque les demandes (le nom tel que l'écran l'affiche, sans
+//   égard à la casse, aux accents ni à l'ordre des mots), 50 au plus ; une ligne dit combien et les réaffiche. Rechargé à chaud.
 //   Sur un poste où le lanceur ne tourne PAS : `{ "host": "<poste>" }`, sans `root` — le nom du poste du même
 //   propriétaire qui le fait tourner (un de `peers`, ou découvert). Rien ne tourne alors ici (`launcher` reste nul,
 //   `launcherHost` porte le nom) : la page lit et commande le lanceur de ce poste-là par le relais (peers.ts).
@@ -228,15 +230,15 @@ import { parsePrompts, type PromptsModule } from './prompts.ts';
 import { parseDatadog, type DatadogModule } from './datadog.ts';
 import { parsePresence, type PresenceModule } from './presence.ts';
 
-export interface LauncherModule { root: string; cli: string; python: string; cardsApi: string; abandonReasons: string[]; takeoverNote: string }
+export interface LauncherModule { root: string; cli: string; python: string; cardsApi: string; abandonReasons: string[]; takeoverNote: string; hiddenRequesters: string[] }
 /** Motifs d'abandon : textes non vides, sans doublon, 500 caractères et 20 motifs au plus. */
-export function parseAbandonReasons(raw: unknown): string[] {
+export function parseAbandonReasons(raw: unknown, max = 20, length = 500): string[] {
   if (!Array.isArray(raw)) return [];
   const out: string[] = [];
   for (const r of raw) {
-    const t = typeof r === 'string' ? r.trim().slice(0, 500) : '';
+    const t = typeof r === 'string' ? r.trim().slice(0, length) : '';
     if (t && !out.includes(t)) out.push(t);
-    if (out.length >= 20) break;
+    if (out.length >= max) break;
   }
   return out;
 }
@@ -608,7 +610,7 @@ export function parseModules(raw: unknown, env: PathEnv): Modules {
   const out: Modules = { ...NO_MODULES };
   out.automations = parseAutomations(m.automations, env);
   const l = obj(m.launcher); const root = l ? absPath(l.root, env) : '';
-  if (l && root) out.launcher = { root, cli: absPath(l.cli, env), python: typeof l.python === 'string' && l.python.trim() ? l.python.trim() : 'python', cardsApi: absPath(l.cardsApi, env), abandonReasons: parseAbandonReasons(l.abandonReasons), takeoverNote: typeof l.takeoverNote === 'string' ? l.takeoverNote.trim().slice(0, 2000) : '' };
+  if (l && root) out.launcher = { root, cli: absPath(l.cli, env), python: typeof l.python === 'string' && l.python.trim() ? l.python.trim() : 'python', cardsApi: absPath(l.cardsApi, env), abandonReasons: parseAbandonReasons(l.abandonReasons), takeoverNote: typeof l.takeoverNote === 'string' ? l.takeoverNote.trim().slice(0, 2000) : '', hiddenRequesters: parseAbandonReasons(l.hiddenRequesters, 50, 120) };
   else if (l) { const h = typeof l.host === 'string' ? l.host.trim().toLowerCase() : ''; if (PEER_NAME.test(h)) out.launcherHost = h; }
   out.teams = obj(m.teams)?.enabled === true;
   out.teamsDetach = out.teams && obj(m.teams)?.detachNewSubject === true;

@@ -92,6 +92,16 @@
               "type": "string",
               "description": "Text added to the prefilled first message of a session that takes a request over (dropped or failed development, delegated action, refused delivery, fresh session): what this machine expects from it, such as where to report. {id} (or {hd}) becomes the request number, {ref} its reference as modules.tickets writes it. Applied without a restart.",
               "maxLength": 2000
+            },
+            "hiddenRequesters": {
+              "type": "array",
+              "description": "People whose requests the launcher's requests screen hides, named as that screen shows the requester (case, accents and word order do not matter). A line says how many are hidden and shows them again. Set it on the machine that runs the orchestrator. Applied without a restart.",
+              "maxItems": 50,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              }
             }
           },
           "anyOf": [
